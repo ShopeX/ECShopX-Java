@@ -26,6 +26,8 @@ import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleMainItemMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleMapper;
 import cn.shopex.ecshopx.goods.mapper.recommend.GoodsRecommendRuleRecommendItemMapper;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleRecommendMutexService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Instant;
@@ -65,19 +67,27 @@ public class GoodsRecommendRuleAdminService {
 
 	private final MessageSource messageSource;
 
+	private final GoodsPresaleConfigRepository presaleConfigRepository;
+
+	private final GoodsPresaleRecommendMutexService presaleRecommendMutex;
+
 	public GoodsRecommendRuleAdminService(
 			GoodsRecommendRuleMapper ruleMapper,
 			GoodsRecommendRuleMainItemMapper mainItemMapper,
 			GoodsRecommendRuleRecommendItemMapper recommendItemMapper,
 			ItemsMapper itemsMapper,
 			GoodsRecommendGoodsIdResolver goodsIdResolver,
-			MessageSource messageSource) {
+			MessageSource messageSource,
+			GoodsPresaleConfigRepository presaleConfigRepository,
+			GoodsPresaleRecommendMutexService presaleRecommendMutex) {
 		this.ruleMapper = ruleMapper;
 		this.mainItemMapper = mainItemMapper;
 		this.recommendItemMapper = recommendItemMapper;
 		this.itemsMapper = itemsMapper;
 		this.goodsIdResolver = goodsIdResolver;
 		this.messageSource = messageSource;
+		this.presaleConfigRepository = presaleConfigRepository;
+		this.presaleRecommendMutex = presaleRecommendMutex;
 	}
 
 	public Map<String, Object> listRules(long companyId, int page, int pageSize, String keyword) {
@@ -177,6 +187,14 @@ public class GoodsRecommendRuleAdminService {
 
 		Map<Long, Items> itemsById = requireCompanyItems(companyId, union(mainItemIds, recommendItemIds));
 		validateSaveBasics(mainItemIds, recommendItemIds, itemsById);
+
+		// F-209 AC-001/AC-004：保存时实时重校验预售状态，旧页面/并发/批量不得绕过
+		Set<Long> involvedGoodsIds = itemsById.values().stream()
+				.map(Items::getGoodsId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		presaleRecommendMutex.assertGoodsRecommendable(
+				presaleConfigRepository.findActivePresaleGoodsIds(companyId, involvedGoodsIds));
 
 		List<Long> effectiveMainIds = new ArrayList<>(mainItemIds);
 		if (excludeConflict) {

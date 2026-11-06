@@ -29,7 +29,9 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAI
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,11 +60,13 @@ class GoodsPresaleConfigSaveServiceTest {
 
 	@Mock GoodsPresaleSkuPricePort skuPricePort;
 
+	@Mock GoodsPresaleRecommendMutexService recommendMutex;
+
 	GoodsPresaleConfigSaveService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleConfigSaveService(repository, skuPricePort);
+		service = new GoodsPresaleConfigSaveService(repository, skuPricePort, recommendMutex);
 	}
 
 	private Map<String, Object> payload(boolean enabled, String presaleType) {
@@ -600,5 +604,18 @@ class GoodsPresaleConfigSaveServiceTest {
 		off.put(SPECIAL_USER_ONLY, false);
 		GoodsPresaleConfig second = service.save(COMPANY_ID, GOODS_ID, off);
 		assertThat(second.getSpecialUserOnly()).isFalse();
+	}
+
+	/** F-209 AC-002：开启预售时同事务清理推荐关系；关闭开关时不清理。 */
+	@Test
+	void saveEnabledTriggersRecommendCleanupAndDisabledDoesNot() {
+		Map<String, Object> on = depositPayload();
+		service.save(COMPANY_ID, GOODS_ID, on, 77L);
+		verify(recommendMutex).removeAllRecommendRelations(COMPANY_ID, GOODS_ID, 77L);
+
+		Map<String, Object> off = new HashMap<>();
+		off.put(ENABLED, false);
+		service.save(COMPANY_ID, GOODS_ID, off, 77L);
+		verify(recommendMutex, times(1)).removeAllRecommendRelations(eq(COMPANY_ID), eq(GOODS_ID), eq(77L));
 	}
 }

@@ -3,6 +3,11 @@ package cn.shopex.ecshopx.goods.repository;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.mapper.GoodsPresaleConfigMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Repository;
 
 /** 商品级预售配置仓储（ECX-10653）。一行一商品：company_id + goods_id 唯一。 */
@@ -29,5 +34,64 @@ public class GoodsPresaleConfigRepository {
 		} else {
 			mapper.updateById(config);
 		}
+	}
+
+	/**
+	 * 查指定商品中「预售进行中」的集合（F-209/F-210 互斥口径）：enabled=1 且 end_status != ended。
+	 *
+	 * <p>管理员手动关闭开关（enabled=0）不算预售中；预售结束标记（end_status=ended）恢复推荐/赠品资格。
+	 */
+	public Set<Long> findActivePresaleGoodsIds(long companyId, Collection<Long> goodsIds) {
+		if (goodsIds == null || goodsIds.isEmpty()) {
+			return Set.of();
+		}
+		LambdaQueryWrapper<GoodsPresaleConfig> w = new LambdaQueryWrapper<>();
+		w.eq(GoodsPresaleConfig::getCompanyId, companyId)
+				.in(GoodsPresaleConfig::getGoodsId, goodsIds)
+				.eq(GoodsPresaleConfig::getEnabled, true)
+				.ne(GoodsPresaleConfig::getEndStatus, "ended")
+				.select(GoodsPresaleConfig::getGoodsId);
+		return mapper.selectList(w).stream()
+				.map(GoodsPresaleConfig::getGoodsId)
+				.collect(Collectors.toSet());
+	}
+
+	/** 查到期的预售结束处理候选（F-204/N1）：开关开、未标记结束、支付窗口已截止。 */
+	public List<GoodsPresaleConfig> listDueForEndProcessing(int now, int limit) {
+		LambdaQueryWrapper<GoodsPresaleConfig> w = new LambdaQueryWrapper<>();
+		w.eq(GoodsPresaleConfig::getEnabled, true)
+				.eq(GoodsPresaleConfig::getEndStatus, "running")
+				.and(q -> q.and(d -> d.eq(GoodsPresaleConfig::getPresaleType, "deposit")
+						.isNotNull(GoodsPresaleConfig::getTailEnd)
+						.lt(GoodsPresaleConfig::getTailEnd, now))
+					.or(f -> f.eq(GoodsPresaleConfig::getPresaleType, "full")
+							.isNotNull(GoodsPresaleConfig::getFullEnd)
+							.lt(GoodsPresaleConfig::getFullEnd, now)))
+				.last("LIMIT " + Math.max(1, limit));
+		return mapper.selectList(w);
+	}
+
+	/** 标记预售结束（幂等：仅 end_status=running 时生效），返回是否生效。 */
+	public boolean markEnded(long id, int now) {
+		LambdaUpdateWrapper<GoodsPresaleConfig> u = new LambdaUpdateWrapper<>();
+		u.eq(GoodsPresaleConfig::getId, id).eq(GoodsPresaleConfig::getEndStatus, "running");
+		u.set(GoodsPresaleConfig::getEndStatus, "ended");
+		u.set(GoodsPresaleConfig::getEndedAt, now);
+		u.set(GoodsPresaleConfig::getUpdated, now);
+		return mapper.update(null, u) > 0;
+	}
+
+	/** 记录结束处理失败；连续失败达阈值置 failed 停止自动重试，返回最新 fail_count。 */
+	public int markFailed(long id, int now, int nextFailCount, String lastError) {
+		LambdaUpdateWrapper<GoodsPresaleConfig> u = new LambdaUpdateWrapper<>();
+		u.eq(GoodsPresaleConfig::getId, id);
+		u.set(GoodsPresaleConfig::getFailCount, nextFailCount);
+		u.set(GoodsPresaleConfig::getLastError, lastError);
+		u.set(GoodsPresaleConfig::getUpdated, now);
+		if (nextFailCount >= 5) {
+			u.set(GoodsPresaleConfig::getEndStatus, "failed");
+		}
+		mapper.update(null, u);
+		return nextFailCount;
 	}
 }

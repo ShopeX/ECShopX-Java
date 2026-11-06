@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 商品级预售配置保存服务（ECX-10814 / F-201，ECX-10816 / F-202 扩展）。
@@ -65,9 +66,15 @@ public class GoodsPresaleConfigSaveService {
 
 	private final GoodsPresaleSkuPricePort skuPricePort;
 
-	public GoodsPresaleConfigSaveService(GoodsPresaleConfigRepository repository, GoodsPresaleSkuPricePort skuPricePort) {
+	private final GoodsPresaleRecommendMutexService recommendMutex;
+
+	public GoodsPresaleConfigSaveService(
+			GoodsPresaleConfigRepository repository,
+			GoodsPresaleSkuPricePort skuPricePort,
+			GoodsPresaleRecommendMutexService recommendMutex) {
 		this.repository = repository;
 		this.skuPricePort = skuPricePort;
+		this.recommendMutex = recommendMutex;
 	}
 
 	/**
@@ -76,8 +83,23 @@ public class GoodsPresaleConfigSaveService {
 	 * <p>enabled=false 时不校验预售专属字段，且未出现的字段保留库中已有值（F-205 AC-004 兼容）。
 	 */
 	public GoodsPresaleConfig save(long companyId, long goodsId, Map<String, Object> payload) {
+		return save(companyId, goodsId, payload, null);
+	}
+
+	/**
+	 * 带操作人的保存入口：开启预售时在同一事务内清理推荐关系并记审计（F-209 AC-002）。
+	 *
+	 * @param operatorId 管理端操作人，系统调用可空
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public GoodsPresaleConfig save(long companyId, long goodsId, Map<String, Object> payload, Long operatorId) {
 		GoodsPresaleConfig existing = repository.findByCompanyAndGoods(companyId, goodsId);
 		boolean enabled = truthy(payload.get(ENABLED), existing != null && Boolean.TRUE.equals(existing.getEnabled()));
+
+		if (enabled) {
+			// F-209 AC-002/AC-003：开启预售同事务清理推荐关系，失败整体回滚
+			recommendMutex.removeAllRecommendRelations(companyId, goodsId, operatorId);
+		}
 
 		GoodsPresaleConfig config = existing == null ? new GoodsPresaleConfig() : existing;
 		config.setCompanyId(companyId);
