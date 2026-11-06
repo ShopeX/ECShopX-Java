@@ -63,7 +63,7 @@ public class PurchaseGoodsUploadEspierHandler extends AbstractEspierTableUploadH
 			long companyId, long operatorId, long distributorId, long supplierId, MultipartFile file) {
 		try {
 			return Optional.of(EspierGoodsMarketingStyleSyncSupport.parseSync(
-					file, getHeaderTitle(companyId), PriceMode.PURCHASE, companyId, distributorId, itemsLookup));
+					file, getHeaderTitle(companyId), PriceMode.PURCHASE, companyId, distributorId, itemsLookup, null));
 		} catch (IOException e) {
 			throw new BadRequestException("头部标题或Excel解析错误");
 		}

@@ -36,12 +36,16 @@ public class MarketingGoodsUploadEspierHandler extends AbstractEspierTableUpload
 
 	private final Map<String, EspierImportRowSink> rowSinks;
 	private final EspierMarketingStyleItemsLookupPort itemsLookup;
+	private final cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort;
 
 	public MarketingGoodsUploadEspierHandler(
-			Map<String, EspierImportRowSink> rowSinks, EspierMarketingStyleItemsLookupPort itemsLookup) {
+			Map<String, EspierImportRowSink> rowSinks,
+			EspierMarketingStyleItemsLookupPort itemsLookup,
+			cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort) {
 		super(EspierUploadHeaderCatalog.MARKETING_GOODS());
 		this.rowSinks = rowSinks;
 		this.itemsLookup = itemsLookup;
+		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
 	}
 
 	@Override
@@ -63,7 +67,13 @@ public class MarketingGoodsUploadEspierHandler extends AbstractEspierTableUpload
 			long companyId, long operatorId, long distributorId, long supplierId, MultipartFile file) {
 		try {
 			return Optional.of(EspierGoodsMarketingStyleSyncSupport.parseSync(
-					file, getHeaderTitle(companyId), PriceMode.MARKETING, companyId, distributorId, itemsLookup));
+					file,
+					getHeaderTitle(companyId),
+					PriceMode.MARKETING,
+					companyId,
+					distributorId,
+					itemsLookup,
+					goodsPresaleStatusPort));
 		} catch (IOException e) {
 			throw new BadRequestException("头部标题或Excel解析错误");
 		}

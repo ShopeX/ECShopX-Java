@@ -45,16 +45,12 @@ public final class EspierGoodsMarketingStyleSyncSupport {
 			PriceMode priceMode,
 			long companyId,
 			long distributorId,
-			EspierMarketingStyleItemsLookupPort itemsLookup)
+			EspierMarketingStyleItemsLookupPort itemsLookup,
+			cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort presaleStatusPort)
 			throws IOException {
 		final int maxItemNums = 500;
 		byte[] bytes = file.getBytes();
-		List<List<Object>> rows;
-		try {
-			rows = EspierUploadExcelSheetReader.readFirstSheet(bytes, maxItemNums);
-		} catch (EspierUploadExcelSheetReader.SheetRowLimitException ex) {
-			throw new BadRequestException("每次最多上传" + maxItemNums + "个商品...请减少后再提交");
-		}
+		List<List<Object>> rows = EspierUploadExcelSheetReader.readFirstSheet(bytes);
 		if (rows.isEmpty()) {
 			return Map.of("succ", List.of(), "invalid", List.of(), "fail", List.of());
 		}
@@ -64,6 +60,9 @@ public final class EspierGoodsMarketingStyleSyncSupport {
 		}
 		Map<Integer, String> column = EspierUploadHeaderHandle.buildColumnMap(headerCells, title);
 		List<List<Object>> dataRows = new ArrayList<>(rows.subList(1, rows.size()));
+		if (dataRows.size() > maxItemNums) {
+			throw new BadRequestException("每次最多上传" + maxItemNums + "个商品...请减少后再提交");
+		}
 		LinkedHashMap<String, Map<String, Object>> items = new LinkedHashMap<>();
 		for (List<Object> row : dataRows) {
 			if (!EspierUploadHeaderHandle.rowHasAnyValue(row)) {
@@ -97,6 +96,24 @@ public final class EspierGoodsMarketingStyleSyncSupport {
 			}
 		}
 
+		// F-211（ECX-10977）：进行中预售商品行级 fail（体验层，保存入口仍有硬校验兜底）
+		java.util.Set<Long> presaleItemIds = java.util.Set.of();
+		if (presaleStatusPort != null) {
+			java.util.List<Long> itemIds = new ArrayList<>();
+			for (Map<String, Object> v : items.values()) {
+				Object itemId = v.get("item_id");
+				if (itemId != null) {
+					try {
+						itemIds.add(Long.parseLong(String.valueOf(itemId).trim()));
+					} catch (NumberFormatException ignored) {
+						// 未 enrich 到 item_id 的行由下方既有 fail 逻辑处理
+					}
+				}
+			}
+			if (!itemIds.isEmpty()) {
+				presaleItemIds = presaleStatusPort.activePresaleItemIds(companyId, itemIds);
+			}
+		}
 		List<Map<String, Object>> failItems = new ArrayList<>();
 		List<Map<String, Object>> succ = new ArrayList<>();
 		for (Map.Entry<String, Map<String, Object>> e : items.entrySet()) {
@@ -107,7 +124,23 @@ public final class EspierGoodsMarketingStyleSyncSupport {
 			}
 			v.putIfAbsent("sort", 0);
 			boolean hasItemId = v.containsKey("item_id");
-			if (!hasItemId) {
+			Long parsedItemId = null;
+			if (hasItemId) {
+				try {
+					parsedItemId = Long.parseLong(String.valueOf(v.get("item_id")).trim());
+				} catch (NumberFormatException ignored) {
+					// fallthrough：非法 item_id 按既有 succ 路径由保存入口校验兜底
+				}
+			}
+			if (parsedItemId != null && presaleItemIds.contains(parsedItemId)) {
+				failItems.add(Map.of(
+						"item_bn",
+						String.valueOf(v.get("item_bn")),
+						"item_name",
+						String.valueOf(v.getOrDefault("item_name", "")),
+						"reason",
+						"预售商品不可加入限购活动"));
+			} else if (!hasItemId) {
 				failItems.add(Map.of(
 						"item_bn",
 						String.valueOf(v.get("item_bn")),
