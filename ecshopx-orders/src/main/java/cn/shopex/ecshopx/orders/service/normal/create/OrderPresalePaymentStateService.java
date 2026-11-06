@@ -1,0 +1,153 @@
+package cn.shopex.ecshopx.orders.service.normal.create;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.time.Instant;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 预售支付节点状态机（ECX-10800 / F-104 + C5 拍板流转）。
+ *
+ * <p>流转：deposit/full 节点支付完成 → PAYED；
+ * 定金完成 → 订单 ADVANCE_PAY；尾款现金应付=0（积分/储值全额覆盖）时尾款节点
+ * 同步自动完成并直接置订单 PAYED、清除 tail_pay_deadline，不经 TAIL_PAY；
+ * 尾款仍有现金应付时按 ADVANCE_PAY→（进入尾款窗口）TAIL_PAY→PAYED。
+ * 幂等（AC-005）：节点已 PAYED 的重复回调直接返回，不重复扣款/扣额度。
+ * 渠道支付单创建/回调挂载由编排层调用本服务（AC-003：0 元节点不建渠道单）。
+ */
+@Service
+public class OrderPresalePaymentStateService {
+
+	private final OrderPresalePaymentNodeMapper nodeMapper;
+
+	private final NormalOrdersMapper orderMapper;
+
+	public OrderPresalePaymentStateService(
+			OrderPresalePaymentNodeMapper nodeMapper, NormalOrdersMapper orderMapper) {
+		this.nodeMapper = nodeMapper;
+		this.orderMapper = orderMapper;
+	}
+
+	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
+	@Transactional(rollbackFor = Exception.class)
+	public void completeDeposit(long companyId, long orderId) {
+		OrderPresalePaymentNode node = requireNode(companyId, orderId, "deposit");
+		if (!markNodePayed(node)) {
+			return;
+		}
+		// 0 元节点由 10824 分摊产生：不建渠道支付单（AC-003），直接流转
+		updateOrderPayStatus(orderId, "ADVANCE_PAY");
+		completeTailIfFullyCovered(companyId, orderId);
+	}
+
+	/** 全款节点支付完成：PAYED + 订单 PAYED。 */
+	@Transactional(rollbackFor = Exception.class)
+	public void completeFull(long companyId, long orderId) {
+		OrderPresalePaymentNode node = requireNode(companyId, orderId, "full");
+		if (!markNodePayed(node)) {
+			return;
+		}
+		updateOrderPayStatus(orderId, "PAYED");
+	}
+
+	/** 尾款节点支付完成：PAYED + 订单 PAYED（尾款窗口校验由创建支付单处负责）。 */
+	@Transactional(rollbackFor = Exception.class)
+	public void completeTail(long companyId, long orderId) {
+		OrderPresalePaymentNode node = requireNode(companyId, orderId, "tail");
+		if (!markNodePayed(node)) {
+			return;
+		}
+		updateOrderPayStatus(orderId, "PAYED");
+	}
+
+	/** 进入尾款支付窗口：ADVANCE_PAY → TAIL_PAY（幂等，其他状态不动）。 */
+	public void enterTailWindow(long companyId, long orderId) {
+		LambdaUpdateWrapper<NormalOrders> u = new LambdaUpdateWrapper<>();
+		u.eq(NormalOrders::getOrderId, orderId)
+				.eq(NormalOrders::getCompanyId, companyId)
+				.eq(NormalOrders::getPayStatus, "ADVANCE_PAY");
+		u.set(NormalOrders::getPayStatus, "TAIL_PAY");
+		u.set(NormalOrders::getUpdateTime, (int) (Instant.now().getEpochSecond()));
+		orderMapper.update(null, u);
+	}
+
+	/** 节点现金应付 = 节点应付 − 积分抵扣 − 储值抵扣（AC-003/005）。 */
+	public int cashPayable(OrderPresalePaymentNode node) {
+		int amount = node.getAmount() == null ? 0 : node.getAmount();
+		int pointFee = node.getPointFee() == null ? 0 : node.getPointFee();
+		int depositFee = node.getDepositFee() == null ? 0 : node.getDepositFee();
+		return Math.max(0, amount - pointFee - depositFee);
+	}
+
+	private void completeTailIfFullyCovered(long companyId, long orderId) {
+		OrderPresalePaymentNode tail = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
+				.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+				.eq(OrderPresalePaymentNode::getOrderId, orderId)
+				.eq(OrderPresalePaymentNode::getNodeType, "tail"));
+		if (tail == null) {
+			return;
+		}
+		if ("PAYED".equals(tail.getPayStatus())) {
+			return;
+		}
+		if (cashPayable(tail) > 0) {
+			return;
+		}
+		// C5 边界：尾款现金应付=0（积分/储值全额覆盖）→ 同步完成，不经 TAIL_PAY
+		int now = (int) Instant.now().getEpochSecond();
+		LambdaUpdateWrapper<OrderPresalePaymentNode> u = new LambdaUpdateWrapper<>();
+		u.eq(OrderPresalePaymentNode::getId, tail.getId())
+				.eq(OrderPresalePaymentNode::getPayStatus, "NOTPAY");
+		u.set(OrderPresalePaymentNode::getPayStatus, "PAYED");
+		u.set(OrderPresalePaymentNode::getPayTime, now);
+		u.set(OrderPresalePaymentNode::getUpdated, now);
+		nodeMapper.update(null, u);
+		// 全额覆盖时尾款无现金应付：清除超时扫描截止时间
+		LambdaUpdateWrapper<NormalOrders> ou = new LambdaUpdateWrapper<>();
+		ou.eq(NormalOrders::getOrderId, orderId);
+		ou.set(NormalOrders::getPayStatus, "PAYED");
+		ou.set(NormalOrders::getTailPayDeadline, null);
+		ou.set(NormalOrders::getUpdateTime, now);
+		orderMapper.update(null, ou);
+	}
+
+	/** 幂等标记节点已付：已 PAYED 返回 false（AC-005 重复回调不重复处理）。 */
+	private boolean markNodePayed(OrderPresalePaymentNode node) {
+		if ("PAYED".equals(node.getPayStatus())) {
+			return false;
+		}
+		int now = (int) Instant.now().getEpochSecond();
+		LambdaUpdateWrapper<OrderPresalePaymentNode> u = new LambdaUpdateWrapper<>();
+		u.eq(OrderPresalePaymentNode::getId, node.getId())
+				.eq(OrderPresalePaymentNode::getPayStatus, "NOTPAY");
+		u.set(OrderPresalePaymentNode::getPayStatus, "PAYED");
+		u.set(OrderPresalePaymentNode::getPayTime, now);
+		u.set(OrderPresalePaymentNode::getUpdated, now);
+		return nodeMapper.update(null, u) > 0;
+	}
+
+	private void updateOrderPayStatus(long orderId, String payStatus) {
+		LambdaUpdateWrapper<NormalOrders> u = new LambdaUpdateWrapper<>();
+		u.eq(NormalOrders::getOrderId, orderId);
+		u.set(NormalOrders::getPayStatus, payStatus);
+		u.set(NormalOrders::getUpdateTime, (int) (Instant.now().getEpochSecond()));
+		orderMapper.update(null, u);
+	}
+
+	private OrderPresalePaymentNode requireNode(long companyId, long orderId, String nodeType) {
+		OrderPresalePaymentNode node = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
+				.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+				.eq(OrderPresalePaymentNode::getOrderId, orderId)
+				.eq(OrderPresalePaymentNode::getNodeType, nodeType));
+		if (node == null) {
+			throw new ResourceException("预售支付节点不存在: " + nodeType);
+		}
+		return node;
+	}
+}

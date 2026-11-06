@@ -1,0 +1,127 @@
+package cn.shopex.ecshopx.orders.service.normal.create;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+/** ECX-10800 / F-104 预售支付节点状态机。 */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class OrderPresalePaymentStateServiceTest {
+
+	private static final long COMPANY_ID = 1001L;
+	private static final long ORDER_ID = 9000001L;
+
+	@Mock OrderPresalePaymentNodeMapper nodeMapper;
+
+	@Mock NormalOrdersMapper orderMapper;
+
+	OrderPresalePaymentStateService service;
+
+	@BeforeEach
+	void setUp() {
+		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
+		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
+		service = new OrderPresalePaymentStateService(nodeMapper, orderMapper);
+		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+	}
+
+	private OrderPresalePaymentNode node(String type, int amount, int pointFee, int depositFee, String payStatus) {
+		OrderPresalePaymentNode n = new OrderPresalePaymentNode();
+		n.setId(1L);
+		n.setCompanyId(COMPANY_ID);
+		n.setOrderId(ORDER_ID);
+		n.setNodeType(type);
+		n.setAmount(amount);
+		n.setPointFee(pointFee);
+		n.setDepositFee(depositFee);
+		n.setPayStatus(payStatus);
+		return n;
+	}
+
+	/** AC-004：定金支付成功 → 节点 PAYED + 订单 ADVANCE_PAY（尾款仍有现金，不联动）。 */
+	@Test
+	void completeDepositMarksNodePayedAndOrderAdvancePay() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID);
+
+		assertThat(service.cashPayable(tail)).isGreaterThan(0);
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** C5 边界：尾款现金应付=0（积分全额覆盖）→ 定金完成时联动完成尾款 + 订单直接 PAYED。 */
+	@Test
+	void completeDepositWithFullCoverageCompletesTailAndOrder() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 14000, 14000, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID);
+
+		// 节点条件 UPDATE ×2（deposit、tail 联动）+ 订单 UPDATE ×2（ADVANCE_PAY、PAYED 并清 deadline）
+		verify(nodeMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** AC-005：重复回调幂等，不重复流转。 */
+	@Test
+	void completeDepositIsIdempotent() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "PAYED");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID);
+
+		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** AC-004：全款支付成功 → 订单 PAYED。 */
+	@Test
+	void completeFullMarksOrderPayed() {
+		OrderPresalePaymentNode full = node("full", 17000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(full);
+
+		service.completeFull(COMPANY_ID, ORDER_ID);
+
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** 尾款完成 → 订单 PAYED。 */
+	@Test
+	void completeTailMarksOrderPayed() {
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(tail);
+
+		service.completeTail(COMPANY_ID, ORDER_ID);
+
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
+	}
+}
