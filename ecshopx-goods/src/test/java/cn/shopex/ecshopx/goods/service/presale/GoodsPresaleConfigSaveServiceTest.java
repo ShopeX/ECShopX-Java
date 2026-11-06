@@ -15,6 +15,11 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FUL
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_DATE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_DAYS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_SPECIFIED_DATE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_TAIL_DAYS;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +32,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -386,5 +392,141 @@ class GoodsPresaleConfigSaveServiceTest {
 		p.put(DEPOSIT_REFUNDABLE, true);
 		GoodsPresaleConfig second = service.save(COMPANY_ID, GOODS_ID, p);
 		assertThat(second.getDepositRefundable()).isTrue();
+	}
+
+	/** 构造一份合法的定金预售基础 payload（不含发货规则）。 */
+	private Map<String, Object> depositPayload() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799493000);
+		p.put(TAIL_END, 1799665800);
+		return p;
+	}
+
+	/** F-203：发货规则枚举非法时拒绝。 */
+	@Test
+	void saveWithInvalidShipRuleRejected() {
+		Map<String, Object> p = depositPayload();
+		p.put(SHIP_RULE, "unknown");
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("发货规则不合法");
+	}
+
+	/** F-203 AC-003：全款预售禁选尾款后发货。 */
+	@Test
+	void saveFullWithTailDaysRuleRejected() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799320200);
+		p.put(FULL_END, 1799665800);
+		p.put(SHIP_RULE, SHIP_RULE_TAIL_DAYS);
+		p.put(SHIP_DAYS, 3);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("全款预售不支持尾款后发货");
+		verify(repository, never()).save(any());
+	}
+
+	/** F-203 AC-001：指定日期发货但未填日期时拒绝。 */
+	@Test
+	void saveSpecifiedDateWithoutDateRejected() {
+		Map<String, Object> p = depositPayload();
+		p.put(SHIP_RULE, SHIP_RULE_SPECIFIED_DATE);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("请选择预计发货时间");
+	}
+
+	/** F-203 AC-004：发货日期超出 90 天窗口时拒绝。 */
+	@Test
+	void saveShipDateBeyond90DaysRejected() {
+		Map<String, Object> p = depositPayload();
+		p.put(SHIP_RULE, SHIP_RULE_SPECIFIED_DATE);
+		p.put(SHIP_DATE, (int) (Instant.now().getEpochSecond() + 91 * 24 * 3600L));
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("发货日期超出 90 天范围");
+	}
+
+	/** 指定日期发货合法时保存，并清空尾款后天数。 */
+	@Test
+	void saveSpecifiedDateSaved() {
+		int shipDate = (int) (Instant.now().getEpochSecond() + 10 * 24 * 3600L);
+		Map<String, Object> p = depositPayload();
+		p.put(SHIP_RULE, SHIP_RULE_SPECIFIED_DATE);
+		p.put(SHIP_DATE, shipDate);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getShipRule()).isEqualTo(SHIP_RULE_SPECIFIED_DATE);
+		assertThat(result.getShipDate()).isEqualTo(shipDate);
+		assertThat(result.getShipDays()).isNull();
+	}
+
+	/** F-203 AC-002/004：尾款后发货天数须 1～90（0 与 91 都拒绝）。 */
+	@Test
+	void saveShipDaysOutOfRangeRejected() {
+		for (int days : new int[] {0, 91}) {
+			Map<String, Object> p = depositPayload();
+			p.put(SHIP_RULE, SHIP_RULE_TAIL_DAYS);
+			p.put(SHIP_DAYS, days);
+
+			assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+					.isInstanceOf(ResourceException.class)
+					.hasMessageContaining("尾款后发货天数须为 1～90 的整数");
+		}
+	}
+
+	/** 尾款后发货合法时保存，并清空指定日期。 */
+	@Test
+	void saveTailDaysSaved() {
+		Map<String, Object> p = depositPayload();
+		p.put(SHIP_RULE, SHIP_RULE_TAIL_DAYS);
+		p.put(SHIP_DAYS, 3);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getShipRule()).isEqualTo(SHIP_RULE_TAIL_DAYS);
+		assertThat(result.getShipDays()).isEqualTo(3);
+		assertThat(result.getShipDate()).isNull();
+	}
+
+	/** 未提交 ship_rule 时保留库中已有值。 */
+	@Test
+	void saveShipRuleAbsentKeepsExisting() {
+		GoodsPresaleConfig existing = new GoodsPresaleConfig();
+		existing.setId(31L);
+		existing.setCompanyId(COMPANY_ID);
+		existing.setGoodsId(GOODS_ID);
+		existing.setShipRule(SHIP_RULE_TAIL_DAYS);
+		existing.setShipDays(5);
+		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, depositPayload());
+
+		assertThat(result.getShipRule()).isEqualTo(SHIP_RULE_TAIL_DAYS);
+		assertThat(result.getShipDays()).isEqualTo(5);
+	}
+
+	/** 全款预售指定日期发货合法时保存。 */
+	@Test
+	void saveFullWithSpecifiedDateSaved() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799320200);
+		p.put(FULL_END, 1799665800);
+		p.put(SHIP_RULE, SHIP_RULE_SPECIFIED_DATE);
+		p.put(SHIP_DATE, (int) (Instant.now().getEpochSecond() + 10 * 24 * 3600L));
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getShipRule()).isEqualTo(SHIP_RULE_SPECIFIED_DATE);
+		assertThat(result.getShipDate()).isNotNull();
 	}
 }

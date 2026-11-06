@@ -15,6 +15,11 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FUL
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_DATE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_DAYS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_SPECIFIED_DATE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_TAIL_DAYS;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 
@@ -32,6 +37,7 @@ import org.springframework.stereotype.Service;
  * <p>职责：预售开关与基础配置的结构化保存与基础校验（方式/枚举/结构合法）。
  * ECX-10816 扩展：全款/定金支付时间窗口、定金金额上限（< 全 SKU 最低销售价）、
  * 定金可退默认值与方式切换清理语义（S3）。
+ * ECX-10817 扩展：发货规则（指定日期 ≤ now+90 天 / 尾款后天数 1～90、全款禁选 tail_days）。
  * 发货规则、限购/会员细则校验由 ECX-10817/10820 扩展。
  * 保存只写 goods_presale_config，不创建任何独立预售活动记录（F-201 AC-004）。
  * 权限校验由管理端路由守卫（商品编辑权限）承担，服务层入口重复校验交由调用方传入的检查器。
@@ -43,6 +49,11 @@ public class GoodsPresaleConfigSaveService {
 	private static final Set<String> DEPOSIT_MODES = Set.of(DEPOSIT_MODE_RATIO, DEPOSIT_MODE_AMOUNT);
 	private static final Set<Integer> DEPOSIT_RATIOS = Set.of(10, 20, 30, 40, 50);
 	private static final Set<String> END_ACTIONS = Set.of("normal_sale", "offline");
+
+	private static final Set<String> SHIP_RULES = Set.of(SHIP_RULE_SPECIFIED_DATE, SHIP_RULE_TAIL_DAYS);
+
+	/** 发货日期最远窗口：now + 90 天（F-203 AC-004）。 */
+	private static final int SHIP_WINDOW_SECONDS = 90 * 24 * 3600;
 
 	private final GoodsPresaleConfigRepository repository;
 
@@ -120,6 +131,7 @@ public class GoodsPresaleConfigSaveService {
 			config.setTailEnd(null);
 			applyFullTimes(config, payload);
 		}
+		applyShipRule(config, payload, presaleType);
 	}
 
 	private void applyDepositFields(GoodsPresaleConfig config, Map<String, Object> payload) {
@@ -192,6 +204,46 @@ public class GoodsPresaleConfigSaveService {
 		config.setDepositEnd(depositEnd);
 		config.setTailStart(tailStart);
 		config.setTailEnd(tailEnd);
+	}
+
+	/**
+	 * F-203：发货规则校验。
+	 *
+	 * <p>未提交 ship_rule 时保留库中已有值；指定日期模式必填且 ≤ now+90 天；
+	 * 尾款后天数模式须 1～90；全款预售禁选 tail_days（AC-003）。
+	 */
+	private void applyShipRule(GoodsPresaleConfig config, Map<String, Object> payload, String presaleType) {
+		Object ruleValue = payload.get(SHIP_RULE);
+		if (ruleValue == null) {
+			return;
+		}
+		String rule = stringVal(ruleValue);
+		if (!SHIP_RULES.contains(rule)) {
+			throw new ResourceException("发货规则不合法");
+		}
+		if (PRESALE_TYPE_FULL.equals(presaleType) && SHIP_RULE_TAIL_DAYS.equals(rule)) {
+			throw new ResourceException("全款预售不支持尾款后发货");
+		}
+		if (SHIP_RULE_SPECIFIED_DATE.equals(rule)) {
+			Integer shipDate = intOrNull(payload.get(SHIP_DATE));
+			if (shipDate == null) {
+				throw new ResourceException("请选择预计发货时间");
+			}
+			if (shipDate > (int) (Instant.now().getEpochSecond() + SHIP_WINDOW_SECONDS)) {
+				throw new ResourceException("发货日期超出 90 天范围");
+			}
+			config.setShipRule(rule);
+			config.setShipDate(shipDate);
+			config.setShipDays(null);
+		} else {
+			Integer shipDays = intOrNull(payload.get(SHIP_DAYS));
+			if (shipDays == null || shipDays < 1 || shipDays > 90) {
+				throw new ResourceException("尾款后发货天数须为 1～90 的整数");
+			}
+			config.setShipRule(rule);
+			config.setShipDays(shipDays);
+			config.setShipDate(null);
+		}
 	}
 
 	private void applyIfPresent(Map<String, Object> payload, String key, java.util.function.Consumer<Object> consumer) {

@@ -23,4 +23,9 @@ public final class GoodsPresaleConfigKeys {
 	public static final String FULL_START = "full_start";
 	public static final String FULL_END = "full_end";
 	public static final String END_ACTION = "end_action";
+	public static final String SHIP_RULE = "ship_rule";
+	public static final String SHIP_RULE_SPECIFIED_DATE = "specified_date";
+	public static final String SHIP_RULE_TAIL_DAYS = "tail_days";
+	public static final String SHIP_DATE = "ship_date";
+	public static final String SHIP_DAYS = "ship_days";
 }
