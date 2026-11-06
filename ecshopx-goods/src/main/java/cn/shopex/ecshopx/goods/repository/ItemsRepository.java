@@ -791,6 +791,16 @@ public class ItemsRepository {
 		return mapper.update(null, u);
 	}
 
+	/** 按商品批量更新 SKU 状态（预售结束 end_action=offline 下架用，F-204）。 */
+	public int updateApproveStatusByCompanyAndGoods(long companyId, long goodsId, String approveStatus) {
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getCompanyId, companyId).eq(Items::getGoodsId, goodsId);
+		u.ne(Items::getApproveStatus, approveStatus);
+		u.set(Items::getApproveStatus, approveStatus);
+		u.set(Items::getUpdated, (int) (System.currentTimeMillis() / 1000L));
+		return mapper.update(null, u);
+	}
+
 	/** 仅按主键 item_id 更新库存；无行则静默。 */
 	public void updateSingleItemStoreIfExists(long itemId, int store) {
 		Items row = findByItemId(itemId);
