@@ -26,15 +26,29 @@ public class OrderPresaleNodePaymentService {
 		this.nodeMapper = nodeMapper;
 	}
 
-	/** 节点应付落库：deposit 预售写 deposit(D)+tail(T) 双节点；full 写 full(A)。 */
+	/** 节点应付落库：deposit 预售写 deposit(D)+tail(T) 双节点；full 写 full(A)。运费 0。 */
 	@Transactional(rollbackFor = Exception.class)
 	public void applyPayable(long companyId, long orderId, String presaleType, int a, int d, int t) {
+		applyPayable(companyId, orderId, presaleType, a, d, t, 0, null);
+	}
+
+	/**
+	 * 节点应付落库（含运费，ECX-10829 / F-208）：
+	 * deposit 预售 = deposit(D)+tail(T+运费)；full = full(A+运费)；自提免配送运费。
+	 *
+	 * @param deliveryType express/ziti（null 按 express）
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public void applyPayable(
+			long companyId, long orderId, String presaleType, int a, int d, int t,
+			int freightFee, String deliveryType) {
 		int now = (int) Instant.now().getEpochSecond();
+		int[] nodeFreight = PresaleFreightPolicy.nodeFreight(presaleType, deliveryType, freightFee);
 		if ("deposit".equals(presaleType)) {
-			updateAmount(companyId, orderId, "deposit", d, now);
-			updateAmount(companyId, orderId, "tail", t, now);
+			updateAmount(companyId, orderId, "deposit", d + nodeFreight[0], now);
+			updateAmount(companyId, orderId, "tail", t + nodeFreight[1], now);
 		} else {
-			updateAmount(companyId, orderId, "full", a, now);
+			updateAmount(companyId, orderId, "full", a + nodeFreight[0], now);
 		}
 	}
 
