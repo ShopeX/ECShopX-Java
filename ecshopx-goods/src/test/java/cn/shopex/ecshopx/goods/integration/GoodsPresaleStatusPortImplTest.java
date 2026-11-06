@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.goods.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
@@ -52,7 +53,7 @@ class GoodsPresaleStatusPortImplTest {
 		active.setGoodsId(10L);
 		active.setEnabled(true);
 		active.setEndStatus("running");
-		when(presaleConfigRepository.findActivePresaleGoodsIds(COMPANY_ID, any()))
+		when(presaleConfigRepository.findActivePresaleGoodsIds(eq(COMPANY_ID), any()))
 				.thenReturn(Set.of(10L));
 
 		assertThat(port.activePresaleItemIds(COMPANY_ID, List.of(1L, 2L))).containsExactly(1L);
