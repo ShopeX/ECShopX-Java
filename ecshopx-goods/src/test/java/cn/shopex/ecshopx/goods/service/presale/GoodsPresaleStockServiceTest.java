@@ -1,0 +1,99 @@
+package cn.shopex.ecshopx.goods.service.presale;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+/** ECX-10822 / F-205 SKU 预售库存服务。 */
+@ExtendWith(MockitoExtension.class)
+class GoodsPresaleStockServiceTest {
+
+	private static final long COMPANY_ID = 1001L;
+	private static final long GOODS_ID = 2002L;
+
+	@Mock ItemsRepository itemsRepository;
+
+	GoodsPresaleStockService service;
+
+	@BeforeEach
+	void setUp() {
+		service = new GoodsPresaleStockService(itemsRepository);
+	}
+
+	/** F-205 AC-003：负数、超上限、缺失值都拒绝。 */
+	@Test
+	void saveStocksRejectsOutOfRange() {
+		for (Integer bad : new Integer[] {-1, 1_000_000, null}) {
+			Map<Long, Integer> stocks = new HashMap<>();
+			stocks.put(1L, bad);
+
+			assertThatThrownBy(() -> service.saveStocks(COMPANY_ID, GOODS_ID, stocks))
+					.isInstanceOf(ResourceException.class)
+					.hasMessageContaining("请输入 0-999999 的预售库存");
+		}
+	}
+
+	/** F-205：enabled=true 时全量必传，SKU 未覆盖全部时拒绝。 */
+	@Test
+	void saveStocksRejectsPartialSkuCoverage() {
+		when(itemsRepository.listItemIdsByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(List.of(1L, 2L));
+
+		Map<Long, Integer> stocks = Map.of(1L, 100);
+
+		assertThatThrownBy(() -> service.saveStocks(COMPANY_ID, GOODS_ID, stocks))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("全部 SKU");
+	}
+
+	/** 覆盖全部 SKU 时逐个保存（含 0 库存）。 */
+	@Test
+	void saveStocksSavesAll() {
+		when(itemsRepository.listItemIdsByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(List.of(1L, 2L));
+
+		Map<Long, Integer> stocks = new HashMap<>();
+		stocks.put(1L, 100);
+		stocks.put(2L, 0);
+		service.saveStocks(COMPANY_ID, GOODS_ID, stocks);
+
+		verify(itemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 1L, 100);
+		verify(itemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 2L, 0);
+	}
+
+	/** AC-005：扣减委托仓储条件原子更新。 */
+	@Test
+	void tryDecreaseDelegatesToRepository() {
+		when(itemsRepository.decreasePresaleStock(9L, 3)).thenReturn(false);
+		assertThat(service.tryDecrease(9L, 3)).isFalse();
+
+		when(itemsRepository.decreasePresaleStock(9L, 2)).thenReturn(true);
+		assertThat(service.tryDecrease(9L, 2)).isTrue();
+	}
+
+	/** 释放委托仓储回补。 */
+	@Test
+	void releaseDelegatesToRepository() {
+		when(itemsRepository.increasePresaleStock(9L, 2)).thenReturn(1);
+
+		assertThat(service.release(9L, 2)).isEqualTo(1);
+	}
+
+	/** AC-006：清零委托仓储按商品清零。 */
+	@Test
+	void clearByGoodsDelegatesToRepository() {
+		when(itemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(2);
+
+		assertThat(service.clearByGoods(COMPANY_ID, GOODS_ID)).isEqualTo(2);
+	}
+}

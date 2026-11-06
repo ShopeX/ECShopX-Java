@@ -125,6 +125,10 @@ public class Items {
 	@MpField(value = "store", columnType = "integer", nullable = true, comment = "库存")
 	private Integer store;
 
+	/** 预售库存（ECX-10653，单扣独立池：预售下单只扣本列） */
+	@MpField(value = "presale_stock", columnType = "integer", comment = "预售库存,单位件,范围0~999999", defaultValue = "0")
+	private Integer presaleStock = 0;
+
 	/** 销量 */
 	@MpField(value = "sales", columnType = "integer", nullable = true, comment = "销量", defaultValue = "0")
 	private Integer sales;

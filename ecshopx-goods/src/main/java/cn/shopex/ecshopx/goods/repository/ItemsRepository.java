@@ -650,20 +650,6 @@ public class ItemsRepository {
 		mapper.update(null, u);
 	}
 
-	/** 按平台 item_id 批量更新 is_gift（供应商赠品双写关联池商品）。 */
-	public void updateIsGiftByCompanyAndItemIds(long companyId, Collection<Long> itemIds, boolean isGift) {
-		if (itemIds == null || itemIds.isEmpty()) {
-			return;
-		}
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
-		u.eq(Items::getCompanyId, companyId)
-				.in(Items::getItemId, itemIds)
-				.set(Items::getIsGift, isGift)
-				.set(Items::getUpdated, now);
-		mapper.update(null, u);
-	}
-
 	public void updateApproveStatusByCompanyAndGoodsId(long companyId, long goodsId, String approveStatus) {
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
@@ -754,6 +740,57 @@ public class ItemsRepository {
 		return mapper.update(null, u);
 	}
 
+	/** 查公司+商品下全部 SKU 的 item_id（F-205 预售库存全量校验用）。 */
+	public List<Long> listItemIdsByCompanyAndGoods(long companyId, long goodsId) {
+		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
+		w.eq(Items::getCompanyId, companyId).eq(Items::getGoodsId, goodsId).select(Items::getItemId);
+		return mapper.selectList(w).stream().map(Items::getItemId).toList();
+	}
+
+	/** 设置单个 SKU 预售库存（管理端保存，F-205 AC-002）；按公司+item 限定。 */
+	public boolean updatePresaleStockByCompanyAndItem(long companyId, long itemId, int presaleStock) {
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getCompanyId, companyId).eq(Items::getItemId, itemId);
+		u.set(Items::getPresaleStock, presaleStock);
+		u.set(Items::getUpdated, (int) (System.currentTimeMillis() / 1000L));
+		return mapper.update(null, u) > 0;
+	}
+
+	/** 预售下单原子扣减预售库存，不足返回 false（F-205 AC-005，并发下不为负）。 */
+	public boolean decreasePresaleStock(long itemId, int qty) {
+		if (qty <= 0) {
+			return false;
+		}
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getItemId, itemId);
+		u.ge(Items::getPresaleStock, qty);
+		u.setSql("presale_stock = presale_stock - " + qty);
+		u.set(Items::getUpdated, (int) (System.currentTimeMillis() / 1000L));
+		return mapper.update(null, u) > 0;
+	}
+
+	/** 回补/释放预售库存（超时释放、取消；F-205 参照现货机制，不碰普通库存）。 */
+	public int increasePresaleStock(long itemId, int qty) {
+		if (qty <= 0) {
+			return 0;
+		}
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getItemId, itemId);
+		u.setSql("presale_stock = presale_stock + " + qty);
+		u.set(Items::getUpdated, (int) (System.currentTimeMillis() / 1000L));
+		return mapper.update(null, u);
+	}
+
+	/** 预售结束清零该商品全部 SKU 预售库存（F-205 AC-006，仅清非零行，幂等；不碰普通库存）。 */
+	public int clearPresaleStockByCompanyAndGoods(long companyId, long goodsId) {
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getCompanyId, companyId).eq(Items::getGoodsId, goodsId);
+		u.ne(Items::getPresaleStock, 0);
+		u.set(Items::getPresaleStock, 0);
+		u.set(Items::getUpdated, (int) (System.currentTimeMillis() / 1000L));
+		return mapper.update(null, u);
+	}
+
 	/** 仅按主键 item_id 更新库存；无行则静默。 */
 	public void updateSingleItemStoreIfExists(long itemId, int store) {
 		Items row = findByItemId(itemId);
@@ -785,26 +822,6 @@ public class ItemsRepository {
 		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
 		u.eq(Items::getCompanyId, companyId).in(Items::getItemId, itemIds).set(Items::getStore, store).set(Items::getUpdated, now);
 		return mapper.update(null, u);
-	}
-
-	/**
-	 * 已同步到平台商品池、店铺商品池的副本，审核结果回写。
-	 * 与供应商编辑后重置商品池审核状态一致：只改审核字段，不改销售状态。
-	 */
-	public void updateAuditByCompanyAndItemIds(
-			long companyId, Collection<Long> itemIds, String auditStatus, String auditReason, int auditDate) {
-		if (itemIds == null || itemIds.isEmpty()) {
-			return;
-		}
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
-		u.eq(Items::getCompanyId, companyId)
-				.in(Items::getItemId, itemIds)
-				.set(Items::getAuditStatus, auditStatus)
-				.set(Items::getAuditReason, auditReason != null ? auditReason : "")
-				.set(Items::getAuditDate, auditDate)
-				.set(Items::getUpdated, now);
-		mapper.update(null, u);
 	}
 
 	/**
