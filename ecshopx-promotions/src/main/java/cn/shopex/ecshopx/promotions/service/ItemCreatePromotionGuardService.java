@@ -77,6 +77,24 @@ public class ItemCreatePromotionGuardService {
 		this.objectMapper = objectMapper;
 	}
 
+	/**
+	 * 商品是否被「未结束（end_time ≥ now）的满赠活动（full_gift）」引用（ECX-10835 / F-210，摸底 §15.2 口径）。
+	 *
+	 * <p>用于开启预售前的赠品互斥校验；已结束活动不拦。
+	 */
+	public boolean hasActiveFullGiftBinding(long companyId, List<Long> itemIds, int now) {
+		List<Long> normItemIds = distinctPositive(itemIds);
+		if (normItemIds.isEmpty()) {
+			return false;
+		}
+		Long c = marketingActivityItemsMapper.selectCount(new LambdaQueryWrapper<MarketingActivityItems>()
+				.eq(MarketingActivityItems::getCompanyId, companyId)
+				.in(MarketingActivityItems::getItemId, normItemIds)
+				.eq(MarketingActivityItems::getMarketingType, "full_gift")
+				.ge(MarketingActivityItems::getEndTime, now));
+		return c != null && c > 0;
+	}
+
 	public void checkNotFinishedActivityValid(long companyId, boolean isGift, List<Long> itemIds, List<Long> goodsIds) {
 		if (!isGift || itemIds == null || itemIds.isEmpty()) {
 			return;

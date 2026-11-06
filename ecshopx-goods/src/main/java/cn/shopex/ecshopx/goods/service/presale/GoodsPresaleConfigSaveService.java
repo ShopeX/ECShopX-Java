@@ -68,13 +68,17 @@ public class GoodsPresaleConfigSaveService {
 
 	private final GoodsPresaleRecommendMutexService recommendMutex;
 
+	private final GoodsPresaleGiftMutexService giftMutex;
+
 	public GoodsPresaleConfigSaveService(
 			GoodsPresaleConfigRepository repository,
 			GoodsPresaleSkuPricePort skuPricePort,
-			GoodsPresaleRecommendMutexService recommendMutex) {
+			GoodsPresaleRecommendMutexService recommendMutex,
+			GoodsPresaleGiftMutexService giftMutex) {
 		this.repository = repository;
 		this.skuPricePort = skuPricePort;
 		this.recommendMutex = recommendMutex;
+		this.giftMutex = giftMutex;
 	}
 
 	/**
@@ -99,6 +103,8 @@ public class GoodsPresaleConfigSaveService {
 		if (enabled) {
 			// F-209 AC-002/AC-003：开启预售同事务清理推荐关系，失败整体回滚
 			recommendMutex.removeAllRecommendRelations(companyId, goodsId, operatorId);
+			// F-210 AC-001/AC-003：赠品互斥原子校验（SKU 标记 + 未结束满赠活动引用），拒绝则不落库
+			giftMutex.assertCanEnablePresale(companyId, goodsId);
 		}
 
 		GoodsPresaleConfig config = existing == null ? new GoodsPresaleConfig() : existing;

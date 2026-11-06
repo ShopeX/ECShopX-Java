@@ -19,39 +19,33 @@ package cn.shopex.ecshopx.goods.service.items;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
-import cn.shopex.ecshopx.goods.search.DefaultItemIdResolver;
-import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleGiftMutexService;
 import cn.shopex.ecshopx.promotions.service.ItemCreatePromotionGuardService;
-import cn.shopex.ecshopx.supplier.domain.SupplierItems;
-import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ItemsIsGiftBatchUpdateService {
 
 	private final ItemsRepository itemsRepository;
-	private final SupplierItemsRepository supplierItemsRepository;
 	private final ItemCreatePromotionGuardService itemCreatePromotionGuardService;
-	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
+	private final GoodsPresaleGiftMutexService presaleGiftMutexService;
 
 	public ItemsIsGiftBatchUpdateService(
 			ItemsRepository itemsRepository,
-			SupplierItemsRepository supplierItemsRepository,
 			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
-			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
+			GoodsPresaleGiftMutexService presaleGiftMutexService) {
 		this.itemsRepository = itemsRepository;
-		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemCreatePromotionGuardService = itemCreatePromotionGuardService;
-		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
+		this.presaleGiftMutexService = presaleGiftMutexService;
 	}
 
 	public void batchUpdateItemGift(long companyId, String operatorType, List<Long> goodsIds, String statusRaw) {
 		String op = operatorType == null ? "" : operatorType.trim();
-		boolean supplier = "supplier".equalsIgnoreCase(op);
+		if ("supplier".equalsIgnoreCase(op)) {
+			throw new ResourceException("供应商不支持该操作");
+		}
 		if (goodsIds == null || goodsIds.isEmpty()) {
 			return;
 		}
@@ -59,67 +53,8 @@ public class ItemsIsGiftBatchUpdateService {
 			if (goodsId == null) {
 				continue;
 			}
-			if (supplier) {
-				updateOneSupplierGoodsGift(companyId, goodsId, statusRaw);
-			} else {
-				updateOneGoodsGift(companyId, goodsId, statusRaw);
-			}
+			updateOneGoodsGift(companyId, goodsId, statusRaw);
 		}
-	}
-
-	private void updateOneSupplierGoodsGift(long companyId, long goodsId, String statusRaw) {
-		if ("false".equals(statusRaw)) {
-			List<SupplierItems> listPositivePrice =
-					supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, true);
-			List<SupplierItems> listAll = supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-			if (listAll.isEmpty()) {
-				return;
-			}
-			if (listPositivePrice.size() != listAll.size()) {
-				throw new ResourceException("存在价格设置为0元的商品无法设置为非赠品，请检查后再次提交");
-			}
-			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, false);
-			dualWriteLinkedPlatformIsGift(companyId, listAll, false);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
-			return;
-		}
-		if ("true".equals(statusRaw)) {
-			List<SupplierItems> listAll = supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-			if (listAll.isEmpty()) {
-				return;
-			}
-			List<Long> itemIds = listAll.stream()
-					.map(SupplierItems::getItemId)
-					.filter(Objects::nonNull)
-					.distinct()
-					.toList();
-			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
-			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, true);
-			dualWriteLinkedPlatformIsGift(companyId, listAll, true);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
-		}
-	}
-
-	private void dualWriteLinkedPlatformIsGift(long companyId, List<SupplierItems> supplierRows, boolean isGift) {
-		List<Long> supplierSkuIds = supplierRows.stream()
-				.map(SupplierItems::getItemId)
-				.filter(Objects::nonNull)
-				.distinct()
-				.toList();
-		if (supplierSkuIds.isEmpty()) {
-			return;
-		}
-		List<Items> linked = itemsRepository.listByCompanyIdAndSupplierItemIds(companyId, supplierSkuIds);
-		if (linked.isEmpty()) {
-			return;
-		}
-		List<Long> platformItemIds = linked.stream()
-				.map(Items::getItemId)
-				.filter(Objects::nonNull)
-				.distinct()
-				.toList();
-		itemsRepository.updateIsGiftByCompanyAndItemIds(companyId, platformItemIds, isGift);
-		scheduleSearchIndexUpserts(companyId, linked);
 	}
 
 	private void updateOneGoodsGift(long companyId, long goodsId, String statusRaw) {
@@ -130,7 +65,6 @@ public class ItemsIsGiftBatchUpdateService {
 				throw new ResourceException("存在价格设置为0元的商品无法设置为非赠品，请检查后再次提交");
 			}
 			itemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, false);
-			scheduleSearchIndexUpserts(companyId, listAll);
 			return;
 		}
 		if ("true".equals(statusRaw)) {
@@ -138,6 +72,8 @@ public class ItemsIsGiftBatchUpdateService {
 			if (listAll.isEmpty()) {
 				return;
 			}
+			// F-210 AC-002/AC-003：预售商品不得设置为赠品（服务端原子拒绝，覆盖旧页面/批量）
+			presaleGiftMutexService.assertCanEnableGift(companyId, goodsId);
 			List<Long> itemIds = listAll.stream()
 					.map(Items::getItemId)
 					.filter(Objects::nonNull)
@@ -145,23 +81,6 @@ public class ItemsIsGiftBatchUpdateService {
 					.toList();
 			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
 			itemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, true);
-			scheduleSearchIndexUpserts(companyId, listAll);
-		}
-	}
-
-	private void scheduleSearchIndexUpserts(long companyId, List<Items> rows) {
-		if (rows == null || rows.isEmpty()) {
-			return;
-		}
-		Set<Long> defaultItemIds = new LinkedHashSet<>();
-		for (Items row : rows) {
-			long def = DefaultItemIdResolver.resolve(row);
-			if (def > 0) {
-				defaultItemIds.add(def);
-			}
-		}
-		for (long defaultItemId : defaultItemIds) {
-			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
 		}
 	}
 }
