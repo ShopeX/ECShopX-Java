@@ -1,0 +1,119 @@
+package cn.shopex.ecshopx.goods.service.presale;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+/** ECX-10967 / F-100/101/105/205 预售展示数据。 */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class GoodsPresaleDisplayServiceTest {
+
+	private static final long COMPANY_ID = 1001L;
+	private static final long GOODS_ID = 2002L;
+	private static final int NOW = 1_800_000_000;
+
+	@Mock GoodsPresaleConfigRepository presaleConfigRepository;
+
+	@Mock ItemsRepository itemsRepository;
+
+	GoodsPresaleDisplayService service;
+
+	@BeforeEach
+	void setUp() {
+		service = new GoodsPresaleDisplayService(presaleConfigRepository, itemsRepository);
+	}
+
+	private GoodsPresaleConfig activeDepositConfig() {
+		GoodsPresaleConfig c = new GoodsPresaleConfig();
+		c.setCompanyId(COMPANY_ID);
+		c.setGoodsId(GOODS_ID);
+		c.setEnabled(true);
+		c.setEndStatus("running");
+		c.setPresaleType("deposit");
+		c.setDepositMode("ratio");
+		c.setDepositRatio(20);
+		c.setDepositStart(NOW - 3600);
+		c.setDepositEnd(NOW + 86400);
+		c.setTailStart(NOW + 90000);
+		c.setTailEnd(NOW + 172800);
+		c.setShipRule("tail_days");
+		c.setShipDays(3);
+		c.setDepositRefundable(false);
+		return c;
+	}
+
+	private Items sku(long itemId, int presaleStock) {
+		Items it = new Items();
+		it.setItemId(itemId);
+		it.setPresaleStock(presaleStock);
+		return it;
+	}
+
+	/** F-100：列表返回预售标识、窗口、库存合计；非进行中预售不出现在结果。 */
+	@Test
+	void listDisplayReturnsActiveOnlyWithStockTotal() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 100), sku(3002L, 50)));
+
+		List<Map<String, Object>> list = service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW);
+
+		assertThat(list).hasSize(1);
+		assertThat(list.get(0)).containsEntry("is_presale", true)
+				.containsEntry("presale_type", "deposit")
+				.containsEntry("presale_stock_total", 150L);
+
+		GoodsPresaleConfig ended = activeDepositConfig();
+		ended.setEndStatus("ended");
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(ended);
+		assertThat(service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW)).isEmpty();
+	}
+
+	/** F-101/205：详情返回每 SKU 预售库存与可售状态；库存不足给预售库存原因。 */
+	@Test
+	void detailDisplayComputesPerSkuPurchasability() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 5)));
+
+		Map<String, Object> view = service.displayForGoods(
+				COMPANY_ID, GOODS_ID, NOW, Map.of(3001L, 8));
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> skus = (List<Map<String, Object>>) view.get("skus");
+		assertThat(skus.get(0)).containsEntry("presale_stock", 5)
+				.containsEntry("purchasable", false)
+				.containsEntry("reason", "预售库存不足");
+	}
+
+	/** F-105：退款说明按定金可退配置输出。 */
+	@Test
+	void refundNoteFollowsDepositRefundable() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of());
+
+		Map<String, Object> view = service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null);
+		assertThat((String) view.get("refund_note")).contains("定金不可退");
+
+		GoodsPresaleConfig refundable = activeDepositConfig();
+		refundable.setDepositRefundable(true);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(refundable);
+		view = service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null);
+		assertThat((String) view.get("refund_note")).contains("定金可退");
+	}
+}

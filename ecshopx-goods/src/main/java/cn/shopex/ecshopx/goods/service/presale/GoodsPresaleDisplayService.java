@@ -1,0 +1,128 @@
+package cn.shopex.ecshopx.goods.service.presale;
+
+import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+
+/**
+ * 预售展示数据服务（ECX-10967 / F-100/101/105/205，v0.5.1 单扣口径）。
+ *
+ * <p>商品列表（F-100）：预售标识 + 方式 + 支付窗口 + 预售库存合计；
+ * 商品详情（F-101/205）：上述全部 + 每 SKU 预售库存与可售状态（按本次购买数量计算；
+ * SKU 预售库存不足提示预售库存原因，普通库存不参与预售可售判定）；
+ * 规则说明（F-105）：定金可退/不可退说明、预计发货规则。
+ * 订单创建后历史规则由订单快照返回，本服务只输出当前配置。
+ */
+@Service
+public class GoodsPresaleDisplayService {
+
+	private final GoodsPresaleConfigRepository presaleConfigRepository;
+
+	private final ItemsRepository itemsRepository;
+
+	public GoodsPresaleDisplayService(GoodsPresaleConfigRepository presaleConfigRepository, ItemsRepository itemsRepository) {
+		this.presaleConfigRepository = presaleConfigRepository;
+		this.itemsRepository = itemsRepository;
+	}
+
+	/** 商品列表展示数据（F-100）：仅返回进行中预售的商品，非预售商品不在结果中。 */
+	public List<Map<String, Object>> displayForGoodsList(long companyId, Collection<Long> goodsIds, int now) {
+		List<Map<String, Object>> result = new ArrayList<>();
+		for (Long goodsId : goodsIds) {
+			GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+			if (!isActive(config, now)) {
+				continue;
+			}
+			Map<String, Object> view = baseView(config, now);
+			view.put("presale_stock_total", sumPresaleStock(companyId, goodsId));
+			result.add(view);
+		}
+		return result;
+	}
+
+	/**
+	 * 商品详情展示数据（F-101/105/205）。
+	 *
+	 * @param qtyByItemId 本次购买数量（可空）；提供时计算每 SKU 可售状态
+	 */
+	public Map<String, Object> displayForGoods(long companyId, long goodsId, int now, Map<Long, Integer> qtyByItemId) {
+		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+		Map<String, Object> view = baseView(config, now);
+		if (Boolean.TRUE.equals(view.get("is_presale"))) {
+			List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+			List<Map<String, Object>> skuViews = new ArrayList<>();
+			for (Items sku : skus) {
+				Map<String, Object> sv = new LinkedHashMap<>();
+				sv.put("item_id", sku.getItemId());
+				int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
+				sv.put("presale_stock", stock);
+				if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
+					int qty = qtyByItemId.get(sku.getItemId());
+					sv.put("purchasable", stock >= qty);
+					sv.put("purchasable_qty", Math.min(qty, stock));
+					if (stock < qty) {
+						sv.put("reason", "预售库存不足");
+					}
+				}
+				skuViews.add(sv);
+			}
+			view.put("skus", skuViews);
+		}
+		return view;
+	}
+
+	private Map<String, Object> baseView(GoodsPresaleConfig config, int now) {
+		Map<String, Object> view = new LinkedHashMap<>();
+		boolean active = isActive(config, now);
+		view.put("is_presale", active);
+		if (!active) {
+			return view;
+		}
+		boolean deposit = "deposit".equals(config.getPresaleType());
+		view.put("presale_type", config.getPresaleType());
+		view.put("window_start", deposit ? config.getDepositStart() : config.getFullStart());
+		view.put("window_end", deposit ? config.getDepositEnd() : config.getFullEnd());
+		if (deposit) {
+			view.put("deposit_mode", config.getDepositMode());
+			view.put("deposit_ratio", config.getDepositRatio());
+			view.put("deposit_amount", config.getDepositAmount());
+			view.put("deposit_start", config.getDepositStart());
+			view.put("deposit_end", config.getDepositEnd());
+			view.put("tail_start", config.getTailStart());
+			view.put("tail_end", config.getTailEnd());
+		}
+		view.put("ship_rule", config.getShipRule());
+		view.put("ship_date", config.getShipDate());
+		view.put("ship_days", config.getShipDays());
+		view.put("limit_enabled", config.getLimitEnabled());
+		view.put("limit_num", config.getLimitNum());
+		// F-105 规则及退款说明
+		view.put("refund_note", deposit && Boolean.TRUE.equals(config.getDepositRefundable())
+				? "定金可退：未进入付尾款期前取消可退定金"
+				: "定金不可退：未进入付尾款期前取消可退定金，进入付尾款期后不退");
+		return view;
+	}
+
+	private boolean isActive(GoodsPresaleConfig config, int now) {
+		if (config == null || !Boolean.TRUE.equals(config.getEnabled()) || !"running".equals(config.getEndStatus())) {
+			return false;
+		}
+		boolean deposit = "deposit".equals(config.getPresaleType());
+		Integer end = deposit ? config.getDepositEnd() : config.getFullEnd();
+		return end != null && end >= now;
+	}
+
+	private long sumPresaleStock(long companyId, long goodsId) {
+		return itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false).stream()
+				.mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock())
+				.sum();
+	}
+}
