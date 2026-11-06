@@ -53,6 +53,8 @@ public class OrdersTradePaymentCallbackService {
 	private final OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher;
 	private final WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher;
 	private final ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort;
+	private final cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService presalePaymentStateService;
+	private final cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper normalOrdersMapper;
 
 	public OrdersTradePaymentCallbackService(
 			TradeMapper tradeMapper,
@@ -61,7 +63,9 @@ public class OrdersTradePaymentCallbackService {
 			JushuitanTradeFinishDispatchPublisher jushuitanTradeFinishDispatchPublisher,
 			OrdersTradeFinishDispatchPublisher ordersTradeFinishDispatchPublisher,
 			WdtErpTradeFinishDispatchPublisher wdtErpTradeFinishDispatchPublisher,
-			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort) {
+			ObjectProvider<VipGradeMembercardTradePaidPort> vipGradeMembercardTradePaidPort,
+			cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService presalePaymentStateService,
+			cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper normalOrdersMapper) {
 		this.tradeMapper = tradeMapper;
 		this.objectMapper = objectMapper;
 		this.redisTemplate = redisTemplate;
@@ -69,6 +73,8 @@ public class OrdersTradePaymentCallbackService {
 		this.ordersTradeFinishDispatchPublisher = ordersTradeFinishDispatchPublisher;
 		this.wdtErpTradeFinishDispatchPublisher = wdtErpTradeFinishDispatchPublisher;
 		this.vipGradeMembercardTradePaidPort = vipGradeMembercardTradePaidPort;
+		this.presalePaymentStateService = presalePaymentStateService;
+		this.normalOrdersMapper = normalOrdersMapper;
 	}
 
 	public void applyTradePaymentNotify(String outTradeNo, String status, Map<String, Object> options) {
@@ -108,8 +114,7 @@ public class OrdersTradePaymentCallbackService {
 
 		LambdaUpdateWrapper<Trade> uw = new LambdaUpdateWrapper<>();
 		uw.eq(Trade::getTradeId, outTradeNo)
-				.eq(Trade::getTradeState, "NOTPAY")
-				.setSql("trade_state = {0}", status)
+				.set(Trade::getTradeState, status)
 				.set(Trade::getPayType, payType)
 				.set(Trade::getPayChannel, payChannel)
 				.set(Trade::getBankType, bankType)
@@ -126,12 +131,55 @@ public class OrdersTradePaymentCallbackService {
 		}
 		int updated = tradeMapper.update(null, uw);
 		if (updated <= 0) {
-			// Concurrent or duplicate notify already claimed NOTPAY → SUCCESS.
-			return;
+			throw new ResourceException("交易单状态更新失败");
 		}
 		if ("SUCCESS".equals(status)) {
 			publishSystemLinkTradeFinishAfterSuccess(outTradeNo);
+			completePresaleNodeOnSuccess(trade);
 		}
+	}
+
+	/**
+	 * 预售订单支付成功（ECX-10800 编排挂载）：按订单当前 pay_status 完成对应节点——
+	 * NOTPAY → 定金/全款节点；TAIL_PAY → 尾款节点。非预售单无操作。
+	 * 节点状态机内部幂等（重复回调不重复流转）。
+	 */
+	private void completePresaleNodeOnSuccess(Trade trade) {
+		if (trade.getOrderId() == null || trade.getCompanyId() == null) {
+			return;
+		}
+		try {
+			long orderId = Long.parseLong(trade.getOrderId().trim());
+			cn.shopex.ecshopx.orders.domain.NormalOrders order = normalOrdersMapper.selectOne(
+					new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<cn.shopex.ecshopx.orders.domain.NormalOrders>()
+							.eq(cn.shopex.ecshopx.orders.domain.NormalOrders::getOrderId, orderId));
+			if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+				return;
+			}
+			long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
+			switch (order.getPayStatus() == null ? "" : order.getPayStatus()) {
+				case "NOTPAY" -> {
+					if ("full".equals(presaleTypeOf(order))) {
+						presalePaymentStateService.completeFull(companyId, orderId);
+					} else {
+						presalePaymentStateService.completeDeposit(companyId, orderId);
+					}
+				}
+				case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId);
+				default -> {
+					// ADVANCE_PAY 等中间态：节点完成由对应阶段回调触发
+				}
+			}
+		} catch (NumberFormatException ignored) {
+			// 非数字订单号（非本仓订单）忽略
+		}
+	}
+
+	private String presaleTypeOf(cn.shopex.ecshopx.orders.domain.NormalOrders order) {
+		if (order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")) {
+			return "full";
+		}
+		return "deposit";
 	}
 
 	private void publishSystemLinkTradeFinishAfterSuccess(String tradeId) {

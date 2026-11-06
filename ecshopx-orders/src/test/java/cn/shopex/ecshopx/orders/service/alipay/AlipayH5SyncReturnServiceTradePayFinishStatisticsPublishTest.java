@@ -158,7 +158,9 @@ class AlipayH5SyncReturnServiceTradePayFinishStatisticsPublishTest {
 						jushuitanPublisher,
 						ordersTradeFinishPublisher,
 						wdtPublisher,
-						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class));
+						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper.class));
 
 		AlipayNotifyOrderSidePortImpl orderSidePort =
 				new AlipayNotifyOrderSidePortImpl(

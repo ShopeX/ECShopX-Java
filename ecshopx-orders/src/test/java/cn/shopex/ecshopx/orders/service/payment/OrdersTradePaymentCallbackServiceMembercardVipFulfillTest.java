@@ -104,7 +104,9 @@ class OrdersTradePaymentCallbackServiceMembercardVipFulfillTest {
 				jushuitanPublisher,
 				ordersTradeFinishPublisher,
 				wdtPublisher,
-				provider);
+				provider,
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper.class));
 	}
 
 	private void stubRedis() {

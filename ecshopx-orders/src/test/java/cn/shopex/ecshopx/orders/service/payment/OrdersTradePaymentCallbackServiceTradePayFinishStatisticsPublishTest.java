@@ -108,7 +108,9 @@ class OrdersTradePaymentCallbackServiceTradePayFinishStatisticsPublishTest {
 						jushuitanPublisher,
 						ordersTradeFinishPublisher,
 						wdtPublisher,
-						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class));
+						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper.class));
 
 		svc.applyTradePaymentNotify("T1", "SUCCESS", Map.of("pay_type", "alipay", "transaction_id", "tx-1"));
 
@@ -189,7 +191,9 @@ class OrdersTradePaymentCallbackServiceTradePayFinishStatisticsPublishTest {
 						jushuitanPublisher,
 						ordersTradeFinishPublisher,
 						wdtPublisher,
-						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class));
+						org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService.class),
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper.class));
 
 		svc.applyTradePaymentNotify("T2", "SUCCESS", Map.of("pay_type", "alipay", "transaction_id", "tx-2"));
 
