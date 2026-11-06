@@ -25,7 +25,7 @@ import lombok.Data;
 
 /** 实体订单表 */
 @Data
-@MpTable(value = "orders_normal_orders", comment = "实体订单表", indexes = {@MpIndex(name = "idx_order_type", columns = {"order_type"}), @MpIndex(name = "idx_order_class", columns = {"order_class"}), @MpIndex(name = "idx_shop_id", columns = {"shop_id"}), @MpIndex(name = "idx_distributor_id", columns = {"distributor_id"}), @MpIndex(name = "idx_company_id", columns = {"company_id"}), @MpIndex(name = "idx_user_id", columns = {"user_id"}), @MpIndex(name = "idx_salesman_id", columns = {"salesman_id"}), @MpIndex(name = "idx_order_source", columns = {"order_source"}), @MpIndex(name = "idx_create_time", columns = {"create_time"}), @MpIndex(name = "idx_merchant_id", columns = {"merchant_id"}), @MpIndex(name = "idx_supplier_id", columns = {"supplier_id"}), @MpIndex(name = "idx_order_holder", columns = {"order_holder"}), @MpIndex(name = "idx_66c5819c17fbd9b018f167a7dfd85ba9", columns = {"order_status", "pay_type", "is_profitsharing", "profitsharing_status", "order_auto_close_aftersales_time"}), @MpIndex(name = "idx_prescription_status", columns = {"prescription_status"})})
+@MpTable(value = "orders_normal_orders", comment = "实体订单表", indexes = {@MpIndex(name = "idx_order_type", columns = {"order_type"}), @MpIndex(name = "idx_order_class", columns = {"order_class"}), @MpIndex(name = "idx_shop_id", columns = {"shop_id"}), @MpIndex(name = "idx_distributor_id", columns = {"distributor_id"}), @MpIndex(name = "idx_company_id", columns = {"company_id"}), @MpIndex(name = "idx_user_id", columns = {"user_id"}), @MpIndex(name = "idx_salesman_id", columns = {"salesman_id"}), @MpIndex(name = "idx_order_source", columns = {"order_source"}), @MpIndex(name = "idx_create_time", columns = {"create_time"}), @MpIndex(name = "idx_merchant_id", columns = {"merchant_id"}), @MpIndex(name = "idx_supplier_id", columns = {"supplier_id"}), @MpIndex(name = "idx_order_holder", columns = {"order_holder"}), @MpIndex(name = "idx_66c5819c17fbd9b018f167a7dfd85ba9", columns = {"order_status", "pay_type", "is_profitsharing", "profitsharing_status", "order_auto_close_aftersales_time"}), @MpIndex(name = "idx_prescription_status", columns = {"prescription_status"}), @MpIndex(name = "idx_is_presale", columns = {"is_presale"})})
 public class NormalOrders {
 
     /** 订单号 */
@@ -59,14 +59,6 @@ public class NormalOrders {
     /** 营销活动ID，团购ID，社区拼团ID，秒杀活动ID等 */
     @MpField(value = "act_id", columnType = "bigint", nullable = true, comment = "营销活动ID，团购ID，社区拼团ID，秒杀活动ID等")
     private Long actId;
-
-    /** 会员任务归因（下单事务写入，禁止支付/签收补写） */
-    @MpField(value = "member_task_id", columnType = "bigint", comment = "会员任务归因", defaultValue = "0")
-    private Long memberTaskId = 0L;
-
-    /** 会员任务分享人（share_order；下单事务写入，禁止支付/签收补写） */
-    @MpField(value = "member_task_sharer_user_id", columnType = "bigint", comment = "会员任务分享人", defaultValue = "0")
-    private Long memberTaskSharerUserId = 0L;
 
     /** 手机号 */
     @MpField(value = "mobile", columnType = "string", length = 255, nullable = true, comment = "手机号")
@@ -271,6 +263,18 @@ public class NormalOrders {
     /** 订单创建时间 */
     @MpField(value = "create_time", columnType = "integer", comment = "订单创建时间")
     private Integer createTime;
+
+    /** 预售订单(ECX-10653) */
+    @MpField(value = "is_presale", columnType = "boolean", comment = "预售订单(ECX-10653)", defaultValue = "0")
+    private Boolean isPresale = Boolean.FALSE;
+
+    /** 预售规则与金额快照(JSON) */
+    @MpField(value = "presale_snapshot", columnType = "text", nullable = true, comment = "预售规则与金额快照(JSON)")
+    private String presaleSnapshot;
+
+    /** 尾款支付截止,epoch秒(仅定金预售,供超时扫描) */
+    @MpField(value = "tail_pay_deadline", columnType = "integer", nullable = true, comment = "尾款支付截止,epoch秒(仅定金预售,供超时扫描)")
+    private Integer tailPayDeadline;
 
     /** 订单更新时间 */
     @MpField(value = "update_time", columnType = "integer", nullable = true, comment = "订单更新时间")
