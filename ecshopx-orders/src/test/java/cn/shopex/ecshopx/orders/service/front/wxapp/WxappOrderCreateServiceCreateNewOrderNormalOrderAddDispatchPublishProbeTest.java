@@ -173,7 +173,8 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						wxappNormalOrderCreateTransactionalRunner,
 						normalOrderAddDispatchPublisher,
 						mock(cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService.class),
-						mock(cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort.class));
+						mock(cn.shopex.ecshopx.common.goods.GoodsRecommendCheckoutMergePort.class),
+						mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class));
 		WxappPhysicalNormalOrderCreateSupport wxappPhysicalNormalOrderCreateSupport =
 				new WxappPhysicalNormalOrderCreateSupport(wxappNormalOrderCreateOrchestrator);
 		WxappNormalOrderCreateStrategy wxappNormalOrderCreateStrategy =

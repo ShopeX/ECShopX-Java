@@ -18,9 +18,8 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrderMemberGetPointsService;
-import cn.shopex.ecshopx.orders.service.normal.OrderAutoCancelTimeSupport;
-import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,8 +31,8 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 
 	private final NormalOrderMemberGetPointsService normalOrderMemberGetPointsService;
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
-
-	private final OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+	private final cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort;
+	private final NormalOrderPresaleEnrichmentService presaleEnrichmentService;
 
 	@Value("${ecshopx.request-field.oem-shuyun:false}")
 	private boolean oemShuyun;
@@ -41,10 +40,29 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 	public NormalOrderCreatePrePersistEnrichmentService(
 			NormalOrderMemberGetPointsService normalOrderMemberGetPointsService,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
-			OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService) {
+			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort,
+			NormalOrderPresaleEnrichmentService presaleEnrichmentService) {
 		this.normalOrderMemberGetPointsService = normalOrderMemberGetPointsService;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
-		this.offlinePayAutoCancelSettingReadService = offlinePayAutoCancelSettingReadService;
+		this.presaleCartPort = presaleCartPort;
+		this.presaleEnrichmentService = presaleEnrichmentService;
+	}
+
+	/**
+	 * 预售分支（ECX-10797 编排挂载）：锁定预售额度、回填订单预售列；
+	 * 上下文暂存 params 供 postCommit 落支付节点。非预售购物车无操作。
+	 */
+	@SuppressWarnings("unchecked")
+	private void applyPresaleIfNeeded(NormalOrderCreateParams p, Map<String, Object> od) {
+		if (!presaleCartPort.isPresaleCart(p)) {
+			return;
+		}
+		cn.shopex.ecshopx.common.order.normal.PresaleOrderContext ctx = presaleCartPort.lockPresaleStock(p);
+		presaleEnrichmentService.enrichOrderData(od, ctx);
+		Map<String, Object> pr = p.getParams();
+		if (pr != null) {
+			pr.put("presale_context", ctx);
+		}
 	}
 
 	@SuppressWarnings("unchecked")
@@ -58,8 +76,9 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 			od.put("source_from", pr.get("source_from"));
 		}
 		od.put("get_point_type", 1);
+		applyPresaleIfNeeded(p, od);
 		applyCostFees(od);
-		applyAutoCancelTimeFromFinalPayType(od, pr);
+		applyAutoCancelTimeIfMissing(od, pr);
 
 		long companyId = longVal(od.get("company_id"), 0L);
 		long userId = longVal(od.get("user_id"), 0L);
@@ -69,8 +88,11 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 		}
 	}
 
-	/** 落库前按最终 pay_type 重算，避免结算预填的一年窗口被误保留到在线支付单。 */
-	private void applyAutoCancelTimeFromFinalPayType(Map<String, Object> od, Map<String, Object> pr) {
+	private void applyAutoCancelTimeIfMissing(Map<String, Object> od, Map<String, Object> pr) {
+		Object existing = od.get("auto_cancel_time");
+		if (existing != null && StringUtils.hasText(String.valueOf(existing).trim())) {
+			return;
+		}
 		long companyId = longVal(od.get("company_id"), 0L);
 		if (companyId <= 0L) {
 			return;
@@ -79,15 +101,24 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 		if (!StringUtils.hasText(payType)) {
 			payType = stringVal(od.get("pay_type"));
 		}
-		Map<String, Object> setting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
-		Map<String, Object> offlineSetting = offlinePayAutoCancelSettingReadService.readSetting(companyId);
-		long base = longVal(od.get("create_time"), 0L);
-		if (base <= 0L) {
-			base = OrderAutoCancelTimeSupport.epochNow();
+		int cancelMinutes = resolveCancelMinutes(companyId, payType);
+		od.put("auto_cancel_time", Instant.now().getEpochSecond() + cancelMinutes * 60L);
+	}
+
+	private int resolveCancelMinutes(long companyId, String payType) {
+		if ("offline".equals(payType) || "offline_pay".equals(payType)) {
+			return 24 * 60 * 365;
 		}
-		long deadline =
-				OrderAutoCancelTimeSupport.deadlineFromFinalPayType(payType, setting, offlineSetting, base);
-		od.put("auto_cancel_time", deadline);
+		Map<String, Object> setting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
+		Object raw = setting.get("order_cancel_time");
+		if (raw instanceof Number n) {
+			return Math.max(1, n.intValue());
+		}
+		try {
+			return Math.max(1, Integer.parseInt(String.valueOf(raw).trim()));
+		} catch (Exception e) {
+			return 15;
+		}
 	}
 
 	@SuppressWarnings("unchecked")

@@ -85,6 +85,7 @@ class OrderCreatePostCommitPortImplNormalOrderCreateUserOrderOrderProcessLogDisp
 		port =
 				new OrderCreatePostCommitPortImpl(
 						orderCreateCouponConsumePort,
+						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService.class),
 						orderCreateEmployeePurchaseEmptyCartPort,
 						orderDirectedCrowdDiscountPort,
 						pointMemberAddPointService,

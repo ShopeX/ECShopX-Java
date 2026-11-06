@@ -58,6 +58,8 @@ public class WxappNormalOrderCreateOrchestrator {
 	private final SupplierOrderSplitOnNormalOrderAddService supplierOrderSplitOnNormalOrderAddService;
 	private final GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort;
 
+	private final cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort;
+
 	public WxappNormalOrderCreateOrchestrator(
 			OrderCreateNeedParamsPort orderCreateNeedParamsPort,
 			OrderCheckoutCartPort orderCheckoutCartPort,
@@ -71,7 +73,8 @@ public class WxappNormalOrderCreateOrchestrator {
 			WxappNormalOrderCreateTransactionalRunner wxappNormalOrderCreateTransactionalRunner,
 			NormalOrderAddDispatchPublisher normalOrderAddDispatchPublisher,
 			SupplierOrderSplitOnNormalOrderAddService supplierOrderSplitOnNormalOrderAddService,
-			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort) {
+			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort,
+			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
@@ -85,6 +88,7 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.normalOrderAddDispatchPublisher = normalOrderAddDispatchPublisher;
 		this.supplierOrderSplitOnNormalOrderAddService = supplierOrderSplitOnNormalOrderAddService;
 		this.goodsRecommendCheckoutMergePort = goodsRecommendCheckoutMergePort;
+		this.presaleCartPort = presaleCartPort;
 	}
 
 	public Map<String, Object> create(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
@@ -101,6 +105,10 @@ public class WxappNormalOrderCreateOrchestrator {
 			throw new ResourceException(msg);
 		}
 		orderCreateItemCheckPort.check(state);
+		if (presaleCartPort.isPresaleCart(state)) {
+			// 预售单事务前快速失败（ECX-10797）：单商品/混购校验；全量校验在事务内
+			presaleCartPort.checkPresaleCart(state);
+		}
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
 		orderCreateFormatDataPort.assertDepositBalance(state);

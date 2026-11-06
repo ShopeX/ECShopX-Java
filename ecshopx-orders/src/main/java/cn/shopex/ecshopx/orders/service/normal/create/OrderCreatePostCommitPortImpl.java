@@ -45,6 +45,7 @@ import org.springframework.stereotype.Service;
 public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort {
 
 	private final OrderCreateCouponConsumePort orderCreateCouponConsumePort;
+	private final cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService presaleEnrichmentService;
 	private final OrderCreateEmployeePurchaseEmptyCartPort orderCreateEmployeePurchaseEmptyCartPort;
 	private final OrderDirectedCrowdDiscountPort orderDirectedCrowdDiscountPort;
 	private final PointMemberAddPointService pointMemberAddPointService;
@@ -59,6 +60,7 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 
 	public OrderCreatePostCommitPortImpl(
 			OrderCreateCouponConsumePort orderCreateCouponConsumePort,
+			cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService presaleEnrichmentService,
 			OrderCreateEmployeePurchaseEmptyCartPort orderCreateEmployeePurchaseEmptyCartPort,
 			OrderDirectedCrowdDiscountPort orderDirectedCrowdDiscountPort,
 			PointMemberAddPointService pointMemberAddPointService,
@@ -71,6 +73,7 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 			OrderProcessLogPublishPort orderProcessLogPublishPort,
 			NormalOrderSaveOrderRelZitiService normalOrderSaveOrderRelZitiService) {
 		this.orderCreateCouponConsumePort = orderCreateCouponConsumePort;
+		this.presaleEnrichmentService = presaleEnrichmentService;
 		this.orderCreateEmployeePurchaseEmptyCartPort = orderCreateEmployeePurchaseEmptyCartPort;
 		this.orderDirectedCrowdDiscountPort = orderDirectedCrowdDiscountPort;
 		this.pointMemberAddPointService = pointMemberAddPointService;
@@ -87,6 +90,14 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 	@Override
 	@SuppressWarnings("unchecked")
 	public void runAfterOrderInsert(NormalOrderCreateParams p) {
+		// 预售：落待付支付节点（ECX-10797，同事务；幂等 uk_order_node）
+		Object ctxObj = p.getParams() == null ? null : p.getParams().get("presale_context");
+		if (ctxObj instanceof cn.shopex.ecshopx.common.order.normal.PresaleOrderContext ctx) {
+			Object odOrderId = p.getOrderData() == null ? null : p.getOrderData().get("order_id");
+			if (odOrderId instanceof Number n && n.longValue() > 0 && ctx.companyId() > 0) {
+				presaleEnrichmentService.createNodeIfAbsent(ctx.companyId(), n.longValue(), ctx);
+			}
+		}
 		saveOrderRelZitiIfNeeded(p);
 		orderCreateCouponConsumePort.consumeIfNeeded(p);
 		orderDirectedCrowdDiscountPort.persistUserTotalDiscountIfNeeded(p);
