@@ -12,6 +12,9 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.ENA
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.END_ACTION;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_START;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.GRADE_IDS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_ENABLED;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_NUM;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
@@ -20,6 +23,7 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHI
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_SPECIFIED_DATE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_TAIL_DAYS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SPECIAL_USER_ONLY;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +38,7 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -528,5 +533,72 @@ class GoodsPresaleConfigSaveServiceTest {
 
 		assertThat(result.getShipRule()).isEqualTo(SHIP_RULE_SPECIFIED_DATE);
 		assertThat(result.getShipDate()).isNotNull();
+	}
+
+	/** F-204 AC-001：开启限购但未填数量时拒绝。 */
+	@Test
+	void saveLimitEnabledWithoutNumRejected() {
+		Map<String, Object> p = depositPayload();
+		p.put(LIMIT_ENABLED, true);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("请输入限购数量");
+	}
+
+	/** F-204：限购数量须 1～9999（0 与 10000 都拒绝）。 */
+	@Test
+	void saveLimitNumOutOfRangeRejected() {
+		for (int num : new int[] {0, 10000}) {
+			Map<String, Object> p = depositPayload();
+			p.put(LIMIT_ENABLED, true);
+			p.put(LIMIT_NUM, num);
+
+			assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+					.isInstanceOf(ResourceException.class)
+					.hasMessageContaining("限购数量须为 1～9999 的整数");
+		}
+	}
+
+	/** 限购合法时保存数量。 */
+	@Test
+	void saveLimitSaved() {
+		Map<String, Object> p = depositPayload();
+		p.put(LIMIT_ENABLED, true);
+		p.put(LIMIT_NUM, 5);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getLimitEnabled()).isTrue();
+		assertThat(result.getLimitNum()).isEqualTo(5);
+	}
+
+	/** F-204 AC-002：特定用户购买开启但未选会员等级时拒绝。 */
+	@Test
+	void saveSpecialUserWithoutGradesRejected() {
+		Map<String, Object> p = depositPayload();
+		p.put(SPECIAL_USER_ONLY, true);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("请选择允许购买的会员等级");
+	}
+
+	/** 特定用户购买合法时保存会员等级 JSON；关闭时不要求等级。 */
+	@Test
+	void saveSpecialUserWithGradesSaved() {
+		Map<String, Object> p = depositPayload();
+		p.put(SPECIAL_USER_ONLY, true);
+		p.put(GRADE_IDS, List.of(101, 103));
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getSpecialUserOnly()).isTrue();
+		assertThat(result.getGradeIds()).isEqualTo("[101,103]");
+
+		Map<String, Object> off = depositPayload();
+		off.put(SPECIAL_USER_ONLY, false);
+		GoodsPresaleConfig second = service.save(COMPANY_ID, GOODS_ID, off);
+		assertThat(second.getSpecialUserOnly()).isFalse();
 	}
 }

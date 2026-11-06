@@ -28,4 +28,8 @@ public final class GoodsPresaleConfigKeys {
 	public static final String SHIP_RULE_TAIL_DAYS = "tail_days";
 	public static final String SHIP_DATE = "ship_date";
 	public static final String SHIP_DAYS = "ship_days";
+	public static final String LIMIT_ENABLED = "limit_enabled";
+	public static final String LIMIT_NUM = "limit_num";
+	public static final String SPECIAL_USER_ONLY = "special_user_only";
+	public static final String GRADE_IDS = "grade_ids";
 }

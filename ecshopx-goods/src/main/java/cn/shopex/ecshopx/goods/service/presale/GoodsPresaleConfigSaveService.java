@@ -12,6 +12,9 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.ENA
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.END_ACTION;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_START;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.GRADE_IDS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_ENABLED;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_NUM;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
@@ -20,6 +23,7 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHI
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_SPECIFIED_DATE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SHIP_RULE_TAIL_DAYS;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.SPECIAL_USER_ONLY;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 
@@ -27,8 +31,10 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
@@ -132,6 +138,7 @@ public class GoodsPresaleConfigSaveService {
 			applyFullTimes(config, payload);
 		}
 		applyShipRule(config, payload, presaleType);
+		applyLimitAndMember(config, payload);
 	}
 
 	private void applyDepositFields(GoodsPresaleConfig config, Map<String, Object> payload) {
@@ -244,6 +251,47 @@ public class GoodsPresaleConfigSaveService {
 			config.setShipDays(shipDays);
 			config.setShipDate(null);
 		}
+	}
+
+	/** F-204：限购与特定用户购买校验（AC-001/002），开启时对应字段必填。 */
+	private void applyLimitAndMember(GoodsPresaleConfig config, Map<String, Object> payload) {
+		Boolean limitEnabled = boolOrNull(payload.get(LIMIT_ENABLED));
+		if (limitEnabled != null) {
+			config.setLimitEnabled(limitEnabled);
+		}
+		if (Boolean.TRUE.equals(config.getLimitEnabled())) {
+			Integer limitNum = intOrNull(payload.get(LIMIT_NUM));
+			if (limitNum == null) {
+				throw new ResourceException("请输入限购数量");
+			}
+			if (limitNum < 1 || limitNum > 9999) {
+				throw new ResourceException("限购数量须为 1～9999 的整数");
+			}
+			config.setLimitNum(limitNum);
+		}
+		Boolean specialOnly = boolOrNull(payload.get(SPECIAL_USER_ONLY));
+		if (specialOnly != null) {
+			config.setSpecialUserOnly(specialOnly);
+		}
+		if (Boolean.TRUE.equals(config.getSpecialUserOnly())) {
+			String gradeIds = gradeIdsToJson(payload.get(GRADE_IDS));
+			if (gradeIds == null || "[]".equals(gradeIds)) {
+				throw new ResourceException("请选择允许购买的会员等级");
+			}
+			config.setGradeIds(gradeIds);
+		}
+	}
+
+	/** 会员等级 ID 集合转 JSON 字符串存储（数组/字符串均可）。 */
+	private static String gradeIdsToJson(Object value) {
+		if (value == null) {
+			return null;
+		}
+		if (value instanceof Collection<?> c) {
+			return c.stream().map(String::valueOf).collect(Collectors.joining(",", "[", "]"));
+		}
+		String s = String.valueOf(value).trim();
+		return s.isEmpty() ? null : s;
 	}
 
 	private void applyIfPresent(Map<String, Object> payload, String key, java.util.function.Consumer<Object> consumer) {
