@@ -48,6 +48,7 @@ public class LimitPromotionCreateService {
 
 	private final MessageSource messageSource;
 	private final MarketingActivityCrossPromotionGuardService marketingActivityCrossPromotionGuardService;
+	private final cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort;
 	private final LimitPromotionsMapper limitPromotionsMapper;
 	private final LimitPromotionMultiLangWriteService limitPromotionMultiLangWriteService;
 	private final LimitPromotionPersistenceDelegate limitPromotionPersistenceDelegate;
@@ -56,12 +57,14 @@ public class LimitPromotionCreateService {
 	public LimitPromotionCreateService(
 			MessageSource messageSource,
 			MarketingActivityCrossPromotionGuardService marketingActivityCrossPromotionGuardService,
+			cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort,
 			LimitPromotionsMapper limitPromotionsMapper,
 			LimitPromotionMultiLangWriteService limitPromotionMultiLangWriteService,
 			LimitPromotionPersistenceDelegate limitPromotionPersistenceDelegate,
 			ObjectMapper objectMapper) {
 		this.messageSource = messageSource;
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
+		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
 		this.limitPromotionsMapper = limitPromotionsMapper;
 		this.limitPromotionMultiLangWriteService = limitPromotionMultiLangWriteService;
 		this.limitPromotionPersistenceDelegate = limitPromotionPersistenceDelegate;
@@ -137,6 +140,8 @@ public class LimitPromotionCreateService {
 			params.put("end_time", end);
 			long companyId = readLong(params.get("company_id"));
 			List<Long> itemIds = readLongList(params.get("items"));
+			// F-211（ECX-10977）：预售商品不可加入限购活动（硬校验，旧页面/并发不得绕过）
+			guardPresaleItems(companyId, itemIds);
 			String ubStr = Objects.toString(params.get("use_bound"), "").trim();
 			limitPromotionPersistenceDelegate.checkActivityForMutation(companyId, ubStr, itemIds, params, locale);
 			LimitPromotions entity = new LimitPromotions();
@@ -403,5 +408,13 @@ public class LimitPromotionCreateService {
 		}
 		throw new BadRequestException(
 				messageSource.getMessage("promotions.automation.invalid_time_format", null, locale));
+	}
+
+	/** F-211（ECX-10977）：预售商品不可加入限购活动（服务端硬校验）。 */
+	private void guardPresaleItems(long companyId, List<Long> itemIds) {
+		java.util.Set<Long> presale = goodsPresaleStatusPort.activePresaleItemIds(companyId, itemIds);
+		if (presale != null && !presale.isEmpty()) {
+			throw new cn.shopex.ecshopx.common.exception.ResourceException("预售商品不可加入限购活动");
+		}
 	}
 }

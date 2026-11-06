@@ -740,6 +740,16 @@ public class ItemsRepository {
 		return mapper.update(null, u);
 	}
 
+	/** 按公司+item_id 集合查 SKU（ECX-10977 预售状态端口用）。 */
+	public List<Items> listByCompanyAndItemIds(long companyId, Collection<Long> itemIds) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return List.of();
+		}
+		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();
+		w.eq(Items::getCompanyId, companyId).in(Items::getItemId, itemIds);
+		return mapper.selectList(w);
+	}
+
 	/** 查公司+商品下全部 SKU 的 item_id（F-205 预售库存全量校验用）。 */
 	public List<Long> listItemIdsByCompanyAndGoods(long companyId, long goodsId) {
 		LambdaQueryWrapper<Items> w = new LambdaQueryWrapper<>();

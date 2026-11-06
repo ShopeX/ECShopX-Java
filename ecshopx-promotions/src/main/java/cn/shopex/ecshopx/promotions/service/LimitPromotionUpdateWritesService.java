@@ -45,14 +45,18 @@ public class LimitPromotionUpdateWritesService {
 	private final MessageSource messageSource;
 	private final ObjectMapper objectMapper;
 
+	private final cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort;
+
 	public LimitPromotionUpdateWritesService(
 			LimitPromotionPersistenceDelegate delegate,
 			LimitPromotionsMapper limitPromotionsMapper,
 			LimitPromotionMultiLangWriteService limitPromotionMultiLangWriteService,
 			MarketingActivityCrossPromotionGuardService marketingActivityCrossPromotionGuardService,
 			MessageSource messageSource,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort goodsPresaleStatusPort) {
 		this.delegate = delegate;
+		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
 		this.limitPromotionsMapper = limitPromotionsMapper;
 		this.limitPromotionMultiLangWriteService = limitPromotionMultiLangWriteService;
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
@@ -69,6 +73,8 @@ public class LimitPromotionUpdateWritesService {
 			Locale locale)
 			throws JsonProcessingException {
 		List<Long> itemIds = readLongList(params.get("items"));
+		// F-211（ECX-10977）：预售商品不可加入限购活动（写路径硬校验，覆盖旧页面/并发/导入保存）
+		guardPresaleItems(companyId, itemIds);
 		String ubStr = Objects.toString(params.get("use_bound"), "").trim();
 		delegate.checkActivityForMutation(companyId, ubStr, itemIds, params, locale);
 
@@ -287,5 +293,13 @@ public class LimitPromotionUpdateWritesService {
 			return n.longValue();
 		}
 		return Long.parseLong(String.valueOf(v).trim());
+	}
+
+	/** F-211（ECX-10977）：预售商品不可加入限购活动（服务端硬校验）。 */
+	private void guardPresaleItems(long companyId, List<Long> itemIds) {
+		java.util.Set<Long> presale = goodsPresaleStatusPort.activePresaleItemIds(companyId, itemIds);
+		if (presale != null && !presale.isEmpty()) {
+			throw new cn.shopex.ecshopx.common.exception.ResourceException("预售商品不可加入限购活动");
+		}
 	}
 }
