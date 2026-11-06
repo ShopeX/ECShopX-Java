@@ -15,6 +15,7 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FUL
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.GRADE_IDS;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_ENABLED;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.LIMIT_NUM;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.CONFIRM_REMOVE_FROM_LIMIT_ACTIVITIES;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
@@ -32,6 +33,7 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -70,15 +72,19 @@ public class GoodsPresaleConfigSaveService {
 
 	private final GoodsPresaleGiftMutexService giftMutex;
 
+	private final GoodsPresaleLimitMutexService limitMutex;
+
 	public GoodsPresaleConfigSaveService(
 			GoodsPresaleConfigRepository repository,
 			GoodsPresaleSkuPricePort skuPricePort,
 			GoodsPresaleRecommendMutexService recommendMutex,
-			GoodsPresaleGiftMutexService giftMutex) {
+			GoodsPresaleGiftMutexService giftMutex,
+			GoodsPresaleLimitMutexService limitMutex) {
 		this.repository = repository;
 		this.skuPricePort = skuPricePort;
 		this.recommendMutex = recommendMutex;
 		this.giftMutex = giftMutex;
+		this.limitMutex = limitMutex;
 	}
 
 	/**
@@ -101,6 +107,16 @@ public class GoodsPresaleConfigSaveService {
 		boolean enabled = truthy(payload.get(ENABLED), existing != null && Boolean.TRUE.equals(existing.getEnabled()));
 
 		if (enabled) {
+			// F-211（ECX-10977）：限购活动互斥二次确认流（契约 S7）
+			List<Map<String, Object>> limitRefs =
+					limitMutex.detectActiveLimitRefs(companyId, goodsId, (int) Instant.now().getEpochSecond());
+			boolean confirmed = truthy(payload.get(CONFIRM_REMOVE_FROM_LIMIT_ACTIVITIES), false);
+			if (!limitRefs.isEmpty() && !confirmed) {
+				throw new ResourceException("PRESALE_LIMIT_CONFLICT:该商品已添加到限购活动中，是否确认从活动中剔除？");
+			}
+			if (!limitRefs.isEmpty()) {
+				limitMutex.removeFromLimitActivities(companyId, goodsId, operatorId);
+			}
 			// F-209 AC-002/AC-003：开启预售同事务清理推荐关系，失败整体回滚
 			recommendMutex.removeAllRecommendRelations(companyId, goodsId, operatorId);
 			// F-210 AC-001/AC-003：赠品互斥原子校验（SKU 标记 + 未结束满赠活动引用），拒绝则不落库

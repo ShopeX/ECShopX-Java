@@ -64,11 +64,13 @@ class GoodsPresaleConfigSaveServiceTest {
 
 	@Mock GoodsPresaleGiftMutexService giftMutex;
 
+	@Mock GoodsPresaleLimitMutexService limitMutex;
+
 	GoodsPresaleConfigSaveService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleConfigSaveService(repository, skuPricePort, recommendMutex, giftMutex);
+		service = new GoodsPresaleConfigSaveService(repository, skuPricePort, recommendMutex, giftMutex, limitMutex);
 	}
 
 	private Map<String, Object> payload(boolean enabled, String presaleType) {

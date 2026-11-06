@@ -32,4 +32,5 @@ public final class GoodsPresaleConfigKeys {
 	public static final String LIMIT_NUM = "limit_num";
 	public static final String SPECIAL_USER_ONLY = "special_user_only";
 	public static final String GRADE_IDS = "grade_ids";
+	public static final String CONFIRM_REMOVE_FROM_LIMIT_ACTIVITIES = "confirm_remove_from_limit_activities";
 }
