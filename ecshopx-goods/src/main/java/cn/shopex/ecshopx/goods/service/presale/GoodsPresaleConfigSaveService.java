@@ -1,15 +1,22 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_AMOUNT;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE_AMOUNT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE_RATIO;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_RATIO;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_REFUNDABLE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_START;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.ENABLED;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.END_ACTION;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_END;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_START;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
@@ -20,10 +27,12 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * 商品级预售配置保存服务（ECX-10814 / F-201）。
+ * 商品级预售配置保存服务（ECX-10814 / F-201，ECX-10816 / F-202 扩展）。
  *
  * <p>职责：预售开关与基础配置的结构化保存与基础校验（方式/枚举/结构合法）。
- * 时间关系、定金比例细则、发货规则、限购/会员细则校验由 ECX-10816/10817/10820 扩展。
+ * ECX-10816 扩展：全款/定金支付时间窗口、定金金额上限（< 全 SKU 最低销售价）、
+ * 定金可退默认值与方式切换清理语义（S3）。
+ * 发货规则、限购/会员细则校验由 ECX-10817/10820 扩展。
  * 保存只写 goods_presale_config，不创建任何独立预售活动记录（F-201 AC-004）。
  * 权限校验由管理端路由守卫（商品编辑权限）承担，服务层入口重复校验交由调用方传入的检查器。
  */
@@ -37,8 +46,11 @@ public class GoodsPresaleConfigSaveService {
 
 	private final GoodsPresaleConfigRepository repository;
 
-	public GoodsPresaleConfigSaveService(GoodsPresaleConfigRepository repository) {
+	private final GoodsPresaleSkuPricePort skuPricePort;
+
+	public GoodsPresaleConfigSaveService(GoodsPresaleConfigRepository repository, GoodsPresaleSkuPricePort skuPricePort) {
 		this.repository = repository;
+		this.skuPricePort = skuPricePort;
 	}
 
 	/**
@@ -92,13 +104,21 @@ public class GoodsPresaleConfigSaveService {
 		});
 
 		if (PRESALE_TYPE_DEPOSIT.equals(presaleType)) {
+			// 方式切换清理（契约 S3）：定金预售清空全款时间
+			config.setFullStart(null);
+			config.setFullEnd(null);
 			applyDepositFields(config, payload);
 		} else {
-			// 全款预售不保存定金配置（F-202）
+			// 全款预售不展示定金、尾款和定金退款配置（F-202），切换时服务端清空
 			config.setDepositMode(null);
 			config.setDepositRatio(null);
 			config.setDepositAmount(null);
 			config.setDepositRefundable(Boolean.FALSE);
+			config.setDepositStart(null);
+			config.setDepositEnd(null);
+			config.setTailStart(null);
+			config.setTailEnd(null);
+			applyFullTimes(config, payload);
 		}
 	}
 
@@ -120,9 +140,58 @@ public class GoodsPresaleConfigSaveService {
 			if (amount == null || amount <= 0) {
 				throw new ResourceException("定金金额必须大于 0");
 			}
+			Integer minPrice = skuPricePort.minSalePrice(config.getCompanyId(), config.getGoodsId());
+			if (minPrice != null && amount >= minPrice) {
+				throw new ResourceException("定金金额必须小于 SKU 最低销售价");
+			}
 			config.setDepositAmount(amount);
 			config.setDepositRatio(null);
 		}
+		// F-202 AC-005：未配置定金可退时默认不可退
+		Boolean refundable = boolOrNull(payload.get(DEPOSIT_REFUNDABLE));
+		config.setDepositRefundable(refundable != null ? refundable : Boolean.FALSE);
+		applyDepositAndTailTimes(config, payload);
+	}
+
+	/** F-202 AC-006：全款支付开始/截止必填，开始必须早于截止（相同拒绝，PRD 边界）。 */
+	private void applyFullTimes(GoodsPresaleConfig config, Map<String, Object> payload) {
+		Integer start = intOrNull(payload.get(FULL_START));
+		Integer end = intOrNull(payload.get(FULL_END));
+		if (start == null || end == null) {
+			throw new ResourceException("请填写全款支付开始和截止时间");
+		}
+		if (start >= end) {
+			throw new ResourceException("开始时间必须早于截止时间");
+		}
+		config.setFullStart(start);
+		config.setFullEnd(end);
+	}
+
+	/** F-202 AC-004+边界：定金/尾款时间必填、定金窗口开始早于截止、尾款窗口不早于定金截止。 */
+	private void applyDepositAndTailTimes(GoodsPresaleConfig config, Map<String, Object> payload) {
+		Integer depositStart = intOrNull(payload.get(DEPOSIT_START));
+		Integer depositEnd = intOrNull(payload.get(DEPOSIT_END));
+		if (depositStart == null || depositEnd == null) {
+			throw new ResourceException("请填写定金支付开始和截止时间");
+		}
+		if (depositStart >= depositEnd) {
+			throw new ResourceException("开始时间必须早于截止时间");
+		}
+		Integer tailStart = intOrNull(payload.get(TAIL_START));
+		Integer tailEnd = intOrNull(payload.get(TAIL_END));
+		if (tailStart == null || tailEnd == null) {
+			throw new ResourceException("请填写尾款支付开始和截止时间");
+		}
+		if (tailStart > tailEnd) {
+			throw new ResourceException("开始时间必须早于截止时间");
+		}
+		if (tailStart < depositEnd) {
+			throw new ResourceException("尾款开始时间不得早于定金截止时间");
+		}
+		config.setDepositStart(depositStart);
+		config.setDepositEnd(depositEnd);
+		config.setTailStart(tailStart);
+		config.setTailEnd(tailEnd);
 	}
 
 	private void applyIfPresent(Map<String, Object> payload, String key, java.util.function.Consumer<Object> consumer) {
@@ -141,6 +210,23 @@ public class GoodsPresaleConfigSaveService {
 		}
 		String s = String.valueOf(value);
 		return "true".equalsIgnoreCase(s) || "1".equals(s);
+	}
+
+	private static Boolean boolOrNull(Object value) {
+		if (value == null) {
+			return null;
+		}
+		if (value instanceof Boolean b) {
+			return b;
+		}
+		String s = String.valueOf(value);
+		if ("true".equalsIgnoreCase(s) || "1".equals(s)) {
+			return Boolean.TRUE;
+		}
+		if ("false".equalsIgnoreCase(s) || "0".equals(s)) {
+			return Boolean.FALSE;
+		}
+		return null;
 	}
 
 	private static String stringVal(Object value) {

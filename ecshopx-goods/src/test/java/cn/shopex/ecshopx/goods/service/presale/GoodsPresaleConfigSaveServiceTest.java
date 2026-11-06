@@ -1,14 +1,22 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_AMOUNT;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_END;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE_AMOUNT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_MODE_RATIO;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_RATIO;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_REFUNDABLE;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.DEPOSIT_START;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.ENABLED;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.END_ACTION;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_END;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.FULL_START;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_DEPOSIT;
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.PRESALE_TYPE_FULL;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_END;
+import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,11 +45,13 @@ class GoodsPresaleConfigSaveServiceTest {
 
 	@Mock GoodsPresaleConfigRepository repository;
 
+	@Mock GoodsPresaleSkuPricePort skuPricePort;
+
 	GoodsPresaleConfigSaveService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleConfigSaveService(repository);
+		service = new GoodsPresaleConfigSaveService(repository, skuPricePort);
 	}
 
 	private Map<String, Object> payload(boolean enabled, String presaleType) {
@@ -132,6 +142,8 @@ class GoodsPresaleConfigSaveServiceTest {
 		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
 
 		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799320200);
+		p.put(FULL_END, 1799665800);
 		p.put(END_ACTION, "offline");
 		service.save(COMPANY_ID, GOODS_ID, p);
 
@@ -151,17 +163,30 @@ class GoodsPresaleConfigSaveServiceTest {
 		existing.setId(11L);
 		existing.setCompanyId(COMPANY_ID);
 		existing.setGoodsId(GOODS_ID);
+		existing.setFullStart(1799320200);
+		existing.setFullEnd(1799665800);
 		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
 
 		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
 		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
 		p.put(DEPOSIT_RATIO, 10);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799493000);
+		p.put(TAIL_END, 1799665800);
 		p.put(END_ACTION, "normal_sale");
 		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
 
 		assertThat(result.getId()).isEqualTo(11L);
 		assertThat(result.getDepositMode()).isEqualTo(DEPOSIT_MODE_RATIO);
 		assertThat(result.getDepositRatio()).isEqualTo(10);
+		assertThat(result.getDepositStart()).isEqualTo(1799320200);
+		assertThat(result.getDepositEnd()).isEqualTo(1799406600);
+		assertThat(result.getTailStart()).isEqualTo(1799493000);
+		assertThat(result.getTailEnd()).isEqualTo(1799665800);
+		// S3：定金切换时清空全款时间
+		assertThat(result.getFullStart()).isNull();
+		assertThat(result.getFullEnd()).isNull();
 		assertThat(result.getCreated()).isNotNull();
 		assertThat(result.getUpdated()).isNotNull();
 		verify(repository).save(result);
@@ -176,5 +201,190 @@ class GoodsPresaleConfigSaveServiceTest {
 		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
 				.isInstanceOf(ResourceException.class)
 				.hasMessageContaining("预售结束处理");
+	}
+
+	/** F-202 AC-006：全款必须同时填写全款支付开始和截止时间。 */
+	@Test
+	void saveFullRequiresFullTimeWindow() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799320200);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("全款支付开始和截止时间");
+		verify(repository, never()).save(any());
+	}
+
+	/** F-202 边界：全款开始时间等于或晚于截止时间时拒绝。 */
+	@Test
+	void saveFullRejectsEqualOrInvertedFullTimes() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799665800);
+		p.put(FULL_END, 1799665800);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("开始时间必须早于截止时间");
+		verify(repository, never()).save(any());
+	}
+
+	/** F-202：全款保存时间并清空定金、尾款与退款配置（全款不展示定金/尾款/定金退款）。 */
+	@Test
+	void saveFullSavesTimesAndClearsDepositTailAndRefundable() {
+		GoodsPresaleConfig existing = new GoodsPresaleConfig();
+		existing.setId(21L);
+		existing.setCompanyId(COMPANY_ID);
+		existing.setGoodsId(GOODS_ID);
+		existing.setPresaleType(PRESALE_TYPE_DEPOSIT);
+		existing.setDepositMode(DEPOSIT_MODE_RATIO);
+		existing.setDepositRatio(30);
+		existing.setDepositRefundable(true);
+		existing.setDepositStart(1799320200);
+		existing.setDepositEnd(1799406600);
+		existing.setTailStart(1799493000);
+		existing.setTailEnd(1799665800);
+		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
+
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 1799320200);
+		p.put(FULL_END, 1799665800);
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getFullStart()).isEqualTo(1799320200);
+		assertThat(result.getFullEnd()).isEqualTo(1799665800);
+		assertThat(result.getDepositMode()).isNull();
+		assertThat(result.getDepositRatio()).isNull();
+		assertThat(result.getDepositRefundable()).isFalse();
+		assertThat(result.getDepositStart()).isNull();
+		assertThat(result.getDepositEnd()).isNull();
+		assertThat(result.getTailStart()).isNull();
+		assertThat(result.getTailEnd()).isNull();
+	}
+
+	/** F-202 AC-004：定金支付时间必填。 */
+	@Test
+	void saveDepositRequiresDepositTimes() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("定金支付开始和截止时间");
+	}
+
+	/** F-202 边界：定金开始等于或晚于截止时拒绝。 */
+	@Test
+	void saveDepositRejectsEqualOrInvertedDepositTimes() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799406600);
+		p.put(DEPOSIT_END, 1799406600);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("开始时间必须早于截止时间");
+	}
+
+	/** F-202 AC-004：尾款支付时间必填。 */
+	@Test
+	void saveDepositRequiresTailTimes() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("尾款支付开始和截止时间");
+	}
+
+	/** F-202 边界：尾款开始早于定金截止时拒绝。 */
+	@Test
+	void saveDepositRejectsTailStartBeforeDepositEnd() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799406500);
+		p.put(TAIL_END, 1799665800);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("尾款开始时间不得早于定金截止时间");
+	}
+
+	/** 尾款开始等于定金截止时允许（不得早于）。 */
+	@Test
+	void saveDepositAllowsTailStartEqualToDepositEnd() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799406600);
+		p.put(TAIL_END, 1799665800);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getTailStart()).isEqualTo(1799406600);
+		assertThat(result.getTailEnd()).isEqualTo(1799665800);
+	}
+
+	/** F-202 AC-003+边界：按金额收取时金额必须小于全 SKU 最低销售价（相等也拒绝）。 */
+	@Test
+	void saveDepositAmountNotBelowMinSkuPriceRejected() {
+		when(skuPricePort.minSalePrice(COMPANY_ID, GOODS_ID)).thenReturn(5000);
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_AMOUNT);
+		p.put(DEPOSIT_AMOUNT, 5000);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799493000);
+		p.put(TAIL_END, 1799665800);
+
+		assertThatThrownBy(() -> service.save(COMPANY_ID, GOODS_ID, p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("定金金额必须小于 SKU 最低销售价");
+		verify(repository, never()).save(any());
+	}
+
+	/** 按金额收取且金额低于最低销售价时保存。 */
+	@Test
+	void saveDepositAmountBelowMinSkuPriceSaved() {
+		when(skuPricePort.minSalePrice(COMPANY_ID, GOODS_ID)).thenReturn(5000);
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_AMOUNT);
+		p.put(DEPOSIT_AMOUNT, 4999);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799493000);
+		p.put(TAIL_END, 1799665800);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+
+		assertThat(result.getDepositAmount()).isEqualTo(4999);
+	}
+
+	/** F-202 AC-005：未传定金可退时默认 false；显式传 true 时保存 true。 */
+	@Test
+	void saveDepositRefundableDefaultsFalse() {
+		Map<String, Object> p = payload(true, PRESALE_TYPE_DEPOSIT);
+		p.put(DEPOSIT_MODE, DEPOSIT_MODE_RATIO);
+		p.put(DEPOSIT_RATIO, 20);
+		p.put(DEPOSIT_START, 1799320200);
+		p.put(DEPOSIT_END, 1799406600);
+		p.put(TAIL_START, 1799493000);
+		p.put(TAIL_END, 1799665800);
+
+		GoodsPresaleConfig result = service.save(COMPANY_ID, GOODS_ID, p);
+		assertThat(result.getDepositRefundable()).isFalse();
+
+		p.put(DEPOSIT_REFUNDABLE, true);
+		GoodsPresaleConfig second = service.save(COMPANY_ID, GOODS_ID, p);
+		assertThat(second.getDepositRefundable()).isTrue();
 	}
 }
