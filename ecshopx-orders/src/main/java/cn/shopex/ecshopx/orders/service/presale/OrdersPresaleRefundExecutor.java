@@ -1,0 +1,105 @@
+package cn.shopex.ecshopx.orders.service.presale;
+
+import cn.shopex.ecshopx.aftersales.service.AftersalesShopPartialCancelCreateService;
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 预售退款执行器（ECX-10826/10807 退款落地，§8 拍板：复用售后 ONLY_REFUND 体系）。
+ *
+ * <p>链路：createForShopPartialCancel（全明细整单口径建 ONLY_REFUND 单）
+ * → autoApproveOnlyRefund（自动通过，退款金额=节点快照现金合计、积分=节点分摊快照）。
+ * 已知简化（矩阵 §6 记录）：售后明细行金额按整单行金额记账，实际渠道退款金额
+ * 以 autoApproveOnlyRefund 传入的节点金额为准；行级精确分摊待售后侧支持按金额部分退款后收敛。
+ * 渠道失败进入现有售后可重试状态（F-207 边界），本执行器不重复发起。
+ */
+@Service
+public class OrdersPresaleRefundExecutor {
+
+	private static final Logger log = LoggerFactory.getLogger(OrdersPresaleRefundExecutor.class);
+
+	private final AftersalesShopPartialCancelCreateService aftersalesCreateService;
+
+	private final NormalOrdersMapper orderMapper;
+
+	private final NormalOrdersItemsMapper itemsMapper;
+
+	public OrdersPresaleRefundExecutor(
+			AftersalesShopPartialCancelCreateService aftersalesCreateService,
+			NormalOrdersMapper orderMapper,
+			NormalOrdersItemsMapper itemsMapper) {
+		this.aftersalesCreateService = aftersalesCreateService;
+		this.orderMapper = orderMapper;
+		this.itemsMapper = itemsMapper;
+	}
+
+	/**
+	 * 按退款裁决发起 ONLY_REFUND 售后并自动通过。
+	 *
+	 * @return 售后单号
+	 */
+	public long execute(
+			long companyId, long orderId, OrderPresaleRefundPolicy.Decision decision, String reason) {
+		if (decision == null || (!decision.refundDeposit() && !decision.refundTail())) {
+			throw new ResourceException("退款裁决无可退金额");
+		}
+		NormalOrders order = orderMapper.selectOne(new LambdaQueryWrapper<NormalOrders>()
+				.eq(NormalOrders::getCompanyId, companyId)
+				.eq(NormalOrders::getOrderId, orderId));
+		if (order == null || order.getUserId() == null) {
+			throw new ResourceException("预售订单不存在或缺少用户");
+		}
+		int targetCash = (decision.refundDeposit() ? decision.depositCash() : 0)
+				+ (decision.refundTail() ? decision.tailCash() : 0);
+		int targetPoint = (decision.refundDeposit() ? decision.depositPointFee() : 0)
+				+ (decision.refundTail() ? decision.tailPointFee() : 0);
+		if (targetCash <= 0 && targetPoint <= 0) {
+			throw new ResourceException("退款金额为零，无需发起售后");
+		}
+
+		List<Map<String, Object>> detail = fullLinesDetail(companyId, orderId);
+		Map<String, Object> created = aftersalesCreateService.createForShopPartialCancel(
+				companyId, orderId, order.getUserId(), 0L, "system", 0L, reason, detail);
+		long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
+		aftersalesCreateService.autoApproveOnlyRefund(
+				companyId, aftersalesBn, targetCash, targetPoint, 0, "system", 0L, order.getUserId());
+		log.info("[presale-refund] orderId={} aftersalesBn={} cash={} point={}", orderId, aftersalesBn, targetCash, targetPoint);
+		return aftersalesBn;
+	}
+
+	/** 全明细整单口径：每行 {id=明细行id, num=行购买数}。 */
+	private List<Map<String, Object>> fullLinesDetail(long companyId, long orderId) {
+		List<NormalOrdersItems> lines = itemsMapper.selectList(new LambdaQueryWrapper<NormalOrdersItems>()
+				.eq(NormalOrdersItems::getCompanyId, companyId)
+				.eq(NormalOrdersItems::getOrderId, orderId));
+		if (lines.isEmpty()) {
+			throw new ResourceException("订单明细为空，无法发起退款");
+		}
+		List<Map<String, Object>> detail = new ArrayList<>();
+		for (NormalOrdersItems line : lines) {
+			if (line.getId() == null || line.getNum() == null || line.getNum() <= 0) {
+				continue;
+			}
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("id", line.getId());
+			row.put("num", line.getNum());
+			detail.add(row);
+		}
+		if (detail.isEmpty()) {
+			throw new ResourceException("订单明细为空，无法发起退款");
+		}
+		return detail;
+	}
+}

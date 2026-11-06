@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,6 +13,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.presale.OrdersPresaleRefundExecutor;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -42,6 +44,8 @@ class OrderPresaleTailTimeoutServiceTest {
 
 	@Mock NormalOrdersMapper orderMapper;
 
+	@Mock OrdersPresaleRefundExecutor refundExecutor;
+
 	OrderPresaleTailTimeoutService service;
 
 	@BeforeEach
@@ -49,7 +53,8 @@ class OrderPresaleTailTimeoutServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
 		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
 		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
-		service = new OrderPresaleTailTimeoutService(nodeMapper, orderMapper, new ObjectMapper());
+		service = new OrderPresaleTailTimeoutService(nodeMapper, orderMapper, new ObjectMapper(), refundExecutor);
+		when(refundExecutor.execute(anyLong(), anyLong(), any(), any())).thenReturn(777777L);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 	}

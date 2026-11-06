@@ -5,6 +5,8 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
+import cn.shopex.ecshopx.orders.service.presale.OrdersPresaleRefundExecutor;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,11 +39,17 @@ public class OrderPresaleTailTimeoutService {
 
 	private final ObjectMapper objectMapper;
 
+	private final OrdersPresaleRefundExecutor refundExecutor;
+
 	public OrderPresaleTailTimeoutService(
-			OrderPresalePaymentNodeMapper nodeMapper, NormalOrdersMapper orderMapper, ObjectMapper objectMapper) {
+			OrderPresalePaymentNodeMapper nodeMapper,
+			NormalOrdersMapper orderMapper,
+			ObjectMapper objectMapper,
+			OrdersPresaleRefundExecutor refundExecutor) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.objectMapper = objectMapper;
+		this.refundExecutor = refundExecutor;
 	}
 
 	/** 扫描并处理超时订单，返回处理条数。 */
@@ -92,6 +100,12 @@ public class OrderPresaleTailTimeoutService {
 		ou.set(NormalOrders::getOrderStatus, "CANCEL");
 		ou.set(NormalOrders::getUpdateTime, now);
 		orderMapper.update(null, ou);
+
+		// 退款落地（ECX-10826）：裁决退定金时经售后 ONLY_REFUND 自动退（渠道失败进现有可重试态）
+		if (decision.refundDeposit() && decision.depositCash() > 0) {
+			refundExecutor.execute(
+					order.getCompanyId(), order.getOrderId(), decision, "预售尾款超时，自动退定金");
+		}
 		return decision;
 	}
 
