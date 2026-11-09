@@ -117,6 +117,8 @@ class ItemsControllerDeleteItemsResponseDataPlatformDeleteWireTest {
 				itemsCreateOrchestrator,
 				itemsUpdateOrchestrator,
 				goodsItemsCreateRequestGate,
+				mock(cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService.class),
+				mock(cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService.class),
 				itemsAuditUpdateService,
 				operatorLogsWriteService,
 				objectMapper,
