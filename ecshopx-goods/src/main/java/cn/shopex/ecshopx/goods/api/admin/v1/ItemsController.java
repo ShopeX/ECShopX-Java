@@ -91,6 +91,7 @@ public class ItemsController {
 	private final ItemsUpdateOrchestrator itemsUpdateOrchestrator;
 	private final GoodsItemsCreateRequestGate goodsItemsCreateRequestGate;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService;
+	private final cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService;
 
 	private final ItemsAuditUpdateService itemsAuditUpdateService;
@@ -128,6 +129,7 @@ public class ItemsController {
 			GoodsItemsCreateRequestGate goodsItemsCreateRequestGate,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService,
+			cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale,
 			ItemsAuditUpdateService itemsAuditUpdateService,
 			OperatorLogsWriteService operatorLogsWriteService,
 			ObjectMapper objectMapper,
@@ -158,6 +160,7 @@ public class ItemsController {
 		this.itemsUpdateOrchestrator = itemsUpdateOrchestrator;
 		this.goodsItemsCreateRequestGate = goodsItemsCreateRequestGate;
 		this.goodsPresaleConfigSaveService = goodsPresaleConfigSaveService;
+		this.itemsRepositoryForPresale = itemsRepositoryForPresale;
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
 		this.itemsAuditUpdateService = itemsAuditUpdateService;
 		this.operatorLogsWriteService = operatorLogsWriteService;
@@ -298,19 +301,7 @@ public class ItemsController {
 
 		long createdGoodsId = itemsCreateOrchestrator.createItems(merged);
 		// F-201/F-211（ECX-10653）：预售配置随商品保存嵌入（契约 S1），同编排事务语义
-		Object presaleRaw = merged.get("presale");
-		if (presaleRaw instanceof Map<?, ?> presaleMap && createdGoodsId > 0) {
-			Object opRaw = ud.get("operator_id");
-			long presaleOperatorId = opRaw instanceof Number n2 ? n2.longValue() : 0L;
-			Object companyObj = ud.get("company_id");
-			long presaleCompanyId = companyObj instanceof Number cn ? cn.longValue()
-					: Long.parseLong(String.valueOf(companyObj));
-			if (presaleCompanyId > 0) {
-				Map<String, Object> presale = new LinkedHashMap<>();
-				presaleMap.forEach((k, v) -> presale.put(String.valueOf(k), v));
-				goodsPresaleConfigSaveService.save(presaleCompanyId, createdGoodsId, presale, presaleOperatorId);
-			}
-		}
+		savePresaleIfNeeded(ud, merged, createdGoodsId);
 
 		Map<String, Object> logCtx = new LinkedHashMap<>();
 		logCtx.put("company_id", companyId);
@@ -909,6 +900,23 @@ public class ItemsController {
 	}
 
 	@Activated(routeAlias = "goods.items.lists")
+	/** F-201/F-211：presale 子对象随商品保存落库（POST 创建 / PUT 编辑共用，契约 S1）。 */
+	@SuppressWarnings("unchecked")
+	private void savePresaleIfNeeded(Map<?, ?> ud, Map<?, ?> merged, long goodsId) {
+		Object presaleRaw = merged.get("presale");
+		if (goodsId <= 0 || !(presaleRaw instanceof Map<?, ?> presaleMap)) {
+			return;
+		}
+		Map<String, Object> presale = new LinkedHashMap<>();
+		presaleMap.forEach((k, v) -> presale.put(String.valueOf(k), v));
+		Object opRaw = ud.get("operator_id");
+		long operatorId = opRaw instanceof Number n2 ? n2.longValue() : 0L;
+		Object companyObj = ud.get("company_id");
+		long companyId = companyObj instanceof Number cn ? cn.longValue()
+				: Long.parseLong(String.valueOf(companyObj));
+		goodsPresaleConfigSaveService.save(companyId, goodsId, presale, operatorId);
+	}
+
 	@GetMapping(value = "/items/{goods_id}/presale", name = "预售配置回显")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPresaleConfig(
 			@PathVariable("goods_id") long goodsId, HttpServletRequest request) {
@@ -1609,6 +1617,9 @@ public class ItemsController {
 		GoodsItemsCreateParamValidator.validateForUpdate(merged, pathItemId);
 		merged.put("item_id", pathItemId);
 		itemsUpdateOrchestrator.updateItems(merged, pathItemId, isSupplierGoods);
+		// F-201（ECX-10653）：编辑保存同样嵌入预售配置（契约 S1）
+		cn.shopex.ecshopx.goods.domain.Items presaleItem = itemsRepositoryForPresale.findByItemId(pathItemId);
+		savePresaleIfNeeded(ud, merged, presaleItem == null ? 0L : presaleItem.getGoodsId());
 
 		long companyId = readRequiredLong(ud, "company_id");
 		long operatorId = readRequiredLong(ud, "operator_id");
