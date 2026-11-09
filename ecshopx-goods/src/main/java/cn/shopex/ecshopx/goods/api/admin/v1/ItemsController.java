@@ -92,7 +92,7 @@ public class ItemsController {
 	private final GoodsItemsCreateRequestGate goodsItemsCreateRequestGate;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService;
-	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleLimitMutexService goodsPresaleLimitMutexService;
+
 	private final ItemsAuditUpdateService itemsAuditUpdateService;
 	private final OperatorLogsWriteService operatorLogsWriteService;
 	private final ObjectMapper objectMapper;
@@ -128,7 +128,6 @@ public class ItemsController {
 			GoodsItemsCreateRequestGate goodsItemsCreateRequestGate,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService,
-			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleLimitMutexService goodsPresaleLimitMutexService,
 			ItemsAuditUpdateService itemsAuditUpdateService,
 			OperatorLogsWriteService operatorLogsWriteService,
 			ObjectMapper objectMapper,
@@ -160,7 +159,6 @@ public class ItemsController {
 		this.goodsItemsCreateRequestGate = goodsItemsCreateRequestGate;
 		this.goodsPresaleConfigSaveService = goodsPresaleConfigSaveService;
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
-		this.goodsPresaleLimitMutexService = goodsPresaleLimitMutexService;
 		this.itemsAuditUpdateService = itemsAuditUpdateService;
 		this.operatorLogsWriteService = operatorLogsWriteService;
 		this.objectMapper = objectMapper;
@@ -298,20 +296,19 @@ public class ItemsController {
 			merged.put("audit_status", "approved");
 		}
 
-		itemsCreateOrchestrator.createItems(merged);
+		long createdGoodsId = itemsCreateOrchestrator.createItems(merged);
 		// F-201/F-211（ECX-10653）：预售配置随商品保存嵌入（契约 S1），同编排事务语义
 		Object presaleRaw = merged.get("presale");
-		if (presaleRaw instanceof Map<?, ?> presaleMap) {
-			Object goodsIdObj = merged.get("goods_id");
+		if (presaleRaw instanceof Map<?, ?> presaleMap && createdGoodsId > 0) {
 			Object opRaw = ud.get("operator_id");
 			long presaleOperatorId = opRaw instanceof Number n2 ? n2.longValue() : 0L;
 			Object companyObj = ud.get("company_id");
 			long presaleCompanyId = companyObj instanceof Number cn ? cn.longValue()
 					: Long.parseLong(String.valueOf(companyObj));
-			if (goodsIdObj instanceof Number n && n.longValue() > 0 && presaleCompanyId > 0) {
+			if (presaleCompanyId > 0) {
 				Map<String, Object> presale = new LinkedHashMap<>();
 				presaleMap.forEach((k, v) -> presale.put(String.valueOf(k), v));
-				goodsPresaleConfigSaveService.save(presaleCompanyId, n.longValue(), presale, presaleOperatorId);
+				goodsPresaleConfigSaveService.save(presaleCompanyId, createdGoodsId, presale, presaleOperatorId);
 			}
 		}
 
@@ -912,51 +909,6 @@ public class ItemsController {
 	}
 
 	@Activated(routeAlias = "goods.items.lists")
-	/** 预售配置直接保存（ECX-10977 确认流/部分更新；完整商品保存走 POST /items 嵌入 presale）。 */
-	@PostMapping(value = "/items/{goods_id}/presale", name = "保存预售配置")
-	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
-	public ResponseEntity<ApiResult<Map<String, Object>>> savePresaleConfig(
-			@PathVariable("goods_id") long goodsId, HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
-		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
-		if (!(raw instanceof Map<?, ?> ud)) {
-			throw new UnauthorizedException("未登录");
-		}
-		Object companyRaw = ud.get("company_id");
-		long companyId = companyRaw instanceof Number n ? n.longValue()
-				: Long.parseLong(String.valueOf(companyRaw));
-		Object opRaw = ud.get("operator_id");
-		long operatorId = opRaw instanceof Number n2 ? n2.longValue() : 0L;
-		Map<String, Object> presale = new LinkedHashMap<>();
-		if (body != null) {
-			Object presaleRaw = body.get("presale");
-			if (presaleRaw instanceof Map<?, ?> m) {
-				m.forEach((k, v) -> presale.put(String.valueOf(k), v));
-			} else {
-				body.forEach((k, v) -> presale.put(String.valueOf(k), v));
-			}
-		}
-		Map<String, Object> result = new LinkedHashMap<>();
-		try {
-			goodsPresaleConfigSaveService.save(companyId, goodsId, presale, operatorId);
-			result.put("saved", true);
-			result.put("presale", goodsPresaleDisplayService.displayForGoods(
-					companyId, goodsId, (int) (System.currentTimeMillis() / 1000L), null));
-		} catch (cn.shopex.ecshopx.common.exception.ResourceException e) {
-			String msg = e.getMessage() == null ? "" : e.getMessage();
-			if (msg.startsWith("PRESALE_LIMIT_CONFLICT")) {
-				result.put("saved", false);
-				result.put("conflict", "PRESALE_LIMIT_CONFLICT");
-				result.put("message", msg.substring(msg.indexOf(':') + 1));
-				result.put("conflict_activities", goodsPresaleLimitMutexService
-						.detectActiveLimitRefs(companyId, goodsId, (int) (System.currentTimeMillis() / 1000L)));
-				return ResponseEntity.ok(ApiResult.ok(result));
-			}
-			throw e;
-		}
-		return ResponseEntity.ok(ApiResult.ok(result));
-	}
-
 	@GetMapping(value = "/items/{goods_id}/presale", name = "预售配置回显")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPresaleConfig(
 			@PathVariable("goods_id") long goodsId, HttpServletRequest request) {
