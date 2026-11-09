@@ -254,6 +254,7 @@ public class ItemsController {
 
 	@Activated(routeAlias = "goods.items.create")
 	@PostMapping(value = "/items", name = "添加商品")
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createItems(HttpServletRequest request,
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
