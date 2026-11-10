@@ -74,6 +74,7 @@ public class GoodsItemsListFacadeService {
 	private final DistributorOnsaleSkuListRepository distributorOnsaleSkuListRepository;
 	private final DistributorItemsListSkuSpecApplier distributorItemsListSkuSpecApplier;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
+	private final cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 	private final DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService;
 	private final DistributorItemsRelListCoreService distributorItemsRelListCoreService;
 	private final LangueProperties langueProperties;
@@ -90,6 +91,7 @@ public class GoodsItemsListFacadeService {
 			DistributorOnsaleSkuListRepository distributorOnsaleSkuListRepository,
 			DistributorItemsListSkuSpecApplier distributorItemsListSkuSpecApplier,
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository,
 			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
 			DistributorItemsRelListCoreService distributorItemsRelListCoreService,
 			LangueProperties langueProperties) {
@@ -111,6 +113,7 @@ public class GoodsItemsListFacadeService {
 		this.distributorOnsaleSkuListRepository = distributorOnsaleSkuListRepository;
 		this.distributorItemsListSkuSpecApplier = distributorItemsListSkuSpecApplier;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
+		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
 		this.distributorPlatformStoreBuyGateService = distributorPlatformStoreBuyGateService;
 		this.distributorItemsRelListCoreService = distributorItemsRelListCoreService;
 		this.langueProperties = langueProperties;
@@ -838,6 +841,55 @@ public class GoodsItemsListFacadeService {
 		return itemStoreService.getPlatformWarningStore(companyId);
 	}
 
+	/** F-100/F-211（ECX-10653）：商品行预售标识（is_presale/presale_type/presale_status/presale_flag）。 */
+	@SuppressWarnings("unchecked")
+	private void enrichPresaleMarkers(long companyId, List<Map<String, Object>> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		java.util.Set<Long> goodsIds = new java.util.HashSet<>();
+		for (Map<String, Object> row : rows) {
+			Object g = row.get("goods_id");
+			if (g instanceof Number n && n.longValue() > 0) {
+				goodsIds.add(n.longValue());
+			} else if (g instanceof String s && s.matches("\\d+")) {
+				goodsIds.add(Long.parseLong(s));
+			}
+		}
+		if (goodsIds.isEmpty()) {
+			return;
+		}
+		List<cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> configs =
+				goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, goodsIds);
+		if (configs.isEmpty()) {
+			return;
+		}
+		java.util.Map<Long, cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> byGoods = new java.util.HashMap<>();
+		for (cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig c : configs) {
+			byGoods.put(c.getGoodsId(), c);
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		for (Map<String, Object> row : rows) {
+			Object g = row.get("goods_id");
+			long gid = g instanceof Number n ? n.longValue()
+					: (g instanceof String s && s.matches("\\d+") ? Long.parseLong(s) : 0L);
+			cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig cfg = byGoods.get(gid);
+			if (cfg == null) {
+				row.put("is_presale", false);
+				continue;
+			}
+			boolean deposit = "deposit".equals(cfg.getPresaleType());
+			Integer ws = deposit ? cfg.getDepositStart() : cfg.getFullStart();
+			Integer we = deposit ? cfg.getDepositEnd() : cfg.getFullEnd();
+			long wsl = ws == null ? 0L : ws.longValue();
+			long wel = we == null ? Long.MAX_VALUE : we.longValue();
+			row.put("is_presale", true);
+			row.put("presale_type", cfg.getPresaleType());
+			row.put("presale_status", now < wsl ? "not_started" : (now > wel ? "ended" : "in_progress"));
+			row.put("presale_flag", deposit ? "deposit_presale" : "presale");
+		}
+	}
+
 	public Map<String, Object> list(HttpServletRequest request) {
 		Map<String, Object> jwt = DualJwtSupport.claims(request);
 		if (jwt == null || jwt.isEmpty()) {
@@ -1114,6 +1166,7 @@ public class GoodsItemsListFacadeService {
 				SupplierAdminItemsListWireMapper.apply(rows, supplierSrows, supplierWireNullableColumns(supplierSrows));
 			}
 			itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+			enrichPresaleMarkers(companyId, rows);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("list", rows);
 			out.put("total_count", total);
@@ -1475,6 +1528,7 @@ public class GoodsItemsListFacadeService {
 			itemsListMultiLangApplier.applyToRows(companyId, resolveListLang(request), rows);
 			goodsItemsListEnrichmentService.enrichAll(companyId, rows, !platformPath, supplierMeta);
 			itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+			enrichPresaleMarkers(companyId, rows);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("list", rows);
 			out.put("total_count", total);
