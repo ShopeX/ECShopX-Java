@@ -120,6 +120,11 @@ public class GoodsPresaleDisplayService {
 		view.put("presale_sale_start", ws);
 		view.put("presale_end", we);
 		view.put("presale_flag", deposit ? "deposit_presale" : "presale");
+		view.put("enabled", Boolean.TRUE.equals(config.getEnabled()));
+		view.put("deposit_refundable", Boolean.TRUE.equals(config.getDepositRefundable()));
+		view.put("special_user_only", Boolean.TRUE.equals(config.getSpecialUserOnly()));
+		view.put("grade_ids", config.getGradeIds());
+		view.put("end_action", config.getEndAction());
 		if (deposit) {
 			view.put("deposit_mode", config.getDepositMode());
 			view.put("deposit_ratio", config.getDepositRatio());
