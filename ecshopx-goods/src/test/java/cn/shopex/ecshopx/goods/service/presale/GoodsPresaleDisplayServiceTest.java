@@ -76,7 +76,10 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(list).hasSize(1);
 		assertThat(list.get(0)).containsEntry("is_presale", true)
 				.containsEntry("presale_type", "deposit")
-				.containsEntry("presale_stock_total", 150L);
+				.containsEntry("presale_stock_total", 150L)
+				.containsEntry("presale_status", "in_progress")
+				.containsEntry("presale_flag", "deposit_presale")
+				.containsEntry("buyable", true);
 
 		GoodsPresaleConfig ended = activeDepositConfig();
 		ended.setEndStatus("ended");
@@ -93,6 +96,12 @@ class GoodsPresaleDisplayServiceTest {
 
 		Map<String, Object> view = service.displayForGoods(
 				COMPANY_ID, GOODS_ID, NOW, Map.of(3001L, 8));
+
+		// 派生字段（契约 PresaleDetail 对齐）
+		assertThat(view.get("presale_status")).isEqualTo("in_progress");
+		assertThat(((Number) view.get("presale_sale_start")).longValue()).isEqualTo(NOW - 3600L);
+		assertThat(((Number) view.get("presale_end")).longValue()).isEqualTo(NOW + 86400L);
+		assertThat(view.get("buyable")).isEqualTo(true); // 商品级可购性：窗口内且库存>0（本次请购数余量见 skus.purchasable_qty）
 
 		@SuppressWarnings("unchecked")
 		List<Map<String, Object>> skus = (List<Map<String, Object>>) view.get("skus");

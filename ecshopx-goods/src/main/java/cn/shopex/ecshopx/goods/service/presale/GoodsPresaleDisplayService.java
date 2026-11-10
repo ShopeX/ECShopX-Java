@@ -43,6 +43,15 @@ public class GoodsPresaleDisplayService {
 			}
 			Map<String, Object> view = baseView(config, now);
 			view.put("presale_stock_total", sumPresaleStock(companyId, goodsId));
+			long stockTotal = ((Number) view.get("presale_stock_total")).longValue();
+			boolean inWindow = "in_progress".equals(view.get("presale_status"));
+			view.put("buyable", inWindow && stockTotal > 0);
+			if (!inWindow) {
+				view.put("buyable_reason", now < ((Number) view.get("presale_sale_start")).longValue()
+						? "未到支付时间" : "预售已结束");
+			} else if (stockTotal <= 0) {
+				view.put("buyable_reason", "预售库存不足");
+			}
 			result.add(view);
 		}
 		return result;
@@ -75,6 +84,17 @@ public class GoodsPresaleDisplayService {
 				skuViews.add(sv);
 			}
 			view.put("skus", skuViews);
+			long stockTotal = skus.stream()
+					.mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock())
+					.sum();
+			boolean inWindow = "in_progress".equals(view.get("presale_status"));
+			view.put("buyable", inWindow && stockTotal > 0);
+			if (!inWindow) {
+				view.put("buyable_reason", now < ((Number) view.get("presale_sale_start")).longValue()
+						? "未到支付时间" : "预售已结束");
+			} else if (stockTotal <= 0) {
+				view.put("buyable_reason", "预售库存不足");
+			}
 		}
 		return view;
 	}
@@ -90,6 +110,16 @@ public class GoodsPresaleDisplayService {
 		view.put("presale_type", config.getPresaleType());
 		view.put("window_start", deposit ? config.getDepositStart() : config.getFullStart());
 		view.put("window_end", deposit ? config.getDepositEnd() : config.getFullEnd());
+		// 契约 PresaleListCard/PresaleDetail 派生字段（v2.0.0 对齐）
+		Integer wsRaw = deposit ? config.getDepositStart() : config.getFullStart();
+		Integer weRaw = deposit ? config.getDepositEnd() : config.getFullEnd();
+		long ws = wsRaw == null ? 0L : wsRaw.longValue();
+		long we = weRaw == null ? Long.MAX_VALUE : weRaw.longValue();
+		String presaleStatus = now < ws ? "not_started" : (now > we ? "ended" : "in_progress");
+		view.put("presale_status", presaleStatus);
+		view.put("presale_sale_start", ws);
+		view.put("presale_end", we);
+		view.put("presale_flag", deposit ? "deposit_presale" : "presale");
 		if (deposit) {
 			view.put("deposit_mode", config.getDepositMode());
 			view.put("deposit_ratio", config.getDepositRatio());
