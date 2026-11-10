@@ -93,6 +93,7 @@ public class ItemsController {
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService;
 	private final cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService;
+	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleStockService goodsPresaleStockService;
 
 	private final ItemsAuditUpdateService itemsAuditUpdateService;
 	private final OperatorLogsWriteService operatorLogsWriteService;
@@ -129,6 +130,7 @@ public class ItemsController {
 			GoodsItemsCreateRequestGate goodsItemsCreateRequestGate,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService,
+			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleStockService goodsPresaleStockService,
 			cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale,
 			ItemsAuditUpdateService itemsAuditUpdateService,
 			OperatorLogsWriteService operatorLogsWriteService,
@@ -162,6 +164,7 @@ public class ItemsController {
 		this.goodsPresaleConfigSaveService = goodsPresaleConfigSaveService;
 		this.itemsRepositoryForPresale = itemsRepositoryForPresale;
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
+		this.goodsPresaleStockService = goodsPresaleStockService;
 		this.itemsAuditUpdateService = itemsAuditUpdateService;
 		this.operatorLogsWriteService = operatorLogsWriteService;
 		this.objectMapper = objectMapper;
@@ -915,6 +918,8 @@ public class ItemsController {
 		long companyId = companyObj instanceof Number cn ? cn.longValue()
 				: Long.parseLong(String.valueOf(companyObj));
 		goodsPresaleConfigSaveService.save(companyId, goodsId, presale, operatorId);
+		// F-205（ECX-10822）：预售库存随商品保存落库（spec_items[]/顶层两形态，S4 enabled=false 忽略）
+		goodsPresaleStockService.saveStocksFromGoodsSave(companyId, goodsId, presale, merged);
 	}
 
 	@GetMapping(value = "/items/{goods_id}/presale", name = "预售配置回显")

@@ -56,6 +56,16 @@ public class GoodsPresaleConfigRepository {
 				.collect(Collectors.toSet());
 	}
 
+	/** 查指定商品中「预售进行中」的配置行（列表标识富化用）：enabled=1 且 end_status != ended。 */
+	public List<GoodsPresaleConfig> findActivePresaleConfigs(long companyId, java.util.Collection<Long> goodsIds) {
+		LambdaQueryWrapper<GoodsPresaleConfig> w = new LambdaQueryWrapper<>();
+		w.eq(GoodsPresaleConfig::getCompanyId, companyId)
+				.in(GoodsPresaleConfig::getGoodsId, goodsIds)
+				.eq(GoodsPresaleConfig::getEnabled, true)
+				.ne(GoodsPresaleConfig::getEndStatus, "ended");
+		return mapper.selectList(w);
+	}
+
 	/** 查到期的预售结束处理候选（F-204/N1）：开关开、未标记结束、支付窗口已截止。 */
 	public List<GoodsPresaleConfig> listDueForEndProcessing(int now, int limit) {
 		LambdaQueryWrapper<GoodsPresaleConfig> w = new LambdaQueryWrapper<>();

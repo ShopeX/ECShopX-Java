@@ -50,6 +50,98 @@ public class GoodsPresaleStockService {
 		}
 	}
 
+	/**
+	 * 商品保存报文（S1 嵌入）中的预售库存提取与保存（ECX-10822 对齐 spec_items 结构）。
+	 *
+	 * <p>多规格 = spec_items[].presale_stock（按 item_id 或 item_bn 对应 SKU）；
+	 * 单规格（nospec）= 顶层 presale_stock（唯一 SKU）；enabled=false 忽略（S4）。
+	 *
+	 * @return 写入的 SKU 数
+	 */
+	public int saveStocksFromGoodsSave(
+			long companyId, long goodsId, Map<?, ?> presale, Map<?, ?> merged) {
+		if (!truthy(presale.get("enabled"))) {
+			return 0;
+		}
+		List<cn.shopex.ecshopx.goods.domain.Items> skus =
+				itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		Map<Long, Integer> stockByItemId = new java.util.LinkedHashMap<>();
+		List<Map<String, Object>> specItems = asMapList(merged.get("spec_items"));
+		if (!specItems.isEmpty()) {
+			for (Map<String, Object> row : specItems) {
+				Object stockRaw = row.get("presale_stock");
+				if (stockRaw == null) {
+					continue;
+				}
+				long itemId = resolveSkuItemId(row, skus);
+				if (itemId > 0) {
+					stockByItemId.put(itemId, toInt(stockRaw));
+				}
+			}
+		} else if (skus.size() == 1 && merged.get("presale_stock") != null) {
+			stockByItemId.put(skus.get(0).getItemId(), toInt(merged.get("presale_stock")));
+		}
+		if (stockByItemId.isEmpty()) {
+			return 0;
+		}
+		for (Map.Entry<Long, Integer> e : stockByItemId.entrySet()) {
+			itemsRepository.updatePresaleStockByCompanyAndItem(companyId, e.getKey(), e.getValue());
+		}
+		return stockByItemId.size();
+	}
+
+	private static List<Map<String, Object>> asMapList(Object raw) {
+		if (raw instanceof List<?> list) {
+			List<Map<String, Object>> out = new java.util.ArrayList<>();
+			for (Object o : list) {
+				if (o instanceof Map<?, ?> m) {
+					out.add((Map<String, Object>) m);
+				}
+			}
+			return out;
+		}
+		return List.of();
+	}
+
+	private static long resolveSkuItemId(Map<String, Object> row, List<cn.shopex.ecshopx.goods.domain.Items> skus) {
+		Object idRaw = row.get("item_id");
+		if (idRaw instanceof Number n && n.longValue() > 0) {
+			return n.longValue();
+		}
+		Object bn = row.get("item_bn");
+		if (bn != null) {
+			String b = String.valueOf(bn).trim();
+			for (cn.shopex.ecshopx.goods.domain.Items it : skus) {
+				if (b.equals(it.getItemBn())) {
+					return it.getItemId();
+				}
+			}
+		}
+		return 0L;
+	}
+
+	private static int toInt(Object v) {
+		if (v instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(String.valueOf(v).trim());
+		} catch (NumberFormatException e) {
+			return -1;
+		}
+	}
+
+	private static boolean truthy(Object value) {
+		if (value == null) {
+			return false;
+		}
+		if (value instanceof Boolean b) {
+			return b;
+		}
+		String s = String.valueOf(value);
+		return "true".equalsIgnoreCase(s) || "1".equals(s);
+	}
+
 	/** 预售下单扣减，库存不足返回 false（AC-005；条件原子更新，并发下不为负）。 */
 	public boolean tryDecrease(long itemId, int qty) {
 		return itemsRepository.decreasePresaleStock(itemId, qty);
