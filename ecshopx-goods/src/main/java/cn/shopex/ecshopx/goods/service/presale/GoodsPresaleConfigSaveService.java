@@ -95,7 +95,6 @@ public class GoodsPresaleConfigSaveService {
 	public GoodsPresaleConfig save(long companyId, long goodsId, Map<String, Object> payload) {
 		return save(companyId, goodsId, payload, null);
 	}
-
 	/**
 	 * 带操作人的保存入口：开启预售时在同一事务内清理推荐关系并记审计（F-209 AC-002）。
 	 *
@@ -342,6 +341,36 @@ public class GoodsPresaleConfigSaveService {
 		Object value = payload.get(key);
 		if (value != null) {
 			consumer.accept(value);
+		}
+	}
+
+	/** 原型 v-model 别名归一（ECX-10977 联调兼容）：snake_case 为主，缺省时取原型名。
+	 * 直接改传入 Map，使配置保存与库存提取共用同一套键。 */
+	private static void normalizeAliases(Map<String, Object> presale) {
+		copyIfAbsent(presale, "presaleType", "presale_type");
+		copyIfAbsent(presale, "collectionMode", "deposit_mode");
+		copyIfAbsent(presale, "depositPercent", "deposit_ratio");
+		copyIfAbsent(presale, "depositAmount", "deposit_amount");
+		copyIfAbsent(presale, "depositRefundable", "deposit_refundable");
+		copyIfAbsent(presale, "depositStart", "deposit_start");
+		copyIfAbsent(presale, "depositEnd", "deposit_end");
+		copyIfAbsent(presale, "tailStart", "tail_start");
+		copyIfAbsent(presale, "tailEnd", "tail_end");
+		copyIfAbsent(presale, "fullStart", "full_start");
+		copyIfAbsent(presale, "fullEnd", "full_end");
+		copyIfAbsent(presale, "shippingMode", "ship_rule");
+		copyIfAbsent(presale, "shippingDate", "ship_date");
+		copyIfAbsent(presale, "tailPaymentDays", "ship_days");
+		copyIfAbsent(presale, "limitEnabled", "limit_enabled");
+		copyIfAbsent(presale, "limit", "limit_num");
+		copyIfAbsent(presale, "specialUserOnly", "special_user_only");
+		copyIfAbsent(presale, "memberLevels", "grade_ids");
+		copyIfAbsent(presale, "afterPresaleAction", "end_action");
+	}
+
+	private static void copyIfAbsent(Map<String, Object> m, String from, String to) {
+		if (!m.containsKey(to) && m.containsKey(from)) {
+			m.put(to, m.get(from));
 		}
 	}
 

@@ -640,6 +640,19 @@ public class ItemsRepository {
 		return mapper.selectList(w);
 	}
 
+	/** 按公司+item_id 集合批量更新赠品标记（ECX-10835 平台侧双写）。 */
+	public int updateIsGiftByCompanyAndItemIds(long companyId, Collection<Long> itemIds, boolean isGift) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return 0;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();
+		u.eq(Items::getCompanyId, companyId).in(Items::getItemId, itemIds);
+		u.set(Items::getIsGift, isGift);
+		u.set(Items::getUpdated, now);
+		return mapper.update(null, u);
+	}
+
 	public void updateIsGiftByCompanyAndGoodsId(long companyId, long goodsId, boolean isGift) {
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<Items> u = new LambdaUpdateWrapper<>();

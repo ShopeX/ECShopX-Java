@@ -128,13 +128,34 @@ public class SupplierItemsRepository {
 		return mapper.selectOne(w);
 	}
 
-	public List<SupplierItems> listByCompanyIdAndGoodsId(long companyId, long goodsId) {
-		return listByCompanyIdAndGoodsId(companyId, goodsId, false);
+	/** 按公司+商品批量更新赠品标记（ECX-10835 供应商批量赠品）。 */
+	public int updateIsGiftByCompanyAndGoodsId(long companyId, long goodsId, boolean isGift) {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SupplierItems> u =
+				new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+		u.eq(SupplierItems::getCompanyId, companyId)
+				.eq(SupplierItems::getGoodsId, goodsId);
+		u.set(SupplierItems::getIsGift, isGift);
+		u.set(SupplierItems::getUpdated, now);
+		return mapper.update(null, u);
 	}
 
-	public List<SupplierItems> listByCompanyIdAndGoodsId(
-			long companyId, long goodsId, boolean priceGreaterThanZero) {
-		LambdaQueryWrapper<SupplierItems> w = new LambdaQueryWrapper<>();
+	/** 按公司+商品批量更新审核状态（ECX-10835 供应商赠品下架审核）。 */
+	public int updateAuditStatusByCompanyAndGoodsId(long companyId, long goodsId, String auditStatus) {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SupplierItems> u =
+				new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+		u.eq(SupplierItems::getCompanyId, companyId)
+				.eq(SupplierItems::getGoodsId, goodsId);
+		u.set(SupplierItems::getAuditStatus, auditStatus);
+		u.set(SupplierItems::getUpdated, now);
+		return mapper.update(null, u);
+	}
+
+	/** 按公司+商品查 SKU，可选只取价格大于 0 的行（镜像 ItemsRepository 同名逻辑，ECX-10835）。 */
+	public List<SupplierItems> listByCompanyIdAndGoodsId(long companyId, long goodsId, boolean priceGreaterThanZero) {
+		com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SupplierItems> w =
+				new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
 		w.eq(SupplierItems::getCompanyId, companyId).eq(SupplierItems::getGoodsId, goodsId);
 		if (priceGreaterThanZero) {
 			w.gt(SupplierItems::getPrice, 0);
@@ -142,14 +163,10 @@ public class SupplierItemsRepository {
 		return mapper.selectList(w);
 	}
 
-	public void updateIsGiftByCompanyAndGoodsId(long companyId, long goodsId, boolean isGift) {
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		u.eq(SupplierItems::getCompanyId, companyId)
-				.eq(SupplierItems::getGoodsId, goodsId)
-				.set(SupplierItems::getIsGift, isGift)
-				.set(SupplierItems::getUpdated, now);
-		mapper.update(null, u);
+	public List<SupplierItems> listByCompanyIdAndGoodsId(long companyId, long goodsId) {
+		LambdaQueryWrapper<SupplierItems> w = new LambdaQueryWrapper<>();
+		w.eq(SupplierItems::getCompanyId, companyId).eq(SupplierItems::getGoodsId, goodsId);
+		return mapper.selectList(w);
 	}
 
 	public void updateIsSyncPlatformByGoodsId(long companyId, long goodsId, int isSyncPlatform) {
@@ -173,16 +190,6 @@ public class SupplierItemsRepository {
 		w.eq(SupplierItems::getCompanyId, companyId).eq(SupplierItems::getGoodsId, goodsId).last("LIMIT 1");
 		SupplierItems row = mapper.selectOne(w);
 		return row != null && row.getIsSyncPlatform() != null && row.getIsSyncPlatform() == 1;
-	}
-
-	public int updateAuditStatusByGoodsId(long companyId, long goodsId, String auditStatus) {
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		u.eq(SupplierItems::getCompanyId, companyId)
-				.eq(SupplierItems::getGoodsId, goodsId)
-				.set(SupplierItems::getAuditStatus, auditStatus)
-				.set(SupplierItems::getUpdated, now);
-		return mapper.update(null, u);
 	}
 
 	public void updateAuditByGoodsId(long companyId, long goodsId, SupplierItemsAuditPatch patch) {
@@ -218,35 +225,6 @@ public class SupplierItemsRepository {
 				.set(SupplierItems::getTemplatesId, templatesId)
 				.set(SupplierItems::getUpdated, now);
 		mapper.update(null, u);
-	}
-
-	/** 按 default_item_id 将审核状态置为指定值（含已 approved，用于批量改运费模板后自动进审）。 */
-	public int updateAuditStatusByDefaultItemIdAndCompany(
-			long defaultItemId, long companyId, String auditStatus) {
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		u.eq(SupplierItems::getDefaultItemId, defaultItemId)
-				.eq(SupplierItems::getCompanyId, companyId)
-				.set(SupplierItems::getAuditStatus, auditStatus)
-				.set(SupplierItems::getUpdated, now);
-		return mapper.update(null, u);
-	}
-
-	/**
-	 * 按 company_id + (item_id 或 default_item_id) 更新 audit_status（含已 approved，用于批量改库存后自动进审）。
-	 */
-	public int updateAuditStatusByCompanyAndProductKey(
-			long companyId, long keyItemId, boolean keyIsDefaultItemId, String auditStatus) {
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		u.eq(SupplierItems::getCompanyId, companyId);
-		if (keyIsDefaultItemId) {
-			u.eq(SupplierItems::getDefaultItemId, keyItemId);
-		} else {
-			u.eq(SupplierItems::getItemId, keyItemId);
-		}
-		u.set(SupplierItems::getAuditStatus, auditStatus).set(SupplierItems::getUpdated, now);
-		return mapper.update(null, u);
 	}
 
 	/**

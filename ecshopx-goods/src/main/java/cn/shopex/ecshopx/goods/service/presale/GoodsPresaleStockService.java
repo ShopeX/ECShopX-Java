@@ -78,8 +78,13 @@ public class GoodsPresaleStockService {
 					stockByItemId.put(itemId, toInt(stockRaw));
 				}
 			}
-		} else if (skus.size() == 1 && merged.get("presale_stock") != null) {
-			stockByItemId.put(skus.get(0).getItemId(), toInt(merged.get("presale_stock")));
+		} else if (skus.size() == 1) {
+			// 单规格：预售库存收在 presale.presale_stock（2026-11-06 联调拍板），兼容顶层
+			Object stockRaw = presale.get("presale_stock") != null
+					? presale.get("presale_stock") : merged.get("presale_stock");
+			if (stockRaw != null) {
+				stockByItemId.put(skus.get(0).getItemId(), toInt(stockRaw));
+			}
 		}
 		if (stockByItemId.isEmpty()) {
 			return 0;
