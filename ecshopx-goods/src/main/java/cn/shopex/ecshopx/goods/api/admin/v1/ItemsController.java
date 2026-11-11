@@ -94,6 +94,7 @@ public class ItemsController {
 	private final cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService;
 	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleStockService goodsPresaleStockService;
+	private final cn.shopex.ecshopx.goods.service.presale.GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher;
 
 	private final ItemsAuditUpdateService itemsAuditUpdateService;
 	private final OperatorLogsWriteService operatorLogsWriteService;
@@ -131,6 +132,7 @@ public class ItemsController {
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigSaveService goodsPresaleConfigSaveService,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService goodsPresaleDisplayService,
 			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleStockService goodsPresaleStockService,
+			cn.shopex.ecshopx.goods.service.presale.GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher,
 			cn.shopex.ecshopx.goods.repository.ItemsRepository itemsRepositoryForPresale,
 			ItemsAuditUpdateService itemsAuditUpdateService,
 			OperatorLogsWriteService operatorLogsWriteService,
@@ -165,6 +167,7 @@ public class ItemsController {
 		this.itemsRepositoryForPresale = itemsRepositoryForPresale;
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
 		this.goodsPresaleStockService = goodsPresaleStockService;
+		this.goodsPresaleAdminDetailEnricher = goodsPresaleAdminDetailEnricher;
 		this.itemsAuditUpdateService = itemsAuditUpdateService;
 		this.operatorLogsWriteService = operatorLogsWriteService;
 		this.objectMapper = objectMapper;
@@ -902,6 +905,36 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	/** 废弃路径 {@code GET /items/{goodsId}/presale} 与详情回显共用的最小 detail 桩。 */
+	private Map<String, Object> buildPresaleEchoDetailStub(long companyId, long goodsId) {
+		Map<String, Object> stub = new LinkedHashMap<>();
+		stub.put("goods_id", goodsId);
+		java.util.List<cn.shopex.ecshopx.goods.domain.Items> skus =
+				itemsRepositoryForPresale.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus.isEmpty()) {
+			stub.put("nospec", true);
+			stub.put("spec_items", List.of());
+			return stub;
+		}
+		cn.shopex.ecshopx.goods.domain.Items anchor = skus.stream()
+				.filter(s -> Boolean.TRUE.equals(s.getIsDefault()))
+				.findFirst()
+				.orElse(skus.get(0));
+		String nospecRaw = anchor.getNospec();
+		boolean single = !StringUtils.hasText(nospecRaw) || "true".equalsIgnoreCase(nospecRaw.trim());
+		stub.put("nospec", single);
+		if (!single) {
+			java.util.List<Map<String, Object>> specItems = new java.util.ArrayList<>();
+			for (cn.shopex.ecshopx.goods.domain.Items sku : skus) {
+				specItems.add(new LinkedHashMap<>(Map.of("item_id", sku.getItemId())));
+			}
+			stub.put("spec_items", specItems);
+		} else {
+			stub.put("spec_items", List.of());
+		}
+		return stub;
+	}
+
 	@Activated(routeAlias = "goods.items.lists")
 	/** F-201/F-211：presale 子对象随商品保存落库（POST 创建 / PUT 编辑共用，契约 S1）。 */
 	@SuppressWarnings("unchecked")
@@ -945,10 +978,15 @@ public class ItemsController {
 		Object companyRaw = ud.get("company_id");
 		long companyId = companyRaw instanceof Number n ? n.longValue()
 				: Long.parseLong(String.valueOf(companyRaw));
-		Map<String, Object> view = goodsPresaleDisplayService.displayForGoods(companyId, goodsId,
-				(int) (System.currentTimeMillis() / 1000L), null);
-		view.put("member_level_options", List.of());
-		view.put("note", "memberLevelOptions 来源 membercard_grade（R2 口径验证点，暂空）");
+		Map<String, Object> stub = buildPresaleEchoDetailStub(companyId, goodsId);
+		goodsPresaleAdminDetailEnricher.applyToAdminDetail(companyId, stub);
+		Map<String, Object> view = new LinkedHashMap<>();
+		view.put("presale", stub.get("presale"));
+		view.put("member_level_options", stub.get("member_level_options"));
+		Object specItems = stub.get("spec_items");
+		if (specItems instanceof List<?> list && !list.isEmpty()) {
+			view.put("spec_items", specItems);
+		}
 		return ResponseEntity.ok(ApiResult.ok(view));
 	}
 

@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleAdminDetailEnricher;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
 import cn.shopex.ecshopx.goods.service.SupplierItemsListMultiLangApplier;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -57,6 +58,7 @@ public class GoodsItemsDetailFacadeService {
 	private final SupplierItemsListMultiLangApplier supplierItemsListMultiLangApplier;
 	private final ObjectMapper objectMapper;
 	private final LangueProperties langueProperties;
+	private final GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher;
 
 	public GoodsItemsDetailFacadeService(ItemsRepository itemsRepository, ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
 			DistributorItemsDetailMergeService distributorItemsDetailMergeService, SupplierItemsDetailCoreService supplierItemsDetailCoreService,
@@ -64,7 +66,7 @@ public class GoodsItemsDetailFacadeService {
 			ItemsDetailTagListEnricher itemsDetailTagListEnricher,
 			ItemsDetailSpecDisplayService itemsDetailSpecDisplayService, ItemsListMultiLangApplier itemsListMultiLangApplier,
 			SupplierItemsListMultiLangApplier supplierItemsListMultiLangApplier, ObjectMapper objectMapper,
-			LangueProperties langueProperties) {
+			LangueProperties langueProperties, GoodsPresaleAdminDetailEnricher goodsPresaleAdminDetailEnricher) {
 		this.itemsRepository = itemsRepository;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.distributorItemsDetailMergeService = distributorItemsDetailMergeService;
@@ -77,6 +79,7 @@ public class GoodsItemsDetailFacadeService {
 		this.supplierItemsListMultiLangApplier = supplierItemsListMultiLangApplier;
 		this.objectMapper = objectMapper;
 		this.langueProperties = langueProperties;
+		this.goodsPresaleAdminDetailEnricher = goodsPresaleAdminDetailEnricher;
 	}
 
 	public Map<String, Object> getDetail(HttpServletRequest request, Map<String, Object> jwt, long itemId, String authorizerAppId) {
@@ -162,6 +165,7 @@ public class GoodsItemsDetailFacadeService {
 			itemsListMultiLangApplier.applyToRows(companyId, countryCode, List.of(detail));
 		}
 
+		goodsPresaleAdminDetailEnricher.applyToAdminDetail(companyId, detail);
 		parseIntroJsonIfNeeded(detail);
 		return detail;
 	}

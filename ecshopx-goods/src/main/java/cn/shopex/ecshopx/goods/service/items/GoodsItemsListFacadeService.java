@@ -841,7 +841,7 @@ public class GoodsItemsListFacadeService {
 		return itemStoreService.getPlatformWarningStore(companyId);
 	}
 
-	/** F-100/F-211（ECX-10653）：商品行预售标识（is_presale/presale_type/presale_status/presale_flag）。 */
+	/** F-100/F-211（ECX-10653）：商品行预售标识（is_presale；进行中另含 presale_type / presale_status）。 */
 	@SuppressWarnings("unchecked")
 	private void enrichPresaleMarkers(long companyId, List<Map<String, Object>> rows) {
 		if (rows == null || rows.isEmpty()) {
@@ -856,17 +856,13 @@ public class GoodsItemsListFacadeService {
 				goodsIds.add(Long.parseLong(s));
 			}
 		}
-		if (goodsIds.isEmpty()) {
-			return;
-		}
-		List<cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> configs =
-				goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, goodsIds);
-		if (configs.isEmpty()) {
-			return;
-		}
 		java.util.Map<Long, cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> byGoods = new java.util.HashMap<>();
-		for (cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig c : configs) {
-			byGoods.put(c.getGoodsId(), c);
+		if (!goodsIds.isEmpty()) {
+			List<cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> configs =
+					goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, goodsIds);
+			for (cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig c : configs) {
+				byGoods.put(c.getGoodsId(), c);
+			}
 		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		for (Map<String, Object> row : rows) {
@@ -886,7 +882,6 @@ public class GoodsItemsListFacadeService {
 			row.put("is_presale", true);
 			row.put("presale_type", cfg.getPresaleType());
 			row.put("presale_status", now < wsl ? "not_started" : (now > wel ? "ended" : "in_progress"));
-			row.put("presale_flag", deposit ? "deposit_presale" : "presale");
 		}
 	}
 
@@ -1208,6 +1203,7 @@ public class GoodsItemsListFacadeService {
 		}
 
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichPresaleMarkers(companyId, rows);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("list", rows);
@@ -1569,6 +1565,7 @@ public class GoodsItemsListFacadeService {
 		}
 
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichPresaleMarkers(companyId, rows);
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("list", rows);
@@ -1601,6 +1598,7 @@ public class GoodsItemsListFacadeService {
 		itemsListMultiLangApplier.applyToRows(companyId, acceptLanguageHeader, rows);
 		goodsItemsListEnrichmentService.enrichAll(companyId, rows, false, null);
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichPresaleMarkers(companyId, rows);
 		LinkedHashMap<String, Object> out = new LinkedHashMap<>();
 		out.put("total_count", total);
 		out.put("list", rows);

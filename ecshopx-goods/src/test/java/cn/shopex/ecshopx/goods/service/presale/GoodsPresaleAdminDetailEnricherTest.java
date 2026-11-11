@@ -1,0 +1,113 @@
+package cn.shopex.ecshopx.goods.service.presale;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+/** ECX-10653 管理端详情预售回显与保存报文同形。 */
+@ExtendWith(MockitoExtension.class)
+class GoodsPresaleAdminDetailEnricherTest {
+
+	private static final long COMPANY_ID = 38L;
+	private static final long GOODS_ID = 8230L;
+
+	@Mock GoodsPresaleConfigRepository presaleConfigRepository;
+	@Mock ItemsRepository itemsRepository;
+
+	private GoodsPresaleAdminDetailEnricher enricher;
+
+	@BeforeEach
+	void setUp() {
+		enricher = new GoodsPresaleAdminDetailEnricher(presaleConfigRepository, itemsRepository, new ObjectMapper());
+	}
+
+	@Test
+	void nospec_putsPresaleStockOnPresaleObject() {
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("full");
+		cfg.setFullStart(1);
+		cfg.setFullEnd(2);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(cfg);
+		Items sku = new Items();
+		sku.setItemId(GOODS_ID);
+		sku.setPresaleStock(88);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
+				.thenReturn(List.of(sku));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("nospec", true);
+		detail.put("spec_items", new ArrayList<>());
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("enabled", true).containsEntry("presale_type", "full")
+				.containsEntry("presale_stock", 88);
+		assertThat(detail.get("spec_items")).isEqualTo(List.of());
+	}
+
+	@Test
+	void multiSpec_putsPresaleStockOnSpecItemsRows() {
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("deposit");
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(cfg);
+		Items a = new Items();
+		a.setItemId(100L);
+		a.setPresaleStock(10);
+		Items b = new Items();
+		b.setItemId(101L);
+		b.setPresaleStock(20);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
+				.thenReturn(List.of(a, b));
+
+		List<Map<String, Object>> specItems = new ArrayList<>();
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 100L, "price", 1)));
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 101L, "price", 2)));
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("nospec", false);
+		detail.put("spec_items", specItems);
+
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		assertThat(specItems.get(0)).containsEntry("presale_stock", 10);
+		assertThat(specItems.get(1)).containsEntry("presale_stock", 20);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).doesNotContainKey("presale_stock");
+	}
+
+	@Test
+	void noConfig_returnsEnabledFalse() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(null);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
+				.thenReturn(List.of());
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("nospec", true);
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("enabled", false);
+	}
+}

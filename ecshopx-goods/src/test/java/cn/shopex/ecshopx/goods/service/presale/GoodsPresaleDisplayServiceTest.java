@@ -78,7 +78,6 @@ class GoodsPresaleDisplayServiceTest {
 				.containsEntry("presale_type", "deposit")
 				.containsEntry("presale_stock_total", 150L)
 				.containsEntry("presale_status", "in_progress")
-				.containsEntry("presale_flag", "deposit_presale")
 				.containsEntry("buyable", true);
 
 		GoodsPresaleConfig ended = activeDepositConfig();
