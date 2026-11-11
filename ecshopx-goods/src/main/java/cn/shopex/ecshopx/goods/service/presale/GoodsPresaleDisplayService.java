@@ -83,7 +83,7 @@ public class GoodsPresaleDisplayService {
 				}
 				skuViews.add(sv);
 			}
-			view.put("skus", skuViews);
+			view.put("spec_items", skuViews);
 			long stockTotal = skus.stream()
 					.mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock())
 					.sum();

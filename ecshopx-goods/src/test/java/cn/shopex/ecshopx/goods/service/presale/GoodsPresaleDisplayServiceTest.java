@@ -104,7 +104,7 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(view.get("buyable")).isEqualTo(true); // 商品级可购性：窗口内且库存>0（本次请购数余量见 skus.purchasable_qty）
 
 		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> skus = (List<Map<String, Object>>) view.get("skus");
+		List<Map<String, Object>> skus = (List<Map<String, Object>>) view.get("spec_items");
 		assertThat(skus.get(0)).containsEntry("presale_stock", 5)
 				.containsEntry("purchasable", false)
 				.containsEntry("reason", "预售库存不足");
