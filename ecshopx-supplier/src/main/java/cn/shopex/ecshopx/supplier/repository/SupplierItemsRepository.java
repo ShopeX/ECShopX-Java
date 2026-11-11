@@ -152,6 +152,11 @@ public class SupplierItemsRepository {
 		return mapper.update(null, u);
 	}
 
+	/** 与 develop / ItemsIsGiftBatchUpdateService 调用名一致，委托 {@link #updateAuditStatusByCompanyAndGoodsId}。 */
+	public int updateAuditStatusByGoodsId(long companyId, long goodsId, String auditStatus) {
+		return updateAuditStatusByCompanyAndGoodsId(companyId, goodsId, auditStatus);
+	}
+
 	/** 按公司+商品查 SKU，可选只取价格大于 0 的行（镜像 ItemsRepository 同名逻辑，ECX-10835）。 */
 	public List<SupplierItems> listByCompanyIdAndGoodsId(long companyId, long goodsId, boolean priceGreaterThanZero) {
 		com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SupplierItems> w =
