@@ -205,9 +205,9 @@ public class WxappOrderListFilterAssembler {
 				f.put("ziti_status", "PENDING");
 			}
 			case 5 -> {
-				// 待付款 = 未付任何款项（预售单付了定金后为 ADVANCE_PAY，归入全部/待发货流转，不在待付款）
+				// 待付款 = 还有钱要付（ECX-10653）：普通未付款单 + 预售待付定金/待付尾款单
+				// （预售单全付清时状态机才置 order_status=PAYED，故 NOTPAY 天然涵盖待付定金/待付尾款）
 				f.put("order_status", "NOTPAY");
-				f.put("pay_status", "NOTPAY");
 			}
 			case 6 -> {
 				// F-108/Q9（ECX-10653）：待发货 = 已付清 + 未发货/部分发货 + 未自提
