@@ -165,6 +165,12 @@ public class WxappOrderListFilterAssembler {
 				paramMap.containsKey("self_delivery_operator_id") && truthyParam(paramMap.get("self_delivery_operator_id"));
 
 		boolean salesManMode = false;
+		if (truthyParam(paramMap.get("promoter_user_id")) && truthyParam(paramMap.get("isSalesmanPage"))) {
+			salesManMode = true;
+			f.remove("user_id");
+			f.put("salesman_id", longVal(paramMap.get("promoter_user_id")));
+			f.put("order_source", "salesperson");
+		}
 		if (!salesManMode && !f.containsKey("distributor_id") && !selfDeliveryOpTruthy) {
 			f.put("user_id", auth.get("user_id"));
 		}
@@ -198,10 +204,18 @@ public class WxappOrderListFilterAssembler {
 				f.put("order_status", "PAYED");
 				f.put("ziti_status", "PENDING");
 			}
-			case 5 -> f.put("order_status", "NOTPAY");
+			case 5 -> {
+				// 待付款 = 未付任何款项（预售单付了定金后为 ADVANCE_PAY，归入全部/待发货流转，不在待付款）
+				f.put("order_status", "NOTPAY");
+				f.put("pay_status", "NOTPAY");
+			}
 			case 6 -> {
+				// F-108/Q9（ECX-10653）：待发货 = 已付清 + 未发货/部分发货 + 未自提
+				// 预售单 pay_status=PAYED 才算全付清（ADVANCE_PAY/TAIL_PAY 中间态不归入）
 				f.put("order_status", "PAYED");
+				f.put("pay_status", "PAYED");
 				f.put("ziti_status", "NOTZITI");
+				f.put("delivery_status|in", java.util.List.of("PENDING", "PARTAIL"));
 			}
 			case 7 -> {
 				f.put("order_status", "DONE");

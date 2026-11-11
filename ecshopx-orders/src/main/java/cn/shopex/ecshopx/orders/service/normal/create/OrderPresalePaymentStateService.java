@@ -136,6 +136,10 @@ public class OrderPresalePaymentStateService {
 		LambdaUpdateWrapper<NormalOrders> u = new LambdaUpdateWrapper<>();
 		u.eq(NormalOrders::getOrderId, orderId);
 		u.set(NormalOrders::getPayStatus, payStatus);
+		// 全款付清时同步 order_status=PAYED（镜像普通订单已付状态，供列表 Tab 条件命中）
+		if ("PAYED".equals(payStatus)) {
+			u.set(NormalOrders::getOrderStatus, "PAYED");
+		}
 		u.set(NormalOrders::getUpdateTime, (int) (Instant.now().getEpochSecond()));
 		orderMapper.update(null, u);
 	}
