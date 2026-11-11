@@ -13,6 +13,8 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleGiftMutexService;
 import cn.shopex.ecshopx.promotions.service.ItemCreatePromotionGuardService;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +29,9 @@ class ItemsIsGiftBatchUpdateServiceTest {
 	private ItemsRepository itemsRepository;
 
 	@Mock
+	private SupplierItemsRepository supplierItemsRepository;
+
+	@Mock
 	private ItemCreatePromotionGuardService itemCreatePromotionGuardService;
 
 	@Mock
@@ -36,11 +41,42 @@ class ItemsIsGiftBatchUpdateServiceTest {
 	private ItemsIsGiftBatchUpdateService service;
 
 	@Test
-	void supplierIsRejected() {
+	void supplierSetsGiftWritesSupplierAndLinkedPlatformAndProcessing() {
+		SupplierItems sku = new SupplierItems();
+		sku.setItemId(9001L);
+		sku.setPrice(100);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(38L, 337L, false)).thenReturn(List.of(sku));
+
+		Items linked = new Items();
+		linked.setItemId(5001L);
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(38L, List.of(9001L))).thenReturn(List.of(linked));
+
+		service.batchUpdateItemGift(38L, "supplier", List.of(337L), "true");
+
+		verify(itemCreatePromotionGuardService)
+				.checkNotFinishedActivityValid(eq(38L), eq(true), eq(List.of(9001L)), eq(List.of(337L)));
+		verify(supplierItemsRepository).updateIsGiftByCompanyAndGoodsId(38L, 337L, true);
+		verify(itemsRepository).updateIsGiftByCompanyAndItemIds(38L, List.of(5001L), true);
+		verify(supplierItemsRepository).updateAuditStatusByGoodsId(38L, 337L, "processing");
+		verify(itemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
+	}
+
+	@Test
+	void supplierNonGiftRejectsWhenZeroPriceSkuExists() {
+		SupplierItems zero = new SupplierItems();
+		zero.setItemId(9001L);
+		zero.setPrice(0);
+		SupplierItems positive = new SupplierItems();
+		positive.setItemId(9002L);
+		positive.setPrice(100);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(38L, 337L, true)).thenReturn(List.of(positive));
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(38L, 337L, false))
+				.thenReturn(List.of(zero, positive));
+
 		assertThrows(
 				ResourceException.class,
-				() -> service.batchUpdateItemGift(38L, "supplier", List.of(337L), "true"));
-		verify(itemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
+				() -> service.batchUpdateItemGift(38L, "supplier", List.of(337L), "false"));
+		verify(supplierItemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
 	}
 
 	@Test
@@ -54,5 +90,6 @@ class ItemsIsGiftBatchUpdateServiceTest {
 
 		verify(itemsRepository).updateIsGiftByCompanyAndGoodsId(eq(38L), eq(8472L), eq(true));
 		verify(itemsRepository).updateIsGiftByCompanyAndGoodsId(eq(38L), eq(9000L), eq(true));
+		verify(supplierItemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
 	}
 }
