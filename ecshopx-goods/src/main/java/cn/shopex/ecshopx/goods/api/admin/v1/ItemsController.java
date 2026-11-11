@@ -907,11 +907,24 @@ public class ItemsController {
 	@SuppressWarnings("unchecked")
 	private void savePresaleIfNeeded(Map<?, ?> ud, Map<?, ?> merged, long goodsId) {
 		Object presaleRaw = merged.get("presale");
-		if (goodsId <= 0 || !(presaleRaw instanceof Map<?, ?> presaleMap)) {
+		if (goodsId <= 0 || presaleRaw == null) {
 			return;
 		}
-		Map<String, Object> presale = new LinkedHashMap<>();
-		presaleMap.forEach((k, v) -> presale.put(String.valueOf(k), v));
+		Map<String, Object> presale;
+		if (presaleRaw instanceof Map<?, ?> presaleMap) {
+			presale = new LinkedHashMap<>();
+			presaleMap.forEach((k, v) -> presale.put(String.valueOf(k), v));
+		} else if (presaleRaw instanceof String s && StringUtils.hasText(s)) {
+			// form-data/urlencoded 场景字段为字符串：兼容 JSON 字符串形态
+			try {
+				presale = objectMapper.readValue(s,
+						new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
+			} catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+				throw new BadRequestException("presale 配置格式错误");
+			}
+		} else {
+			return;
+		}
 		Object opRaw = ud.get("operator_id");
 		long operatorId = opRaw instanceof Number n2 ? n2.longValue() : 0L;
 		Object companyObj = ud.get("company_id");
