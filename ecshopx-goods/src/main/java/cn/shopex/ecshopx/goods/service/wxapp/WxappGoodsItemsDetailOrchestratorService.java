@@ -25,7 +25,6 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.items.DistributorItemsDetailMergeService;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
-import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.PlatformItemsDetailCoreService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemsDetailCoreService;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
@@ -57,8 +56,8 @@ public class WxappGoodsItemsDetailOrchestratorService {
 	private final SkuValidMarketingActivityService skuValidMarketingActivityService;
 	private final ObjectMapper objectMapper;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
-	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final LangueProperties langueProperties;
+	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 
 	public WxappGoodsItemsDetailOrchestratorService(MemberAccountService memberAccountService, ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository, WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
@@ -70,8 +69,8 @@ public class WxappGoodsItemsDetailOrchestratorService {
 			WxappGoodsItemsDetailPostEnrichmentService wxappGoodsItemsDetailPostEnrichmentService,
 			SkuValidMarketingActivityService skuValidMarketingActivityService, ObjectMapper objectMapper,
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
-			OnlineRuleInventoryService onlineRuleInventoryService,
-			LangueProperties langueProperties) {
+			LangueProperties langueProperties,
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher) {
 		this.memberAccountService = memberAccountService;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
@@ -86,8 +85,8 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		this.skuValidMarketingActivityService = skuValidMarketingActivityService;
 		this.objectMapper = objectMapper;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
-		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.langueProperties = langueProperties;
+		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 	}
 
 	public Map<String, Object> execute(HttpServletRequest request, long pathItemId, long companyId, long userId, String authorizerAppId, String viewMode,
@@ -127,8 +126,7 @@ public class WxappGoodsItemsDetailOrchestratorService {
 			throw new ResourceException("商品不存在或下架");
 		}
 		Map<String, Object> promotionActivityData =
-				wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
-						companyId, effectiveItemId, distributorId, userId);
+				wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(companyId, effectiveItemId, distributorId);
 		List<Long> limitItemIds = deriveLimitItemIds(promotionActivityData);
 		if (!limitItemIds.isEmpty() && !limitItemIds.contains(effectiveItemId)) {
 			effectiveItemId = limitItemIds.get(0);
@@ -169,19 +167,11 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		long gradeId = resolveGradeId(request, userId, companyId);
 		wxappGoodsItemsDetailPostEnrichmentService.runPostSteps16Through28(result, companyId, userId, distributorId, gradeId, needTdk, promotionActivityData,
 				effectiveItemId, groupMinBaselineStore, request);
-		boolean shopScreen = ItemLogisticsStoreEnricher.isShopScreenParam(request.getParameter("isShopScreen"));
 		if (!preview) {
+			boolean shopScreen = ItemLogisticsStoreEnricher.isShopScreenParam(request.getParameter("isShopScreen"));
 			itemLogisticsStoreEnricher.enrichDetailForWxapp(companyId, distributorId, result, shopScreen);
 		}
-		// ECX-11482：与价库存小接口一致——standard 且非大屏/非活动跳过/非供应商时走线上规则合并
-		if ("standard".equals(productModel)
-				&& !shopScreen
-				&& !isActivitySkipType(activityType)
-				&& !isSupplierDetail(result)) {
-			onlineRuleInventoryService.applyMergedSellableToDetail(
-					result, companyId, distributorId, effectiveItemId);
-		}
-		stripIsTotalStore(result);
+		wxappGoodsPresaleEnricher.enrichDetail(companyId, result);
 		return result;
 	}
 
@@ -244,51 +234,6 @@ public class WxappGoodsItemsDetailOrchestratorService {
 			}
 		}
 		return v < 1L;
-	}
-
-	/** 活动/拼团/秒杀跳过分支（与 ItemLogisticsStoreEnricher / 价库存小接口一致） */
-	private static boolean isActivitySkipType(String activityType) {
-		return "group".equals(activityType) || "single_group".equals(activityType) || "seckill".equals(activityType);
-	}
-
-	private static boolean isSupplierDetail(Map<String, Object> data) {
-		if (data == null) {
-			return false;
-		}
-		return longValOf(data.get("supplier_id")) > 0L || longValOf(data.get("supplier_item_id")) > 0L;
-	}
-
-	/** C 端详情与列表一致：响应不返回 is_total_store（库字段仍保留）。 */
-	private static void stripIsTotalStore(Map<String, Object> detail) {
-		if (detail == null || detail.isEmpty()) {
-			return;
-		}
-		detail.remove("is_total_store");
-		Object specRaw = detail.get("spec_items");
-		if (!(specRaw instanceof List<?> list)) {
-			return;
-		}
-		for (Object o : list) {
-			if (o instanceof Map<?, ?> rm) {
-				@SuppressWarnings("unchecked")
-				Map<String, Object> row = (Map<String, Object>) rm;
-				row.remove("is_total_store");
-			}
-		}
-	}
-
-	private static long longValOf(Object v) {
-		if (v == null) {
-			return 0L;
-		}
-		if (v instanceof Number n) {
-			return n.longValue();
-		}
-		try {
-			return Long.parseLong(v.toString().trim());
-		} catch (NumberFormatException e) {
-			return 0L;
-		}
 	}
 
 	private long resolveGradeId(HttpServletRequest request, long userId, long companyId) {

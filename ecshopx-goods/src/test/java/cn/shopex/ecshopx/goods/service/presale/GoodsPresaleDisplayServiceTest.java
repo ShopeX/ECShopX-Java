@@ -64,6 +64,23 @@ class GoodsPresaleDisplayServiceTest {
 		return it;
 	}
 
+	/** C 端列表行嵌入 presale 与顶层 is_presale。 */
+	@Test
+	void applyPresaleToListRowsEmbedsPresaleObject() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10)));
+
+		Map<String, Object> row = new java.util.LinkedHashMap<>();
+		row.put("goods_id", GOODS_ID);
+		service.applyPresaleToListRows(COMPANY_ID, List.of(row), NOW, (c, r) -> GOODS_ID);
+
+		assertThat(row).containsEntry("is_presale", true).containsKey("presale");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) row.get("presale");
+		assertThat(presale).containsEntry("presale_stock_total", 10L);
+	}
+
 	/** F-100：列表返回预售标识、窗口、库存合计；非进行中预售不出现在结果。 */
 	@Test
 	void listDisplayReturnsActiveOnlyWithStockTotal() {

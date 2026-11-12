@@ -4,12 +4,12 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import org.springframework.stereotype.Service;
 
 /**
@@ -97,6 +97,55 @@ public class GoodsPresaleDisplayService {
 			}
 		}
 		return view;
+	}
+
+	/** F-100 单行（含非预售 {@code is_presale:false}）。 */
+	public Map<String, Object> displayForGoodsListRow(long companyId, long goodsId, int now) {
+		if (goodsId <= 0) {
+			return Map.of("is_presale", false);
+		}
+		for (Map<String, Object> row : displayForGoodsList(companyId, List.of(goodsId), now)) {
+			return row;
+		}
+		return Map.of("is_presale", false);
+	}
+
+	/**
+	 * C 端列表行嵌入 {@code presale}，并冗余顶层 {@code is_presale} 等卡片字段。
+	 *
+	 * @param goodsIdResolver {@code (companyId, row) -> goodsId}
+	 */
+	public void applyPresaleToListRows(
+			long companyId,
+			List<Map<String, Object>> rows,
+			int now,
+			BiFunction<Long, Map<String, Object>, Long> goodsIdResolver) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		for (Map<String, Object> row : rows) {
+			long goodsId = goodsIdResolver.apply(companyId, row);
+			Map<String, Object> presale = displayForGoodsListRow(companyId, goodsId, now);
+			row.put("presale", presale);
+			row.put("is_presale", presale.getOrDefault("is_presale", false));
+			if (Boolean.TRUE.equals(presale.get("is_presale"))) {
+				row.put("presale_type", presale.get("presale_type"));
+				row.put("presale_status", presale.get("presale_status"));
+			}
+		}
+	}
+
+	/** C 端详情根节点嵌入 {@code presale}（F-101/205）。 */
+	public void applyPresaleToDetail(long companyId, long goodsId, int now, Map<String, Object> detail) {
+		if (detail == null) {
+			return;
+		}
+		long gid = goodsId > 0 ? goodsId : 0L;
+		if (gid <= 0) {
+			detail.put("presale", Map.of("is_presale", false));
+			return;
+		}
+		detail.put("presale", displayForGoods(companyId, gid, now, null));
 	}
 
 	private Map<String, Object> baseView(GoodsPresaleConfig config, int now) {

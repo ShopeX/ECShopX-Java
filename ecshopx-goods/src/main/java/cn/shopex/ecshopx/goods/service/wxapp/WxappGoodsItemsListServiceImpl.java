@@ -32,12 +32,9 @@ import cn.shopex.ecshopx.goods.repository.ItemCrossBorderTaxQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
-import cn.shopex.ecshopx.goods.search.GoodsSearchFacade;
-import cn.shopex.ecshopx.goods.search.SearchEsProperties;
-import cn.shopex.ecshopx.goods.search.price.SearchMemberTierResolver;
-import cn.shopex.ecshopx.goods.search.query.GoodsSearchEsException;
-import cn.shopex.ecshopx.goods.search.query.GoodsSearchQuery;
+import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
 import cn.shopex.ecshopx.goods.service.pointsmall.PointsmallFrontBrandFilter;
 import cn.shopex.ecshopx.goods.service.pointsmall.PointsmallFrontBrandListService;
 import cn.shopex.ecshopx.goods.service.popularize.CompanyPopularizeConfigReadService;
@@ -60,15 +57,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 @Service
 public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListService {
-
-	private static final Logger log = LoggerFactory.getLogger(WxappGoodsItemsListServiceImpl.class);
 
 	private static final String LIST_ERR = "获取商品列表出错.";
 	private static final String SPECIAL_CHAR_MSG = "系统当前不支特殊字符搜索";
@@ -98,12 +91,11 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 	private final ItemsTagsRepository itemsTagsRepository;
 	private final DistributorCouponListAppendService distributorCouponListAppendService;
 	private final DistributorListQueryService distributorListQueryService;
-	private final WxappStandardDistributorSkuListReplaceService wxappStandardDistributorSkuListReplaceService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
 	private final LangueProperties langueProperties;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
-	private final SearchEsProperties searchEsProperties;
-	private final GoodsSearchFacade goodsSearchFacade;
-	private final SearchMemberTierResolver searchMemberTierResolver;
+	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 
 	public WxappGoodsItemsListServiceImpl(WxappGoodsItemsKeywordSpecialCharChecker wxappGoodsItemsKeywordSpecialCharChecker,
 			WxappGoodsItemsListParamBuilder wxappGoodsItemsListParamBuilder,
@@ -125,12 +117,11 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			ItemsTagsRepository itemsTagsRepository,
 			DistributorCouponListAppendService distributorCouponListAppendService,
 			DistributorListQueryService distributorListQueryService,
-			WxappStandardDistributorSkuListReplaceService wxappStandardDistributorSkuListReplaceService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService,
 			LangueProperties langueProperties,
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
-			SearchEsProperties searchEsProperties,
-			GoodsSearchFacade goodsSearchFacade,
-			SearchMemberTierResolver searchMemberTierResolver) {
+			WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher) {
 		this.wxappGoodsItemsKeywordSpecialCharChecker = wxappGoodsItemsKeywordSpecialCharChecker;
 		this.wxappGoodsItemsListParamBuilder = wxappGoodsItemsListParamBuilder;
 		this.promoterOnsaleGoodsIdsQueryService = promoterOnsaleGoodsIdsQueryService;
@@ -151,12 +142,11 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		this.itemsTagsRepository = itemsTagsRepository;
 		this.distributorCouponListAppendService = distributorCouponListAppendService;
 		this.distributorListQueryService = distributorListQueryService;
-		this.wxappStandardDistributorSkuListReplaceService = wxappStandardDistributorSkuListReplaceService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
 		this.langueProperties = langueProperties;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
-		this.searchEsProperties = searchEsProperties;
-		this.goodsSearchFacade = goodsSearchFacade;
-		this.searchMemberTierResolver = searchMemberTierResolver;
+		this.wxappGoodsPresaleEnricher = wxappGoodsPresaleEnricher;
 	}
 
 	@Override
@@ -184,12 +174,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			}
 		}
 
-		boolean defaultItemListRequest = resolveDefaultItemListFromRequest(request);
-		boolean skipKeywordDbLike = searchEsProperties.isEnabled()
-				&& defaultItemListRequest
-				&& !searchEsProperties.isLikeFallback();
-		LinkedHashMap<String, Object> params =
-				wxappGoodsItemsListParamBuilder.build(request, companyId, userId, skipKeywordDbLike);
+		LinkedHashMap<String, Object> params = wxappGoodsItemsListParamBuilder.build(request, companyId, userId);
 		if (promoterGoodsIds != null) {
 			params.put("goods_id", promoterGoodsIds);
 		}
@@ -214,21 +199,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			orchestrationParams.put(WxappGoodsItemsListQueryOrchestrator.KEY_INTERNAL_LIST_PAGE_SIZE, pageSize);
 			effectiveParamsForNewFilter =
 					wxappGoodsItemsListQueryOrchestrator.effectiveBusinessParamsForWxappItemList(companyId, orchestrationParams);
-			var salesmanGate = wxappGoodsItemsListQueryOrchestrator.resolveSalesmanGateForWxappItemList(companyId,
-					orchestrationParams);
-			if (salesmanGate.isReturnEmpty()) {
-				result = wxappGoodsItemsListQueryOrchestrator.emptyWxappItemListForSalesmanGate(salesmanGate);
-			} else if (searchEsProperties.isEnabled()) {
-				Map<String, Object> esResult = queryDefaultItemListViaEs(companyId, userId, page, pageSize,
-						effectiveParamsForNewFilter, acceptLang);
-				if (esResult != null) {
-					result = esResult;
-				} else {
-					result = wxappGoodsItemsListQueryOrchestrator.queryItemListData(companyId, orchestrationParams, List.of());
-				}
-			} else {
-				result = wxappGoodsItemsListQueryOrchestrator.queryItemListData(companyId, orchestrationParams, List.of());
-			}
+			result = wxappGoodsItemsListQueryOrchestrator.queryItemListData(companyId, orchestrationParams, List.of());
 		}
 
 		@SuppressWarnings("unchecked")
@@ -238,7 +209,7 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		}
 
 		if (!list.isEmpty()) {
-			wxappStandardDistributorSkuListReplaceService.applyIfNeeded(companyId, params, list);
+			applyStandardDistributorSkuReplaceIfNeeded(companyId, params, list);
 		}
 
 		if (defaultItemMode) {
@@ -256,10 +227,8 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 				row.put("commission_type", commissionType);
 			}
 		} else if (!list.isEmpty()) {
-			// ES 路径已把算好的主价写入 price；applyForRows 只补 member_*/vip_* 展示字段，不覆盖 price。
 			wxappGoodsItemsListMemberPriceApplyService.applyForRows(companyId, userId, list, acceptLang);
 			goodsItemsListPromotionEnrichmentService.enrich(list, userId);
-			restoreSalePriceWhenNoActivityPriceTag(list);
 		}
 
 		if (!list.isEmpty()) {
@@ -280,6 +249,10 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			itemLogisticsStoreEnricher.enrichWxappListRows(companyId, list, shopScreen);
 		}
 
+		if (!list.isEmpty()) {
+			wxappGoodsPresaleEnricher.enrichListRows(companyId, list);
+		}
+
 		LinkedHashMap<String, Object> body = new LinkedHashMap<>(result);
 		if (defaultItemMode && effectiveParamsForNewFilter != null) {
 			body.put("newFilter", buildNewFilterEcho(companyId, effectiveParamsForNewFilter));
@@ -295,64 +268,6 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 			body.put("tdk_data", tdkGivenSaveService.getGivenSetInfo("list", companyId, countryCodeRaw));
 		}
 		return body;
-	}
-
-	/**
-	 * @return ES 列表结果；{@code null} 表示已回落 DB 路径（likeFallback）
-	 */
-	private Map<String, Object> queryDefaultItemListViaEs(
-			long companyId,
-			long userId,
-			int page,
-			int pageSize,
-			LinkedHashMap<String, Object> effectiveBusinessParams,
-			String acceptLang) {
-		LinkedHashMap<String, Object> effective = new LinkedHashMap<>(effectiveBusinessParams);
-		effective.remove("__keyword_default_item_ids");
-		applyTagItemIdConstraint(companyId, effective);
-		if (wxappGoodsItemsListQueryOrchestrator.usesStandardStoreCanSaleFilter(companyId, effective)) {
-			effective.put(GoodsSearchQuery.PARAM_ES_STORE_LISTABLE, Boolean.TRUE);
-		} else if (effective.containsKey("distributor_id")) {
-			effective.put(GoodsSearchQuery.PARAM_ES_ITEM_DISTRIBUTOR_EQ, Boolean.TRUE);
-		}
-		try {
-			var tier = searchMemberTierResolver.resolve(companyId, userId);
-			GoodsSearchQuery query = GoodsSearchQuery.fromWxappParams(companyId, effective, page, pageSize, tier);
-			return goodsSearchFacade.queryListWithHydration(companyId, query, acceptLang);
-		} catch (GoodsSearchEsException e) {
-			if (searchEsProperties.isLikeFallback()) {
-				log.warn("goods list ES fallback to DB companyId={}", companyId);
-				return null;
-			}
-			log.error("goods list ES failed and fallback disabled companyId={}", companyId, e);
-			return emptyListBody();
-		}
-	}
-
-	private void applyTagItemIdConstraint(long companyId, LinkedHashMap<String, Object> params) {
-		String tagIdStr = params.get("tag_id") != null ? params.get("tag_id").toString().trim() : "";
-		if (!StringUtils.hasText(tagIdStr)) {
-			return;
-		}
-		try {
-			long tid = Long.parseLong(tagIdStr);
-			List<Long> byTag = itemsRelTagsRepository.listItemIdsByCompanyIdAndTagIds(companyId, List.of(tid));
-			if (byTag.isEmpty()) {
-				params.put("item_id", List.of(-1L));
-				return;
-			}
-			@SuppressWarnings("unchecked")
-			List<Long> existing = (List<Long>) params.get("item_id");
-			if (existing == null || existing.isEmpty()) {
-				params.put("item_id", new ArrayList<>(byTag));
-			} else {
-				Set<Long> tagSet = new LinkedHashSet<>(byTag);
-				List<Long> merged = existing.stream().filter(tagSet::contains).toList();
-				params.put("item_id", merged.isEmpty() ? List.of(-1L) : merged);
-			}
-		} catch (NumberFormatException ignored) {
-			// skip invalid tag
-		}
 	}
 
 	private void validatePaging(HttpServletRequest request) {
@@ -389,11 +304,6 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		if (s > 50) {
 			throw new BadRequestException(LIST_ERR, Map.of("pageSize", List.of("validation.max.numeric")), 422);
 		}
-	}
-
-	private static boolean resolveDefaultItemListFromRequest(HttpServletRequest request) {
-		String isDefault = request.getParameter("is_default");
-		return isDefault == null || !"false".equalsIgnoreCase(isDefault.trim());
 	}
 
 	private static Map<String, Object> emptyListBody() {
@@ -490,47 +400,30 @@ public class WxappGoodsItemsListServiceImpl implements WxappGoodsItemsListServic
 		}
 	}
 
-	/**
-	 * 清理 ES 内部销售价标记；未命中改价类活动时去掉残留 activity_price。
-	 * 主价 price 已由 ES 写入销售价（或门店 replace），此处不再用活动价覆盖。
-	 */
-	static void restoreSalePriceWhenNoActivityPriceTag(List<Map<String, Object>> list) {
-		if (list == null || list.isEmpty()) {
+	private void applyStandardDistributorSkuReplaceIfNeeded(long companyId, LinkedHashMap<String, Object> params,
+			List<Map<String, Object>> list) {
+		if (!Boolean.TRUE.equals(params.get("is_can_sale"))) {
 			return;
 		}
+		if (!"standard".equals(itemsCategoryDistributorIdResolver.resolveProductModel(companyId))) {
+			return;
+		}
+		long distributorId = resolvePrimaryDistributorIdFromParams(params.get("distributor_id"));
+		if (distributorId <= 0) {
+			return;
+		}
+		salespersonCartDistributorSkuReplaceService.apply(companyId, distributorId, list);
 		for (Map<String, Object> row : list) {
-			Object saleRaw = row.remove(GoodsSearchFacade.KEY_LIST_SALE_PRICE);
-			if (hasActivityPricePromotionTag(row)) {
-				continue;
-			}
-			row.remove("activity_price");
-			// 无活动标签时：若门店 replace 未改价，用 ES 销售价兜底（兼容旧路径曾写入 effectivePrice）
-			long sale = longVal(saleRaw);
-			if (sale > 0L) {
-				row.put("price", sale);
-			}
+			long store = longVal(row.get("store"));
+			row.put("v_store", store != 0 ? 1 : 0);
 		}
 	}
 
-	private static boolean hasActivityPricePromotionTag(Map<String, Object> row) {
-		Object raw = row.get("promotion_activity");
-		if (!(raw instanceof List<?> acts) || acts.isEmpty()) {
-			return false;
+	private static long resolvePrimaryDistributorIdFromParams(Object dist) {
+		if (dist instanceof List<?> dl && !dl.isEmpty()) {
+			return longVal(dl.get(0));
 		}
-		for (Object o : acts) {
-			if (!(o instanceof Map<?, ?> m)) {
-				continue;
-			}
-			Object tag = m.get("tag_type");
-			if (tag == null) {
-				continue;
-			}
-			String t = tag.toString();
-			if ("limited_time_sale".equals(t) || "normal".equals(t) || "single_group".equals(t)) {
-				return true;
-			}
-		}
-		return false;
+		return longVal(dist);
 	}
 
 	private static boolean nonEmptyInt(Object v) {
