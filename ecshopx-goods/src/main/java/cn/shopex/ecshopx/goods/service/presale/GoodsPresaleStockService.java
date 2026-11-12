@@ -2,10 +2,13 @@ package cn.shopex.ecshopx.goods.service.presale;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * SKU 预售库存服务（ECX-10822 / F-205）。
@@ -19,6 +22,7 @@ public class GoodsPresaleStockService {
 
 	private static final int MIN_STOCK = 0;
 	private static final int MAX_STOCK = 999_999;
+	private static final ObjectMapper SPEC_ITEMS_JSON = new ObjectMapper();
 
 	private final ItemsRepository itemsRepository;
 
@@ -104,6 +108,16 @@ public class GoodsPresaleStockService {
 				}
 			}
 			return out;
+		}
+		// 管理端历史报文：spec_items 为 JSON 字符串（与商品编辑 save 同形）
+		if (raw instanceof String s && StringUtils.hasText(s)) {
+			try {
+				List<Map<String, Object>> parsed =
+						SPEC_ITEMS_JSON.readValue(s.trim(), new TypeReference<List<Map<String, Object>>>() {});
+				return parsed != null ? parsed : List.of();
+			} catch (Exception ignored) {
+				return List.of();
+			}
 		}
 		return List.of();
 	}

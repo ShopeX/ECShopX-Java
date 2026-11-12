@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import java.util.HashMap;
 import java.util.List;
@@ -87,6 +88,25 @@ class GoodsPresaleStockServiceTest {
 		when(itemsRepository.increasePresaleStock(9L, 2)).thenReturn(1);
 
 		assertThat(service.release(9L, 2)).isEqualTo(1);
+	}
+
+	/** 商品保存：spec_items 为 JSON 字符串时仍能读出 presale_stock 并落库。 */
+	@Test
+	void saveStocksFromGoodsSaveParsesSpecItemsString() {
+		Items sku = new Items();
+		sku.setItemId(8240L);
+		sku.setItemBn("KC26111200000003");
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(sku));
+
+		Map<String, Object> presale = Map.of("enabled", true);
+		String specItemsJson =
+				"[{\"item_id\":8240,\"item_bn\":\"KC26111200000003\",\"presale_stock\":10}]";
+		Map<String, Object> merged = Map.of("spec_items", specItemsJson);
+
+		int n = service.saveStocksFromGoodsSave(COMPANY_ID, GOODS_ID, presale, merged);
+
+		assertThat(n).isEqualTo(1);
+		verify(itemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 8240L, 10);
 	}
 
 	/** AC-006：清零委托仓储按商品清零。 */
