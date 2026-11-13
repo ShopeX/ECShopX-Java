@@ -77,7 +77,7 @@ public class ItemsIsGiftBatchUpdateService {
 			}
 			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, false);
 			dualWriteLinkedPlatformIsGift(companyId, listAll, false);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
+			supplierItemsRepository.updateAuditStatusByCompanyAndGoodsId(companyId, goodsId, "processing");
 			return;
 		}
 		if ("true".equals(statusRaw)) {
@@ -93,7 +93,7 @@ public class ItemsIsGiftBatchUpdateService {
 			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
 			supplierItemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, true);
 			dualWriteLinkedPlatformIsGift(companyId, listAll, true);
-			supplierItemsRepository.updateAuditStatusByGoodsId(companyId, goodsId, "processing");
+			supplierItemsRepository.updateAuditStatusByCompanyAndGoodsId(companyId, goodsId, "processing");
 		}
 	}
 

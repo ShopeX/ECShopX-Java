@@ -57,7 +57,7 @@ class ItemsIsGiftBatchUpdateServiceTest {
 				.checkNotFinishedActivityValid(eq(38L), eq(true), eq(List.of(9001L)), eq(List.of(337L)));
 		verify(supplierItemsRepository).updateIsGiftByCompanyAndGoodsId(38L, 337L, true);
 		verify(itemsRepository).updateIsGiftByCompanyAndItemIds(38L, List.of(5001L), true);
-		verify(supplierItemsRepository).updateAuditStatusByGoodsId(38L, 337L, "processing");
+		verify(supplierItemsRepository).updateAuditStatusByCompanyAndGoodsId(38L, 337L, "processing");
 		verify(itemsRepository, never()).updateIsGiftByCompanyAndGoodsId(anyLong(), anyLong(), anyBoolean());
 	}
 
