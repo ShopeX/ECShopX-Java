@@ -36,6 +36,7 @@ import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentChannelQueryService
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
 import cn.shopex.ecshopx.orders.service.payment.SupplierSubOrdersForPaymentLoadService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxappPayFeeService;
 import cn.shopex.ecshopx.payment.service.AlipayPaymentConfigValidationService;
 import cn.shopex.ecshopx.payment.service.WxpayPaymentConfigValidationService;
 import cn.shopex.ecshopx.payment.service.membercard.MembercardAdapayPaymentSdkService;
@@ -109,6 +110,9 @@ class WxappPaymentServiceQueryTradeFinishPublishTest {
 
 	@Mock
 	private WechatUsersMapper wechatUsersMapper;
+
+	@Mock
+	private OrderPresaleWxappPayFeeService orderPresaleWxappPayFeeService;
 
 	@Mock
 	private TradeMapper tradeMapper;
@@ -263,7 +267,8 @@ class WxappPaymentServiceQueryTradeFinishPublishTest {
 						ordersPaymentDoPaymentService,
 						ordersPaymentTradeQueryService,
 						membersAssociationsMapper,
-						wechatUsersMapper);
+						wechatUsersMapper,
+						orderPresaleWxappPayFeeService);
 	}
 
 	@Test

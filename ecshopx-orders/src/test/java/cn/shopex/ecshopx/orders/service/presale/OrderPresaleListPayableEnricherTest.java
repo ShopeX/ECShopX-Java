@@ -39,9 +39,9 @@ class OrderPresaleListPayableEnricherTest {
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("presale_type", "deposit");
 		row.put("pay_status", "NOTPAY");
-		assertThat(OrderPresaleListPayableEnricher.resolvePayableNodeType(row)).isEqualTo("deposit");
+		assertThat(OrderPresalePayableNodeResolver.resolveFromRow(row)).isEqualTo("deposit");
 		row.put("pay_status", "TAIL_PAY");
-		assertThat(OrderPresaleListPayableEnricher.resolvePayableNodeType(row)).isEqualTo("tail");
+		assertThat(OrderPresalePayableNodeResolver.resolveFromRow(row)).isEqualTo("tail");
 	}
 
 	@Test

@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 /**
  * C 端订单列表：当前阶段应付现金（分），口径与支付单一致（ECX-10800 / F-104）。
@@ -57,7 +56,7 @@ public class OrderPresaleListPayableEnricher {
 				continue;
 			}
 			long orderId = longVal(row.get("order_id"));
-			String nodeType = resolvePayableNodeType(row);
+			String nodeType = OrderPresalePayableNodeResolver.resolveFromRow(row);
 			if (nodeType == null) {
 				continue;
 			}
@@ -74,30 +73,6 @@ public class OrderPresaleListPayableEnricher {
 				row.put("presale_payable_fee", cash);
 			}
 		}
-	}
-
-	static String resolvePayableNodeType(Map<String, Object> row) {
-		String payStatus = str(row.get("pay_status"));
-		if ("NOTPAY".equals(payStatus)) {
-			return "full".equals(presaleTypeOf(row)) ? "full" : "deposit";
-		}
-		if ("ADVANCE_PAY".equals(payStatus) || "TAIL_PAY".equals(payStatus)) {
-			return "tail";
-		}
-		return null;
-	}
-
-	private static String presaleTypeOf(Map<String, Object> row) {
-		String type = str(row.get("presale_type"));
-		if (StringUtils.hasText(type)) {
-			return type;
-		}
-		Object snap = row.get("presale_snapshot");
-		return snap == null ? "" : OrderPresaleSnapshotSupport.presaleType(String.valueOf(snap));
-	}
-
-	private static String str(Object o) {
-		return o == null ? "" : String.valueOf(o).trim();
 	}
 
 	private static long longVal(Object o) {

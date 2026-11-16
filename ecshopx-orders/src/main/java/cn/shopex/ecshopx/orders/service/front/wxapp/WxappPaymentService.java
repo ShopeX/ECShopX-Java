@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeServi
 import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentTradeQueryService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleWxappPayFeeService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -62,6 +63,7 @@ public class WxappPaymentService {
 	private final OrdersPaymentTradeQueryService ordersPaymentTradeQueryService;
 	private final MembersAssociationsMapper membersAssociationsMapper;
 	private final WechatUsersMapper wechatUsersMapper;
+	private final OrderPresaleWxappPayFeeService orderPresaleWxappPayFeeService;
 
 	public WxappPaymentService(
 			DepositTradeWxappPaymentService depositTradeWxappPaymentService,
@@ -74,7 +76,8 @@ public class WxappPaymentService {
 			OrdersPaymentDoPaymentService ordersPaymentDoPaymentService,
 			OrdersPaymentTradeQueryService ordersPaymentTradeQueryService,
 			MembersAssociationsMapper membersAssociationsMapper,
-			WechatUsersMapper wechatUsersMapper) {
+			WechatUsersMapper wechatUsersMapper,
+			OrderPresaleWxappPayFeeService orderPresaleWxappPayFeeService) {
 		this.depositTradeWxappPaymentService = depositTradeWxappPaymentService;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.orderAssociationEffectiveTypeService = orderAssociationEffectiveTypeService;
@@ -86,6 +89,7 @@ public class WxappPaymentService {
 		this.ordersPaymentTradeQueryService = ordersPaymentTradeQueryService;
 		this.membersAssociationsMapper = membersAssociationsMapper;
 		this.wechatUsersMapper = wechatUsersMapper;
+		this.orderPresaleWxappPayFeeService = orderPresaleWxappPayFeeService;
 	}
 
 	public Map<String, Object> doPayment(HttpServletRequest request, Map<String, Object> query) {
@@ -196,13 +200,7 @@ public class WxappPaymentService {
 			String title = no != null && StringUtils.hasText(str(no.getTitle())) ? str(no.getTitle()) : str(assoc.getTitle());
 			data.put("body", title);
 			data.put("detail", title);
-			int payFee = no != null ? computeCnyFeeFromNormalOrder(no) : 0;
-			if (payFee <= 0 && assoc.getTotalFee() != null) {
-				payFee = assoc.getTotalFee().intValue();
-			}
-			if (payFee <= 0 && no != null) {
-				payFee = parseFeeStringToInt(no.getTotalFee());
-			}
+			int payFee = resolveOrderPayFee(companyId, no, assoc);
 			data.put("pay_fee", payFee);
 			data.put("total_fee", no != null ? parseFeeStringToInt(no.getTotalFee()) : (assoc.getTotalFee() == null ? 0 : assoc.getTotalFee().intValue()));
 			if (no != null) {
@@ -383,6 +381,28 @@ public class WxappPaymentService {
 		}
 	}
 
+	private int resolveOrderPayFee(long companyId, NormalOrders no, OrderAssociations assoc) {
+		if (no != null && Boolean.TRUE.equals(no.getIsPresale())) {
+			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, no);
+		}
+		int payFee = no != null ? computeCnyFeeFromNormalOrder(no) : 0;
+		if (payFee <= 0 && assoc.getTotalFee() != null) {
+			payFee = assoc.getTotalFee().intValue();
+		}
+		if (payFee <= 0 && no != null) {
+			payFee = parseFeeStringToInt(no.getTotalFee());
+		}
+		return payFee;
+	}
+
+	private static int defaultNonPresalePayFee(Map<String, Object> orderInfo) {
+		int payFee = intFrom(orderInfo.get("cny_fee"));
+		if (payFee <= 0) {
+			payFee = parseFeeStringToInt(orderInfo.get("total_fee"));
+		}
+		return payFee;
+	}
+
 	private static int computeCnyFeeFromNormalOrder(NormalOrders order) {
 		double feeRate = 0.0;
 		if (order.getFeeRate() != null) {
@@ -499,16 +519,23 @@ public class WxappPaymentService {
 				resolveTradeSourceType(
 						assoc.getOrderType() == null ? "" : assoc.getOrderType().trim(),
 						assoc.getOrderClass() == null ? "" : assoc.getOrderClass().trim());
+		NormalOrders normalOrder =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderIdLong)
+								.last("LIMIT 1"));
+
 		Map<String, Object> data =
 				buildPaymentData(
 						mergedInput,
 						authInfo,
 						companyId,
-						orderIdCanonicalStr,
 						orderIdLong,
 						tradeSourceType,
 						payType,
-						orderInfo);
+						orderInfo,
+						normalOrder);
 		if (authCodePresent) {
 			data.put("auth_code", String.valueOf(authCodeRaw).trim());
 		}
@@ -627,11 +654,12 @@ public class WxappPaymentService {
 			Map<String, Object> mergedInput,
 			Map<String, Object> authInfo,
 			long companyId,
-			String orderIdCanonicalStr,
 			long orderIdLong,
 			String tradeSourceType,
 			String payType,
-			Map<String, Object> orderInfo) {
+			Map<String, Object> orderInfo,
+			NormalOrders normalOrder) {
+		String orderIdCanonicalStr = Long.toString(orderIdLong);
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("company_id", companyId);
 		data.put("order_id", orderIdCanonicalStr);
@@ -659,10 +687,10 @@ public class WxappPaymentService {
 		data.put("client_ip", clientIpFrom(mergedInput));
 		data.put("remark", str(mergedInput.get("remark")));
 
-		int payFee = intFrom(orderInfo.get("cny_fee"));
-		if (payFee <= 0) {
-			payFee = parseFeeStringToInt(orderInfo.get("total_fee"));
-		}
+		int payFee =
+				normalOrder != null && Boolean.TRUE.equals(normalOrder.getIsPresale())
+						? orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder)
+						: defaultNonPresalePayFee(orderInfo);
 		int pointAmt = intFrom(orderInfo.get("point"));
 		if ("point".equals(payType) && pointAmt > 0) {
 			payFee = pointAmt;
