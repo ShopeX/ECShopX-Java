@@ -10,6 +10,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,5 +145,25 @@ class OrderPresaleDetailViewServiceTest {
 
 		assertThat(view.get("presale_type")).isEqualTo("full");
 		assertThat((Map<String, Object>) view.get("invoice")).containsEntry("invoice_request_status", "ENABLED");
+	}
+
+	@Test
+	void adminListPresaleDetailUsesRowFieldsWithoutInvoice() {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("is_presale", true);
+		row.put("presale_type", "deposit");
+		row.put("pay_status", "ADVANCE_PAY");
+		row.put("order_status", "NOTPAY");
+		row.put("presale_tail_start", 1790000000);
+		row.put("presale_tail_end", 1790008640);
+
+		Map<String, Object> block = service.adminListPresaleDetail(
+				row, List.of(node("deposit", "PAYED"), node("tail", "NOTPAY")));
+
+		assertThat(block).isNotNull();
+		assertThat(block).doesNotContainKey("invoice");
+		assertThat(block.get("nodes")).asList().hasSize(2);
+		assertThat((Map<String, Object>) block.get("tail_window"))
+				.containsEntry("tail_start", 1790000000);
 	}
 }

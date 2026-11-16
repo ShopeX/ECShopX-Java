@@ -40,7 +40,7 @@ class EspierGoodsMarketingStyleSyncSupportRowLimitTest {
 		assertThatThrownBy(
 						() ->
 								EspierGoodsMarketingStyleSyncSupport.parseSync(
-										file, title, PriceMode.MARKETING, 1L, 0L, null))
+										file, title, PriceMode.MARKETING, 1L, 0L, null, null))
 				.isInstanceOf(BadRequestException.class)
 				.hasMessage("每次最多上传500个商品...请减少后再提交");
 	}

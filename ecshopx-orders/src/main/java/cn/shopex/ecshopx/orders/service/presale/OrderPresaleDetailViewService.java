@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * 预售订单详情数据与开票资格（ECX-10805 / F-106 + ECX-10811 / F-109）。
@@ -35,6 +36,31 @@ public class OrderPresaleDetailViewService {
 		this.orderMapper = orderMapper;
 		this.nodeMapper = nodeMapper;
 		this.invoiceEligibilityService = invoiceEligibilityService;
+	}
+
+	/**
+	 * 管理端列表行：与详情同结构的节点/进度/尾款窗（不含开票；非预售返回 null）。
+	 */
+	public Map<String, Object> adminListPresaleDetail(Map<String, Object> orderRow, List<OrderPresalePaymentNode> nodes) {
+		if (!OrderPresaleSnapshotSupport.isPresaleFlag(orderRow.get("is_presale"))) {
+			return null;
+		}
+		if (nodes == null) {
+			nodes = List.of();
+		}
+		String presaleType = str(orderRow.get("presale_type"));
+		if (!StringUtils.hasText(presaleType)) {
+			presaleType = "full".equals(firstNodeType(nodes)) ? "full" : "deposit";
+		}
+		Map<String, Object> view = new LinkedHashMap<>();
+		view.put("is_presale", true);
+		view.put("presale_type", presaleType);
+		view.put("pay_status", orderRow.get("pay_status"));
+		view.put("order_status", orderRow.get("order_status"));
+		view.put("nodes", nodeViews(nodes));
+		view.put("progress", progress(nodes));
+		view.put("tail_window", tailWindowFromRow(orderRow));
+		return view;
 	}
 
 	/** 组装预售订单详情数据（前端渲染进度条/节点/提醒/开票入口）。 */
@@ -103,9 +129,30 @@ public class OrderPresaleDetailViewService {
 	}
 
 	private Map<String, Object> tailWindow(String presaleSnapshotJson) {
-		Map<String, Object> window = new LinkedHashMap<>();
+		Map<String, Object> row = new LinkedHashMap<>();
 		Integer tailStart = OrderPresaleSnapshotSupport.tailStartEpoch(presaleSnapshotJson);
 		Integer tailEnd = OrderPresaleSnapshotSupport.tailEndEpoch(presaleSnapshotJson);
+		if (tailStart != null) {
+			row.put("presale_tail_start", tailStart);
+		}
+		if (tailEnd != null) {
+			row.put("presale_tail_end", tailEnd);
+		}
+		return tailWindowFromRow(row);
+	}
+
+	private static Map<String, Object> tailWindowFromRow(Map<String, Object> orderRow) {
+		Map<String, Object> window = new LinkedHashMap<>();
+		Integer tailStart = intOrNull(orderRow.get("presale_tail_start"));
+		Integer tailEnd = intOrNull(orderRow.get("presale_tail_end"));
+		if (tailStart == null && tailEnd == null) {
+			Object snap = orderRow.get("presale_snapshot");
+			String json = snap == null ? "" : String.valueOf(snap);
+			if (StringUtils.hasText(json)) {
+				tailStart = OrderPresaleSnapshotSupport.tailStartEpoch(json);
+				tailEnd = OrderPresaleSnapshotSupport.tailEndEpoch(json);
+			}
+		}
 		if (tailStart != null) {
 			window.put("tail_start", tailStart);
 		}
@@ -113,6 +160,24 @@ public class OrderPresaleDetailViewService {
 			window.put("tail_end", tailEnd);
 		}
 		return window;
+	}
+
+	private static String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
+	}
+
+	private static Integer intOrNull(Object o) {
+		if (o == null) {
+			return null;
+		}
+		if (o instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(String.valueOf(o).trim());
+		} catch (NumberFormatException e) {
+			return null;
+		}
 	}
 
 	private List<OrderPresalePaymentNode> nodes(long companyId, long orderId) {

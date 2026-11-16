@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDiagnosisMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersPrescriptionMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAdminListEnricher;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -74,6 +75,7 @@ public class AdminNormalOrderListRowDecorator {
 	private final ObjectProvider<OrderExportEmployeePurchaseInfoLookupPort> employeePurchaseInfoLookupPort;
 	private final TradeCancelSettingRedisService tradeCancelSettingRedisService;
 	private final PosStoreAccountQueryService posStoreAccountQueryService;
+	private final OrderPresaleAdminListEnricher orderPresaleAdminListEnricher;
 
 	public AdminNormalOrderListRowDecorator(
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
@@ -89,7 +91,8 @@ public class AdminNormalOrderListRowDecorator {
 			ObjectMapper objectMapper,
 			ObjectProvider<OrderExportEmployeePurchaseInfoLookupPort> employeePurchaseInfoLookupPort,
 			TradeCancelSettingRedisService tradeCancelSettingRedisService,
-			PosStoreAccountQueryService posStoreAccountQueryService) {
+			PosStoreAccountQueryService posStoreAccountQueryService,
+			OrderPresaleAdminListEnricher orderPresaleAdminListEnricher) {
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.tradeMapper = tradeMapper;
 		this.cancelOrdersMapper = cancelOrdersMapper;
@@ -104,6 +107,7 @@ public class AdminNormalOrderListRowDecorator {
 		this.employeePurchaseInfoLookupPort = employeePurchaseInfoLookupPort;
 		this.tradeCancelSettingRedisService = tradeCancelSettingRedisService;
 		this.posStoreAccountQueryService = posStoreAccountQueryService;
+		this.orderPresaleAdminListEnricher = orderPresaleAdminListEnricher;
 	}
 
 	public void decorateBatch(long companyId, List<Map<String, Object>> rows) {
@@ -249,6 +253,7 @@ public class AdminNormalOrderListRowDecorator {
 				orderInfo.put("trade", new LinkedHashMap<String, Object>());
 			}
 		}
+		orderPresaleAdminListEnricher.enrichRows(companyId, rows);
 	}
 
 	private Map<Long, OrderExportEmployeePurchaseInfoLookupPort.Info> loadEmployeePurchaseInfo(
