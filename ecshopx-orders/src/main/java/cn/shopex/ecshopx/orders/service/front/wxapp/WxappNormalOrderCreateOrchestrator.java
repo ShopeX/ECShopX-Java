@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsNormalCheckoutPort
 import cn.shopex.ecshopx.common.order.normal.OrderCreateItemCheckPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateNeedParamsPort;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleCheckoutPreviewEnrichmentService;
 import cn.shopex.ecshopx.supplier.service.SupplierOrderSplitOnNormalOrderAddService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -60,6 +61,8 @@ public class WxappNormalOrderCreateOrchestrator {
 
 	private final cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort;
 
+	private final OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService;
+
 	public WxappNormalOrderCreateOrchestrator(
 			OrderCreateNeedParamsPort orderCreateNeedParamsPort,
 			OrderCheckoutCartPort orderCheckoutCartPort,
@@ -74,7 +77,8 @@ public class WxappNormalOrderCreateOrchestrator {
 			NormalOrderAddDispatchPublisher normalOrderAddDispatchPublisher,
 			SupplierOrderSplitOnNormalOrderAddService supplierOrderSplitOnNormalOrderAddService,
 			GoodsRecommendCheckoutMergePort goodsRecommendCheckoutMergePort,
-			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort) {
+			cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort presaleCartPort,
+			OrderPresaleCheckoutPreviewEnrichmentService orderPresaleCheckoutPreviewEnrichmentService) {
 		this.orderCreateNeedParamsPort = orderCreateNeedParamsPort;
 		this.orderCheckoutCartPort = orderCheckoutCartPort;
 		this.orderCheckoutEmployeePurchaseCartPort = orderCheckoutEmployeePurchaseCartPort;
@@ -89,6 +93,7 @@ public class WxappNormalOrderCreateOrchestrator {
 		this.supplierOrderSplitOnNormalOrderAddService = supplierOrderSplitOnNormalOrderAddService;
 		this.goodsRecommendCheckoutMergePort = goodsRecommendCheckoutMergePort;
 		this.presaleCartPort = presaleCartPort;
+		this.orderPresaleCheckoutPreviewEnrichmentService = orderPresaleCheckoutPreviewEnrichmentService;
 	}
 
 	public Map<String, Object> create(NormalOrderCreateState state, HttpServletRequest request, String expectedOrderType) {
@@ -149,6 +154,7 @@ public class WxappNormalOrderCreateOrchestrator {
 			wxappNormalOrderTempInfoEnrichmentService.applyForOnlineWxappNormalPhysical(state);
 		}
 		assertEmployeePurchasePrepaidQuotaAfterFreight(state, expectedOrderType, false);
+		orderPresaleCheckoutPreviewEnrichmentService.enrich(state);
 		Map<String, Object> res = buildTempInfoPayload(state);
 		enrichTempInfoInvoiceKeys(state, res);
 		return res;
