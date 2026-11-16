@@ -95,8 +95,7 @@ class AdminOrderPassRefundServiceMainCancelStatusRevertTest {
 						normalOrderStatusUpdateService,
 						platformSelfSubCancelSupport,
 						mock(PartialDeliveryFulfillmentReconcileService.class),
-				mock(NormalOrderCancelDiscountRestoreService.class),
-				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
+				mock(NormalOrderCancelDiscountRestoreService.class));
 	}
 
 	@Test
