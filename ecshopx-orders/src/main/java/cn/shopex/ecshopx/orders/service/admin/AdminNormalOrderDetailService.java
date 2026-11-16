@@ -41,6 +41,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersRelZitiMapper;
 import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrdersServiceOrderDataAssembler;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleDetailViewService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,6 +82,7 @@ public class AdminNormalOrderDetailService {
 	private final AdminOrderDetailAftersalesApplier adminOrderDetailAftersalesApplier;
 	private final ObjectProvider<OrderDetailEmployeePurchaseEnrichmentPort> employeePurchaseEnrichmentPort;
 	private final TradeCancelSettingRedisService tradeCancelSettingRedisService;
+	private final OrderPresaleDetailViewService orderPresaleDetailViewService;
 
 	public AdminNormalOrderDetailService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -99,7 +101,8 @@ public class AdminNormalOrderDetailService {
 			AdminOrderDetailItemsCatalogPort adminOrderDetailItemsCatalogPort,
 			AdminOrderDetailAftersalesApplier adminOrderDetailAftersalesApplier,
 			ObjectProvider<OrderDetailEmployeePurchaseEnrichmentPort> employeePurchaseEnrichmentPort,
-			TradeCancelSettingRedisService tradeCancelSettingRedisService) {
+			TradeCancelSettingRedisService tradeCancelSettingRedisService,
+			OrderPresaleDetailViewService orderPresaleDetailViewService) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.tradeMapper = tradeMapper;
@@ -117,6 +120,7 @@ public class AdminNormalOrderDetailService {
 		this.adminOrderDetailAftersalesApplier = adminOrderDetailAftersalesApplier;
 		this.employeePurchaseEnrichmentPort = employeePurchaseEnrichmentPort;
 		this.tradeCancelSettingRedisService = tradeCancelSettingRedisService;
+		this.orderPresaleDetailViewService = orderPresaleDetailViewService;
 	}
 
 	public Map<String, Object> buildOrderBundle(long companyId, String orderIdRaw, boolean checkaftersales) {
@@ -358,6 +362,9 @@ public class AdminNormalOrderDetailService {
 		out.put("tradeList", paySuccess);
 		out.put("cancelData", cancelData);
 		out.put("afterSaleInfo", afterSaleSlot);
+		if (Boolean.TRUE.equals(order.getIsPresale())) {
+			out.put("presaleDetail", orderPresaleDetailViewService.detail(companyId, orderIdNum));
+		}
 		return out;
 	}
 

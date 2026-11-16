@@ -1,0 +1,95 @@
+package cn.shopex.ecshopx.orders.service.presale;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Map;
+import org.springframework.util.StringUtils;
+
+/** 解析订单 {@code presale_snapshot}（列表/状态文案共用，只读）。 */
+public final class OrderPresaleSnapshotSupport {
+
+	private static final ObjectMapper MAPPER = new ObjectMapper();
+
+	private OrderPresaleSnapshotSupport() {}
+
+	public static String presaleType(String presaleSnapshotJson) {
+		JsonNode root = readRoot(presaleSnapshotJson);
+		if (root == null) {
+			return null;
+		}
+		JsonNode type = root.get("presale_type");
+		if (type == null || type.isNull() || !StringUtils.hasText(type.asText())) {
+			return null;
+		}
+		String t = type.asText().trim();
+		return "full".equals(t) || "deposit".equals(t) ? t : null;
+	}
+
+	public static Integer tailStartEpoch(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "tail_start");
+	}
+
+	public static Integer tailEndEpoch(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "tail_end");
+	}
+
+	public static boolean depositRefundable(String presaleSnapshotJson) {
+		JsonNode root = readRoot(presaleSnapshotJson);
+		return root != null && root.path("deposit_refundable").asBoolean(false);
+	}
+
+	public static void putListPresaleFields(Map<String, Object> target, boolean isPresale, String presaleSnapshotJson) {
+		target.put("is_presale", isPresale);
+		if (!isPresale) {
+			return;
+		}
+		String type = presaleType(presaleSnapshotJson);
+		if (type != null) {
+			target.put("presale_type", type);
+		}
+		Integer tailStart = tailStartEpoch(presaleSnapshotJson);
+		if (tailStart != null) {
+			target.put("presale_tail_start", tailStart);
+		}
+		Integer tailEnd = tailEndEpoch(presaleSnapshotJson);
+		if (tailEnd != null) {
+			target.put("presale_tail_end", tailEnd);
+		}
+	}
+
+	static boolean isPresaleFlag(Object raw) {
+		if (raw instanceof Boolean b) {
+			return b;
+		}
+		if (raw instanceof Number n) {
+			return n.intValue() != 0;
+		}
+		if (raw == null) {
+			return false;
+		}
+		String t = String.valueOf(raw).trim();
+		return "1".equals(t) || "true".equalsIgnoreCase(t);
+	}
+
+	private static JsonNode readRoot(String json) {
+		if (!StringUtils.hasText(json)) {
+			return null;
+		}
+		try {
+			return MAPPER.readTree(json.trim());
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private static Integer intField(JsonNode root, String field) {
+		if (root == null) {
+			return null;
+		}
+		JsonNode n = root.get(field);
+		if (n == null || n.isNull() || !n.isNumber()) {
+			return null;
+		}
+		return n.asInt();
+	}
+}

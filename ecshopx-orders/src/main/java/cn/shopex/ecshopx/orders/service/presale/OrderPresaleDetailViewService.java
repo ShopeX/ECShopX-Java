@@ -56,7 +56,7 @@ public class OrderPresaleDetailViewService {
 		view.put("order_status", order.getOrderStatus());
 		view.put("nodes", nodeViews(nodes));
 		view.put("progress", progress(nodes));
-		view.put("tail_window", tailWindow(nodes));
+		view.put("tail_window", tailWindow(order.getPresaleSnapshot()));
 		view.put("invoice", invoiceEligibilityService.evaluate(order, nodes, presaleType));
 		return view;
 	}
@@ -102,9 +102,16 @@ public class OrderPresaleDetailViewService {
 		return views;
 	}
 
-	private Map<String, Object> tailWindow(List<OrderPresalePaymentNode> nodes) {
+	private Map<String, Object> tailWindow(String presaleSnapshotJson) {
 		Map<String, Object> window = new LinkedHashMap<>();
-		window.put("note", "尾款起止时间以订单 presale_snapshot 为准（tail_start/tail_end）");
+		Integer tailStart = OrderPresaleSnapshotSupport.tailStartEpoch(presaleSnapshotJson);
+		Integer tailEnd = OrderPresaleSnapshotSupport.tailEndEpoch(presaleSnapshotJson);
+		if (tailStart != null) {
+			window.put("tail_start", tailStart);
+		}
+		if (tailEnd != null) {
+			window.put("tail_end", tailEnd);
+		}
 		return window;
 	}
 

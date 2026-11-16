@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.orders.service.admin;
 
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListStatusSupport;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
@@ -67,6 +68,10 @@ public class AdminOrderDetailStatusAppApplier {
 
 	private static String resolveStatusMessage(
 			Map<String, Object> order, Map<String, Object> dadaData, String detailFrom) {
+		String presaleMsg = OrderPresaleListStatusSupport.tryResolvePaymentPhaseMessage(order);
+		if (presaleMsg != null) {
+			return presaleMsg;
+		}
 		String orderStatus = str(order.get("order_status"));
 		String receiptType = str(order.get("receipt_type"));
 		switch (orderStatus) {

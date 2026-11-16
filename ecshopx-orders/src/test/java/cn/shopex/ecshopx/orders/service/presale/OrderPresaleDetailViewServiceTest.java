@@ -74,6 +74,21 @@ class OrderPresaleDetailViewServiceTest {
 
 	/** F-106 AC-001：定金已付尾款未付 → 高亮 tail；F-109 AC-001：开票 disabled。 */
 	@Test
+	void detailIncludesTailWindowFromSnapshot() {
+		NormalOrders o = order("ADVANCE_PAY", "NOTPAY", "NO_APPLY_CANCEL");
+		o.setPresaleSnapshot(
+				"{\"presale_type\":\"deposit\",\"tail_start\":1790000000,\"tail_end\":1790008640}");
+		when(orderMapper.selectOne(any())).thenReturn(o);
+		when(nodeMapper.selectList(any())).thenReturn(List.of(node("deposit", "PAYED"), node("tail", "NOTPAY")));
+
+		Map<String, Object> view = service.detail(COMPANY_ID, ORDER_ID);
+
+		assertThat((Map<String, Object>) view.get("tail_window"))
+				.containsEntry("tail_start", 1790000000)
+				.containsEntry("tail_end", 1790008640);
+	}
+
+	@Test
 	void depositPaidTailUnpaidHighlightsTailAndDisablesInvoice() {
 		when(orderMapper.selectOne(any())).thenReturn(order("ADVANCE_PAY", "NOTPAY", "NO_APPLY_CANCEL"));
 		when(nodeMapper.selectList(any())).thenReturn(List.of(node("deposit", "PAYED"), node("tail", "NOTPAY")));
