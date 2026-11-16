@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.orders.service.admin;
 
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAppInfoSupport;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListStatusSupport;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -36,7 +37,8 @@ public class AdminOrderDetailStatusAppApplier {
 		String statusMsg = resolveStatusMessage(orderInfo, dadaMap, detailFrom);
 		orderInfo.put("order_status_msg", statusMsg);
 
-		if (!"api".equals(detailFrom == null ? "" : detailFrom.trim())) {
+		String fromCtx = detailFrom == null ? "" : detailFrom.trim();
+		if (!"api".equals(fromCtx) && !"front_detail".equals(fromCtx)) {
 			return;
 		}
 
@@ -63,6 +65,10 @@ public class AdminOrderDetailStatusAppApplier {
 		String receiptType = str(orderInfo.get("receipt_type"));
 		Map<String, Object> appInfo =
 				OrderAppAttachAdminBuilder.buildAppInfo(dbOrderStatus, receiptType, attach, cancelFrom);
+		if ("front_detail".equals(fromCtx)) {
+			OrderPresaleAppInfoSupport.stripAdminOnlyButtons(appInfo);
+		}
+		OrderPresaleAppInfoSupport.adjustPresalePaymentButton(orderInfo, appInfo);
 		orderInfo.put("app_info", appInfo);
 	}
 

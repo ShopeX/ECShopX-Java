@@ -110,6 +110,8 @@ public class WxappOrderDetailService {
 			String orderIdRaw,
 			String invoiceListRaw,
 			String from,
+			String promoterUserId,
+			String isSalesmanPage,
 			List<String> selfDeliveryOperatorIdParam,
 			String prescriptionOrderRandom) {
 		final String invoiceListT = invoiceListRaw == null ? "" : invoiceListRaw.trim();
@@ -150,7 +152,7 @@ public class WxappOrderDetailService {
 		}
 
 		String effective = orderAssociationEffectiveTypeService.effectiveOrderType(assoc);
-		String detailFrom = from == null || from.isBlank() ? "front_list" : from.trim();
+		String detailFrom = from == null || from.isBlank() ? "front_detail" : from.trim();
 		Map<String, Object> result;
 		if (adminEntityOrderDetailTypePolicy.supportsNormalPipeline(effective)) {
 			result = adminNormalOrderDetailService.buildOrderBundle(companyId, orderId, true, detailFrom);
@@ -166,7 +168,6 @@ public class WxappOrderDetailService {
 		if (orderInfo == null || orderInfo.isEmpty()) {
 			return Collections.emptyList();
 		}
-		WxappOrderDetailMarkdownFilterSupport.stripMarkDown(orderInfo);
 
 		wxappOrderDetailDeliveryInfoService.appendDeliveryInfo(companyId, orderIdNum, result);
 
@@ -183,6 +184,10 @@ public class WxappOrderDetailService {
 				(currentUserId > 0L && currentUserId == longVal(orderInfo.get("user_id"))) || selfDeliveryMatch;
 		if (allowed) {
 			applyPickupcodeStatus(companyId, orderInfo);
+		} else if (queryTruthy(promoterUserId)
+				&& queryTruthy(isSalesmanPage)
+				&& branchBSalesMatch(assocToRow(assoc), promoterUserId)) {
+			orderInfo.put("order_source", "salesperson");
 		} else if (currentUserId != longVal(orderInfo.get("user_id")) && queryTruthy(prescriptionOrderRandom)) {
 			wxappOrderDetailPrescriptionRandomGuard.logIfMiss(orderId, prescriptionOrderRandom);
 		} else {
@@ -332,6 +337,13 @@ public class WxappOrderDetailService {
 			}
 		}
 		return intVal(item.get("price"));
+	}
+
+	private static boolean branchBSalesMatch(Map<String, Object> orderAssoc, String promoterUserId) {
+		String q = promoterUserId == null ? "" : promoterUserId.trim();
+		String p = normalizeId(orderAssoc.get("promoter_user_id"));
+		String s = normalizeId(orderAssoc.get("salesman_id"));
+		return p.equals(q) || s.equals(q);
 	}
 
 	private static Map<String, Object> assocToRow(OrderAssociations a) {

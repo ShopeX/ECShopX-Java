@@ -144,7 +144,7 @@ public class WxappOrderDetailNewService {
 		}
 
 		String effective = orderAssociationEffectiveTypeService.effectiveOrderType(assoc);
-		String detailFrom = "front_list";
+		String detailFrom = "front_detail";
 		Map<String, Object> bundle;
 		if (adminEntityOrderDetailTypePolicy.supportsNormalPipeline(effective)) {
 			bundle = adminNormalOrderDetailService.buildOrderBundle(companyId, orderId, true, detailFrom);
@@ -163,7 +163,6 @@ public class WxappOrderDetailNewService {
 		if (orderInfo == null) {
 			throw new BadRequestException("无此订单");
 		}
-		WxappOrderDetailMarkdownFilterSupport.stripMarkDown(orderInfo);
 		if (tradeInfo != null && !tradeInfo.isEmpty()) {
 			tradeInfo =
 					OrderTradeInfoPhpParityMaps.tradeSnakeToPhpCamel(
