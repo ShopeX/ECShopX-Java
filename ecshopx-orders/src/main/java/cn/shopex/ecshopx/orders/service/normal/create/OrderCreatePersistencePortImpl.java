@@ -43,15 +43,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 @Service
 public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePort {
-
-	/** ECX-11443: order_id PK collision → regenerate and retry insert. */
-	private static final int ORDER_ID_INSERT_MAX_ATTEMPTS = 3;
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
@@ -194,8 +190,8 @@ public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePor
 		order.setDiscountInfo(writeDiscountInfoJson(od.get("discount_info")));
 		order.setCouponDiscountDesc(writeCouponDiscountDescJson(od));
 		applyCurrencyFields(order, od);
-		orderId = insertOrderWithIdCollisionRetry(order, od, userId, orderId);
-		od.put("order_id", orderId);
+		applyPresaleFieldsFromOrderData(order, od);
+		normalOrdersMapper.insert(order);
 
 		boolean usesPlatformItemStock = intVal(od.get("uses_platform_item_stock"), 0) != 0;
 		Object itemsRaw = od.get("items");
@@ -233,7 +229,6 @@ public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePor
 				line.setDistributorId(longVal(row.get("distributor_id"), distributorId));
 				line.setShopId(longVal(row.get("shop_id"), shopId));
 				line.setIsTotalStore(usesPlatformItemStock || !Boolean.FALSE.equals(row.get("is_total_store")));
-				line.setStorePoolNum(intVal(row.get("store_pool_num"), 0));
 				line.setOrderItemType(stringVal(row.get("order_item_type")));
 				if (line.getOrderItemType() == null || line.getOrderItemType().isBlank()) {
 					line.setOrderItemType("normal");
@@ -360,29 +355,6 @@ public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePor
 		res.put("fee_rate", od.get("fee_rate"));
 		res.put("fee_symbol", stringVal(od.get("fee_symbol")));
 		p.setOrdersInsertResult(res);
-	}
-
-	/**
-	 * Inserts the order row; on primary-key collision regenerates {@code order_id} and retries
-	 * (ECX-11443). Returns the order id that was successfully inserted.
-	 */
-	private long insertOrderWithIdCollisionRetry(
-			NormalOrders order, Map<String, Object> od, long userId, long orderId) {
-		DuplicateKeyException last = null;
-		for (int attempt = 0; attempt < ORDER_ID_INSERT_MAX_ATTEMPTS; attempt++) {
-			if (attempt > 0) {
-				orderId = normalOrderNumericIdService.generate(userId);
-				od.put("order_id", orderId);
-				order.setOrderId(orderId);
-			}
-			try {
-				normalOrdersMapper.insert(order);
-				return orderId;
-			} catch (DuplicateKeyException e) {
-				last = e;
-			}
-		}
-		throw last;
 	}
 
 	private void ensureCurrencyFields(Map<String, Object> od) {
@@ -515,6 +487,39 @@ public class OrderCreatePersistencePortImpl implements OrderCreatePersistencePor
 			pr.setUpdated(now);
 			orderPromotionsMapper.insert(pr);
 		}
+	}
+
+	/** ECX-10653：{@code NormalOrderCreatePrePersistEnrichmentService} 写入 orderData 的预售列落库。 */
+	private static void applyPresaleFieldsFromOrderData(NormalOrders order, Map<String, Object> od) {
+		if (!isPresaleFlag(od.get("is_presale"))) {
+			return;
+		}
+		order.setIsPresale(true);
+		String snapshot = stringVal(od.get("presale_snapshot")).trim();
+		if (!snapshot.isEmpty()) {
+			order.setPresaleSnapshot(snapshot);
+		}
+		Object tail = od.get("tail_pay_deadline");
+		if (tail != null) {
+			int deadline = intVal(tail, 0);
+			if (deadline > 0) {
+				order.setTailPayDeadline(deadline);
+			}
+		}
+	}
+
+	private static boolean isPresaleFlag(Object raw) {
+		if (raw instanceof Boolean b) {
+			return b;
+		}
+		if (raw instanceof Number n) {
+			return n.intValue() != 0;
+		}
+		if (raw == null) {
+			return false;
+		}
+		String t = String.valueOf(raw).trim();
+		return "1".equals(t) || "true".equalsIgnoreCase(t);
 	}
 
 	private static void applyReceiverFieldsFromOrderData(NormalOrders order, Map<String, Object> od) {

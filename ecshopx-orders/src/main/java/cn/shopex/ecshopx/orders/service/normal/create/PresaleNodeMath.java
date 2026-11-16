@@ -7,8 +7,8 @@ package cn.shopex.ecshopx.orders.service.normal.create;
  * · 优惠后应付总额 A = 原价合计 − 营销优惠（优惠券/满减/满折；会员折扣排除，记 0）；
  * · 定金 D：比例模式 = floor(A × 比例 / 100)，金额模式 = min(配置金额, A)；
  *   A>0 时 D 至少 1 分；尾款 T = A − D（差额归尾款，D+T=A，AC-002）；
- * · 积分 P（分，1 积分=1 分）：付定金时一次性抵扣，按 D:A 比例分摊，
- *   P定金 = min(D, max(1, floor(P × D / A)))，P尾款 = P − P定金（尾款节点不再用积分，预写快照）；
+ * · 积分 P（分，1 积分=1 分）：付定金时一次性抵扣，按 D:A 比例分摊；
+ *   P=0 时 P定金=0；P&gt;0 时 P定金 = min(D, max(1, floor(P × D / A)))，P尾款 = P − P定金（尾款节点不再用积分，预写快照）；
  *   P ≥ A（全额积分覆盖）时定金/尾款节点全额覆盖（P定金=D、P尾款=A−D）；
  * · 储值：节点级抵扣，单节点抵扣 ≤ 该节点积分后现金应付（AC-005，无负数/找零）。
  */
@@ -49,8 +49,11 @@ public final class PresaleNodeMath {
 		if (point >= a) {
 			return new int[] {d, a - d};
 		}
-		int pDeposit = (int) Math.floor((long) point * d / (double) a);
-		pDeposit = Math.min(d, Math.max(1, pDeposit));
+		int pDeposit = 0;
+		if (point > 0) {
+			pDeposit = (int) Math.floor((long) point * d / (double) a);
+			pDeposit = Math.min(d, Math.max(1, pDeposit));
+		}
 		int pTail = point - pDeposit;
 		pTail = Math.min(pTail, Math.max(0, a - d));
 		return new int[] {pDeposit, pTail};

@@ -74,6 +74,13 @@ class PresaleNodeMathTest {
 		assertThat(r).containsExactly(0, 500);
 	}
 
+	/** P=0 时定金节点不分摊积分，避免 presale_payable_fee 比 D 少 1 分。 */
+	@Test
+	void splitPointsZeroPointsNoDepositAllocation() {
+		int[] r = PresaleNodeMath.splitPoints(10000, 0, 3000);
+		assertThat(r).containsExactly(0, 0);
+	}
+
 	/** AC-005：储值抵扣钳制到积分后现金应付。 */
 	@Test
 	void clampBalanceCapsAtCash() {
