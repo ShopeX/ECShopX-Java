@@ -78,6 +78,7 @@ class OrderCreatePostCommitPortImplSendPayRemindTest {
 				new OrderCreatePostCommitPortImpl(
 						orderCreateCouponConsumePort,
 						org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService.class),
+						org.mockito.Mockito.mock(OrderPresaleCreatePaymentMountService.class),
 						orderCreateEmployeePurchaseEmptyCartPort,
 						orderDirectedCrowdDiscountPort,
 						pointMemberAddPointService,

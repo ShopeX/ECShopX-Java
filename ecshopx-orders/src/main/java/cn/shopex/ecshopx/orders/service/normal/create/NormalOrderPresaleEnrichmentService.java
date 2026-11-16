@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>下单编排通过 {@code OrderCreatePresalePort}（goods 实现）取得 {@link PresaleOrderContext} 后，
  * 由本服务：① 回填订单列 is_presale / presale_snapshot / tail_pay_deadline（orderData 键）；
- * ② 落支付节点（deposit/full 待付），节点以 uk_order_node 幂等（重复请求返回原节点，不重复建）。
+ * ② 落支付节点：定金预售 deposit+tail 双行、全款 full 单行；uk_order_node 幂等。
  */
 @Service
 public class NormalOrderPresaleEnrichmentService {
@@ -33,13 +33,33 @@ public class NormalOrderPresaleEnrichmentService {
 	}
 
 	/**
-	 * 落待付支付节点（幂等：同订单同节点类型已存在时直接返回原节点）。
-	 *
-	 * @return 节点记录（已存在则为原记录）
+	 * 落待付支付节点（幂等）。定金预售创建 deposit + tail；全款创建 full。
 	 */
 	@Transactional(rollbackFor = Exception.class)
+	public void ensurePresalePaymentNodes(long companyId, long orderId, PresaleOrderContext ctx) {
+		if ("full".equals(ctx.presaleType())) {
+			insertNodeIfAbsent(companyId, orderId, "full");
+			return;
+		}
+		insertNodeIfAbsent(companyId, orderId, "deposit");
+		insertNodeIfAbsent(companyId, orderId, "tail");
+	}
+
+	/**
+	 * @deprecated 使用 {@link #ensurePresalePaymentNodes}；保留兼容单测与旧调用方。
+	 * @return 全款节点或定金节点（不含 tail）
+	 */
+	@Deprecated
+	@Transactional(rollbackFor = Exception.class)
 	public OrderPresalePaymentNode createNodeIfAbsent(long companyId, long orderId, PresaleOrderContext ctx) {
+		ensurePresalePaymentNodes(companyId, orderId, ctx);
 		String nodeType = "full".equals(ctx.presaleType()) ? "full" : "deposit";
+		return nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
+				.eq(OrderPresalePaymentNode::getOrderId, orderId)
+				.eq(OrderPresalePaymentNode::getNodeType, nodeType));
+	}
+
+	private OrderPresalePaymentNode insertNodeIfAbsent(long companyId, long orderId, String nodeType) {
 		OrderPresalePaymentNode existing = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
 				.eq(OrderPresalePaymentNode::getOrderId, orderId)
 				.eq(OrderPresalePaymentNode::getNodeType, nodeType));
@@ -51,7 +71,7 @@ public class NormalOrderPresaleEnrichmentService {
 		node.setCompanyId(companyId);
 		node.setOrderId(orderId);
 		node.setNodeType(nodeType);
-		node.setAmount("full".equals(ctx.presaleType()) ? ctx.totalFee() : ctx.depositAmount());
+		node.setAmount(0);
 		node.setPayStatus("NOTPAY");
 		node.setCreated(now);
 		node.setUpdated(now);

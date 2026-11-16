@@ -46,6 +46,7 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 
 	private final OrderCreateCouponConsumePort orderCreateCouponConsumePort;
 	private final cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService presaleEnrichmentService;
+	private final OrderPresaleCreatePaymentMountService orderPresaleCreatePaymentMountService;
 	private final OrderCreateEmployeePurchaseEmptyCartPort orderCreateEmployeePurchaseEmptyCartPort;
 	private final OrderDirectedCrowdDiscountPort orderDirectedCrowdDiscountPort;
 	private final PointMemberAddPointService pointMemberAddPointService;
@@ -61,6 +62,7 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 	public OrderCreatePostCommitPortImpl(
 			OrderCreateCouponConsumePort orderCreateCouponConsumePort,
 			cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPresaleEnrichmentService presaleEnrichmentService,
+			OrderPresaleCreatePaymentMountService orderPresaleCreatePaymentMountService,
 			OrderCreateEmployeePurchaseEmptyCartPort orderCreateEmployeePurchaseEmptyCartPort,
 			OrderDirectedCrowdDiscountPort orderDirectedCrowdDiscountPort,
 			PointMemberAddPointService pointMemberAddPointService,
@@ -74,6 +76,7 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 			NormalOrderSaveOrderRelZitiService normalOrderSaveOrderRelZitiService) {
 		this.orderCreateCouponConsumePort = orderCreateCouponConsumePort;
 		this.presaleEnrichmentService = presaleEnrichmentService;
+		this.orderPresaleCreatePaymentMountService = orderPresaleCreatePaymentMountService;
 		this.orderCreateEmployeePurchaseEmptyCartPort = orderCreateEmployeePurchaseEmptyCartPort;
 		this.orderDirectedCrowdDiscountPort = orderDirectedCrowdDiscountPort;
 		this.pointMemberAddPointService = pointMemberAddPointService;
@@ -90,12 +93,14 @@ public class OrderCreatePostCommitPortImpl implements OrderCreatePostCommitPort 
 	@Override
 	@SuppressWarnings("unchecked")
 	public void runAfterOrderInsert(NormalOrderCreateParams p) {
-		// 预售：落待付支付节点（ECX-10797，同事务；幂等 uk_order_node）
+		// 预售：双节点/全款节点 + 优惠后应付落库（ECX-10797 + ECX-10824）
 		Object ctxObj = p.getParams() == null ? null : p.getParams().get("presale_context");
 		if (ctxObj instanceof cn.shopex.ecshopx.common.order.normal.PresaleOrderContext ctx) {
 			Object odOrderId = p.getOrderData() == null ? null : p.getOrderData().get("order_id");
 			if (odOrderId instanceof Number n && n.longValue() > 0 && ctx.companyId() > 0) {
-				presaleEnrichmentService.createNodeIfAbsent(ctx.companyId(), n.longValue(), ctx);
+				long orderId = n.longValue();
+				presaleEnrichmentService.ensurePresalePaymentNodes(ctx.companyId(), orderId, ctx);
+				orderPresaleCreatePaymentMountService.applyFromCreatedOrder(p, ctx, orderId);
 			}
 		}
 		saveOrderRelZitiIfNeeded(p);

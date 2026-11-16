@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,7 +59,7 @@ class NormalOrderPresaleEnrichmentServiceTest {
 		assertThat((String) orderData.get("presale_snapshot")).contains("deposit");
 	}
 
-	/** 定金预售落 deposit 待付节点。 */
+	/** 定金预售落 deposit + tail 双待付节点。 */
 	@Test
 	void createNodeInsertsDepositNodeWhenAbsent() {
 		when(nodeMapper.selectOne(any())).thenReturn(null);
@@ -66,10 +67,12 @@ class NormalOrderPresaleEnrichmentServiceTest {
 		OrderPresalePaymentNode node = service.createNodeIfAbsent(COMPANY_ID, ORDER_ID, ctx("deposit", 2000, 8000, 10000, 1_800_086_400));
 
 		ArgumentCaptor<OrderPresalePaymentNode> captor = ArgumentCaptor.forClass(OrderPresalePaymentNode.class);
-		verify(nodeMapper).insert(captor.capture());
+		verify(nodeMapper, times(2)).insert(captor.capture());
 		assertThat(node.getNodeType()).isEqualTo("deposit");
-		assertThat(captor.getValue().getAmount()).isEqualTo(2000);
-		assertThat(captor.getValue().getPayStatus()).isEqualTo("NOTPAY");
+		assertThat(captor.getAllValues())
+				.extracting(OrderPresalePaymentNode::getNodeType)
+				.containsExactlyInAnyOrder("deposit", "tail");
+		assertThat(captor.getAllValues()).allMatch(n -> "NOTPAY".equals(n.getPayStatus()));
 	}
 
 	/** 全款预售落 full 节点，金额=全额。 */
@@ -82,7 +85,7 @@ class NormalOrderPresaleEnrichmentServiceTest {
 		assertThat(node.getNodeType()).isEqualTo("full");
 		ArgumentCaptor<OrderPresalePaymentNode> captor = ArgumentCaptor.forClass(OrderPresalePaymentNode.class);
 		verify(nodeMapper).insert(captor.capture());
-		assertThat(captor.getValue().getAmount()).isEqualTo(10000);
+		assertThat(captor.getValue().getAmount()).isZero();
 	}
 
 	/** AC-003：同订单同节点已存在时幂等返回原节点，不重复插入。 */

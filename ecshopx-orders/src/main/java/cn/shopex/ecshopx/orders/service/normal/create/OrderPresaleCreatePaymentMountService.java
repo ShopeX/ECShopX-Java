@@ -1,0 +1,122 @@
+package cn.shopex.ecshopx.orders.service.normal.create;
+
+import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
+import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+/**
+ * 预售下单后挂载节点应付与抵扣（ECX-10824 / F-206）。
+ *
+ * <p>在 {@link OrderPresaleNodePaymentService#applyPayable} 前须已由
+ * {@link NormalOrderPresaleEnrichmentService#ensurePresalePaymentNodes} 创建双节点。
+ */
+@Service
+public class OrderPresaleCreatePaymentMountService {
+
+	private final OrderPresaleNodePaymentService nodePaymentService;
+	private final ObjectMapper objectMapper;
+
+	public OrderPresaleCreatePaymentMountService(
+			OrderPresaleNodePaymentService nodePaymentService, ObjectMapper objectMapper) {
+		this.nodePaymentService = nodePaymentService;
+		this.objectMapper = objectMapper;
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void applyFromCreatedOrder(NormalOrderCreateParams p, PresaleOrderContext ctx, long orderId) {
+		Map<String, Object> od = p.getOrderData();
+		if (od == null || od.isEmpty()) {
+			return;
+		}
+		int itemFee = intVal(od.get("item_fee"), ctx.itemTotalFee());
+		int marketingDiscount = resolveMarketingDiscount(od);
+		SnapshotPayableRule rule = readPayableRule(ctx.snapshotJson());
+
+		int[] payable = PresaleNodeMath.splitPayable(
+				ctx.presaleType(), itemFee, marketingDiscount,
+				rule.depositMode, rule.depositRatio, rule.depositAmount);
+
+		int freight = intVal(od.get("freight_fee"), 0);
+		String deliveryType = deliveryTypeOf(str(od.get("receipt_type")));
+
+		nodePaymentService.applyPayable(
+				ctx.companyId(), orderId, ctx.presaleType(),
+				payable[0], payable[1], payable[2], freight, deliveryType);
+
+		int pointFee = intVal(od.get("point_fee"), 0);
+		if (pointFee <= 0) {
+			return;
+		}
+		int[] points = PresaleNodeMath.splitPoints(payable[0], pointFee, payable[1]);
+		nodePaymentService.applyDeductions(
+				ctx.companyId(), orderId, ctx.presaleType(),
+				payable[1], payable[2], points[0], points[1], 0, 0);
+	}
+
+	static int resolveMarketingDiscount(Map<String, Object> od) {
+		int coupon = intVal(od.get("coupon_discount"), 0);
+		int member = intVal(od.get("member_discount"), 0);
+		int discount = intVal(od.get("discount_fee"), 0);
+		return coupon + Math.max(0, discount - member);
+	}
+
+	private SnapshotPayableRule readPayableRule(String snapshotJson) {
+		SnapshotPayableRule rule = new SnapshotPayableRule();
+		if (!StringUtils.hasText(snapshotJson)) {
+			return rule;
+		}
+		try {
+			JsonNode root = objectMapper.readTree(snapshotJson.trim());
+			JsonNode mode = root.get("deposit_mode");
+			if (mode != null && mode.isTextual()) {
+				rule.depositMode = mode.asText();
+			}
+			JsonNode ratio = root.get("deposit_ratio");
+			if (ratio != null && ratio.isNumber()) {
+				rule.depositRatio = ratio.asInt();
+			}
+			JsonNode amount = root.get("deposit_amount");
+			if (amount != null && amount.isNumber()) {
+				rule.depositAmount = amount.asInt();
+			}
+		} catch (Exception ignored) {
+			// 缺字段时 splitPayable 走 ratio 默认
+		}
+		return rule;
+	}
+
+	private static String deliveryTypeOf(String receiptType) {
+		return "ziti".equals(receiptType)
+				? PresaleFreightPolicy.DELIVERY_ZITI
+				: PresaleFreightPolicy.DELIVERY_EXPRESS;
+	}
+
+	private static String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
+	}
+
+	private static int intVal(Object o, int def) {
+		if (o == null) {
+			return def;
+		}
+		if (o instanceof Number n) {
+			return n.intValue();
+		}
+		try {
+			return Integer.parseInt(String.valueOf(o).trim());
+		} catch (NumberFormatException e) {
+			return def;
+		}
+	}
+
+	private static final class SnapshotPayableRule {
+		String depositMode;
+		Integer depositRatio;
+		Integer depositAmount;
+	}
+}

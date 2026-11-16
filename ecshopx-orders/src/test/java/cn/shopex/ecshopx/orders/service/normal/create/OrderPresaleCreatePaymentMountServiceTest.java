@@ -1,0 +1,88 @@
+package cn.shopex.ecshopx.orders.service.normal.create;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+
+import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
+import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class OrderPresaleCreatePaymentMountServiceTest {
+
+	private static final long COMPANY_ID = 1001L;
+	private static final long ORDER_ID = 9000001L;
+
+	@Mock
+	OrderPresaleNodePaymentService nodePaymentService;
+
+	OrderPresaleCreatePaymentMountService service;
+
+	@BeforeEach
+	void setUp() {
+		service = new OrderPresaleCreatePaymentMountService(nodePaymentService, new ObjectMapper());
+	}
+
+	@Test
+	void applyFromCreatedOrderWritesPayableWithFreightOnTail() {
+		PresaleOrderContext ctx = ctx("deposit", 20000, 0, 0);
+		NormalOrderCreateParams p = params(20000, 3000, 0, 0, 500, "express");
+
+		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
+
+		verify(nodePaymentService)
+				.applyPayable(eq(COMPANY_ID), eq(ORDER_ID), eq("deposit"), eq(17000), eq(5100), eq(11900), eq(500), eq("express"));
+	}
+
+	@Test
+	void applyDeductionsWhenPointFeePresent() {
+		PresaleOrderContext ctx = ctx("deposit", 20000, 0, 0);
+		NormalOrderCreateParams p = params(20000, 0, 0, 0, 0, "express");
+		p.getOrderData().put("point_fee", 1000);
+
+		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
+
+		verify(nodePaymentService)
+				.applyDeductions(eq(COMPANY_ID), eq(ORDER_ID), eq("deposit"), eq(6000), eq(14000), eq(300), eq(700), eq(0), eq(0));
+	}
+
+	@Test
+	void resolveMarketingDiscountExcludesMember() {
+		Map<String, Object> od = new HashMap<>();
+		od.put("coupon_discount", 1000);
+		od.put("member_discount", 200);
+		od.put("discount_fee", 1500);
+		assertThat(OrderPresaleCreatePaymentMountService.resolveMarketingDiscount(od)).isEqualTo(1300);
+	}
+
+	private static NormalOrderCreateParams params(
+			int itemFee, int coupon, int member, int discountFee, int freight, String receipt) {
+		NormalOrderCreateParams p = new NormalOrderCreateParams();
+		Map<String, Object> od = p.getOrderData();
+		od.put("item_fee", itemFee);
+		od.put("coupon_discount", coupon);
+		od.put("member_discount", member);
+		od.put("discount_fee", discountFee);
+		od.put("freight_fee", freight);
+		od.put("receipt_type", receipt);
+		return p;
+	}
+
+	private static PresaleOrderContext ctx(String presaleType, int itemTotal, int deposit, int tail) {
+		String snapshot =
+				"{\"presale_type\":\"deposit\",\"deposit_mode\":\"ratio\",\"deposit_ratio\":30}";
+		return new PresaleOrderContext(
+				COMPANY_ID, 9L, 2002L, presaleType, itemTotal, deposit, tail, itemTotal,
+				null, 1L, 2L, snapshot, "k", Map.of(1L, 1), null, true, List.of());
+	}
+}
