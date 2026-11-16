@@ -282,6 +282,7 @@ class AdminNormalOrderFullCancelServiceWxappBuyerChiefPayedCancelNormalOrderCanc
 				mock(ThirdPartyTradeUpdateDispatchPublisher.class),
 				mock(NormalOrderFullCancelItemStoreRestoreService.class),
 				new NormalOrderStatusUpdateService(normalOrdersMapper, org.mockito.Mockito.mock(cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper.class), supplierOrderMapper, orderAssociationsMapper), mock(PlatformSelfSubCancelSupport.class),
-				mock(NormalOrderCancelDiscountRestoreService.class));
+				mock(NormalOrderCancelDiscountRestoreService.class),
+				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
 	}
 }

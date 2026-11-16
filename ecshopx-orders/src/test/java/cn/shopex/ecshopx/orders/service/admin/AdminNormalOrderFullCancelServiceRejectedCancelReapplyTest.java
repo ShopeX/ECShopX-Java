@@ -258,7 +258,8 @@ class AdminNormalOrderFullCancelServiceRejectedCancelReapplyTest {
 								supplierOrderMapper,
 								orderAssociationsMapper),
 						platformSelfSubCancelSupport,
-				mock(NormalOrderCancelDiscountRestoreService.class));
+				mock(NormalOrderCancelDiscountRestoreService.class),
+				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
 
 		return new Fixture(svc, cancelOrdersMapper, aftersalesRefundService);
 	}
