@@ -23,7 +23,6 @@ import cn.shopex.ecshopx.orders.service.admin.AdminOrderDetailPayloadMaps;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderDetailStatusAppApplier;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListExecutorKind;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListQueryExecutor;
-import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListPayableEnricher;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,23 +44,19 @@ public class WxappFrontNormalOrderListService {
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 	private final WxappOrderInvoiceDetailAssembler wxappOrderInvoiceDetailAssembler;
 	private final WxappOrderDetailShippingFeeLineSupport wxappOrderDetailShippingFeeLineSupport;
-	private final OrderPresaleListPayableEnricher orderPresaleListPayableEnricher;
-
 	public WxappFrontNormalOrderListService(
 			AdminOrderListQueryExecutor adminOrderListQueryExecutor,
 			AdminOrderDetailStatusAppApplier adminOrderDetailStatusAppApplier,
 			InvoiceSettingRedisService invoiceSettingRedisService,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
 			WxappOrderInvoiceDetailAssembler wxappOrderInvoiceDetailAssembler,
-			WxappOrderDetailShippingFeeLineSupport wxappOrderDetailShippingFeeLineSupport,
-			OrderPresaleListPayableEnricher orderPresaleListPayableEnricher) {
+			WxappOrderDetailShippingFeeLineSupport wxappOrderDetailShippingFeeLineSupport) {
 		this.adminOrderListQueryExecutor = adminOrderListQueryExecutor;
 		this.adminOrderDetailStatusAppApplier = adminOrderDetailStatusAppApplier;
 		this.invoiceSettingRedisService = invoiceSettingRedisService;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.wxappOrderInvoiceDetailAssembler = wxappOrderInvoiceDetailAssembler;
 		this.wxappOrderDetailShippingFeeLineSupport = wxappOrderDetailShippingFeeLineSupport;
-		this.orderPresaleListPayableEnricher = orderPresaleListPayableEnricher;
 	}
 
 	public Map<String, Object> getOrderList(
@@ -97,10 +92,6 @@ public class WxappFrontNormalOrderListService {
 		}
 
 		applyOrderListStatusForConsumerContext(pr.list(), listFrom);
-		long companyId = longVal(f.get("company_id"));
-		if (companyId > 0) {
-			orderPresaleListPayableEnricher.enrichRows(companyId, pr.list());
-		}
 		applyWxappAftersalesLogs(pr.list());
 
 		Map<String, Object> out = new LinkedHashMap<>();
