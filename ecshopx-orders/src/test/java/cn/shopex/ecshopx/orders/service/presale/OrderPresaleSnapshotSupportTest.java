@@ -12,6 +12,14 @@ class OrderPresaleSnapshotSupportTest {
 			"{\"presale_type\":\"deposit\",\"tail_start\":1790000000,\"tail_end\":1790008640}";
 
 	@Test
+	void parsesShipRuleFields() {
+		String snap = "{\"ship_rule\":\"tail_days\",\"ship_days\":14}";
+		assertThat(OrderPresaleSnapshotSupport.shipRule(snap)).isEqualTo("tail_days");
+		assertThat(OrderPresaleSnapshotSupport.shipDays(snap)).isEqualTo(14);
+		assertThat(OrderPresaleSnapshotSupport.shipDateEpoch(snap)).isNull();
+	}
+
+	@Test
 	void parsesPresaleTypeAndTailWindow() {
 		assertThat(OrderPresaleSnapshotSupport.presaleType(SNAPSHOT)).isEqualTo("deposit");
 		assertThat(OrderPresaleSnapshotSupport.tailStartEpoch(SNAPSHOT)).isEqualTo(1790000000);

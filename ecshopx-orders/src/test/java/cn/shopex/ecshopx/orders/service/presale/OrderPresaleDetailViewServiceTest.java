@@ -37,7 +37,12 @@ class OrderPresaleDetailViewServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new OrderPresaleDetailViewService(orderMapper, nodeMapper, new OrderPresaleInvoiceEligibilityService());
+		service =
+				new OrderPresaleDetailViewService(
+						orderMapper,
+						nodeMapper,
+						new OrderPresaleInvoiceEligibilityService(),
+						new OrderPresaleEstimatedShipService());
 	}
 
 	private NormalOrders order(String payStatus, String orderStatus, String cancelStatus) {

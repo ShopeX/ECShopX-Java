@@ -33,6 +33,27 @@ public final class OrderPresaleSnapshotSupport {
 		return intField(readRoot(presaleSnapshotJson), "tail_end");
 	}
 
+	public static String shipRule(String presaleSnapshotJson) {
+		JsonNode root = readRoot(presaleSnapshotJson);
+		if (root == null) {
+			return null;
+		}
+		JsonNode n = root.get("ship_rule");
+		if (n == null || n.isNull() || !StringUtils.hasText(n.asText())) {
+			return null;
+		}
+		String rule = n.asText().trim();
+		return "specified_date".equals(rule) || "tail_days".equals(rule) ? rule : null;
+	}
+
+	public static Integer shipDateEpoch(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "ship_date");
+	}
+
+	public static Integer shipDays(String presaleSnapshotJson) {
+		return intField(readRoot(presaleSnapshotJson), "ship_days");
+	}
+
 	public static boolean depositRefundable(String presaleSnapshotJson) {
 		JsonNode root = readRoot(presaleSnapshotJson);
 		return root != null && root.path("deposit_refundable").asBoolean(false);

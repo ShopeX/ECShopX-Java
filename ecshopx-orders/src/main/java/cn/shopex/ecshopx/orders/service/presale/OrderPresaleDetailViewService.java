@@ -29,13 +29,17 @@ public class OrderPresaleDetailViewService {
 
 	private final OrderPresaleInvoiceEligibilityService invoiceEligibilityService;
 
+	private final OrderPresaleEstimatedShipService orderPresaleEstimatedShipService;
+
 	public OrderPresaleDetailViewService(
 			NormalOrdersMapper orderMapper,
 			OrderPresalePaymentNodeMapper nodeMapper,
-			OrderPresaleInvoiceEligibilityService invoiceEligibilityService) {
+			OrderPresaleInvoiceEligibilityService invoiceEligibilityService,
+			OrderPresaleEstimatedShipService orderPresaleEstimatedShipService) {
 		this.orderMapper = orderMapper;
 		this.nodeMapper = nodeMapper;
 		this.invoiceEligibilityService = invoiceEligibilityService;
+		this.orderPresaleEstimatedShipService = orderPresaleEstimatedShipService;
 	}
 
 	/**
@@ -60,6 +64,9 @@ public class OrderPresaleDetailViewService {
 		view.put("nodes", nodeViews(nodes));
 		view.put("progress", progress(nodes));
 		view.put("tail_window", tailWindowFromRow(orderRow));
+		Object snap = orderRow.get("presale_snapshot");
+		String snapshotJson = snap == null ? "" : String.valueOf(snap);
+		view.put("shipping", orderPresaleEstimatedShipService.buildShipping(snapshotJson, nodes));
 		return view;
 	}
 
@@ -83,6 +90,9 @@ public class OrderPresaleDetailViewService {
 		view.put("nodes", nodeViews(nodes));
 		view.put("progress", progress(nodes));
 		view.put("tail_window", tailWindow(order.getPresaleSnapshot()));
+		view.put(
+				"shipping",
+				orderPresaleEstimatedShipService.buildShipping(order.getPresaleSnapshot(), nodes));
 		view.put("invoice", invoiceEligibilityService.evaluate(order, nodes, presaleType));
 		return view;
 	}

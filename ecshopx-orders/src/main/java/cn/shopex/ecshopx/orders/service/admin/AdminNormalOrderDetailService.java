@@ -42,6 +42,7 @@ import cn.shopex.ecshopx.orders.mapper.OrdersDeliveryMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrdersServiceOrderDataAssembler;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleDetailViewService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleEstimatedShipService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -363,7 +364,9 @@ public class AdminNormalOrderDetailService {
 		out.put("cancelData", cancelData);
 		out.put("afterSaleInfo", afterSaleSlot);
 		if (Boolean.TRUE.equals(order.getIsPresale())) {
-			out.put("presaleDetail", orderPresaleDetailViewService.detail(companyId, orderIdNum));
+			Map<String, Object> presaleDetail = orderPresaleDetailViewService.detail(companyId, orderIdNum);
+			out.put("presaleDetail", presaleDetail);
+			OrderPresaleEstimatedShipService.mirrorConfirmedShipAt(orderInfo, presaleDetail);
 		}
 		return out;
 	}
