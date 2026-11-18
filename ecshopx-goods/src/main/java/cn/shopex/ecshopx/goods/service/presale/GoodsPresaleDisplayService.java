@@ -4,13 +4,16 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.orders.service.normal.create.PresaleNodeMath;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * 预售展示数据服务（ECX-10967 / F-100/101/105/205，v0.5.1 单扣口径）。
@@ -19,6 +22,8 @@ import org.springframework.stereotype.Service;
  * 商品详情（F-101/205）：上述全部 + 每 SKU 预售库存与可售状态（按本次购买数量计算；
  * SKU 预售库存不足提示预售库存原因，普通库存不参与预售可售判定）；
  * 规则说明（F-105）：定金可退/不可退说明、预计发货规则。
+ * 应付拆分（F-101，与结算预览 {@code presale_*_fee} 同源 {@link PresaleNodeMath}，无营销优惠）；
+ * 商品详情按当前 SKU 价、列表卡片取 SKU 最低价（分）。
  * 订单创建后历史规则由订单快照返回，本服务只输出当前配置。
  */
 @Service
@@ -42,8 +47,10 @@ public class GoodsPresaleDisplayService {
 				continue;
 			}
 			Map<String, Object> view = baseView(config, now);
-			view.put("presale_stock_total", sumPresaleStock(companyId, goodsId));
-			long stockTotal = ((Number) view.get("presale_stock_total")).longValue();
+			List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+			long stockTotal = skus.stream().mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock()).sum();
+			view.put("presale_stock_total", stockTotal);
+			putPresalePayableFields(view, config, listCardPriceFen(skus));
 			boolean inWindow = "in_progress".equals(view.get("presale_status"));
 			view.put("buyable", inWindow && stockTotal > 0);
 			if (!inWindow) {
@@ -63,6 +70,14 @@ public class GoodsPresaleDisplayService {
 	 * @param qtyByItemId 本次购买数量（可空）；提供时计算每 SKU 可售状态
 	 */
 	public Map<String, Object> displayForGoods(long companyId, long goodsId, int now, Map<Long, Integer> qtyByItemId) {
+		return displayForGoods(companyId, goodsId, now, qtyByItemId, null);
+	}
+
+	/**
+	 * @param anchorItemId 详情当前 SKU（可空）；为空时取默认 SKU 或最低价 SKU
+	 */
+	public Map<String, Object> displayForGoods(
+			long companyId, long goodsId, int now, Map<Long, Integer> qtyByItemId, Long anchorItemId) {
 		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
 		Map<String, Object> view = baseView(config, now);
 		if (Boolean.TRUE.equals(view.get("is_presale"))) {
@@ -73,6 +88,7 @@ public class GoodsPresaleDisplayService {
 				sv.put("item_id", sku.getItemId());
 				int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
 				sv.put("presale_stock", stock);
+				putPresalePayableFields(sv, config, priceFen(sku));
 				if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
 					int qty = qtyByItemId.get(sku.getItemId());
 					sv.put("purchasable", stock >= qty);
@@ -95,6 +111,8 @@ public class GoodsPresaleDisplayService {
 			} else if (stockTotal <= 0) {
 				view.put("buyable_reason", "预售库存不足");
 			}
+			resolveAnchorSku(skus, anchorItemId)
+					.ifPresent(anchor -> putPresalePayableFields(view, config, priceFen(anchor)));
 		}
 		return view;
 	}
@@ -145,7 +163,10 @@ public class GoodsPresaleDisplayService {
 			detail.put("presale", Map.of("is_presale", false));
 			return;
 		}
-		detail.put("presale", displayForGoods(companyId, gid, now, null));
+		long anchorItemId = toLong(detail.get("item_id"));
+		detail.put(
+				"presale",
+				displayForGoods(companyId, gid, now, null, anchorItemId > 0 ? anchorItemId : null));
 	}
 
 	private Map<String, Object> baseView(GoodsPresaleConfig config, int now) {
@@ -203,9 +224,63 @@ public class GoodsPresaleDisplayService {
 		return end != null && end >= now;
 	}
 
-	private long sumPresaleStock(long companyId, long goodsId) {
-		return itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false).stream()
-				.mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock())
-				.sum();
+	private static void putPresalePayableFields(Map<String, Object> target, GoodsPresaleConfig config, int itemFeeFen) {
+		if (config == null) {
+			return;
+		}
+		String presaleType = config.getPresaleType() == null ? "full" : config.getPresaleType();
+		int[] payable = PresaleNodeMath.splitPayable(
+				presaleType,
+				Math.max(0, itemFeeFen),
+				0,
+				config.getDepositMode(),
+				config.getDepositRatio(),
+				config.getDepositAmount());
+		target.put("presale_item_payable", payable[0]);
+		if ("deposit".equals(presaleType)) {
+			target.put("presale_deposit_fee", payable[1]);
+			target.put("presale_tail_fee", payable[2]);
+		}
+	}
+
+	private static int priceFen(Items sku) {
+		return sku == null || sku.getPrice() == null ? 0 : Math.max(0, sku.getPrice());
+	}
+
+	/** 列表卡片：取最低销售价 SKU（分），与常见「¥X起」一致。 */
+	private static int listCardPriceFen(List<Items> skus) {
+		if (skus == null || skus.isEmpty()) {
+			return 0;
+		}
+		return skus.stream().mapToInt(GoodsPresaleDisplayService::priceFen).filter(p -> p > 0).min().orElse(0);
+	}
+
+	private static Optional<Items> resolveAnchorSku(List<Items> skus, Long anchorItemId) {
+		if (skus == null || skus.isEmpty()) {
+			return Optional.empty();
+		}
+		if (anchorItemId != null && anchorItemId > 0) {
+			for (Items sku : skus) {
+				if (anchorItemId.equals(sku.getItemId())) {
+					return Optional.of(sku);
+				}
+			}
+		}
+		for (Items sku : skus) {
+			if (Boolean.TRUE.equals(sku.getIsDefault())) {
+				return Optional.of(sku);
+			}
+		}
+		return skus.stream().min((a, b) -> Integer.compare(priceFen(a), priceFen(b)));
+	}
+
+	private static long toLong(Object raw) {
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		if (raw != null && StringUtils.hasText(raw.toString()) && raw.toString().trim().matches("\\d+")) {
+			return Long.parseLong(raw.toString().trim());
+		}
+		return 0L;
 	}
 }

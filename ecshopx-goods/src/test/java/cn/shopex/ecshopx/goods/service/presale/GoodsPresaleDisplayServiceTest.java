@@ -58,9 +58,14 @@ class GoodsPresaleDisplayServiceTest {
 	}
 
 	private Items sku(long itemId, int presaleStock) {
+		return sku(itemId, presaleStock, 20000);
+	}
+
+	private Items sku(long itemId, int presaleStock, int priceFen) {
 		Items it = new Items();
 		it.setItemId(itemId);
 		it.setPresaleStock(presaleStock);
+		it.setPrice(priceFen);
 		return it;
 	}
 
@@ -124,6 +129,27 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(skus.get(0)).containsEntry("presale_stock", 5)
 				.containsEntry("purchasable", false)
 				.containsEntry("reason", "预售库存不足");
+	}
+
+	/** F-101：详情与列表输出应付拆分（分），与 PresaleNodeMath 无优惠口径一致。 */
+	@Test
+	void detailAndListExposePresalePayableFees() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10, 20000), sku(3002L, 5, 30000)));
+
+		Map<String, Object> view = service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null, 3002L);
+		assertThat(view).containsEntry("presale_item_payable", 30000)
+				.containsEntry("presale_deposit_fee", 6000)
+				.containsEntry("presale_tail_fee", 24000);
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> specItems = (List<Map<String, Object>>) view.get("spec_items");
+		assertThat(specItems.get(0)).containsEntry("presale_deposit_fee", 4000);
+		assertThat(specItems.get(1)).containsEntry("presale_deposit_fee", 6000);
+
+		List<Map<String, Object>> list = service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW);
+		assertThat(list.get(0)).containsEntry("presale_deposit_fee", 4000);
 	}
 
 	/** F-105：退款说明按定金可退配置输出。 */
