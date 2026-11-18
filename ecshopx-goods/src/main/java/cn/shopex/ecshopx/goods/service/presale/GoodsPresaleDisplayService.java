@@ -19,8 +19,9 @@ import org.springframework.util.StringUtils;
  * 预售展示数据服务（ECX-10967 / F-100/101/105/205，v0.5.1 单扣口径）。
  *
  * <p>商品列表（F-100）：预售标识 + 方式 + 支付窗口 + 预售库存合计；
- * 商品详情（F-101/205）：上述全部 + 每 SKU 预售库存与可售状态（按本次购买数量计算；
- * SKU 预售库存不足提示预售库存原因，普通库存不参与预售可售判定）；
+ * 商品详情（F-101/205）：多规格将 {@code presale_stock}、应付拆分等并入根 {@code spec_items[]}；
+ * 单规格写入 {@code presale.presale_stock}（与后管同形，不含 {@code presale.spec_items}）；
+ * 可按购买数量计算 SKU 可售状态；普通 {@code store} 不参与预售可售判定；
  * 规则说明（F-105）：定金可退/不可退说明、预计发货规则。
  * 应付拆分（F-101，与结算预览 {@code presale_*_fee} 同源 {@link PresaleNodeMath}，无营销优惠）；
  * 商品详情按当前 SKU 价、列表卡片取 SKU 最低价（分）。
@@ -82,24 +83,6 @@ public class GoodsPresaleDisplayService {
 		Map<String, Object> view = baseView(config, now);
 		if (Boolean.TRUE.equals(view.get("is_presale"))) {
 			List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-			List<Map<String, Object>> skuViews = new ArrayList<>();
-			for (Items sku : skus) {
-				Map<String, Object> sv = new LinkedHashMap<>();
-				sv.put("item_id", sku.getItemId());
-				int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
-				sv.put("presale_stock", stock);
-				putPresalePayableFields(sv, config, priceFen(sku));
-				if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
-					int qty = qtyByItemId.get(sku.getItemId());
-					sv.put("purchasable", stock >= qty);
-					sv.put("purchasable_qty", Math.min(qty, stock));
-					if (stock < qty) {
-						sv.put("reason", "预售库存不足");
-					}
-				}
-				skuViews.add(sv);
-			}
-			view.put("spec_items", skuViews);
 			long stockTotal = skus.stream()
 					.mapToLong(it -> it.getPresaleStock() == null ? 0 : it.getPresaleStock())
 					.sum();
@@ -164,9 +147,88 @@ public class GoodsPresaleDisplayService {
 			return;
 		}
 		long anchorItemId = toLong(detail.get("item_id"));
-		detail.put(
-				"presale",
-				displayForGoods(companyId, gid, now, null, anchorItemId > 0 ? anchorItemId : null));
+		Long anchor = anchorItemId > 0 ? anchorItemId : null;
+		Map<String, Object> presale = displayForGoods(companyId, gid, now, null, anchor);
+		detail.put("presale", presale);
+		if (!Boolean.TRUE.equals(presale.get("is_presale"))) {
+			return;
+		}
+		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, gid);
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, gid, false);
+		if (isMultiSpec(detail.get("nospec"))) {
+			mergePresaleFieldsIntoDetailSpecItems(detail, skus, config, null);
+		} else {
+			resolveAnchorSku(skus, anchor)
+					.ifPresent(sku -> presale.put("presale_stock", presaleStock(sku)));
+		}
+	}
+
+	/**
+	 * 多规格：按 {@code item_id} 将预售库存/应付等字段合并进详情根 {@code spec_items[]}（不修改 {@code store}）。
+	 */
+	void mergePresaleFieldsIntoDetailSpecItems(
+			Map<String, Object> detail, List<Items> skus, GoodsPresaleConfig config, Map<Long, Integer> qtyByItemId) {
+		if (detail == null || config == null || skus == null || skus.isEmpty()) {
+			return;
+		}
+		Map<Long, Items> byItemId = new LinkedHashMap<>();
+		for (Items sku : skus) {
+			if (sku.getItemId() != null) {
+				byItemId.put(sku.getItemId(), sku);
+			}
+		}
+		Object raw = detail.get("spec_items");
+		if (!(raw instanceof List<?> list)) {
+			return;
+		}
+		for (Object o : list) {
+			if (!(o instanceof Map<?, ?> rowMap)) {
+				continue;
+			}
+			@SuppressWarnings("unchecked")
+			Map<String, Object> row = (Map<String, Object>) rowMap;
+			long itemId = toLong(row.get("item_id"));
+			Items sku = byItemId.get(itemId);
+			if (sku == null) {
+				continue;
+			}
+			putSkuPresaleFields(row, config, sku, qtyByItemId);
+		}
+	}
+
+	private static void putSkuPresaleFields(
+			Map<String, Object> target, GoodsPresaleConfig config, Items sku, Map<Long, Integer> qtyByItemId) {
+		int stock = presaleStock(sku);
+		target.put("presale_stock", stock);
+		putPresalePayableFields(target, config, priceFen(sku));
+		if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
+			int qty = qtyByItemId.get(sku.getItemId());
+			target.put("purchasable", stock >= qty);
+			target.put("purchasable_qty", Math.min(qty, stock));
+			if (stock < qty) {
+				target.put("reason", "预售库存不足");
+			}
+		}
+	}
+
+	private static int presaleStock(Items sku) {
+		return sku == null || sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
+	}
+
+	private static boolean isMultiSpec(Object nospec) {
+		if (nospec instanceof Boolean b) {
+			return !b;
+		}
+		if (nospec != null) {
+			String s = nospec.toString().trim();
+			if ("true".equalsIgnoreCase(s) || "1".equals(s)) {
+				return false;
+			}
+			if ("false".equalsIgnoreCase(s) || "0".equals(s)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private Map<String, Object> baseView(GoodsPresaleConfig config, int now) {

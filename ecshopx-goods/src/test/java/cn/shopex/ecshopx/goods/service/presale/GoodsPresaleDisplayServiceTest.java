@@ -8,6 +8,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,25 +110,25 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW)).isEmpty();
 	}
 
-	/** F-101/205：详情返回每 SKU 预售库存与可售状态；库存不足给预售库存原因。 */
+	/** F-101/205：多规格合并根 spec_items，按购买数量计算可售态。 */
 	@Test
 	void detailDisplayComputesPerSkuPurchasability() {
-		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
-		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
-				.thenReturn(List.of(sku(3001L, 5)));
+		GoodsPresaleConfig config = activeDepositConfig();
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(config);
+		List<Items> skus = List.of(sku(3001L, 5));
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(skus);
 
-		Map<String, Object> view = service.displayForGoods(
-				COMPANY_ID, GOODS_ID, NOW, Map.of(3001L, 8));
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("nospec", false);
+		Map<String, Object> specRow = new LinkedHashMap<>();
+		specRow.put("item_id", 3001L);
+		specRow.put("store", 999);
+		detail.put("spec_items", List.of(specRow));
 
-		// 派生字段（契约 PresaleDetail 对齐）
-		assertThat(view.get("presale_status")).isEqualTo("in_progress");
-		assertThat(((Number) view.get("presale_sale_start")).longValue()).isEqualTo(NOW - 3600L);
-		assertThat(((Number) view.get("presale_end")).longValue()).isEqualTo(NOW + 86400L);
-		assertThat(view.get("buyable")).isEqualTo(true); // 商品级可购性：窗口内且库存>0（本次请购数余量见 skus.purchasable_qty）
+		service.mergePresaleFieldsIntoDetailSpecItems(detail, skus, config, Map.of(3001L, 8));
 
-		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> skus = (List<Map<String, Object>>) view.get("spec_items");
-		assertThat(skus.get(0)).containsEntry("presale_stock", 5)
+		assertThat(specRow).containsEntry("presale_stock", 5)
+				.containsEntry("store", 999)
 				.containsEntry("purchasable", false)
 				.containsEntry("reason", "预售库存不足");
 	}
@@ -142,14 +144,44 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(view).containsEntry("presale_item_payable", 30000)
 				.containsEntry("presale_deposit_fee", 6000)
 				.containsEntry("presale_tail_fee", 24000);
+		assertThat(view).doesNotContainKey("spec_items");
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3002L);
+		detail.put("nospec", false);
+		List<Map<String, Object>> specRows = new ArrayList<>();
+		specRows.add(new LinkedHashMap<>(Map.of("item_id", 3001L)));
+		specRows.add(new LinkedHashMap<>(Map.of("item_id", 3002L)));
+		detail.put("spec_items", specRows);
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
 
 		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> specItems = (List<Map<String, Object>>) view.get("spec_items");
-		assertThat(specItems.get(0)).containsEntry("presale_deposit_fee", 4000);
-		assertThat(specItems.get(1)).containsEntry("presale_deposit_fee", 6000);
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).doesNotContainKey("spec_items");
+		assertThat(specRows.get(0)).containsEntry("presale_deposit_fee", 4000);
+		assertThat(specRows.get(1)).containsEntry("presale_deposit_fee", 6000);
 
 		List<Map<String, Object>> list = service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW);
 		assertThat(list.get(0)).containsEntry("presale_deposit_fee", 4000);
+	}
+
+	/** F-101：单规格 presale_stock 在 presale 外层。 */
+	@Test
+	void applyPresaleToDetailSingleSpecPutsStockOnPresaleRoot() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 12)));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3001L);
+		detail.put("nospec", true);
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_stock", 12).doesNotContainKey("spec_items");
 	}
 
 	/** F-105：退款说明按定金可退配置输出。 */
