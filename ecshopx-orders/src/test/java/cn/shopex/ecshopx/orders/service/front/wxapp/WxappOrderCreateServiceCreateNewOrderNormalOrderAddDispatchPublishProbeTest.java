@@ -197,7 +197,8 @@ class WxappOrderCreateServiceCreateNewOrderNormalOrderAddDispatchPublishProbeTes
 						distributorWhiteListCheckUserValidPort,
 						objectMapper,
 						sendPayOrdersRemindJobDispatchPublisher,
-						orderProcessLogPublishPort);
+						orderProcessLogPublishPort,
+						mock(WxappOrderNewCreateResponsePayFieldsEnricher.class));
 	}
 
 	@Test

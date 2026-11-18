@@ -75,6 +75,9 @@ class WxappOrderCreateServiceCreateNewOrderPayOrdersRemindTest {
 	private OrderProcessLogPublishPort orderProcessLogPublishPort;
 
 	@Mock
+	private WxappOrderNewCreateResponsePayFieldsEnricher wxappOrderNewCreateResponsePayFieldsEnricher;
+
+	@Mock
 	private HttpServletRequest httpServletRequest;
 
 	@Captor
@@ -99,7 +102,8 @@ class WxappOrderCreateServiceCreateNewOrderPayOrdersRemindTest {
 						distributorWhiteListCheckUserValidPort,
 						objectMapper,
 						sendPayOrdersRemindJobDispatchPublisher,
-						orderProcessLogPublishPort);
+						orderProcessLogPublishPort,
+						wxappOrderNewCreateResponsePayFieldsEnricher);
 	}
 
 	@Test
