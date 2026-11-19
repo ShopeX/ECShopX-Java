@@ -206,6 +206,8 @@ public class GoodsItemsListParamBuilder {
 
 		putIfHasText(request, "is_warning", "is_warning");
 
+		putPresaleListFiltersIfPresent(request);
+
 		putTagIdListIfPresent(request);
 
 		String brandId = request.getParameter("brand_id");
@@ -305,6 +307,7 @@ public class GoodsItemsListParamBuilder {
 		if (request.getParameter("is_prescription") != null && StringUtils.hasText(request.getParameter("is_prescription"))) {
 			params.put("is_prescription", request.getParameter("is_prescription"));
 		}
+		putPresaleListFiltersIfPresent(request);
 
 		putTagIdListIfPresent(request);
 
@@ -316,6 +319,16 @@ public class GoodsItemsListParamBuilder {
 		List<Long> categoryIds = lastNonZeroQueryIdList(request, "category");
 		if (!categoryIds.isEmpty()) {
 			params.put("category_list", categoryIds);
+		}
+	}
+
+	private void putPresaleListFiltersIfPresent(HttpServletRequest request) {
+		if (request.getParameter("is_presale") != null && StringUtils.hasText(request.getParameter("is_presale"))) {
+			params.put("is_presale", request.getParameter("is_presale").trim());
+		}
+		if (request.getParameter("exclude_presale") != null
+				&& StringUtils.hasText(request.getParameter("exclude_presale"))) {
+			params.put("exclude_presale", request.getParameter("exclude_presale").trim());
 		}
 	}
 

@@ -279,7 +279,8 @@ public class GoodsItemsListFacadeService {
 					companyId, onsaleDistributorId, rows, true);
 		}
 		boolean exposePlatformStore =
-				onsaleDistributorId > 0L
+				!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
+						&& onsaleDistributorId > 0L
 						&& distributorPlatformStoreBuyGateService.isEnabled(companyId, onsaleDistributorId);
 		OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, exposePlatformStore);
 
@@ -892,7 +893,11 @@ public class GoodsItemsListFacadeService {
 		}
 		GoodsItemsListParamBuilder pb = new GoodsItemsListParamBuilder(request, jwt);
 		LinkedHashMap<String, Object> p = pb.toParamsMap();
-		// F-211（ECX-10977）：限购/推荐选品场景排除预售商品（管理端选品过滤，体验层）
+		// F-211（ECX-10977）：is_presale=0|1 或 exclude_presale=1（等价 is_presale=0）
+		String isPresale = request.getParameter("is_presale");
+		if (isPresale != null && !isPresale.isBlank()) {
+			p.put("is_presale", isPresale.trim());
+		}
 		String excludePresale = request.getParameter("exclude_presale");
 		if (excludePresale != null && !excludePresale.isBlank()) {
 			p.put("exclude_presale", excludePresale);

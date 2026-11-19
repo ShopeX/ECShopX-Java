@@ -285,6 +285,14 @@ public class WxappGoodsItemsListParamBuilder {
 		if (StringUtils.hasText(storeStatus)) {
 			params.put("store_status", storeStatus.trim());
 		}
+		String isPresale = request.getParameter("is_presale");
+		if (StringUtils.hasText(isPresale)) {
+			params.put("is_presale", isPresale.trim());
+		}
+		String excludePresale = request.getParameter("exclude_presale");
+		if (StringUtils.hasText(excludePresale)) {
+			params.put("exclude_presale", excludePresale.trim());
+		}
 
 		return params;
 	}

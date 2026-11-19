@@ -43,6 +43,10 @@ public class ItemsListQueryRepository {
 	public static final String KEY_COMPANY_ID = "company_id";
 	public static final String KEY_ITEM_ID_OR_DEFAULT_IDS = "item_id_or_default_ids";
 
+	/** 列表筛选：存在有效预售配置（enabled=1 且 end_status≠ended），与列表 {@code is_presale} 标识口径一致。 */
+	static final String ACTIVE_PRESALE_EXISTS_SQL =
+			"SELECT 1 FROM goods_presale_config gpc WHERE gpc.goods_id = items.goods_id AND gpc.enabled = 1 AND gpc.end_status <> 'ended'";
+
 	/** Single-SKU filter: {@code item_id = value} (mutually exclusive with {@link #KEY_ITEM_ID_OR_DEFAULT_IDS}). */
 	public static final String KEY_MEMBER_PRICE_ITEM_ID_EQ = "member_price_item_id_eq";
 
@@ -425,11 +429,7 @@ public class ItemsListQueryRepository {
 			boolean t = ig instanceof Number n ? n.intValue() == 1 : truthy(ig);
 			w.eq(Items::getIsGift, t);
 		}
-		if (p.containsKey("exclude_presale") && truthy(p.get("exclude_presale"))) {
-			// F-211（ECX-10977）：排除进行中预售商品（限购/推荐选品）
-			w.notExists(
-					"SELECT 1 FROM goods_presale_config gpc WHERE gpc.goods_id = items.goods_id AND gpc.enabled = 1 AND gpc.end_status <> 'ended'");
-		}
+		applyPresaleGoodsFilter(w, p);
 		if (truthy(p.get("is_taobao"))) {
 			w.eq(Items::getIsTaobao, 1);
 		}
@@ -582,17 +582,29 @@ public class ItemsListQueryRepository {
 		long distributorId = didObj instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(didObj));
 		Object cidObj = p.get(KEY_COMPANY_ID);
 		long companyId = cidObj instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(cidObj));
-		StringBuilder sql = new StringBuilder();
-		sql.append("EXISTS (SELECT 1 FROM distribution_distributor_items d WHERE d.item_id = items.item_id");
-		sql.append(" AND d.company_id = ").append(companyId);
-		sql.append(" AND d.distributor_id = ").append(distributorId);
+		Boolean goodsCanSale = null;
 		if (p.containsKey(KEY_DIST_REL_VIRT_GOODS_CAN_SALE)) {
 			Object g = p.get(KEY_DIST_REL_VIRT_GOODS_CAN_SALE);
-			boolean v = g instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(g));
-			sql.append(" AND d.goods_can_sale = ").append(v ? 1 : 0);
+			goodsCanSale = g instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(g));
 		}
-		sql.append(")");
-		w.apply(sql.toString());
+		w.apply(distributorRelVirtualExistsSql(companyId, distributorId, goodsCanSale));
+	}
+
+	/**
+	 * 门店范围：店铺自有商品（{@code items.distributor_id}）或上架表关联（可选 {@code goods_can_sale}）。
+	 * 与购物车「店有或有关联」语义对齐，避免加盟店自有货在传门店 ID 时被上架表 EXISTS 单独过滤掉。
+	 */
+	static String distributorRelVirtualExistsSql(long companyId, long distributorId, Boolean goodsCanSaleOrNull) {
+		StringBuilder sql = new StringBuilder();
+		sql.append("(items.distributor_id = ").append(distributorId);
+		sql.append(" OR EXISTS (SELECT 1 FROM distribution_distributor_items d WHERE d.item_id = items.item_id");
+		sql.append(" AND d.company_id = ").append(companyId);
+		sql.append(" AND d.distributor_id = ").append(distributorId);
+		if (goodsCanSaleOrNull != null) {
+			sql.append(" AND d.goods_can_sale = ").append(Boolean.TRUE.equals(goodsCanSaleOrNull) ? 1 : 0);
+		}
+		sql.append("))");
+		return sql.toString();
 	}
 
 	/**
@@ -748,6 +760,53 @@ public class ItemsListQueryRepository {
 			return;
 		}
 		w.eq(col, toInt(p.get(key)));
+	}
+
+	/** F-211（ECX-10977）：{@code is_presale=1} 仅预售；{@code 0} 仅非预售；{@code exclude_presale=1} 等价于 0。 */
+	static void applyPresaleGoodsFilter(LambdaQueryWrapper<Items> w, Map<String, Object> p) {
+		Integer flag = resolvePresaleGoodsFilter(p);
+		if (flag == null) {
+			return;
+		}
+		if (flag == 1) {
+			w.exists(ACTIVE_PRESALE_EXISTS_SQL);
+		} else {
+			w.notExists(ACTIVE_PRESALE_EXISTS_SQL);
+		}
+	}
+
+	static Integer resolvePresaleGoodsFilter(Map<String, Object> p) {
+		if (p == null) {
+			return null;
+		}
+		if (p.containsKey("is_presale")) {
+			Integer parsed = parseZeroOneFilter(p.get("is_presale"));
+			if (parsed != null) {
+				return parsed;
+			}
+		}
+		if (p.containsKey("exclude_presale") && truthy(p.get("exclude_presale"))) {
+			return 0;
+		}
+		return null;
+	}
+
+	private static Integer parseZeroOneFilter(Object raw) {
+		if (raw == null) {
+			return null;
+		}
+		if (raw instanceof Number n) {
+			int v = n.intValue();
+			return v == 0 || v == 1 ? v : null;
+		}
+		String s = raw.toString().trim();
+		if ("0".equals(s)) {
+			return 0;
+		}
+		if ("1".equals(s)) {
+			return 1;
+		}
+		return null;
 	}
 
 	private static boolean truthy(Object o) {
