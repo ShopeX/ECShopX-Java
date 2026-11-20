@@ -78,7 +78,7 @@ public final class OrderPresaleSnapshotSupport {
 		}
 	}
 
-	static boolean isPresaleFlag(Object raw) {
+	public static boolean isPresaleFlag(Object raw) {
 		if (raw instanceof Boolean b) {
 			return b;
 		}

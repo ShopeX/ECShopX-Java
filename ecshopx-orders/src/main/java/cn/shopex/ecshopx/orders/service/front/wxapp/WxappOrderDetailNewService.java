@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.orders.service.admin.AdminEntityOrderDetailTypePolicy;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
 import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeService;
 import cn.shopex.ecshopx.orders.service.admin.OrderTradeInfoPhpParityMaps;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.math.BigDecimal;
@@ -56,6 +57,7 @@ public class WxappOrderDetailNewService {
 	private final WxappOrderDetailSupplierBundlePort wxappOrderDetailSupplierBundlePort;
 	private final WxappOrderInvoiceDetailAssembler wxappOrderInvoiceDetailAssembler;
 	private final OrderCheckoutInvoiceStatusService orderCheckoutInvoiceStatusService;
+	private final WxappOrderNewCreateResponsePayFieldsEnricher wxappOrderNewCreateResponsePayFieldsEnricher;
 	private final ObjectMapper objectMapper;
 
 	public WxappOrderDetailNewService(
@@ -69,6 +71,7 @@ public class WxappOrderDetailNewService {
 			WxappOrderDetailSupplierBundlePort wxappOrderDetailSupplierBundlePort,
 			WxappOrderInvoiceDetailAssembler wxappOrderInvoiceDetailAssembler,
 			OrderCheckoutInvoiceStatusService orderCheckoutInvoiceStatusService,
+			WxappOrderNewCreateResponsePayFieldsEnricher wxappOrderNewCreateResponsePayFieldsEnricher,
 			ObjectMapper objectMapper) {
 		this.depositTradeWxappPaymentService = depositTradeWxappPaymentService;
 		this.wxappOrderDetailTradePrefixSupport = wxappOrderDetailTradePrefixSupport;
@@ -80,6 +83,7 @@ public class WxappOrderDetailNewService {
 		this.wxappOrderDetailSupplierBundlePort = wxappOrderDetailSupplierBundlePort;
 		this.wxappOrderInvoiceDetailAssembler = wxappOrderInvoiceDetailAssembler;
 		this.orderCheckoutInvoiceStatusService = orderCheckoutInvoiceStatusService;
+		this.wxappOrderNewCreateResponsePayFieldsEnricher = wxappOrderNewCreateResponsePayFieldsEnricher;
 		this.objectMapper = objectMapper;
 	}
 
@@ -189,10 +193,10 @@ public class WxappOrderDetailNewService {
 		} else {
 			result.put("tradeId", String.valueOf(tradeInfo.get("tradeId")));
 		}
-		if (tradeInfo != null && "SUCCESS".equals(String.valueOf(tradeInfo.get("tradeState")))) {
-			result.put("payStatus", "success");
-		} else {
-			result.put("payStatus", "fail");
+		result.put("payStatus", resolvePayStatus(orderInfo, tradeInfo));
+		if (OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"))) {
+			// 与创单响应同口径：is_presale / pay_fee（当前节点现金应付）/ presale_type / 节点金额
+			wxappOrderNewCreateResponsePayFieldsEnricher.enrich(companyId, result);
 		}
 
 		if (!userMatchesOrder(auth, result)) {
@@ -239,6 +243,21 @@ public class WxappOrderDetailNewService {
 		result.put("orderInfo", wrapper);
 
 		return result;
+	}
+
+	/**
+	 * 支付状态：预售单以订单 {@code pay_status} 为准，只有 PAYED 才算成功。
+	 * 定金已付（ADVANCE_PAY/TAIL_PAY）时仍为 fail，否则会拿定金的 SUCCESS 交易单误判整单已支付。
+	 */
+	static String resolvePayStatus(Map<String, Object> orderInfo, Map<String, Object> tradeInfo) {
+		if (orderInfo != null && OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"))) {
+			Object payStatus = orderInfo.get("pay_status");
+			return payStatus != null && "PAYED".equals(String.valueOf(payStatus).trim()) ? "success" : "fail";
+		}
+		if (tradeInfo != null && "SUCCESS".equals(String.valueOf(tradeInfo.get("tradeState")))) {
+			return "success";
+		}
+		return "fail";
 	}
 
 	private static boolean userMatchesOrder(Map<String, Object> auth, Map<String, Object> result) {
