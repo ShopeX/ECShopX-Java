@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OfflinePayment;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -69,18 +70,21 @@ class WxappOfflinePaymentUploadVoucherOrderProcessLogDispatchPublishProbeTest {
 	private DispatchFacade dispatchFacade;
 	private OrderProcessLogPublishPort orderProcessLogPublishPort;
 	private ObjectMapper objectMapper;
+	private OrderPresalePaymentStateService presalePaymentStateService;
 	private WxappOfflinePaymentUploadVoucherService service;
 
 	@BeforeEach
 	void setUp() {
 		dispatchFacade = mock(DispatchFacade.class);
 		orderProcessLogPublishPort = new OrderProcessLogPublishPortImpl(dispatchFacade);
+		presalePaymentStateService = mock(OrderPresalePaymentStateService.class);
 		objectMapper = new ObjectMapper();
 		service = new WxappOfflinePaymentUploadVoucherService(
 				offlinePaymentMapper,
 				normalOrdersMapper,
 				offlineBankAccountMapper,
 				orderProcessLogPublishPort,
+				presalePaymentStateService,
 				objectMapper);
 	}
 

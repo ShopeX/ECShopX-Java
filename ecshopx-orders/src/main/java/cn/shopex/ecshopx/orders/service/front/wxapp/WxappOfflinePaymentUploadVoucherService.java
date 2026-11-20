@@ -26,6 +26,8 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OfflinePayment;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresalePayableNodeResolver;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -49,6 +51,7 @@ public class WxappOfflinePaymentUploadVoucherService {
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OfflineBankAccountMapper offlineBankAccountMapper;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+	private final OrderPresalePaymentStateService presalePaymentStateService;
 	private final ObjectMapper objectMapper;
 
 	public WxappOfflinePaymentUploadVoucherService(
@@ -56,11 +59,13 @@ public class WxappOfflinePaymentUploadVoucherService {
 			NormalOrdersMapper normalOrdersMapper,
 			OfflineBankAccountMapper offlineBankAccountMapper,
 			OrderProcessLogPublishPort orderProcessLogPublishPort,
+			OrderPresalePaymentStateService presalePaymentStateService,
 			ObjectMapper objectMapper) {
 		this.offlinePaymentMapper = offlinePaymentMapper;
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.offlineBankAccountMapper = offlineBankAccountMapper;
 		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
+		this.presalePaymentStateService = presalePaymentStateService;
 		this.objectMapper = objectMapper;
 	}
 
@@ -110,10 +115,14 @@ public class WxappOfflinePaymentUploadVoucherService {
 			}
 		}
 
+		// 预售定金/尾款共用同一 order_id，凭证按支付节点区分
+		String nodeType = OrderPresalePayableNodeResolver.resolveOfflineVoucherNodeKey(order);
+
 		OfflinePayment existing = offlinePaymentMapper.selectOne(
 				new LambdaQueryWrapper<OfflinePayment>()
 						.eq(OfflinePayment::getCompanyId, companyId)
-						.eq(OfflinePayment::getOrderId, orderId));
+						.eq(OfflinePayment::getOrderId, orderId)
+						.eq(OfflinePayment::getNodeType, nodeType));
 		if (existing != null) {
 			throw new ResourceException("转账凭证已存在，请勿重复上传");
 		}
@@ -128,13 +137,18 @@ public class WxappOfflinePaymentUploadVoucherService {
 
 		OfflinePayment entity = new OfflinePayment();
 		entity.setOrderId(orderId);
+		entity.setNodeType(nodeType);
 		entity.setCompanyId(companyId);
 		entity.setUserId(order.getUserId() == null ? 0L : order.getUserId());
 		entity.setShopId(order.getShopId() == null ? 0L : order.getShopId());
 		entity.setDistributorId(order.getDistributorId() == null ? 0L : order.getDistributorId());
 		long orderTotalFee = OfflinePaymentPayFeeSupport.parseTotalFeeToLong(order.getTotalFee());
 		entity.setTotalFee(orderTotalFee);
-		entity.setPayFee(OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee));
+		// 预售按当前节点现金应付记账，不能用整单金额
+		entity.setPayFee(
+				nodeType.isEmpty()
+						? OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee)
+						: presalePaymentStateService.cashPayableOf(companyId, orderId, nodeType));
 		entity.setCheckStatus(0);
 		entity.setBankAccountId(acc.getId());
 		entity.setBankAccountName(nullToEmpty(acc.getBankAccountName()));
@@ -200,7 +214,10 @@ public class WxappOfflinePaymentUploadVoucherService {
 		OfflinePayment row = offlinePaymentMapper.selectOne(
 				new LambdaQueryWrapper<OfflinePayment>()
 						.eq(OfflinePayment::getCompanyId, companyId)
-						.eq(OfflinePayment::getOrderId, parsedOrderId));
+						.eq(OfflinePayment::getOrderId, parsedOrderId)
+						.eq(
+								OfflinePayment::getNodeType,
+								OrderPresalePayableNodeResolver.resolveOfflineVoucherNodeKey(order)));
 		if (row == null) {
 			return Collections.emptyList();
 		}

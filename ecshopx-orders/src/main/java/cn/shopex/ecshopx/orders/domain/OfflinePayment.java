@@ -36,6 +36,10 @@ public class OfflinePayment {
     @MpField(value = "order_id", columnType = "bigint", length = 64, comment = "订单号")
     private Long orderId;
 
+    /** 预售支付节点 deposit/tail/full，非预售为空（预售同订单多节点各自一份凭证） */
+    @MpField(value = "node_type", columnType = "string", length = 15, comment = "预售支付节点，非预售为空", defaultValue = "")
+    private String nodeType = "";
+
     /** 公司id */
     @MpField(value = "company_id", columnType = "bigint", comment = "公司id")
     private Long companyId;

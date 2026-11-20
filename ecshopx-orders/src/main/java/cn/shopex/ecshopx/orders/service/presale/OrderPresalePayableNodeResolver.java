@@ -34,6 +34,15 @@ public final class OrderPresalePayableNodeResolver {
 		return null;
 	}
 
+	/** 线下转账凭证节点键：非预售返回空串，与 offline_payment.node_type 对应。 */
+	public static String resolveOfflineVoucherNodeKey(NormalOrders order) {
+		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+			return "";
+		}
+		String nodeType = resolveFromOrder(order);
+		return nodeType == null ? "" : nodeType;
+	}
+
 	private static String presaleTypeOfRow(Map<String, Object> row) {
 		String type = str(row.get("presale_type"));
 		if (StringUtils.hasText(type)) {

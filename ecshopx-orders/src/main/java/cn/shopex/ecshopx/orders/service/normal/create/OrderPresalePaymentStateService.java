@@ -85,6 +85,15 @@ public class OrderPresalePaymentStateService {
 		return Math.max(0, amount - pointFee - depositFee);
 	}
 
+	/** 指定节点现金应付；节点不存在返回 0（线下转账凭证按节点记账用）。 */
+	public int cashPayableOf(long companyId, long orderId, String nodeType) {
+		OrderPresalePaymentNode node = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
+				.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+				.eq(OrderPresalePaymentNode::getOrderId, orderId)
+				.eq(OrderPresalePaymentNode::getNodeType, nodeType));
+		return node == null ? 0 : cashPayable(node);
+	}
+
 	private void completeTailIfFullyCovered(long companyId, long orderId) {
 		OrderPresalePaymentNode tail = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
 				.eq(OrderPresalePaymentNode::getCompanyId, companyId)

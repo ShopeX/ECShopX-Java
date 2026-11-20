@@ -370,14 +370,13 @@ public class OfflinePaymentDoCheckService {
 	}
 
 	private String updateTradeStatus(long companyId, long orderIdNum, long operatorId, String operatorType) {
+		// 预售定金/尾款同一订单各有交易单：定金单已 SUCCESS，须取当前待付那张
 		Trade trade = tradeMapper.selectOne(new LambdaQueryWrapper<Trade>()
 				.eq(Trade::getCompanyId, String.valueOf(companyId))
 				.eq(Trade::getOrderId, String.valueOf(orderIdNum))
+				.eq(Trade::getTradeState, "NOTPAY")
 				.last("LIMIT 1"));
 		if (trade == null) {
-			throw new ResourceException("交易单不存在");
-		}
-		if (!"NOTPAY".equals(trade.getTradeState())) {
 			throw new ResourceException("更新已处理，不需要更新");
 		}
 		String tradeId = trade.getTradeId();

@@ -147,7 +147,12 @@ public class WxappOfflinePaymentUpdateVoucherService {
 		uw.set(OfflinePayment::getBankName, nullToEmpty(acc.getBankName()));
 		uw.set(OfflinePayment::getChinaUmsNo, nullToEmpty(acc.getChinaUmsNo()));
 		uw.set(OfflinePayment::getCheckStatus, 0);
-		uw.set(OfflinePayment::getPayFee, OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee));
+		// 预售凭证金额是上传时按节点算的现金应付，重传不改金额
+		if (info.getNodeType() == null || info.getNodeType().isEmpty()) {
+			uw.set(
+					OfflinePayment::getPayFee,
+					OfflinePaymentPayFeeSupport.resolveUploadPayFee(merged.get("pay_fee"), orderTotalFee));
+		}
 		uw.set(OfflinePayment::getVoucherPic, voucherPicJson);
 		uw.set(OfflinePayment::getTransferRemark, transferRemark);
 		uw.set(OfflinePayment::getUpdateTime, now);

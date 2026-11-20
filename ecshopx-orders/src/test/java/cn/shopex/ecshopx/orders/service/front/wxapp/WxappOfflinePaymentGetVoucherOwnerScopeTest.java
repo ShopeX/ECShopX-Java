@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OfflinePayment;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -59,6 +60,9 @@ class WxappOfflinePaymentGetVoucherOwnerScopeTest {
 	@Mock
 	private OrderProcessLogPublishPort orderProcessLogPublishPort;
 
+	@Mock
+	private OrderPresalePaymentStateService presalePaymentStateService;
+
 	private WxappOfflinePaymentUploadVoucherService service;
 
 	@BeforeAll
@@ -77,6 +81,7 @@ class WxappOfflinePaymentGetVoucherOwnerScopeTest {
 						normalOrdersMapper,
 						offlineBankAccountMapper,
 						orderProcessLogPublishPort,
+						presalePaymentStateService,
 						new ObjectMapper());
 	}
 
