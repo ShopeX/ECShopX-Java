@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.common.dispatch.TradeRefundDispatchPublisher;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesBrokeragePort;
 import cn.shopex.ecshopx.common.port.distribution.DistributorAftersalesAddressDetailReadPort;
 import cn.shopex.ecshopx.common.port.distribution.OfflineAftersalesDistributorHeadReadPort;
+import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.common.port.order.OrderItemsProfitWritePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderItemsReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
@@ -139,7 +140,6 @@ class AftersalesApplyShopApplyByNumHandleServiceJushuitanPublishTest {
 		lenient()
 				.when(aftersalesApplyDetailQueryService.listReturnPointRows(anyLong(), anyLong(), anyLong()))
 				.thenReturn(List.of());
-		when(jdbcTemplate.update(anyString(), any(), any(), any(), any())).thenReturn(1);
 		doAnswer(
 						inv -> {
 							@SuppressWarnings("unchecked")
@@ -203,7 +203,8 @@ class AftersalesApplyShopApplyByNumHandleServiceJushuitanPublishTest {
 						tradeRefundDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						thirdPartyTradeAftersalesSaasErpDispatchPublisher,
-						AftersalesTestMessageSource.FALLBACK);
+						AftersalesTestMessageSource.FALLBACK,
+						AftersalesPresaleRefundScopePort.NONE);
 	}
 
 	@Test

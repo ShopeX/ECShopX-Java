@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.common.dispatch.WdtErpTradeAfterSaleDispatchPublisher;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesBrokeragePort;
 import cn.shopex.ecshopx.common.port.distribution.DistributorAftersalesAddressDetailReadPort;
 import cn.shopex.ecshopx.common.port.distribution.OfflineAftersalesDistributorHeadReadPort;
+import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.common.port.order.OrderAssociationReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderItemsProfitWritePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderHeaderReadPort;
@@ -133,7 +134,7 @@ class AftersalesShopApplyTradeAftersalesBusProbeTest {
 		OrderItemsProfitWritePort profitWrite = mock(OrderItemsProfitWritePort.class);
 		AftersalesBrokeragePort brokeragePort = mock(AftersalesBrokeragePort.class);
 		JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-		when(jdbcTemplate.update(anyString(), any(), eq(COMPANY_ID), eq(ORDER_ID), any()))
+		when(jdbcTemplate.update(anyString(), any(), eq(COMPANY_ID), eq(ORDER_ID)))
 				.thenReturn(1);
 
 		OrderProcessLogPublishPort logPort = mock(OrderProcessLogPublishPort.class);
@@ -193,7 +194,8 @@ class AftersalesShopApplyTradeAftersalesBusProbeTest {
 						tradeRefundDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						thirdPartyTradeAftersalesSaasErpDispatchPublisher,
-						AftersalesTestMessageSource.FALLBACK);
+						AftersalesTestMessageSource.FALLBACK,
+						AftersalesPresaleRefundScopePort.NONE);
 
 		AftersalesApplyCheckApplyService checkService =
 				new AftersalesApplyCheckApplyService(

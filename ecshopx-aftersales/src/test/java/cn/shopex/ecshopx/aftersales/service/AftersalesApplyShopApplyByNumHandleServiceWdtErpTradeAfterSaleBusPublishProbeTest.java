@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.common.dispatch.WdtErpTradeAfterSaleDispatchPublisher;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesBrokeragePort;
 import cn.shopex.ecshopx.common.port.distribution.DistributorAftersalesAddressDetailReadPort;
 import cn.shopex.ecshopx.common.port.distribution.OfflineAftersalesDistributorHeadReadPort;
+import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.common.port.order.OrderItemsProfitWritePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderItemsReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
@@ -124,7 +125,6 @@ class AftersalesApplyShopApplyByNumHandleServiceWdtErpTradeAfterSaleBusPublishPr
 				.thenReturn(0);
 		when(aftersalesApplyDetailQueryService.listReturnPointRows(anyLong(), anyLong(), anyLong()))
 				.thenReturn(List.of());
-		when(jdbcTemplate.update(anyString(), any(), any(), any(), any())).thenReturn(1);
 		doAnswer(
 						inv -> {
 							@SuppressWarnings("unchecked")
@@ -188,7 +188,8 @@ class AftersalesApplyShopApplyByNumHandleServiceWdtErpTradeAfterSaleBusPublishPr
 						tradeRefundDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(ThirdPartyTradeAftersalesSaasErpDispatchPublisher.class),
-						AftersalesTestMessageSource.FALLBACK);
+						AftersalesTestMessageSource.FALLBACK,
+						AftersalesPresaleRefundScopePort.NONE);
 	}
 
 	@Test

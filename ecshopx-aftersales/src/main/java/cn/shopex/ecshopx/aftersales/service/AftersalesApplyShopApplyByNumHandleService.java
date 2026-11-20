@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.common.port.distribution.DistributorAftersalesAddressDe
 import cn.shopex.ecshopx.common.port.distribution.OfflineAftersalesDistributorHeadReadPort;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesBrokeragePort;
 import cn.shopex.ecshopx.common.port.order.OrderItemsProfitWritePort;
+import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderItemsReadPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.common.port.order.OrderValidityPlatformSettingReadPort;
@@ -113,6 +114,7 @@ public class AftersalesApplyShopApplyByNumHandleService {
 	private final SendAfterSaleWaitDealNoticeJobDispatchPublisher sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 	private final OrderValidityPlatformSettingReadPort orderValidityPlatformSettingReadPort;
 	private final OrderNormalOrderItemsReadPort orderNormalOrderItemsReadPort;
+	private final AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort;
 	private final StringRedisTemplate companysRedisTemplate;
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
@@ -155,7 +157,8 @@ public class AftersalesApplyShopApplyByNumHandleService {
 			@Qualifier("tradeRefundAsyncFanOut") TradeRefundDispatchPublisher tradeRefundDispatchPublisher,
 			@Qualifier("tradeAftersalesAsyncFanOut") TradeAftersalesDispatchPublisher tradeAftersalesDispatchPublisher,
 			ThirdPartyTradeAftersalesSaasErpDispatchPublisher thirdPartyTradeAftersalesSaasErpDispatchPublisher,
-			MessageSource messageSource) {
+			MessageSource messageSource,
+			AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort) {
 		this.aftersalesMapper = aftersalesMapper;
 		this.aftersalesDetailMapper = aftersalesDetailMapper;
 		this.aftersalesRefundService = aftersalesRefundService;
@@ -172,6 +175,7 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		this.sendAfterSaleWaitDealNoticeJobDispatchPublisher = sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 		this.orderValidityPlatformSettingReadPort = orderValidityPlatformSettingReadPort;
 		this.orderNormalOrderItemsReadPort = orderNormalOrderItemsReadPort;
+		this.aftersalesPresaleRefundScopePort = aftersalesPresaleRefundScopePort;
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = new TransactionTemplate(platformTransactionManager);
@@ -334,6 +338,24 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		BigDecimal subItemPointBd = BigDecimal.ZERO;
 		boolean isRefundFreightFlag = false;
 
+		// 预售已发货售后（ECX-10653 / F-207）：按节点快照封顶，定金不可退时扣留定金部分
+		BigDecimal presaleCashCapBd = null;
+		BigDecimal presalePointCapBd = null;
+		Optional<AftersalesPresaleRefundScopePort.PresaleRefundScope> presaleScope =
+				aftersalesPresaleRefundScopePort.resolveScope(companyId, orderId);
+		if (presaleScope.isPresent()) {
+			presaleCashCapBd = bdInt(presaleScope.get().refundableCash());
+			presalePointCapBd = bdInt(presaleScope.get().refundablePoint());
+			// 同一订单可能已分多次申请，扣掉历史已申请金额
+			for (Map<String, Object> ol : orderLines) {
+				long subOrderId = longVal(ol.get("id"));
+				presaleCashCapBd = presaleCashCapBd.subtract(
+						bdInt(aftersalesApplyDetailQueryService.sumAppliedRefundFee(companyId, orderId, subOrderId)));
+				presalePointCapBd = presalePointCapBd.subtract(
+						bdInt(aftersalesApplyDetailQueryService.sumAppliedRefundPoint(companyId, orderId, subOrderId)));
+			}
+		}
+
 		for (Map<String, Object> v : detailList) {
 			long subId = longVal(v.get("id"));
 			Map<String, Object> subOrderInfo = findLine(orderLines, subId);
@@ -380,6 +402,15 @@ public class AftersalesApplyShopApplyByNumHandleService {
 				} else {
 					throw new ResourceException(message(MSG_DATA_ABNORMAL, DEFAULT_DATA_ABNORMAL));
 				}
+			}
+
+			if (presaleCashCapBd != null && refundFeeBd.compareTo(presaleCashCapBd) > 0) {
+				refundFeeBd = presaleCashCapBd.max(BigDecimal.ZERO);
+				subItemFeeBd = refundFeeBd;
+			}
+			if (presalePointCapBd != null && refundPointBd.compareTo(presalePointCapBd) > 0) {
+				refundPointBd = presalePointCapBd.max(BigDecimal.ZERO);
+				subItemPointBd = refundPointBd;
 			}
 
 			totalRefundFeeBd = totalRefundFeeBd.add(refundFeeBd);
@@ -531,7 +562,13 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		main.setUpdateTime(tsMain);
 		aftersalesMapper.insert(main);
 
-		NormalOrderLeftAftersalesNumDeduct.deductOrThrow(jdbcTemplate, companyId, orderId, applyNum);
+		int leftAftersalesNum = intVal(orderInfo.get("left_aftersales_num"));
+		int nextLeftAftersalesNum = Math.max(0, leftAftersalesNum - applyNum);
+		jdbcTemplate.update(
+				"UPDATE orders_normal_orders SET left_aftersales_num = ? WHERE company_id = ? AND order_id = ?",
+				nextLeftAftersalesNum,
+				companyId,
+				orderId);
 
 		String tradePayType = str(trade.get("pay_type"));
 		String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
