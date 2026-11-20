@@ -27,7 +27,28 @@ public final class InventoryRuleErrorMessages {
 							"goods.inventory.rule.config_version_conflict"),
 					Map.entry(
 							InventoryRuleErrorCodes.CONFIG_VERSION_REQUIRED,
-							"goods.inventory.rule.config_version_required"));
+							"goods.inventory.rule.config_version_required"),
+					Map.entry(
+							InventoryRuleErrorCodes.ITEM_CONFLICT,
+							"goods.inventory.rule.item_conflict"),
+					Map.entry(
+							InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT,
+							"goods.inventory.rule.all_items_conflict"),
+					Map.entry(
+							InventoryRuleErrorCodes.ITEM_EMPTY,
+							"goods.inventory.rule.item_empty"),
+					Map.entry(
+							InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY,
+							"goods.inventory.rule.distributor_empty"),
+					Map.entry(
+							InventoryRuleErrorCodes.ITEM_NOT_SYNCED,
+							"goods.inventory.rule.item_not_synced"),
+					Map.entry(
+							InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN,
+							"goods.inventory.rule.item_supplier_forbidden"),
+					Map.entry(
+							InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND,
+							"goods.inventory.rule.override_not_found"));
 
 	private static final Map<String, String> ZH_CN_FALLBACKS =
 			Map.ofEntries(
@@ -41,7 +62,14 @@ public final class InventoryRuleErrorMessages {
 					Map.entry(
 							InventoryRuleErrorCodes.CONFIG_VERSION_CONFLICT, "库存规则已被他人修改，请刷新后重试"),
 					Map.entry(
-							InventoryRuleErrorCodes.CONFIG_VERSION_REQUIRED, "缺少库存规则版本，请刷新后重试"));
+							InventoryRuleErrorCodes.CONFIG_VERSION_REQUIRED, "缺少库存规则版本，请刷新后重试"),
+					Map.entry(InventoryRuleErrorCodes.ITEM_CONFLICT, "设置重复"),
+					Map.entry(InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT, "设置重复"),
+					Map.entry(InventoryRuleErrorCodes.ITEM_EMPTY, "请至少选择一个商品"),
+					Map.entry(InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY, "请至少选择一个门店"),
+					Map.entry(InventoryRuleErrorCodes.ITEM_NOT_SYNCED, "商品未同步到店铺，无法加入规则"),
+					Map.entry(InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN, "供应商商品不支持设置库存规则"),
+					Map.entry(InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND, "规则不存在"));
 
 	private InventoryRuleErrorMessages() {}
 

@@ -18,5 +18,26 @@ public final class InventoryRuleErrorCodes {
 	/** 更新缺少 config_version */
 	public static final String CONFIG_VERSION_REQUIRED = "INVENTORY_RULE_CONFIG_VERSION_REQUIRED";
 
+	/** F-233 AC-003/005：商品已归属其他规则（跨门店也拦截） */
+	public static final String ITEM_CONFLICT = "INVENTORY_RULE_ITEM_CONFLICT";
+
+	/** F-233 AC-004：「全部商品」规则与任何已有覆盖规则冲突 */
+	public static final String ALL_ITEMS_CONFLICT = "INVENTORY_RULE_ALL_ITEMS_CONFLICT";
+
+	/** 覆盖规则未指定商品 */
+	public static final String ITEM_EMPTY = "INVENTORY_RULE_ITEM_EMPTY";
+
+	/** 覆盖规则未指定门店 */
+	public static final String DISTRIBUTOR_EMPTY = "INVENTORY_RULE_DISTRIBUTOR_EMPTY";
+
+	/** 商品未同步到所选门店（distribution_distributor_items 无对应行） */
+	public static final String ITEM_NOT_SYNCED = "INVENTORY_RULE_ITEM_NOT_SYNCED";
+
+	/** 供应商商品不支持设置库存规则（items.supplier_item_id > 0） */
+	public static final String ITEM_SUPPLIER_FORBIDDEN = "INVENTORY_RULE_ITEM_SUPPLIER_FORBIDDEN";
+
+	/** 覆盖规则不存在 */
+	public static final String OVERRIDE_NOT_FOUND = "INVENTORY_RULE_OVERRIDE_NOT_FOUND";
+
 	private InventoryRuleErrorCodes() {}
 }
