@@ -135,7 +135,10 @@ public class NormalOrderCronService {
 						.gt(NormalOrders::getAutoCancelTime, "0")
 						.eq(NormalOrders::getOrderStatus, "NOTPAY")
 						.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
-						.notIn(NormalOrders::getPayType, List.of("offline_pay", "point")));
+						.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"))
+						// 预售单（ECX-10653）由 OrderPresaleTailTimeoutService 按尾款节点处理：
+						// 通用关单不退款、不回预售库存，会误杀已付定金的单
+						.eq(NormalOrders::getIsPresale, false));
 
 		if (totalCount == 0) {
 			return 0;
@@ -152,6 +155,7 @@ public class NormalOrderCronService {
 							.eq(NormalOrders::getOrderStatus, "NOTPAY")
 							.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
 							.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"))
+							.eq(NormalOrders::getIsPresale, false)
 							.last("LIMIT " + PAGE_SIZE));
 
 			List<Long> orderIds = result.stream()
@@ -267,7 +271,6 @@ public class NormalOrderCronService {
 									item.getSupplierId(),
 									item.getDistributorId(),
 									item.getIsTotalStore(),
-									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 									receiptType),
 							item.getNum());
 				}
@@ -421,7 +424,6 @@ public class NormalOrderCronService {
 									item.getSupplierId(),
 									item.getDistributorId(),
 									item.getIsTotalStore(),
-									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 									receiptType),
 							item.getNum());
 				}

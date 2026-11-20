@@ -15,6 +15,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import cn.shopex.ecshopx.common.cron.event.CronAlertEvent;
 import cn.shopex.ecshopx.orders.service.NormalOrderCronService;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,9 @@ class ScheduleCancelNormalOrdersHandlerTest {
 
 	@Mock
 	private NormalOrderCronService normalOrderCronService;
+
+	@Mock
+	private OrderPresaleTailTimeoutService orderPresaleTailTimeoutService;
 
 	@Mock
 	private ApplicationEventPublisher eventPublisher;

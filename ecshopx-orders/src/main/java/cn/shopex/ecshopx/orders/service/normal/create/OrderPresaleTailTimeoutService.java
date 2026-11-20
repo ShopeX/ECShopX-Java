@@ -1,9 +1,12 @@
 package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import cn.shopex.ecshopx.orders.service.presale.OrdersPresaleRefundExecutor;
@@ -11,7 +14,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -41,15 +46,23 @@ public class OrderPresaleTailTimeoutService {
 
 	private final OrdersPresaleRefundExecutor refundExecutor;
 
+	private final OrderAssociationsMapper orderAssociationsMapper;
+
+	private final OrderPresaleStockReleasePort presaleStockReleasePort;
+
 	public OrderPresaleTailTimeoutService(
 			OrderPresalePaymentNodeMapper nodeMapper,
 			NormalOrdersMapper orderMapper,
 			ObjectMapper objectMapper,
-			OrdersPresaleRefundExecutor refundExecutor) {
+			OrdersPresaleRefundExecutor refundExecutor,
+			OrderAssociationsMapper orderAssociationsMapper,
+			OrderPresaleStockReleasePort presaleStockReleasePort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.objectMapper = objectMapper;
 		this.refundExecutor = refundExecutor;
+		this.orderAssociationsMapper = orderAssociationsMapper;
+		this.presaleStockReleasePort = presaleStockReleasePort;
 	}
 
 	/** 扫描并处理超时订单，返回处理条数。 */
@@ -57,6 +70,7 @@ public class OrderPresaleTailTimeoutService {
 		List<NormalOrders> overdue = orderMapper.selectList(new LambdaQueryWrapper<NormalOrders>()
 				.eq(NormalOrders::getIsPresale, true)
 				.eq(NormalOrders::getOrderClass, "normal")
+				.eq(NormalOrders::getOrderStatus, "NOTPAY")
 				.in(NormalOrders::getPayStatus, "ADVANCE_PAY", "TAIL_PAY")
 				.isNotNull(NormalOrders::getTailPayDeadline)
 				.lt(NormalOrders::getTailPayDeadline, now)
@@ -85,6 +99,13 @@ public class OrderPresaleTailTimeoutService {
 		OrderPresaleRefundPolicy.Decision decision =
 				OrderPresaleRefundPolicy.decide(OrderPresaleRefundPolicy.Scenario.TAIL_TIMEOUT, depositRefundable, deposit, tail);
 
+		// 退款先落地（ECX-10826）：裁决退定金时经售后 ONLY_REFUND 自动退（渠道失败进现有可重试态）。
+		// 放在关单之前：退款依赖订单现有状态与成功交易单，关单后再发起会取不到支付信息。
+		if (decision.refundDeposit() && decision.depositCash() > 0) {
+			refundExecutor.execute(
+					order.getCompanyId(), order.getOrderId(), decision, "预售尾款超时，自动退定金");
+		}
+
 		// 关闭尾款节点：截止后不得继续支付（F-107 边界）
 		LambdaUpdateWrapper<OrderPresalePaymentNode> tu = new LambdaUpdateWrapper<>();
 		tu.eq(OrderPresalePaymentNode::getId, tail.getId())
@@ -93,20 +114,40 @@ public class OrderPresaleTailTimeoutService {
 		tu.set(OrderPresalePaymentNode::getUpdated, now);
 		nodeMapper.update(null, tu);
 
-		// 订单关闭（退款执行由编排层接售后 ONLY_REFUND 体系；此处落关单与裁决结果）
+		// 订单关闭：pay_status 同步 CLOSED、清尾款截止，避免超时扫描每分钟重复命中同一单
 		LambdaUpdateWrapper<NormalOrders> ou = new LambdaUpdateWrapper<>();
 		ou.eq(NormalOrders::getOrderId, order.getOrderId())
 				.in(NormalOrders::getPayStatus, "ADVANCE_PAY", "TAIL_PAY");
 		ou.set(NormalOrders::getOrderStatus, "CANCEL");
+		ou.set(NormalOrders::getPayStatus, "CLOSED");
+		ou.set(NormalOrders::getTailPayDeadline, null);
 		ou.set(NormalOrders::getUpdateTime, now);
 		orderMapper.update(null, ou);
 
-		// 退款落地（ECX-10826）：裁决退定金时经售后 ONLY_REFUND 自动退（渠道失败进现有可重试态）
-		if (decision.refundDeposit() && decision.depositCash() > 0) {
-			refundExecutor.execute(
-					order.getCompanyId(), order.getOrderId(), decision, "预售尾款超时，自动退定金");
-		}
+		// 关联单状态与主单对齐（普通取消路径同样两表同改，否则列表/详情口径不一致）
+		orderAssociationsMapper.update(
+				null,
+				new LambdaUpdateWrapper<OrderAssociations>()
+						.eq(OrderAssociations::getCompanyId, order.getCompanyId())
+						.eq(OrderAssociations::getOrderId, order.getOrderId())
+						.set(OrderAssociations::getOrderStatus, "CANCEL"));
+
+		releasePresaleStock(order.getPresaleSnapshot());
 		return decision;
+	}
+
+	/** 回补预售库存：下单在预售库存池扣减（普通库存未参与），关单必须原池归还。 */
+	private void releasePresaleStock(String presaleSnapshotJson) {
+		MapSnapshot snapshot = readSnapshot(presaleSnapshotJson);
+		if (snapshot == null || snapshot.items == null || snapshot.items.isEmpty()) {
+			return;
+		}
+		for (Map.Entry<Long, Integer> e : snapshot.items.entrySet()) {
+			if (e.getKey() == null || e.getKey() <= 0L || e.getValue() == null || e.getValue() <= 0) {
+				continue;
+			}
+			presaleStockReleasePort.release(e.getKey(), e.getValue());
+		}
 	}
 
 	/**
@@ -143,6 +184,17 @@ public class OrderPresaleTailTimeoutService {
 			s.depositRefundable = root.path("deposit_refundable").asBoolean(false);
 			s.tailStart = root.path("tail_start").isNumber() ? root.path("tail_start").asInt() : null;
 			s.tailEnd = root.path("tail_end").isNumber() ? root.path("tail_end").asInt() : null;
+			var items = root.path("items");
+			if (items.isArray()) {
+				s.items = new LinkedHashMap<>();
+				for (var item : items) {
+					long itemId = item.path("item_id").asLong(0L);
+					int qty = item.path("qty").asInt(0);
+					if (itemId > 0L && qty > 0) {
+						s.items.put(itemId, qty);
+					}
+				}
+			}
 			return s;
 		} catch (Exception e) {
 			return null;
@@ -164,5 +216,6 @@ public class OrderPresaleTailTimeoutService {
 		Boolean depositRefundable;
 		Integer tailStart;
 		Integer tailEnd;
+		Map<Long, Integer> items;
 	}
 }

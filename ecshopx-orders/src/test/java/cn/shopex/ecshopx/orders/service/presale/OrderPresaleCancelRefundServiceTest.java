@@ -2,6 +2,8 @@ package cn.shopex.ecshopx.orders.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -11,6 +13,10 @@ import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +42,13 @@ class OrderPresaleCancelRefundServiceTest {
 
 	OrderPresaleCancelRefundService service;
 
+	@BeforeAll
+	static void initMybatisPlusTableMetadata() {
+		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
+		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
+	}
+
 	@BeforeEach
 	void setUp() {
 		service = new OrderPresaleCancelRefundService(nodeMapper, tailTimeoutService, refundExecutor);
@@ -43,7 +56,7 @@ class OrderPresaleCancelRefundServiceTest {
 
 	@Test
 	void notPayCancelBeforeTailWindowRefundsDepositDespiteConfig() {
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, any(Integer.class))).thenReturn(false);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(false);
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
 		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
 
@@ -57,7 +70,7 @@ class OrderPresaleCancelRefundServiceTest {
 
 	@Test
 	void notPayCancelInTailWindowNonRefundableDoesNotRefund() {
-		when(tailTimeoutService.inTailWindow(SNAPSHOT, any(Integer.class))).thenReturn(true);
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
 		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail, tail);
@@ -65,7 +78,7 @@ class OrderPresaleCancelRefundServiceTest {
 		NormalOrders order = presaleOrder("TAIL_PAY", "NOTPAY");
 		service.onNotPayCancel(order, "用户取消");
 
-		verify(refundExecutor, never()).execute(any(), any(), any(), any());
+		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
 	@Test

@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.orders.cron;
 
 import cn.shopex.ecshopx.common.cron.event.CronAlertEvent;
 import cn.shopex.ecshopx.orders.service.NormalOrderCronService;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
 import com.xxl.job.core.handler.annotation.XxlJob;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,7 +32,11 @@ public class ScheduleCancelNormalOrdersHandler {
 
 	private static final String HANDLER_SHORT_NAME = "cancel-orders";
 
+	/** 单次 job 最多处理的预售超时订单数，避免挤占通用关单批次。 */
+	private static final int PRESALE_TIMEOUT_BATCH = 200;
+
 	private final NormalOrderCronService normalOrderCronService;
+	private final OrderPresaleTailTimeoutService orderPresaleTailTimeoutService;
 	private final ApplicationEventPublisher eventPublisher;
 
 	@XxlJob(HANDLER_SHORT_NAME)
@@ -39,8 +44,11 @@ public class ScheduleCancelNormalOrdersHandler {
 		long start = System.currentTimeMillis();
 		try {
 			int cancelled = normalOrderCronService.scheduleCancelOrders();
-			log.info("[cron][{}] done, cancelled={}, cost={}ms",
-					HANDLER_SHORT_NAME, cancelled, System.currentTimeMillis() - start);
+			// 预售尾款超时关单 + 退定金（ECX-10807）：并入本 job，异常隔离在单订单内
+			int presaleClosed = orderPresaleTailTimeoutService.processTimeoutOrders(
+					(int) (System.currentTimeMillis() / 1000L), PRESALE_TIMEOUT_BATCH);
+			log.info("[cron][{}] done, cancelled={}, presaleClosed={}, cost={}ms",
+					HANDLER_SHORT_NAME, cancelled, presaleClosed, System.currentTimeMillis() - start);
 		} catch (Exception e) {
 			log.error("[cron][{}] failed", HANDLER_SHORT_NAME, e);
 			eventPublisher.publishEvent(new CronAlertEvent(HANDLER_SHORT_NAME, e));

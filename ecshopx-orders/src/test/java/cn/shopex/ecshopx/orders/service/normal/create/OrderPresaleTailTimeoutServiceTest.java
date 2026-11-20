@@ -9,9 +9,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.presale.OrdersPresaleRefundExecutor;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision;
@@ -46,6 +49,10 @@ class OrderPresaleTailTimeoutServiceTest {
 
 	@Mock OrdersPresaleRefundExecutor refundExecutor;
 
+	@Mock OrderAssociationsMapper orderAssociationsMapper;
+
+	@Mock OrderPresaleStockReleasePort presaleStockReleasePort;
+
 	OrderPresaleTailTimeoutService service;
 
 	@BeforeEach
@@ -53,7 +60,10 @@ class OrderPresaleTailTimeoutServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
 		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
 		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
-		service = new OrderPresaleTailTimeoutService(nodeMapper, orderMapper, new ObjectMapper(), refundExecutor);
+		TableInfoHelper.initTableInfo(assistant, OrderAssociations.class);
+		service = new OrderPresaleTailTimeoutService(
+				nodeMapper, orderMapper, new ObjectMapper(), refundExecutor,
+				orderAssociationsMapper, presaleStockReleasePort);
 		when(refundExecutor.execute(anyLong(), anyLong(), any(), any())).thenReturn(777777L);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
@@ -118,6 +128,22 @@ class OrderPresaleTailTimeoutServiceTest {
 
 		assertThatThrownBy(() -> service.handleTimeout(order(SNAPSHOT_REFUNDABLE), 1790000001))
 				.isInstanceOf(ResourceException.class);
+	}
+
+	/** 关单必须回补预售库存（下单只扣了预售库存池，普通库存未参与）。 */
+	@Test
+	void timeoutReleasesPresaleStockFromSnapshotItems() {
+		when(nodeMapper.selectOne(any())).thenReturn(
+				node("deposit", "PAYED", 6000, 300), node("tail", "NOTPAY", 14000, 700));
+		String snapshotWithItems =
+				"{\"presale_type\":\"deposit\",\"deposit_refundable\":true,"
+						+ "\"tail_start\":1790000000,\"tail_end\":1790008640,"
+						+ "\"items\":[{\"item_id\":8240,\"qty\":2},{\"item_id\":8241,\"qty\":1}]}";
+
+		service.handleTimeout(order(snapshotWithItems), 1790000001);
+
+		verify(presaleStockReleasePort).release(8240L, 2);
+		verify(presaleStockReleasePort).release(8241L, 1);
 	}
 
 	/** 周期判断（可复用）：窗口内 true；快照缺失 false。 */
