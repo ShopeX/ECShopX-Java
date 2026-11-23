@@ -393,6 +393,8 @@ public class AdminOrderListQueryExecutor {
 		if (isOnlineOrder != null && StringUtils.hasText(String.valueOf(isOnlineOrder).trim())) {
 			w.eq(NormalOrders::getIsOnlineOrder, intVal(isOnlineOrder) != 0);
 		}
+		AdminOrderListPresaleClassAlias.parseIsPresaleConstraint(filter.get("is_presale"))
+				.ifPresent(flag -> w.eq(NormalOrders::getIsPresale, flag));
 		Object cancelIn = filter.get("cancel_status|in");
 		if (cancelIn instanceof Collection<?> c && !c.isEmpty()) {
 			w.in(NormalOrders::getCancelStatus, c.stream().map(String::valueOf).toList());

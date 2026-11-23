@@ -47,6 +47,8 @@ public class AdminOrderListFilterBuilder {
 		f.put("company_id", companyId);
 
 		String orderClassParam = request.getParameter("order_class");
+		String orderTypeParamEarly = request.getParameter("order_type");
+		AdminOrderListPresaleClassAlias.applyToFilter(f, orderTypeParamEarly, orderClassParam);
 
 		String operatorType = str(jwt.get("operator_type"));
 		if ("merchant".equalsIgnoreCase(operatorType)) {

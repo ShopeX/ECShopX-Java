@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.orders.port.AdminOrderListPromoterUserIdLookupPo
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListExecutorKind;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListFilterBuilder;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListPostProcessor;
+import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListPresaleClassAlias;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListQueryExecutor;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListTypeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
@@ -75,6 +76,8 @@ public class AdminOrderListService {
 		if ("point".equals(orderClassParam) || "deposit".equals(orderClassParam)) {
 			orderClassForRegistry = "";
 		}
+		orderClassForRegistry =
+				AdminOrderListPresaleClassAlias.orderClassForRegistry(orderClassForRegistry);
 
 		AdminOrderListFilterBuilder.BuiltFilter built = filterBuilder.build(companyId, jwt, request);
 		Map<String, Object> filter = built.filter();
