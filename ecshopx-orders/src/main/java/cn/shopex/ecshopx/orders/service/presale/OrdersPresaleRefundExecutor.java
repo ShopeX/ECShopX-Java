@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -73,10 +74,26 @@ public class OrdersPresaleRefundExecutor {
 		Map<String, Object> created = aftersalesCreateService.createForShopPartialCancel(
 				companyId, orderId, order.getUserId(), 0L, "system", 0L, reason, detail);
 		long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
+		StringJoiner nodeTypes = new StringJoiner(",");
+		if (decision.refundDeposit()) {
+			nodeTypes.add("deposit");
+		}
+		if (decision.refundTail()) {
+			nodeTypes.add("full".equals(presaleType(order)) ? "full" : "tail");
+		}
+		aftersalesCreateService.setPresaleRefundNodeTypes(
+				companyId, aftersalesBn, nodeTypes.toString());
 		aftersalesCreateService.autoApproveOnlyRefund(
 				companyId, aftersalesBn, targetCash, targetPoint, 0, "system", 0L, order.getUserId());
 		log.info("[presale-refund] orderId={} aftersalesBn={} cash={} point={}", orderId, aftersalesBn, targetCash, targetPoint);
 		return aftersalesBn;
+	}
+
+	private static String presaleType(NormalOrders order) {
+		return order.getPresaleSnapshot() != null
+				&& order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")
+				? "full"
+				: "deposit";
 	}
 
 	/** 全明细整单口径：每行 {id=明细行id, num=行购买数}。 */

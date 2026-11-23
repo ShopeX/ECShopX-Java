@@ -110,10 +110,9 @@ public class OrderPresaleTailTimeoutService {
 
 		// 退款先落地（ECX-10826）：裁决退定金时经售后 ONLY_REFUND 自动退（渠道失败进现有可重试态）。
 		// 放在关单之前：退款依赖订单现有状态与成功交易单，关单后再发起会取不到支付信息。
-		if (decision.refundDeposit() && decision.depositCash() > 0) {
+		if (decision.refundDeposit() && (decision.depositCash() > 0 || decision.depositPointFee() > 0)) {
 			refundExecutor.execute(
 					order.getCompanyId(), order.getOrderId(), decision, "预售尾款超时，自动退定金");
-			markRefundedNode(order, "deposit", now);
 		}
 
 		// 关闭尾款节点：截止后不得继续支付（F-107 边界）
@@ -149,17 +148,6 @@ public class OrderPresaleTailTimeoutService {
 	}
 
 	/** 回补预售库存：下单在预售库存池扣减（普通库存未参与），关单必须原池归还。 */
-	private void markRefundedNode(NormalOrders order, String nodeType, int now) {
-		LambdaUpdateWrapper<OrderPresalePaymentNode> update = new LambdaUpdateWrapper<>();
-		update.eq(OrderPresalePaymentNode::getCompanyId, order.getCompanyId())
-				.eq(OrderPresalePaymentNode::getOrderId, order.getOrderId())
-				.eq(OrderPresalePaymentNode::getNodeType, nodeType)
-				.eq(OrderPresalePaymentNode::getPayStatus, "PAYED")
-				.set(OrderPresalePaymentNode::getPayStatus, "REFUNDED")
-				.set(OrderPresalePaymentNode::getUpdated, now);
-		nodeMapper.update(null, update);
-	}
-
 	private void writeTimeoutCancelRecord(NormalOrders order, int now) {
 		CancelOrders cancel = new CancelOrders();
 		cancel.setOrderId(order.getOrderId());

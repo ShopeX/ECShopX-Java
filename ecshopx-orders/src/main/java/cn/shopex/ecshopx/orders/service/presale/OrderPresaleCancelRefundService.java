@@ -171,29 +171,6 @@ public class OrderPresaleCancelRefundService {
 		}
 		String r = StringUtils.hasText(reason) ? reason : "预售订单取消退款";
 		refundExecutor.execute(order.getCompanyId(), order.getOrderId(), decision, r);
-		markRefunded(order, decision);
-	}
-
-	/** 退款执行成功后标记已退节点；避免节点仍显示 PAYED/可重复处理。 */
-	private void markRefunded(NormalOrders order, Decision decision) {
-		int now = nowEpoch();
-		if (decision.refundDeposit()) {
-			markNodeRefunded(order, "deposit", now);
-		}
-		if (decision.refundTail()) {
-			markNodeRefunded(order, "full".equals(presaleType(order)) ? "full" : "tail", now);
-		}
-	}
-
-	private void markNodeRefunded(NormalOrders order, String nodeType, int now) {
-		LambdaUpdateWrapper<OrderPresalePaymentNode> update = new LambdaUpdateWrapper<>();
-		update.eq(OrderPresalePaymentNode::getCompanyId, order.getCompanyId())
-				.eq(OrderPresalePaymentNode::getOrderId, order.getOrderId())
-				.eq(OrderPresalePaymentNode::getNodeType, nodeType)
-				.eq(OrderPresalePaymentNode::getPayStatus, "PAYED")
-				.set(OrderPresalePaymentNode::getPayStatus, "REFUNDED")
-				.set(OrderPresalePaymentNode::getUpdated, now);
-		nodeMapper.update(null, update);
 	}
 
 	private OrderPresalePaymentNode requireNode(NormalOrders order, String nodeType) {

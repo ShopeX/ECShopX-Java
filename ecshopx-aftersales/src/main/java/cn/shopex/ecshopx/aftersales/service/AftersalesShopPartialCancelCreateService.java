@@ -362,6 +362,14 @@ public class AftersalesShopPartialCancelCreateService {
 	}
 
 	@Transactional(rollbackFor = Exception.class)
+	public void setPresaleRefundNodeTypes(long companyId, long aftersalesBn, String nodeTypes) {
+		aftersalesRefundMapper.update(null, new LambdaUpdateWrapper<AftersalesRefund>()
+				.eq(AftersalesRefund::getCompanyId, companyId)
+				.eq(AftersalesRefund::getAftersalesBn, aftersalesBn)
+				.set(AftersalesRefund::getPresaleNodeTypes, nodeTypes));
+	}
+
+	@Transactional(rollbackFor = Exception.class)
 	public void autoApproveOnlyRefund(
 			long companyId,
 			long aftersalesBn,

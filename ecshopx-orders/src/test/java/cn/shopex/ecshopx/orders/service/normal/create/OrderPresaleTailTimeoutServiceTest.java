@@ -108,7 +108,7 @@ class OrderPresaleTailTimeoutServiceTest {
 
 		assertThat(d.refundDeposit()).isTrue();
 		assertThat(d.closeOrder()).isTrue();
-		verify(nodeMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(nodeMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
 	}
 

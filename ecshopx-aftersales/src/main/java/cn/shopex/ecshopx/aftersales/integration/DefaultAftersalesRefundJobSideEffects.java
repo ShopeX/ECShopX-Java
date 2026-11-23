@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.aftersales.service.TradeInfoSnapshot;
 import cn.shopex.ecshopx.common.dispatch.TradeRefundFinishEventDispatchPublisher;
 import cn.shopex.ecshopx.common.port.aftersales.AftersalesRefundOnlineRefundPort;
 import cn.shopex.ecshopx.common.port.order.OrderNormalOrderHeaderReadPort;
+import cn.shopex.ecshopx.common.port.order.PresaleRefundNodePort;
 import cn.shopex.ecshopx.common.port.order.TradeByIdReadPort;
 import cn.shopex.ecshopx.common.port.promotions.BargainOrderActivityStatusPort;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -53,6 +54,22 @@ public class DefaultAftersalesRefundJobSideEffects implements AftersalesRefundJo
 	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final TradeByIdReadPort tradeByIdReadPort;
 	private final BargainOrderActivityStatusPort bargainOrderActivityStatusPort;
+	private final PresaleRefundNodePort presaleRefundNodePort;
+
+	/** Backward-compatible constructor for existing unit seams; production injection uses the full constructor. */
+	public DefaultAftersalesRefundJobSideEffects(
+			AftersalesRefundOnlineRefundPort onlineRefundPort,
+			TradeRefundFinishEventDispatchPublisher tradeRefundFinishEventDispatchPublisher,
+			AftersalesMapper aftersalesMapper,
+			AftersalesDetailMapper aftersalesDetailMapper,
+			OrderNormalOrderHeaderReadPort orderNormalOrderHeaderReadPort,
+			AftersalesRefundMapper aftersalesRefundMapper,
+			TradeByIdReadPort tradeByIdReadPort,
+			BargainOrderActivityStatusPort bargainOrderActivityStatusPort) {
+		this(onlineRefundPort, tradeRefundFinishEventDispatchPublisher, aftersalesMapper, aftersalesDetailMapper,
+				orderNormalOrderHeaderReadPort, aftersalesRefundMapper, tradeByIdReadPort,
+				bargainOrderActivityStatusPort, (companyId, orderId, nodeTypes) -> {});
+	}
 
 	@Override
 	public void doOnlineRefund(AftersalesRefund refund) {
@@ -169,6 +186,10 @@ public class DefaultAftersalesRefundJobSideEffects implements AftersalesRefundJo
 						.eq(AftersalesRefund::getCompanyId, refund.getCompanyId())
 						.eq(AftersalesRefund::getRefundBn, refund.getRefundBn())
 						.set(AftersalesRefund::getRefundStatus, "SUCCESS"));
+		presaleRefundNodePort.markRefunded(
+				refund.getCompanyId(),
+				refund.getOrderId() == null ? 0L : refund.getOrderId(),
+				refund.getPresaleNodeTypes());
 	}
 
 	/**
