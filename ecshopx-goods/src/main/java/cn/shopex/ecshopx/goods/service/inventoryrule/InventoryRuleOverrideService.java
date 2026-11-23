@@ -148,6 +148,30 @@ public class InventoryRuleOverrideService {
 	}
 
 	/**
+	 * 线下生效库存来源（ECX-11190/F-236 消费端口）：门店库存恒开、仓库开关取规则线下字段，
+	 * 优先级固定门店→仓库（storeFirst=true）。覆盖规则优先于全局；全局行不存在时防御性默认：
+	 * 门店开/仓库关（新客户初始化后必有全局行，此分支仅防御）。
+	 */
+	public EffectiveSource getOfflineEffectiveSource(long companyId, long distributorId, long itemId) {
+		InventoryRuleOverride rule = resolveRule(companyId, distributorId, itemId);
+		if (rule != null) {
+			return new EffectiveSource(
+					true,
+					Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()),
+					true,
+					EffectiveSource.SOURCE_CUSTOM);
+		}
+		InventoryRuleGlobal global = inventoryRuleGlobalMapper.selectOne(
+				new LambdaQueryWrapper<InventoryRuleGlobal>()
+						.eq(InventoryRuleGlobal::getCompanyId, companyId));
+		return new EffectiveSource(
+				true,
+				global != null && Boolean.TRUE.equals(global.getOfflineWarehouseEnabled()),
+				true,
+				EffectiveSource.SOURCE_GLOBAL);
+	}
+
+	/**
 	 * 批量生效来源解析（列表/详情多 SKU 用，ECX-11188）：
 	 * 商品关联规则（且门店在规则内）> 全商品规则（且门店在规则内）> 全局。
 	 */

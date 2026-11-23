@@ -24,9 +24,9 @@ import cn.shopex.ecshopx.common.operatorcart.dto.OperatorCartSkuRowDto;
 import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
 import cn.shopex.ecshopx.companys.service.operatorcart.OperatorFastBuyStockValidator;
 import cn.shopex.ecshopx.companys.service.operatorcart.OperatorShopFastBuyRedisService;
-import cn.shopex.ecshopx.distribution.service.DistributorPlatformStoreBuyGateService;
 import cn.shopex.ecshopx.distribution.service.DistributorPlatformStoreBuySupport;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonDistributorCartFormatAndTotalService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import cn.shopex.ecshopx.goods.service.items.OnsalePlatformStoreSupport;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,23 +40,23 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 	private final OperatorShopFastBuyRedisService operatorShopFastBuyRedisService;
 	private final OperatorCartSkuLoadFacade operatorCartSkuLoadFacade;
 	private final OperatorCartCompanyProductModelReader productModelReader;
-	private final DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService;
 	private final OperatorCartHandleValidCartService operatorCartHandleValidCartService;
 	private final SalespersonDistributorCartFormatAndTotalService salespersonDistributorCartFormatAndTotalService;
+	private final InventoryRuleOverrideService inventoryRuleOverrideService;
 
 	public OperatorCartFastBuyFacadeImpl(
 			OperatorShopFastBuyRedisService operatorShopFastBuyRedisService,
 			OperatorCartSkuLoadFacade operatorCartSkuLoadFacade,
 			OperatorCartCompanyProductModelReader productModelReader,
-			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
 			OperatorCartHandleValidCartService operatorCartHandleValidCartService,
-			SalespersonDistributorCartFormatAndTotalService salespersonDistributorCartFormatAndTotalService) {
+			SalespersonDistributorCartFormatAndTotalService salespersonDistributorCartFormatAndTotalService,
+			InventoryRuleOverrideService inventoryRuleOverrideService) {
 		this.operatorShopFastBuyRedisService = operatorShopFastBuyRedisService;
 		this.operatorCartSkuLoadFacade = operatorCartSkuLoadFacade;
 		this.productModelReader = productModelReader;
-		this.distributorPlatformStoreBuyGateService = distributorPlatformStoreBuyGateService;
 		this.operatorCartHandleValidCartService = operatorCartHandleValidCartService;
 		this.salespersonDistributorCartFormatAndTotalService = salespersonDistributorCartFormatAndTotalService;
+		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
 	}
 
 	@Override
@@ -67,7 +67,8 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
 		Map<String, Object> itemInfo = skuToItemInfo(sku);
-		distributorPlatformStoreBuyGateService.assertShopadminFastBuyAllowed(companyId, distributorId, itemInfo);
+		// ECX-11190/F-236：立即下单云仓可购门禁从旧 is_platform_store_buy 改为规则线下仓库开关
+		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId);
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
 		OperatorFastBuyStockValidator.validate(shopStock, platformStock, (int) Math.min(num, Integer.MAX_VALUE));
@@ -152,10 +153,24 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
 		Map<String, Object> itemInfo = skuToItemInfo(sku);
-		distributorPlatformStoreBuyGateService.assertShopadminFastBuyAllowed(companyId, distributorId, itemInfo);
+		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId);
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
 		OperatorFastBuyStockValidator.validate(shopStock, platformStock, (int) Math.min(num, Integer.MAX_VALUE));
+	}
+
+	/** ECX-11190/F-236：立即下单云仓可购改为按规则线下仓库开关判定（覆盖 > 全局）。 */
+	private void assertFastBuyWarehouseAllowed(long companyId, long distributorId, long itemId) {
+		if (distributorId <= 0L) {
+			throw new ResourceException("立即购买需指定有效店铺");
+		}
+		boolean warehouseEnabled =
+				inventoryRuleOverrideService
+						.getOfflineEffectiveSource(companyId, distributorId, itemId)
+						.offlineWarehouseSellable();
+		if (!warehouseEnabled) {
+			throw new ResourceException("该店铺未开启云仓可购买");
+		}
 	}
 
 	@Override

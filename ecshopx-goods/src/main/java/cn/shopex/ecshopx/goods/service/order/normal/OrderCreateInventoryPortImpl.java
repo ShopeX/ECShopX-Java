@@ -64,6 +64,7 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		long companyId = longVal(od.get("company_id"), 0L);
 		String receiptType = stringVal(od.get("receipt_type"));
 		boolean pointsmallOrder = "pointsmall".equals(stringVal(od.get("order_class")));
+		boolean shopadminOrder = "normal_shopadmin".equals(stringVal(od.get("order_type")));
 		boolean usePlatformItemStock = truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
 		Object itemsRaw = od.get("items");
 		if (!(itemsRaw instanceof List<?> list)) {
@@ -93,6 +94,17 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 						ItemInventoryLineContext.of(
 								companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
 						num);
+			} else if (shopadminOrder) {
+				// ECX-11190/F-236：店务/POS 线下行走线下规则（固定门店→仓库，仓库开关控制）
+				OnlineRuleInventoryService.DeductResult split =
+						onlineRuleInventoryService.deductByOfflineRule(companyId, itemId, distributorId, num);
+				if (split == null || !split.ok()) {
+					ok = false;
+				} else {
+					ok = true;
+					line.put("store_pool_num", split.storePool());
+					line.put("rule_deduct_is_total_store", split.storePool() < num);
+				}
 			} else {
 				// ECX-11188/F-235：云店线上普通行走规则感知扣减（双来源两段式/单来源退化）
 				OnlineRuleInventoryService.DeductResult split =

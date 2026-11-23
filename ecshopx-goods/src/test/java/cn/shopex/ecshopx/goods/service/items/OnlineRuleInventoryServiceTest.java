@@ -255,4 +255,50 @@ class OnlineRuleInventoryServiceTest {
 		assertTrue(out.containsKey(ITEM));
 	}
 
+
+
+	@Test
+	@DisplayName("F-236 AC-001：线下仓库开启、门店不足 → 先门店后仓库跨池分摊")
+	void deduct_offline_dualSource_splitAcrossPools() {
+		stock(3L, 10L);
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
+		stubIncr(STORE_KEY, -4L, -1L);
+		stubIncr(WAREHOUSE_KEY, -1L, 9L);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 4);
+
+		assertEquals(true, out.ok());
+		assertEquals(3, out.storePool());
+		assertEquals(1, out.warehousePool());
+	}
+
+	@Test
+	@DisplayName("F-236 AC-002：线下仓库关闭、门店 0 → 仅门店池扣减失败")
+	void deduct_offline_warehouseDisabled_failsWhenStoreInsufficient() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+		when(itemStoreService.minusItemStore(ITEM, 1, DISTRIBUTOR, true, COMPANY)).thenReturn(false);
+
+		assertNull(service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+		verify(valueOperations, never()).increment(WAREHOUSE_KEY, -1L);
+	}
+
+	@Test
+	@DisplayName("F-236 AC-004：门店和仓库均为 0 → 双来源两段式失败")
+	void deduct_offline_bothZero_fails() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		stubIncr(STORE_KEY, -1L, -1L);
+		stubIncr(WAREHOUSE_KEY, -1L, -1L);
+
+		assertNull(service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+	}
+
+	@Test
+	@DisplayName("线下无门店归属 → 拒绝（线下销售必有门店）")
+	void deduct_offline_noDistributor_fails() {
+		assertNull(service.deductByOfflineRule(COMPANY, ITEM, 0L, 1));
+		verify(itemStoreService, never()).minusItemStore(anyLong(), eq(1), anyLong(), eq(true), anyLong());
+	}
 }

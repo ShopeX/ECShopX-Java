@@ -179,6 +179,29 @@ public class OnlineRuleInventoryService {
 		}
 	}
 
+	/**
+	 * 线下规则感知扣减（ECX-11190/F-236）：门店库存恒开、优先级固定门店→仓库；
+	 * 仓库开关开启时双来源两段式（先门店后仓库），关闭时仅门店池。返回分摊；不足返回 null。
+	 */
+	public DeductResult deductByOfflineRule(long companyId, long itemId, long distributorId, int need) {
+		if (need <= 0) {
+			return new DeductResult(true, 0, 0);
+		}
+		if (distributorId <= 0L) {
+			// 线下销售必有门店归属；无门店则门店池不存在
+			return null;
+		}
+		EffectiveSource src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+		if (!src.storeEnabled()) {
+			return null;
+		}
+		if (src.isDualSource()) {
+			return deductDualSource(companyId, itemId, distributorId, need, true);
+		}
+		boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+		return ok ? new DeductResult(true, need, 0) : null;
+	}
+
 	private Long increment(String key, long delta) {
 		return companysRedisTemplate.opsForValue().increment(key, delta);
 	}

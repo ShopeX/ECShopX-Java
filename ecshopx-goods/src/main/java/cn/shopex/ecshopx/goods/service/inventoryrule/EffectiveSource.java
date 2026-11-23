@@ -18,4 +18,9 @@ public record EffectiveSource(boolean storeEnabled, boolean warehouseEnabled, bo
 	public boolean isDualSource() {
 		return storeEnabled && warehouseEnabled;
 	}
+
+	/** 线下仓库可售（F-236：仓库开关开启时才有仓库库存参与） */
+	public boolean offlineWarehouseSellable() {
+		return warehouseEnabled;
+	}
 }
