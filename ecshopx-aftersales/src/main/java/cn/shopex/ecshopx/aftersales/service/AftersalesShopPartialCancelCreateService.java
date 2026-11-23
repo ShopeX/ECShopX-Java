@@ -122,6 +122,26 @@ public class AftersalesShopPartialCancelCreateService {
 			long operatorId,
 			String reasonText,
 			List<Map<String, Object>> detail) {
+		return createForShopPartialCancel(
+				companyId, orderId, userId, supplierId, operatorType, operatorId, reasonText, detail, null, null);
+	}
+
+	/**
+	 * 带退款上限的重载（ECX-10653 / F-207）：预售已发货售后按节点快照封顶，
+	 * 定金不可退时已从上限中扣留。上限为 null 表示按明细原价（现有规则）。
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+	public Map<String, Object> createForShopPartialCancel(
+			long companyId,
+			long orderId,
+			long userId,
+			long supplierId,
+			String operatorType,
+			long operatorId,
+			String reasonText,
+			List<Map<String, Object>> detail,
+			Integer maxRefundFee,
+			Integer maxRefundPoint) {
 		if (detail == null || detail.isEmpty()) {
 			throw new ResourceException("没有可退款商品");
 		}
@@ -154,6 +174,10 @@ public class AftersalesShopPartialCancelCreateService {
 		long lastSupplierId = 0L;
 		String lastItemBn = "";
 
+		// 可用额度（预售时由调用方按节点快照给出），逐行按剩余额度封顶
+		int remainCash = maxRefundFee == null ? Integer.MAX_VALUE : Math.max(0, maxRefundFee);
+		int remainPoint = maxRefundPoint == null ? Integer.MAX_VALUE : Math.max(0, maxRefundPoint);
+
 		for (Map<String, Object> d : detail) {
 			long subId = longVal(d.get("id"));
 			int applyNum = intVal(d.get("num"));
@@ -173,6 +197,10 @@ public class AftersalesShopPartialCancelCreateService {
 				refundFee = (int) Math.floor((double) sub.totalFee * applyNum / sub.num);
 				refundPoint = (int) Math.floor((double) sub.point * applyNum / sub.num);
 			}
+			refundFee = Math.min(refundFee, remainCash);
+			remainCash -= refundFee;
+			refundPoint = Math.min(refundPoint, remainPoint);
+			remainPoint -= refundPoint;
 			totalRefundFee += refundFee;
 			totalRefundPoint += refundPoint;
 			lastSupplierId = sub.supplierId;

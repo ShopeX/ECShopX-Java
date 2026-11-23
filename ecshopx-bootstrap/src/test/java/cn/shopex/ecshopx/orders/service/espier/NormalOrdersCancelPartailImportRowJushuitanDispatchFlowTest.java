@@ -256,7 +256,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						validity,
 						mock(SendAfterSaleWaitDealNoticeJobDispatchPublisher.class),
 						mock(PlatformSelfSubCancelSupport.class),
-						mock(PartialDeliveryFulfillmentReconcileService.class));
+						mock(PartialDeliveryFulfillmentReconcileService.class),
+						cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort.NONE);
 
 		NormalOrdersCancelUploadImportRowService importRowService =
 				new NormalOrdersCancelUploadImportRowService(
@@ -425,7 +426,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						validity,
 						mock(SendAfterSaleWaitDealNoticeJobDispatchPublisher.class),
 						mock(PlatformSelfSubCancelSupport.class),
-						mock(PartialDeliveryFulfillmentReconcileService.class));
+						mock(PartialDeliveryFulfillmentReconcileService.class),
+						cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort.NONE);
 
 		NormalOrdersCancelUploadImportRowService importRowService =
 				new NormalOrdersCancelUploadImportRowService(
@@ -574,7 +576,8 @@ class NormalOrdersCancelPartailImportRowJushuitanDispatchFlowTest {
 						validity,
 						mock(SendAfterSaleWaitDealNoticeJobDispatchPublisher.class),
 						mock(PlatformSelfSubCancelSupport.class),
-						mock(PartialDeliveryFulfillmentReconcileService.class));
+						mock(PartialDeliveryFulfillmentReconcileService.class),
+						cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort.NONE);
 
 		NormalOrdersCancelUploadImportRowService importRowService =
 				new NormalOrdersCancelUploadImportRowService(

@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.orders.service.admin;
 import cn.shopex.ecshopx.aftersales.service.AftersalesShopPartialCancelCreateService;
 import cn.shopex.ecshopx.common.dispatch.SendAfterSaleWaitDealNoticeJobDispatchPublisher;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.order.AftersalesPresaleRefundScopePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +48,7 @@ public class AdminNormalOrderPartialCancelService {
 	private final SendAfterSaleWaitDealNoticeJobDispatchPublisher sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 	private final PlatformSelfSubCancelSupport platformSelfSubCancelSupport;
 	private final PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService;
+	private final AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort;
 
 	public AdminNormalOrderPartialCancelService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -55,7 +58,8 @@ public class AdminNormalOrderPartialCancelService {
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
 			SendAfterSaleWaitDealNoticeJobDispatchPublisher sendAfterSaleWaitDealNoticeJobDispatchPublisher,
 			PlatformSelfSubCancelSupport platformSelfSubCancelSupport,
-			PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService) {
+			PartialDeliveryFulfillmentReconcileService partialDeliveryFulfillmentReconcileService,
+			AftersalesPresaleRefundScopePort aftersalesPresaleRefundScopePort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.supplierOrderMapper = supplierOrderMapper;
@@ -64,6 +68,7 @@ public class AdminNormalOrderPartialCancelService {
 		this.sendAfterSaleWaitDealNoticeJobDispatchPublisher = sendAfterSaleWaitDealNoticeJobDispatchPublisher;
 		this.platformSelfSubCancelSupport = platformSelfSubCancelSupport;
 		this.partialDeliveryFulfillmentReconcileService = partialDeliveryFulfillmentReconcileService;
+		this.aftersalesPresaleRefundScopePort = aftersalesPresaleRefundScopePort;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -124,6 +129,9 @@ public class AdminNormalOrderPartialCancelService {
 			throw new ResourceException("没有可退款商品");
 		}
 
+		// 预售已发货部分取消（ECX-10653 / F-207）：定金不可退时按节点快照封顶
+		Optional<AftersalesPresaleRefundScopePort.PresaleRefundScope> presaleScope =
+				aftersalesPresaleRefundScopePort.resolveScope(companyId, orderId);
 		Map<String, Object> result =
 				aftersalesShopPartialCancelCreateService.createForShopPartialCancel(
 						companyId,
@@ -133,7 +141,11 @@ public class AdminNormalOrderPartialCancelService {
 						operatorType,
 						operatorId,
 						reasonText,
-						detail);
+						detail,
+						presaleScope.map(AftersalesPresaleRefundScopePort.PresaleRefundScope::refundableCash)
+								.orElse(null),
+						presaleScope.map(AftersalesPresaleRefundScopePort.PresaleRefundScope::refundablePoint)
+								.orElse(null));
 
 		long aftersalesBn = longVal(result.get("aftersales_bn"));
 		sendAfterSaleWaitDealNoticeJobDispatchPublisher.publish(companyId, aftersalesBn);
