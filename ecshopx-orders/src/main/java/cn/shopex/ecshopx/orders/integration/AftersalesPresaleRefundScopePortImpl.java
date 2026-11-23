@@ -26,6 +26,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Optional;
+import java.util.StringJoiner;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -59,8 +60,15 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 		}
 		OrderPresalePaymentNode deposit = node(companyId, orderId, "deposit");
 		OrderPresalePaymentNode tail = node(companyId, orderId, "tail");
-		if (deposit == null || tail == null) {
+		boolean full = "full".equals(presaleType(order));
+		OrderPresalePaymentNode fullNode = full ? node(companyId, orderId, "full") : null;
+		if (full ? fullNode == null : (deposit == null || tail == null)) {
 			return Optional.empty();
+		}
+		if (full) {
+			int cash = cash(fullNode);
+			int point = point(fullNode);
+			return Optional.of(new PresaleRefundScope(cash, point, false, "full"));
 		}
 		OrderPresaleRefundPolicy.Decision decision = OrderPresaleRefundPolicy.decide(
 				OrderPresaleRefundPolicy.Scenario.AFTER_SHIPPED_AFTERSALE,
@@ -72,7 +80,21 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 		int point = (decision.refundDeposit() ? decision.depositPointFee() : 0)
 				+ (decision.refundTail() ? decision.tailPointFee() : 0);
 		boolean withheld = "PAYED".equals(deposit.getPayStatus()) && !decision.refundDeposit();
-		return Optional.of(new PresaleRefundScope(cash, point, withheld));
+		StringJoiner nodes = new StringJoiner(",");
+		if (decision.refundDeposit()) nodes.add("deposit");
+		if (decision.refundTail()) nodes.add("tail");
+		return Optional.of(new PresaleRefundScope(cash, point, withheld, nodes.toString()));
+	}
+
+	private int cash(OrderPresalePaymentNode node) {
+		return Math.max(0, nz(node.getAmount()) - nz(node.getPointFee()) - nz(node.getDepositFee()));
+	}
+
+	private int point(OrderPresalePaymentNode node) { return nz(node.getPointFee()); }
+	private int nz(Integer value) { return value == null ? 0 : value; }
+
+	private String presaleType(NormalOrders order) {
+		return order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"") ? "full" : "deposit";
 	}
 
 	private OrderPresalePaymentNode node(long companyId, long orderId, String nodeType) {

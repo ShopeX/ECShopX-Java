@@ -202,6 +202,8 @@ public class AftersalesApplyShopApplyByNumHandleService {
 	public void shopApplyByNumHandle(
 			Map<String, Object> orderInfo, Map<String, Object> trade, Map<String, Object> data) {
 		long companyId = longVal(data.get("company_id"));
+		aftersalesPresaleRefundScopePort.resolveScope(companyId, longVal(data.get("order_id")))
+				.ifPresent(scope -> data.put("presale_node_types", scope.nodeTypes()));
 		String rt0 = strOrDefault(data.get("return_type"), "logistics");
 		if ("offline".equalsIgnoreCase(rt0) && longVal(data.get("aftersales_address_id")) > 0L) {
 			resolveOfflineAftersalesReturn(companyId, orderInfo, data);
@@ -597,6 +599,7 @@ public class AftersalesApplyShopApplyByNumHandleService {
 		refundParam.put("return_point", bdToNonNegInt(totalReturnPointBd));
 		refundParam.put("merchant_id", longVal(orderInfo.get("merchant_id")));
 		refundParam.put("refund_status", "READY");
+		refundParam.put("presale_node_types", data.getOrDefault("presale_node_types", ""));
 		refundParam.put("supplier_id", longVal(aftersalesData.get("supplier_id")));
 		if (refundFreight) {
 			boolean returnFreight = freightBd.signum() > 0 || freightPointBd.signum() > 0;

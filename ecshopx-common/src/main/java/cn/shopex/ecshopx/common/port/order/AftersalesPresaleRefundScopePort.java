@@ -37,6 +37,10 @@ public interface AftersalesPresaleRefundScopePort {
 	 * @param refundablePoint 本单可退积分上限，取自节点分摊快照
 	 * @param depositWithheld 是否扣留了定金（命中「定金不可退 + 已发货售后」）
 	 */
-	record PresaleRefundScope(int refundableCash, int refundablePoint, boolean depositWithheld) {
+	record PresaleRefundScope(
+			int refundableCash,
+			int refundablePoint,
+			boolean depositWithheld,
+			String nodeTypes) {
 	}
 }
