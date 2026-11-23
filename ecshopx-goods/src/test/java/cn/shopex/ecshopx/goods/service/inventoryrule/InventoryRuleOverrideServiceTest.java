@@ -116,10 +116,11 @@ class InventoryRuleOverrideServiceTest {
 		return rule;
 	}
 
-	private static InventoryRuleOverrideItem itemRel(long ruleId, long itemId) {
+	private static InventoryRuleOverrideItem itemRel(long ruleId, long distributorId, long itemId) {
 		InventoryRuleOverrideItem rel = new InventoryRuleOverrideItem();
 		rel.setCompanyId(100L);
 		rel.setRuleId(ruleId);
+		rel.setDistributorId(distributorId);
 		rel.setItemId(itemId);
 		return rel;
 	}
@@ -154,7 +155,7 @@ class InventoryRuleOverrideServiceTest {
 	@Test
 	@DisplayName("命中覆盖规则（商品在规则内且门店在规则内）返回 custom")
 	void effective_itemAndDistributorInRule_returnsCustom() {
-		when(overrideItemMapper.selectOne(any())).thenReturn(itemRel(5L, 1001L));
+		when(overrideItemMapper.selectOne(any())).thenReturn(itemRel(5L, 11L, 1001L));
 		when(overrideDistributorMapper.selectCount(any())).thenReturn(1L);
 		when(overrideMapper.selectById(5L)).thenReturn(rule(5L, 3L, false));
 
@@ -167,10 +168,9 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
-	@DisplayName("商品在规则内但门店不在规则内 → 回退全局（规则只影响关联对）")
+	@DisplayName("ECX-11192 路线A：三键直查，其他门店的同商品不命中 → 回退全局")
 	void effective_itemInRuleButDistributorNot_fallsBackToGlobal() {
-		when(overrideItemMapper.selectOne(any())).thenReturn(itemRel(5L, 1001L));
-		when(overrideDistributorMapper.selectCount(any())).thenReturn(0L);
+		when(overrideItemMapper.selectOne(any())).thenReturn(null);
 		when(overrideMapper.selectOne(any())).thenReturn(null);
 		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
 
@@ -254,7 +254,7 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
-	@DisplayName("AC-003/005：商品已归属其他规则（跨门店同样）→ 设置重复")
+	@DisplayName("ECX-11192 路线A：AC-003 同门店同商品已归属其他规则 → 设置重复")
 	void save_createItemOwnedByOtherRule_rejected() {
 		when(itemsMapper.selectList(any())).thenReturn(List.of());
 		when(distributorItemsMapper.selectCount(any())).thenReturn(1L);

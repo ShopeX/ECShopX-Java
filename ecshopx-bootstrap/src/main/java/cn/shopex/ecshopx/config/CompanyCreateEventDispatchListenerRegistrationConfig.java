@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.config;
 import cn.shopex.ecshopx.common.dispatch.CompanysDispatchEventNames;
 import cn.shopex.ecshopx.companys.dispatch.CompanyCreateDeveloperShuyunDispatchListener;
 import cn.shopex.ecshopx.companys.dispatch.CompanyCreateInitDemoDataDispatchListener;
+import cn.shopex.ecshopx.goods.dispatch.CompanyCreateInventoryRuleInitDispatchListener;
 import cn.shopex.ecshopx.companys.dispatch.CompanyCreateOnlineOpenCallbackDispatchListener;
 import cn.shopex.ecshopx.companys.dispatch.CompanyCreateOnlineOpenEmailDispatchListener;
 import cn.shopex.ecshopx.companys.dispatch.CompanyCreateOnlineOpenSmsDispatchListener;
@@ -40,6 +41,7 @@ public class CompanyCreateEventDispatchListenerRegistrationConfig {
 	private final CompanyCreateOnlineOpenSmsDispatchListener companyCreateOnlineOpenSmsDispatchListener;
 	private final CompanyCreateOnlineOpenEmailDispatchListener companyCreateOnlineOpenEmailDispatchListener;
 	private final CompanyCreateInitDemoDataDispatchListener companyCreateInitDemoDataDispatchListener;
+	private final CompanyCreateInventoryRuleInitDispatchListener companyCreateInventoryRuleInitDispatchListener;
 
 	public CompanyCreateEventDispatchListenerRegistrationConfig(
 			DispatchRegistry dispatchRegistry,
@@ -48,7 +50,8 @@ public class CompanyCreateEventDispatchListenerRegistrationConfig {
 			CompanyCreateOnlineOpenCallbackDispatchListener companyCreateOnlineOpenCallbackDispatchListener,
 			CompanyCreateOnlineOpenSmsDispatchListener companyCreateOnlineOpenSmsDispatchListener,
 			CompanyCreateOnlineOpenEmailDispatchListener companyCreateOnlineOpenEmailDispatchListener,
-			CompanyCreateInitDemoDataDispatchListener companyCreateInitDemoDataDispatchListener) {
+			CompanyCreateInitDemoDataDispatchListener companyCreateInitDemoDataDispatchListener,
+			CompanyCreateInventoryRuleInitDispatchListener companyCreateInventoryRuleInitDispatchListener) {
 		this.dispatchRegistry = dispatchRegistry;
 		this.companyCreateDeveloperShuyunDispatchListener = companyCreateDeveloperShuyunDispatchListener;
 		this.companyCreateDefaultMemberGradeDispatchListener = companyCreateDefaultMemberGradeDispatchListener;
@@ -56,6 +59,7 @@ public class CompanyCreateEventDispatchListenerRegistrationConfig {
 		this.companyCreateOnlineOpenSmsDispatchListener = companyCreateOnlineOpenSmsDispatchListener;
 		this.companyCreateOnlineOpenEmailDispatchListener = companyCreateOnlineOpenEmailDispatchListener;
 		this.companyCreateInitDemoDataDispatchListener = companyCreateInitDemoDataDispatchListener;
+		this.companyCreateInventoryRuleInitDispatchListener = companyCreateInventoryRuleInitDispatchListener;
 	}
 
 	@PostConstruct
@@ -90,5 +94,10 @@ public class CompanyCreateEventDispatchListenerRegistrationConfig {
 				"listener:companys.company_create_init_demo_data",
 				ListenerDispatchOptions.asyncDefaults(),
 				companyCreateInitDemoDataDispatchListener);
+		dispatchRegistry.registerEventListener(
+				CompanysDispatchEventNames.EVENT_COMPANY_CREATE,
+				"listener:goods.company_create_inventory_rule_init",
+				ListenerDispatchOptions.asyncDefaults(),
+				companyCreateInventoryRuleInitDispatchListener);
 	}
 }

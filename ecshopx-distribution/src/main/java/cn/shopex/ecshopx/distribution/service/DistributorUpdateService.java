@@ -111,6 +111,8 @@ public class DistributorUpdateService {
 
 	/** Persists distributor changes and returns the API row snapshot for post-commit dispatch. */
 	public Map<String, Object> performUpdateAndEvents(Map<String, Object> merged, long distributorId, String requestLangTag) {
+		// ECX-11192/F-237：旧「是否使用云仓库存」开关保存能力下线——is_platform_store_buy 键静默忽略，不再存储
+		merged.remove("is_platform_store_buy");
 		long companyId = toLong(merged.get("company_id"));
 		if (!distributorWriteRepository.existsDefaultDistributor(companyId)) {
 			merged.put("is_default", 1);
