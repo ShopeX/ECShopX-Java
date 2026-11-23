@@ -56,7 +56,8 @@ public final class DistributorItemsUpdateParamParser {
 		Optional<Long> itemId = parseOptionalLongKey(merged, "item_id");
 		boolean isDefaultKey = merged.containsKey("is_default");
 		boolean isCanSaleKey = merged.containsKey("is_can_sale");
-		boolean isTotalStoreKey = merged.containsKey("is_total_store");
+		// ECX-11192/F-237：旧「总部库存/门店库存二选一」保存能力下线——is_total_store 键静默忽略，不再存储
+		boolean isTotalStoreKey = false;
 		boolean storeKey = merged.containsKey("store");
 		boolean priceKey = merged.containsKey("price");
 		return new Parsed(

@@ -133,9 +133,37 @@ public class GlobalInventoryRuleService {
 						.eq(InventoryRuleGlobal::getCompanyId, companyId));
 	}
 
+	/**
+	 * 公司创建钩子（ECX-11192/F-237）：幂等 INSERT 全局默认规则行，保证每公司必有规则行。
+	 * 默认值与 {@link #getGlobalRule(long)} 懒加载口径一致（PRD F-232 AC-001）。
+	 */
+	@Transactional
+	public void ensureDefaultGlobalRule(long companyId) {
+		InventoryRuleGlobal existing = selectByCompanyId(companyId);
+		if (existing != null) {
+			return;
+		}
+		int now = (int) Instant.now().getEpochSecond();
+		InventoryRuleGlobal row = new InventoryRuleGlobal();
+		row.setCompanyId(companyId);
+		row.setOnlineStoreEnabled(true);
+		row.setOnlineWarehouseEnabled(false);
+		row.setOnlinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
+		row.setOfflineStoreEnabled(true);
+		row.setOfflineWarehouseEnabled(false);
+		row.setOfflinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
+		row.setConfigVersion(1L);
+		row.setCreated(now);
+		row.setUpdated(now);
+		try {
+			inventoryRuleGlobalMapper.insert(row);
+		} catch (DuplicateKeyException e) {
+			// 并发创建事件：已有行即达成目的
+		}
+	}
+
 	/** F-232 AC-001：首次打开时的约定默认值（未自定义）。 */
-	private static Map<String, Object> defaults() {
-		Map<String, Object> out = new LinkedHashMap<>();
+	private static Map<String, Object> defaults() {		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("online_store_enabled", true);
 		out.put("online_warehouse_enabled", false);
 		// PRD 默认口径「线上门店优先」；入库后单来源保存为 NULL，双来源保存实际选择
