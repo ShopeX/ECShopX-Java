@@ -8,6 +8,7 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleAdminRequestGate;
 import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -45,8 +46,12 @@ public class InventoryRuleOverrideAdminController {
 
 	private final InventoryRuleOverrideService overrideService;
 
-	public InventoryRuleOverrideAdminController(InventoryRuleOverrideService overrideService) {
+	private final InventoryRuleAdminRequestGate requestGate;
+
+	public InventoryRuleOverrideAdminController(
+			InventoryRuleOverrideService overrideService, InventoryRuleAdminRequestGate requestGate) {
 		this.overrideService = overrideService;
+		this.requestGate = requestGate;
 	}
 
 	@Activated(routeAlias = "goods.inventory.rule.override.effective")
@@ -82,6 +87,7 @@ public class InventoryRuleOverrideAdminController {
 	@PostMapping(value = "/save", name = "门店商品库存规则保存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveRule(
 			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+		requestGate.assertCanSaveOverride(request, body);
 		long companyId = readCompanyId(request);
 		return ResponseEntity.ok(ApiResult.ok(overrideService.saveRule(companyId, body)));
 	}
@@ -90,6 +96,7 @@ public class InventoryRuleOverrideAdminController {
 	@DeleteMapping(value = "/{ruleId}", name = "门店商品库存规则删除")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteRule(
 			HttpServletRequest request, @PathVariable("ruleId") long ruleId) {
+		requestGate.assertCanDeleteOverride(request);
 		long companyId = readCompanyId(request);
 		return ResponseEntity.ok(ApiResult.ok(overrideService.deleteRule(companyId, ruleId)));
 	}

@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.inventoryrule;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
@@ -72,6 +73,8 @@ public class InventoryRuleOverrideService {
 
 	private final MessageSource messageSource;
 
+	private final InventoryRuleObservability observability;
+
 	public InventoryRuleOverrideService(
 			InventoryRuleOverrideMapper overrideMapper,
 			InventoryRuleOverrideItemMapper overrideItemMapper,
@@ -81,6 +84,28 @@ public class InventoryRuleOverrideService {
 			DistributorItemsMapper distributorItemsMapper,
 			GlobalInventoryRuleService globalInventoryRuleService,
 			MessageSource messageSource) {
+		this(
+				overrideMapper,
+				overrideItemMapper,
+				overrideDistributorMapper,
+				inventoryRuleGlobalMapper,
+				itemsMapper,
+				distributorItemsMapper,
+				globalInventoryRuleService,
+				messageSource,
+				new InventoryRuleObservability());
+	}
+
+	public InventoryRuleOverrideService(
+			InventoryRuleOverrideMapper overrideMapper,
+			InventoryRuleOverrideItemMapper overrideItemMapper,
+			InventoryRuleOverrideDistributorMapper overrideDistributorMapper,
+			InventoryRuleGlobalMapper inventoryRuleGlobalMapper,
+			ItemsMapper itemsMapper,
+			DistributorItemsMapper distributorItemsMapper,
+			GlobalInventoryRuleService globalInventoryRuleService,
+			MessageSource messageSource,
+			InventoryRuleObservability observability) {
 		this.overrideMapper = overrideMapper;
 		this.overrideItemMapper = overrideItemMapper;
 		this.overrideDistributorMapper = overrideDistributorMapper;
@@ -89,6 +114,7 @@ public class InventoryRuleOverrideService {
 		this.distributorItemsMapper = distributorItemsMapper;
 		this.globalInventoryRuleService = globalInventoryRuleService;
 		this.messageSource = messageSource;
+		this.observability = observability != null ? observability : new InventoryRuleObservability();
 	}
 
 	/**
@@ -96,25 +122,34 @@ public class InventoryRuleOverrideService {
 	 * （AC-001）。覆盖命中的判定 = 商品在规则内 且 门店在规则内（规则只影响其关联对）。
 	 */
 	public Map<String, Object> getEffectiveRule(long companyId, long distributorId, long itemId) {
-		InventoryRuleOverride rule = resolveRule(companyId, distributorId, itemId);
-		if (rule == null) {
-			Map<String, Object> out = new LinkedHashMap<>(globalInventoryRuleService.getGlobalRule(companyId));
-			out.put("rule_source", SOURCE_GLOBAL);
-			out.put("rule_id", null);
+		try {
+			InventoryRuleOverride rule = resolveRule(companyId, distributorId, itemId);
+			if (rule == null) {
+				Map<String, Object> out = new LinkedHashMap<>(globalInventoryRuleService.getGlobalRule(companyId));
+				out.put("rule_source", SOURCE_GLOBAL);
+				out.put("rule_id", null);
+				return out;
+			}
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("rule_source", SOURCE_CUSTOM);
+			out.put("rule_id", rule.getId());
+			out.put("is_all_items", Boolean.TRUE.equals(rule.getIsAllItems()));
+			out.put("online_store_enabled", Boolean.TRUE.equals(rule.getOnlineStoreEnabled()));
+			out.put("online_warehouse_enabled", Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()));
+			out.put("online_priority", rule.getOnlinePriority());
+			out.put("offline_store_enabled", Boolean.TRUE.equals(rule.getOfflineStoreEnabled()));
+			out.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
+			out.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
+			out.put("updated", rule.getUpdated());
 			return out;
+		} catch (ResourceException | BadRequestException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.ruleReadFail(companyId, "admin", "custom", ex.getClass().getSimpleName());
+			throw new ResourceException(
+					InventoryRuleErrorMessages.message(
+							messageSource, InventoryRuleErrorCodes.SERVICE_UNAVAILABLE));
 		}
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("rule_source", SOURCE_CUSTOM);
-		out.put("rule_id", rule.getId());
-		out.put("is_all_items", Boolean.TRUE.equals(rule.getIsAllItems()));
-		out.put("online_store_enabled", Boolean.TRUE.equals(rule.getOnlineStoreEnabled()));
-		out.put("online_warehouse_enabled", Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()));
-		out.put("online_priority", rule.getOnlinePriority());
-		out.put("offline_store_enabled", Boolean.TRUE.equals(rule.getOfflineStoreEnabled()));
-		out.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
-		out.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
-		out.put("updated", rule.getUpdated());
-		return out;
 	}
 
 	/** 生效规则解析：商品关联优先于全部商品规则；命中后还须门店在规则内。供扣减消费端复用。 */
@@ -301,7 +336,22 @@ public class InventoryRuleOverrideService {
 		out.put("page_size", ps);
 		out.put("total", result.getTotal());
 		out.put("rows", rows);
+		recordCoverage(companyId);
 		return out;
+	}
+
+	/** F-238 AC-004：输出 override 条数与关联对数（不做全店覆盖率百分比）。 */
+	void recordCoverage(long companyId) {
+		Long ruleCount = overrideMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverride>()
+						.eq(InventoryRuleOverride::getCompanyId, companyId));
+		Long pairCount = overrideItemMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverrideItem>()
+						.eq(InventoryRuleOverrideItem::getCompanyId, companyId));
+		observability.coverage(
+				companyId,
+				ruleCount == null ? 0 : ruleCount.intValue(),
+				pairCount == null ? 0 : pairCount.intValue());
 	}
 
 	/** 规则详情：规则头 + 商品 ID 列表 + 门店 ID 列表（admin 编辑弹窗回显）。 */

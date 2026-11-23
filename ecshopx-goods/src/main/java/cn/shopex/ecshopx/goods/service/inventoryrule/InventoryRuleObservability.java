@@ -1,0 +1,81 @@
+package cn.shopex.ecshopx.goods.service.inventoryrule;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 库存规则可观测性（ECX-11195 / F-238 AC-004）：结构化日志，按店铺/渠道/来源追踪。
+ *
+ * <p>本期不引入 Micrometer；覆盖率只输出 override 条数与关联对数，不算全店百分比。
+ */
+@Service
+public class InventoryRuleObservability {
+
+	private static final Logger log = LoggerFactory.getLogger(InventoryRuleObservability.class);
+
+	private final Consumer<Map<String, Object>> sink;
+
+	public InventoryRuleObservability() {
+		this(InventoryRuleObservability::defaultSink);
+	}
+
+	/** 测试可注入 sink 捕获字段。 */
+	public InventoryRuleObservability(Consumer<Map<String, Object>> sink) {
+		this.sink = sink != null ? sink : InventoryRuleObservability::defaultSink;
+	}
+
+	public void ruleReadFail(long companyId, String channel, String inventorySource, String reason) {
+		emit(companyId, channel, inventorySource, "rule_read_fail", reason, null, null);
+	}
+
+	public void deductFail(long companyId, String channel, String inventorySource, String reason) {
+		emit(companyId, channel, inventorySource, "deduct_fail", reason, null, null);
+	}
+
+	public void coverage(long companyId, int overrideRuleCount, int overridePairCount) {
+		emit(companyId, "admin", null, "coverage", null, overrideRuleCount, overridePairCount);
+	}
+
+	private void emit(
+			long companyId,
+			String channel,
+			String inventorySource,
+			String event,
+			String reason,
+			Integer overrideRuleCount,
+			Integer overridePairCount) {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("company_id", companyId);
+		row.put("channel", channel == null ? "" : channel);
+		if (inventorySource != null) {
+			row.put("inventory_source", inventorySource);
+		}
+		row.put("event", event);
+		if (reason != null) {
+			row.put("reason", reason);
+		}
+		if (overrideRuleCount != null) {
+			row.put("override_rule_count", overrideRuleCount);
+		}
+		if (overridePairCount != null) {
+			row.put("override_pair_count", overridePairCount);
+		}
+		sink.accept(row);
+	}
+
+	private static void defaultSink(Map<String, Object> row) {
+		log.info(
+				"inventory_rule_metric company_id={} channel={} inventory_source={} event={} reason={} override_rule_count={} override_pair_count={}",
+				row.get("company_id"),
+				row.get("channel"),
+				row.getOrDefault("inventory_source", ""),
+				row.get("event"),
+				row.getOrDefault("reason", ""),
+				row.getOrDefault("override_rule_count", ""),
+				row.getOrDefault("override_pair_count", ""));
+	}
+}

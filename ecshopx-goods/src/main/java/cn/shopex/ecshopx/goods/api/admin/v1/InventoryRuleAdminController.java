@@ -9,12 +9,12 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.goods.service.inventoryrule.GlobalInventoryRuleService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleAdminRequestGate;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>菜单权限：超管默认放行（{@code common.check-superadmin-permission} 未开启时 admin 直通）；
  * 正式菜单节点由 ECX-11184（admin 设置页）登记 goods.inventory.rule.global.* 别名。
+ * 写路径保存前复核见 ECX-11195 / F-238 AC-001。
  */
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -44,8 +45,12 @@ public class InventoryRuleAdminController {
 
 	private final GlobalInventoryRuleService globalInventoryRuleService;
 
-	public InventoryRuleAdminController(GlobalInventoryRuleService globalInventoryRuleService) {
+	private final InventoryRuleAdminRequestGate requestGate;
+
+	public InventoryRuleAdminController(
+			GlobalInventoryRuleService globalInventoryRuleService, InventoryRuleAdminRequestGate requestGate) {
 		this.globalInventoryRuleService = globalInventoryRuleService;
+		this.requestGate = requestGate;
 	}
 
 	@Activated(routeAlias = "goods.inventory.rule.global.get")
@@ -59,6 +64,7 @@ public class InventoryRuleAdminController {
 	@PostMapping(value = "/global", name = "店铺全局库存规则保存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveGlobalRule(
 			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+		requestGate.assertCanSaveGlobal(request);
 		long companyId = readCompanyId(request);
 		return ResponseEntity.ok(ApiResult.ok(globalInventoryRuleService.saveGlobalRule(companyId, body)));
 	}

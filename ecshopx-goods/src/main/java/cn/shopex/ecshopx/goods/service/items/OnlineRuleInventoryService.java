@@ -1,10 +1,14 @@
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleErrorCodes;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleErrorMessages;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleObservability;
 import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.MessageSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -46,22 +51,37 @@ public class OnlineRuleInventoryService {
 
 	private final ItemStoreService itemStoreService;
 
+	private final InventoryRuleObservability observability;
+
+	private final MessageSource messageSource;
+
 	public OnlineRuleInventoryService(
 			InventoryRuleOverrideService inventoryRuleOverrideService,
 			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
 			ItemsMapper itemsMapper,
 			DistributorItemsMapper distributorItemsMapper,
-			ItemStoreService itemStoreService) {
+			ItemStoreService itemStoreService,
+			InventoryRuleObservability observability,
+			MessageSource messageSource) {
 		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
 		this.companysRedisTemplate = companysRedisTemplate;
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
 		this.itemStoreService = itemStoreService;
+		this.observability = observability != null ? observability : new InventoryRuleObservability();
+		this.messageSource = messageSource;
 	}
 
-	/** 生效来源（覆盖 > 全局）。 */
+	/** 生效来源（覆盖 > 全局）。读失败抛明确错误，禁止用未知库存继续（F-238 AC-003）。 */
 	public EffectiveSource effectiveSource(long companyId, long distributorId, long itemId) {
-		return inventoryRuleOverrideService.getEffectiveSource(companyId, distributorId, itemId);
+		try {
+			return inventoryRuleOverrideService.getEffectiveSource(companyId, distributorId, itemId);
+		} catch (ResourceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.ruleReadFail(companyId, "vshop", "unknown", reasonOf(ex));
+			throw unavailable();
+		}
 	}
 
 	/** 合并可售（单商品，DB 口径，与展示/加购校验一致）。 */
@@ -105,23 +125,37 @@ public class OnlineRuleInventoryService {
 		if (need <= 0) {
 			return new DeductResult(true, 0, 0);
 		}
-		EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
-		if (!src.storeEnabled() && !src.warehouseEnabled()) {
-			return null;
-		}
-		if (src.isDualSource()) {
-			return deductDualSource(companyId, itemId, distributorId, need, src.storeFirst());
-		}
-		if (src.storeEnabled()) {
-			if (distributorId <= 0L) {
-				// 仅门店库存但行无门店归属：门店池不存在，视为无库存
+		try {
+			EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
+			if (!src.storeEnabled() && !src.warehouseEnabled()) {
+				observability.deductFail(companyId, "vshop", "none", "no_source");
 				return null;
 			}
-			boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
-			return ok ? new DeductResult(true, need, 0) : null;
+			DeductResult out;
+			if (src.isDualSource()) {
+				out = deductDualSource(companyId, itemId, distributorId, need, src.storeFirst());
+			} else if (src.storeEnabled()) {
+				if (distributorId <= 0L) {
+					observability.deductFail(companyId, "vshop", "store", "no_distributor");
+					return null;
+				}
+				boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+				out = ok ? new DeductResult(true, need, 0) : null;
+			} else {
+				boolean ok = itemStoreService.minusItemStore(itemId, need, 0L, false, companyId);
+				out = ok ? new DeductResult(true, 0, need) : null;
+			}
+			if (out == null) {
+				observability.deductFail(
+						companyId, "vshop", src.storeEnabled() ? "store" : "warehouse", "insufficient");
+			}
+			return out;
+		} catch (ResourceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.deductFail(companyId, "vshop", "unknown", reasonOf(ex));
+			throw unavailable();
 		}
-		boolean ok = itemStoreService.minusItemStore(itemId, need, 0L, false, companyId);
-		return ok ? new DeductResult(true, 0, need) : null;
 	}
 
 	/**
@@ -188,18 +222,58 @@ public class OnlineRuleInventoryService {
 			return new DeductResult(true, 0, 0);
 		}
 		if (distributorId <= 0L) {
-			// 线下销售必有门店归属；无门店则门店池不存在
+			observability.deductFail(companyId, "pos", "store", "no_distributor");
 			return null;
 		}
-		EffectiveSource src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
-		if (!src.storeEnabled()) {
-			return null;
+		EffectiveSource src;
+		try {
+			src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+		} catch (ResourceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.ruleReadFail(companyId, "pos", "unknown", reasonOf(ex));
+			throw unavailable();
 		}
-		if (src.isDualSource()) {
-			return deductDualSource(companyId, itemId, distributorId, need, true);
+		try {
+			if (!src.storeEnabled()) {
+				observability.deductFail(companyId, "pos", "store", "no_source");
+				return null;
+			}
+			DeductResult out;
+			if (src.isDualSource()) {
+				out = deductDualSource(companyId, itemId, distributorId, need, true);
+			} else {
+				boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+				out = ok ? new DeductResult(true, need, 0) : null;
+			}
+			if (out == null) {
+				observability.deductFail(companyId, "pos", "store", "insufficient");
+			}
+			return out;
+		} catch (ResourceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.deductFail(companyId, "pos", "unknown", reasonOf(ex));
+			throw unavailable();
 		}
-		boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
-		return ok ? new DeductResult(true, need, 0) : null;
+	}
+
+	private ResourceException unavailable() {
+		return new ResourceException(
+				InventoryRuleErrorMessages.message(
+						messageSource, InventoryRuleErrorCodes.SERVICE_UNAVAILABLE));
+	}
+
+	private static String reasonOf(Throwable ex) {
+		String name = ex.getClass().getSimpleName();
+		String msg = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase();
+		String nameLower = name.toLowerCase();
+		if (msg.contains("timeout")
+				|| msg.contains("timed out")
+				|| nameLower.contains("timeout")) {
+			return "timeout";
+		}
+		return name.isEmpty() ? "error" : name;
 	}
 
 	private Long increment(String key, long delta) {

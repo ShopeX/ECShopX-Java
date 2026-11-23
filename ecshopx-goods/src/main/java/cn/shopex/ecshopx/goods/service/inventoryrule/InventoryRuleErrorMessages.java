@@ -48,7 +48,10 @@ public final class InventoryRuleErrorMessages {
 							"goods.inventory.rule.item_supplier_forbidden"),
 					Map.entry(
 							InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND,
-							"goods.inventory.rule.override_not_found"));
+							"goods.inventory.rule.override_not_found"),
+					Map.entry(
+							InventoryRuleErrorCodes.SERVICE_UNAVAILABLE,
+							"goods.inventory.rule.service_unavailable"));
 
 	private static final Map<String, String> ZH_CN_FALLBACKS =
 			Map.ofEntries(
@@ -69,7 +72,9 @@ public final class InventoryRuleErrorMessages {
 					Map.entry(InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY, "请至少选择一个门店"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_NOT_SYNCED, "商品未同步到店铺，无法加入规则"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN, "供应商商品不支持设置库存规则"),
-					Map.entry(InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND, "规则不存在"));
+					Map.entry(InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND, "规则不存在"),
+					Map.entry(
+							InventoryRuleErrorCodes.SERVICE_UNAVAILABLE, "库存服务暂不可用，请稍后重试"));
 
 	private InventoryRuleErrorMessages() {}
 

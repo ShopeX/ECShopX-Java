@@ -2,8 +2,10 @@ package cn.shopex.ecshopx.goods.service.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -11,14 +13,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleObservability;
 import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -31,6 +36,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.context.support.StaticMessageSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -65,6 +71,8 @@ class OnlineRuleInventoryServiceTest {
 
 	private OnlineRuleInventoryService service;
 
+	private List<Map<String, Object>> metricRows;
+
 	@BeforeAll
 	static void initTableInfo() {
 		MybatisConfiguration cfg = new MybatisConfiguration();
@@ -76,8 +84,17 @@ class OnlineRuleInventoryServiceTest {
 	@BeforeEach
 	void setUp() {
 		when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+		metricRows = new ArrayList<>();
+		InventoryRuleObservability observability = new InventoryRuleObservability(metricRows::add);
+		StaticMessageSource messageSource = new StaticMessageSource();
 		service = new OnlineRuleInventoryService(
-				inventoryRuleOverrideService, stringRedisTemplate, itemsMapper, distributorItemsMapper, itemStoreService);
+				inventoryRuleOverrideService,
+				stringRedisTemplate,
+				itemsMapper,
+				distributorItemsMapper,
+				itemStoreService,
+				observability,
+				messageSource);
 	}
 
 	private void stock(long storePool, long warehouse) {
@@ -300,5 +317,34 @@ class OnlineRuleInventoryServiceTest {
 	void deduct_offline_noDistributor_fails() {
 		assertNull(service.deductByOfflineRule(COMPANY, ITEM, 0L, 1));
 		verify(itemStoreService, never()).minusItemStore(anyLong(), eq(1), anyLong(), eq(true), anyLong());
+	}
+
+	@Test
+	@DisplayName("F-238 AC-003：规则读取异常 → 明确不可用错误且不扣减")
+	void deduct_ruleReadFails_throwsUnavailable() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenThrow(new RuntimeException("connection reset"));
+
+		ResourceException ex =
+				assertThrows(ResourceException.class, () -> service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+		assertTrue(ex.getMessage().contains("暂不可用") || ex.getMessage().contains("INVENTORY_RULE"));
+		verify(itemStoreService, never()).minusItemStore(anyLong(), anyInt(), anyLong(), eq(true), anyLong());
+		assertEquals(1, metricRows.stream().filter(r -> "rule_read_fail".equals(r.get("event"))).count());
+	}
+
+	@Test
+	@DisplayName("F-238 AC-003：Redis 超时类异常 → 明确不可用错误")
+	void deduct_redisTimeout_throwsUnavailable() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
+		when(itemStoreService.minusItemStore(ITEM, 1, 0L, false, COMPANY))
+				.thenThrow(new RuntimeException("Redis command timed out"));
+
+		ResourceException ex =
+				assertThrows(ResourceException.class, () -> service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+		assertTrue(ex.getMessage().contains("暂不可用") || ex.getMessage().contains("INVENTORY_RULE"));
+		Map<String, Object> fail =
+				metricRows.stream().filter(r -> "deduct_fail".equals(r.get("event"))).findFirst().orElseThrow();
+		assertEquals("timeout", fail.get("reason"));
 	}
 }

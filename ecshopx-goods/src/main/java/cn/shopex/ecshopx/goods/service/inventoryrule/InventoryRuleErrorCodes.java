@@ -39,5 +39,8 @@ public final class InventoryRuleErrorCodes {
 	/** 覆盖规则不存在 */
 	public static final String OVERRIDE_NOT_FOUND = "INVENTORY_RULE_OVERRIDE_NOT_FOUND";
 
+	/** F-238 AC-003：规则读取或库存服务超时/不可用，禁止用未知库存继续操作 */
+	public static final String SERVICE_UNAVAILABLE = "INVENTORY_RULE_SERVICE_UNAVAILABLE";
+
 	private InventoryRuleErrorCodes() {}
 }

@@ -8,6 +8,7 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleMigrateLog;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleAdminRequestGate;
 import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleMigrateService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -36,13 +37,18 @@ public class InventoryRuleMigrateAdminController {
 
 	private final InventoryRuleMigrateService migrateService;
 
-	public InventoryRuleMigrateAdminController(InventoryRuleMigrateService migrateService) {
+	private final InventoryRuleAdminRequestGate requestGate;
+
+	public InventoryRuleMigrateAdminController(
+			InventoryRuleMigrateService migrateService, InventoryRuleAdminRequestGate requestGate) {
 		this.migrateService = migrateService;
+		this.requestGate = requestGate;
 	}
 
 	@Activated(routeAlias = "goods.inventory.rule.migrate.run")
 	@PostMapping(value = "/run", name = "执行库存规则历史数据迁移")
 	public ResponseEntity<ApiResult<Map<String, Object>>> runMigrate(HttpServletRequest request) {
+		requestGate.assertCanMigrate(request);
 		long companyId = readCompanyId(request);
 		InventoryRuleMigrateLog log = migrateService.migrateCompany(companyId);
 		return ResponseEntity.ok(ApiResult.ok(toMap(log)));

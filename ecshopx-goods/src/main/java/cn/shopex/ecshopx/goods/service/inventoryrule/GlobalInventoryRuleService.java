@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.inventoryrule;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleGlobal;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleGlobalMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -32,28 +33,47 @@ public class GlobalInventoryRuleService {
 
 	private final MessageSource messageSource;
 
+	private final InventoryRuleObservability observability;
+
 	public GlobalInventoryRuleService(
 			InventoryRuleGlobalMapper inventoryRuleGlobalMapper, MessageSource messageSource) {
+		this(inventoryRuleGlobalMapper, messageSource, new InventoryRuleObservability());
+	}
+
+	public GlobalInventoryRuleService(
+			InventoryRuleGlobalMapper inventoryRuleGlobalMapper,
+			MessageSource messageSource,
+			InventoryRuleObservability observability) {
 		this.inventoryRuleGlobalMapper = inventoryRuleGlobalMapper;
 		this.messageSource = messageSource;
+		this.observability = observability != null ? observability : new InventoryRuleObservability();
 	}
 
 	/** 读取当前店铺全局库存规则；无规则时返回 PRD 默认值（未自定义）。 */
 	public Map<String, Object> getGlobalRule(long companyId) {
-		InventoryRuleGlobal row = selectByCompanyId(companyId);
-		if (row == null) {
-			return defaults();
+		try {
+			InventoryRuleGlobal row = selectByCompanyId(companyId);
+			if (row == null) {
+				return defaults();
+			}
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("online_store_enabled", Boolean.TRUE.equals(row.getOnlineStoreEnabled()));
+			out.put("online_warehouse_enabled", Boolean.TRUE.equals(row.getOnlineWarehouseEnabled()));
+			out.put("online_priority", row.getOnlinePriority());
+			out.put("offline_store_enabled", Boolean.TRUE.equals(row.getOfflineStoreEnabled()));
+			out.put("offline_warehouse_enabled", Boolean.TRUE.equals(row.getOfflineWarehouseEnabled()));
+			out.put("is_custom", true);
+			out.put("config_version", row.getConfigVersion() == null ? 1L : row.getConfigVersion());
+			out.put("updated", row.getUpdated());
+			return out;
+		} catch (ResourceException | BadRequestException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.ruleReadFail(companyId, "admin", "global", ex.getClass().getSimpleName());
+			throw new ResourceException(
+					InventoryRuleErrorMessages.message(
+							messageSource, InventoryRuleErrorCodes.SERVICE_UNAVAILABLE));
 		}
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("online_store_enabled", Boolean.TRUE.equals(row.getOnlineStoreEnabled()));
-		out.put("online_warehouse_enabled", Boolean.TRUE.equals(row.getOnlineWarehouseEnabled()));
-		out.put("online_priority", row.getOnlinePriority());
-		out.put("offline_store_enabled", Boolean.TRUE.equals(row.getOfflineStoreEnabled()));
-		out.put("offline_warehouse_enabled", Boolean.TRUE.equals(row.getOfflineWarehouseEnabled()));
-		out.put("is_custom", true);
-		out.put("config_version", row.getConfigVersion() == null ? 1L : row.getConfigVersion());
-		out.put("updated", row.getUpdated());
-		return out;
 	}
 
 	/** 保存当前店铺全局库存规则（插入或乐观锁更新，按店铺 + 版本幂等）。 */
