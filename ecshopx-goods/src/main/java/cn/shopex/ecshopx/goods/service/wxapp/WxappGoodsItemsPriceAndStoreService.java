@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
 import cn.shopex.ecshopx.goods.service.items.DistributorItemsDetailMergeService;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.PlatformItemsDetailCoreService;
 import cn.shopex.ecshopx.promotions.service.SkuValidMarketingActivityService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -55,6 +56,7 @@ public class WxappGoodsItemsPriceAndStoreService {
 	private final SkuValidMarketingActivityService skuValidMarketingActivityService;
 	private final LangueProperties langueProperties;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public WxappGoodsItemsPriceAndStoreService(WxappGoodsItemsDetailPromotionActivityService wxappGoodsItemsDetailPromotionActivityService,
 			OperatorCartCompanyProductModelReader operatorCartCompanyProductModelReader,
@@ -64,7 +66,8 @@ public class WxappGoodsItemsPriceAndStoreService {
 			WxappGoodsItemsDetailNormalBranchService wxappGoodsItemsDetailNormalBranchService,
 			SkuValidMarketingActivityService skuValidMarketingActivityService,
 			LangueProperties langueProperties,
-			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher) {
+			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.wxappGoodsItemsDetailPromotionActivityService = wxappGoodsItemsDetailPromotionActivityService;
 		this.operatorCartCompanyProductModelReader = operatorCartCompanyProductModelReader;
 		this.distributorItemsDetailMergeService = distributorItemsDetailMergeService;
@@ -74,6 +77,7 @@ public class WxappGoodsItemsPriceAndStoreService {
 		this.skuValidMarketingActivityService = skuValidMarketingActivityService;
 		this.langueProperties = langueProperties;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	public Map<String, Object> execute(HttpServletRequest request, String pathItemIdRaw, long companyId, long userId, String authorizerAppId,
@@ -116,6 +120,13 @@ public class WxappGoodsItemsPriceAndStoreService {
 		boolean shopScreen = ItemLogisticsStoreEnricher.isShopScreenParam(request.getParameter("isShopScreen"));
 		itemLogisticsStoreEnricher.enrichDetailForWxapp(companyId, distributorId, data, shopScreen);
 		applyGroupStoreMin(data, promotionActivityData, effectiveItemId, baselineStore);
+		// ECX-11188/F-235：云店详情库存按生效规则合并可售（主 SKU + 规格 SKU）；
+		// 店务大屏/活动跳过分支/供应商商品保持现状
+		if (!shopScreen
+				&& !isActivitySkipType(activityType)
+				&& !isSupplierDetail(data)) {
+			applyMergedSellableToDetail(data, companyId, distributorId, effectiveItemId);
+		}
 		return projectPriceAndStoreWhitelist(data);
 	}
 
@@ -225,6 +236,66 @@ public class WxappGoodsItemsPriceAndStoreService {
 			return Long.parseLong(o.toString().trim());
 		} catch (NumberFormatException e) {
 			return 0L;
+		}
+	}
+
+	/** 活动/拼团/秒杀跳过分支（与 ItemLogisticsStoreEnricher 跳过口径一致） */
+	private static boolean isActivitySkipType(String activityType) {
+		return "group".equals(activityType) || "single_group".equals(activityType) || "seckill".equals(activityType);
+	}
+
+	private static boolean isSupplierDetail(Map<String, Object> data) {
+		if (data == null) {
+			return false;
+		}
+		return longValOf(data.get("supplier_id")) > 0L || longValOf(data.get("supplier_item_id")) > 0L;
+	}
+
+	private static long longValOf(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
+	/** ECX-11188/F-235：主 SKU + 规格 SKU 的 store 改写为生效规则合并可售 */
+	private void applyMergedSellableToDetail(
+			Map<String, Object> data, long companyId, long distributorId, long mainItemId) {
+		List<Long> ids = new ArrayList<>();
+		ids.add(mainItemId);
+		List<Map<String, Object>> specRows = new ArrayList<>();
+		Object specRaw = data.get("spec_items");
+		if (specRaw instanceof List<?> list) {
+			for (Object o : list) {
+				if (!(o instanceof Map<?, ?> rm)) {
+					continue;
+				}
+				@SuppressWarnings("unchecked")
+				Map<String, Object> row = (Map<String, Object>) rm;
+				long sid = longValOf(row.get("item_id"));
+				if (sid > 0L) {
+					ids.add(sid);
+					specRows.add(row);
+				}
+			}
+		}
+		Map<Long, Integer> merged = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, ids);
+		Integer mainMerged = merged.get(mainItemId);
+		if (mainMerged != null) {
+			data.put("store", mainMerged);
+		}
+		for (Map<String, Object> row : specRows) {
+			Integer m = merged.get(longValOf(row.get("item_id")));
+			if (m != null) {
+				row.put("store", m);
+			}
 		}
 	}
 

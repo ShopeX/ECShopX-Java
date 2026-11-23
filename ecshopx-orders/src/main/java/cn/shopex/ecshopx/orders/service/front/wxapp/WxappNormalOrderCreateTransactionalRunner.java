@@ -25,10 +25,14 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreateGroupsInventoryPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateInventoryPort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePersistencePort;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePostCommitPort;
+import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreatePrePersistEnrichmentService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderMarkdownApplyService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
@@ -50,6 +54,7 @@ public class WxappNormalOrderCreateTransactionalRunner {
 	private final OrderCreateInventoryPort orderCreateInventoryPort;
 	private final OrderCreateGroupsInventoryPort orderCreateGroupsInventoryPort;
 	private final OrderCreatePostCommitPort orderCreatePostCommitPort;
+	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
 
 	public WxappNormalOrderCreateTransactionalRunner(
 			NormalOrderPointDeductFormatter normalOrderPointDeductFormatter,
@@ -61,7 +66,8 @@ public class WxappNormalOrderCreateTransactionalRunner {
 			OrderCreateEmployeePurchaseExtendPort orderCreateEmployeePurchaseExtendPort,
 			OrderCreateInventoryPort orderCreateInventoryPort,
 			OrderCreateGroupsInventoryPort orderCreateGroupsInventoryPort,
-			OrderCreatePostCommitPort orderCreatePostCommitPort) {
+			OrderCreatePostCommitPort orderCreatePostCommitPort,
+		NormalOrdersItemsMapper normalOrdersItemsMapper) {
 		this.normalOrderPointDeductFormatter = normalOrderPointDeductFormatter;
 		this.normalOrderMarkdownApplyService = normalOrderMarkdownApplyService;
 		this.normalOrderCreatePrePersistEnrichmentService = normalOrderCreatePrePersistEnrichmentService;
@@ -72,6 +78,7 @@ public class WxappNormalOrderCreateTransactionalRunner {
 		this.orderCreateInventoryPort = orderCreateInventoryPort;
 		this.orderCreateGroupsInventoryPort = orderCreateGroupsInventoryPort;
 		this.orderCreatePostCommitPort = orderCreatePostCommitPort;
+		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -85,8 +92,70 @@ public class WxappNormalOrderCreateTransactionalRunner {
 		orderCreateGroupsExtendPort.applyAfterOrderInsert(p);
 		orderCreateEmployeePurchaseExtendPort.applyAfterOrderInsert(p);
 		orderCreateInventoryPort.minusStores(p);
+		persistRulePoolSplit(p);
 		orderCreateGroupsInventoryPort.minusGroupItemStoreIfNeeded(p);
 		orderCreatePostCommitPort.runAfterOrderInsert(p);
+	}
+
+	/**
+	 * ECX-11188/F-235：规则双来源扣减后，把分摊写回订单行（store_pool_num + is_total_store），
+	 * 取消/售后按此回补各池（规则变更不回写历史订单）。同 SKU 多行（如赠品）按 order_item_type
+	 * 区分，且只更新尚未标记的行（最佳努力，重复同 SKU 行的分摊以首行为准）。
+	 */
+	private void persistRulePoolSplit(NormalOrderCreateParams p) {
+		Map<String, Object> insert = p.getOrdersInsertResult();
+		if (insert == null || insert.isEmpty()) {
+			return;
+		}
+		long orderId = longFrom(insert.get("order_id"));
+		long companyId = longFrom(insert.get("company_id"));
+		if (orderId <= 0L || companyId <= 0L) {
+			return;
+		}
+		Object itemsRaw = p.getOrderData() == null ? null : p.getOrderData().get("items");
+		if (!(itemsRaw instanceof List<?> list)) {
+			return;
+		}
+		for (Object o : list) {
+			if (!(o instanceof Map<?, ?> raw)) {
+				continue;
+			}
+			@SuppressWarnings("unchecked")
+			Map<String, Object> line = (Map<String, Object>) raw;
+			if (!line.containsKey("store_pool_num") || !line.containsKey("rule_deduct_is_total_store")) {
+				continue;
+			}
+			long itemId = longFrom(line.get("item_id"));
+			if (itemId <= 0L) {
+				continue;
+			}
+			LambdaUpdateWrapper<NormalOrdersItems> uw = new LambdaUpdateWrapper<NormalOrdersItems>()
+					.eq(NormalOrdersItems::getOrderId, orderId)
+					.eq(NormalOrdersItems::getCompanyId, companyId)
+					.eq(NormalOrdersItems::getItemId, itemId)
+					.eq(NormalOrdersItems::getStorePoolNum, 0)
+					.set(NormalOrdersItems::getStorePoolNum, intFrom(line.get("store_pool_num")))
+					.set(NormalOrdersItems::getIsTotalStore, Boolean.TRUE.equals(line.get("rule_deduct_is_total_store")));
+			Object itemType = line.get("order_item_type");
+			if (itemType != null && !String.valueOf(itemType).isBlank()) {
+				uw.eq(NormalOrdersItems::getOrderItemType, String.valueOf(itemType));
+			}
+			normalOrdersItemsMapper.update(null, uw);
+		}
+	}
+
+	private static long longFrom(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private static void applyCrossBorderIdentityIfNeeded(NormalOrderCreateParams p) {

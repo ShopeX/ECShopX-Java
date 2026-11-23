@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	@Mock SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
+	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 
 	private WxappStandardDistributorSkuListReplaceService service;
 
@@ -29,7 +31,8 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 	void setUp() {
 		service =
 				new WxappStandardDistributorSkuListReplaceService(
-						itemsCategoryDistributorIdResolver, salespersonCartDistributorSkuReplaceService);
+						itemsCategoryDistributorIdResolver, salespersonCartDistributorSkuReplaceService,
+						onlineRuleInventoryService);
 	}
 
 	@Test
@@ -43,6 +46,11 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		row.put("price", 10000);
 		row.put("store", 3);
 		List<Map<String, Object>> list = List.of(row);
+
+		// ECX-11188/F-235：规则感知合并可售（未命中覆盖规则 → 全局，池库存 3）
+		when(onlineRuleInventoryService.mergedSellableBatch(
+				eq(38L), eq(3370L), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(java.util.Map.of(8254L, 3));
 
 		service.applyIfNeeded(38L, params, list);
 

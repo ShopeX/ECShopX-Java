@@ -18,8 +18,12 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.cart.salesperson.SalespersonCartDistributorSkuReplaceService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
@@ -30,12 +34,15 @@ public class WxappStandardDistributorSkuListReplaceService {
 
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public WxappStandardDistributorSkuListReplaceService(
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
-			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService) {
+			SalespersonCartDistributorSkuReplaceService salespersonCartDistributorSkuReplaceService,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.salespersonCartDistributorSkuReplaceService = salespersonCartDistributorSkuReplaceService;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	public void applyIfNeeded(long companyId, Map<String, Object> params, List<Map<String, Object>> list) {
@@ -53,9 +60,31 @@ public class WxappStandardDistributorSkuListReplaceService {
 			return;
 		}
 		salespersonCartDistributorSkuReplaceService.apply(companyId, distributorId, list);
+		// ECX-11188/F-235：列表 store/v_store 按生效规则合并可售（供应商行保持现状）
+		List<Long> itemIds = new ArrayList<>();
+		Set<Map<String, Object>> supplierRows = new HashSet<>();
 		for (Map<String, Object> row : list) {
-			long store = longVal(row.get("store"));
-			row.put("v_store", store != 0 ? 1 : 0);
+			long rowItemId = longVal(row.get("item_id"));
+			if (rowItemId <= 0L) {
+				continue;
+			}
+			if (longVal(row.get("supplier_id")) > 0L || longVal(row.get("supplier_item_id")) > 0L) {
+				supplierRows.add(row);
+				continue;
+			}
+			itemIds.add(rowItemId);
+		}
+		Map<Long, Integer> merged = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, itemIds);
+		for (Map<String, Object> row : list) {
+			if (supplierRows.contains(row)) {
+				continue;
+			}
+			Integer m = merged.get(longVal(row.get("item_id")));
+			if (m == null) {
+				continue;
+			}
+			row.put("store", m);
+			row.put("v_store", m != 0 ? 1 : 0);
 		}
 	}
 

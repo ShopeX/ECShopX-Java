@@ -1,0 +1,258 @@
+package cn.shopex.ecshopx.goods.service.items;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+/** ECX-11188 / F-235：规则感知合并可售与两段式原子扣减。 */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class OnlineRuleInventoryServiceTest {
+
+	private static final long COMPANY = 100L;
+	private static final long DISTRIBUTOR = 11L;
+	private static final long ITEM = 1001L;
+	private static final String STORE_KEY = "item_store:" + DISTRIBUTOR + "_" + ITEM;
+	private static final String WAREHOUSE_KEY = "item_store:" + ITEM;
+
+	@Mock
+	private InventoryRuleOverrideService inventoryRuleOverrideService;
+
+	@Mock
+	private StringRedisTemplate stringRedisTemplate;
+
+	@Mock
+	private ValueOperations<String, String> valueOperations;
+
+	@Mock
+	private ItemsMapper itemsMapper;
+
+	@Mock
+	private DistributorItemsMapper distributorItemsMapper;
+
+	@Mock
+	private ItemStoreService itemStoreService;
+
+	private OnlineRuleInventoryService service;
+
+	@BeforeAll
+	static void initTableInfo() {
+		MybatisConfiguration cfg = new MybatisConfiguration();
+		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
+		TableInfoHelper.initTableInfo(assistant, Items.class);
+		TableInfoHelper.initTableInfo(assistant, DistributorItems.class);
+	}
+
+	@BeforeEach
+	void setUp() {
+		when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+		service = new OnlineRuleInventoryService(
+				inventoryRuleOverrideService, stringRedisTemplate, itemsMapper, distributorItemsMapper, itemStoreService);
+	}
+
+	private void stock(long storePool, long warehouse) {
+		DistributorItems rel = new DistributorItems();
+		rel.setItemId(ITEM);
+		rel.setDistributorId(DISTRIBUTOR);
+		rel.setStore(storePool);
+		when(distributorItemsMapper.selectOne(any())).thenReturn(rel);
+		Items item = new Items();
+		item.setItemId(ITEM);
+		item.setStore((int) warehouse);
+		when(itemsMapper.selectOne(any())).thenReturn(item);
+	}
+
+	private void stubIncr(String key, long delta, Long result) {
+		when(valueOperations.increment(key, delta)).thenReturn(result);
+	}
+
+	@Test
+	@DisplayName("AC-001：双来源合并可售 = 门店池 + 仓库池")
+	void mergedSellable_bothEnabled_sums() {
+		stock(3L, 5L);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM);
+
+		assertEquals(8, service.mergedSellable(src, COMPANY, DISTRIBUTOR, ITEM));
+	}
+
+	@Test
+	@DisplayName("AC-003：仅门店时仓库不计入合并可售")
+	void mergedSellable_storeOnly_excludesWarehouse() {
+		stock(0L, 5L);
+		EffectiveSource src = new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL);
+
+		assertEquals(0, service.mergedSellable(src, COMPANY, DISTRIBUTOR, ITEM));
+	}
+
+	@Test
+	@DisplayName("平台单（无门店归属）双来源时门店池不计入，只按仓库池")
+	void mergedSellable_platformLine_warehouseOnly() {
+		Items item = new Items();
+		item.setItemId(ITEM);
+		item.setStore(5);
+		when(itemsMapper.selectOne(any())).thenReturn(item);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+
+		assertEquals(5, service.mergedSellable(src, COMPANY, 0L, ITEM));
+	}
+
+	@Test
+	@DisplayName("AC-002：门店优先、门店库存充足 → 全部从门店扣")
+	void deduct_dualSourceStoreFirst_fullFromStore() {
+		stock(8L, 5L);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		stubIncr(STORE_KEY, -5L, 3L);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
+
+		assertEquals(true, out.ok());
+		assertEquals(5, out.storePool());
+		assertEquals(0, out.warehousePool());
+		verify(distributorItemsMapper).update(isNull(), any());
+		verify(itemsMapper, never()).update(isNull(), any());
+	}
+
+	@Test
+	@DisplayName("AC-002：门店不足 → 先扣门店再扣仓库（两段式分摊）")
+	void deduct_dualSourceStoreFirst_splitAcrossPools() {
+		stock(3L, 5L);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		stubIncr(STORE_KEY, -5L, -2L);
+		stubIncr(WAREHOUSE_KEY, -2L, 3L);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
+
+		assertEquals(true, out.ok());
+		assertEquals(3, out.storePool());
+		assertEquals(2, out.warehousePool());
+	}
+
+	@Test
+	@DisplayName("AC-004：第二池不足 → 回滚第一池并整体失败")
+	void deduct_dualSource_rollsBackFirstWhenSecondInsufficient() {
+		stock(3L, 1L);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		stubIncr(STORE_KEY, -5L, -2L);
+		stubIncr(WAREHOUSE_KEY, -2L, -1L);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
+
+		assertNull(out);
+		verify(valueOperations).increment(STORE_KEY, 3L);
+		verify(itemsMapper, never()).update(isNull(), any());
+		verify(distributorItemsMapper, never()).update(isNull(), any());
+	}
+
+	@Test
+	@DisplayName("仓库优先：先扣仓库再扣门店")
+	void deduct_dualSourceWarehouseFirst() {
+		stock(3L, 5L);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, false, EffectiveSource.SOURCE_CUSTOM));
+		stubIncr(WAREHOUSE_KEY, -4L, 1L);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 4);
+
+		assertEquals(true, out.ok());
+		assertEquals(0, out.storePool());
+		assertEquals(4, out.warehousePool());
+		verify(valueOperations, never()).increment(STORE_KEY, -4L);
+	}
+
+	@Test
+	@DisplayName("AC-003：仅门店、无门店归属的平台单 → 无库存可扣")
+	void deduct_storeOnly_platformLine_fails() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, 0L, ITEM))
+				.thenReturn(new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+
+		assertNull(service.deductByRule(COMPANY, ITEM, 0L, 1));
+		verify(itemStoreService, never()).minusItemStore(anyLong(), eq(1), anyLong(), eq(true), anyLong());
+	}
+
+	@Test
+	@DisplayName("单来源仓库 → 走现有 Redis-first 单池扣减")
+	void deduct_warehouseOnly_delegates() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
+		when(itemStoreService.minusItemStore(ITEM, 2, 0L, false, COMPANY)).thenReturn(true);
+
+		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 2);
+
+		assertEquals(true, out.ok());
+		assertEquals(0, out.storePool());
+		assertEquals(2, out.warehousePool());
+	}
+
+	@Test
+	@DisplayName("规则未启用任何来源 → 拒绝扣减")
+	void deduct_noSourceEnabled_fails() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(false, false, true, EffectiveSource.SOURCE_CUSTOM));
+
+		assertNull(service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+	}
+
+	@Test
+	@DisplayName("取消返还按订单行分摊回补：门店池 + 仓库池")
+	void restoreBySplit_restoresBothPools() {
+		service.restoreBySplit(COMPANY, ITEM, DISTRIBUTOR, 3, 5);
+
+		verify(itemStoreService).minusItemStore(ITEM, -3, DISTRIBUTOR, true, COMPANY);
+		verify(itemStoreService).minusItemStore(ITEM, -2, 0L, false, COMPANY);
+	}
+
+	@Test
+	@DisplayName("批量合并可售：列表多 SKU 一次解析")
+	void mergedSellableBatch_mapsPerItem() {
+		DistributorItems rel = new DistributorItems();
+		rel.setItemId(ITEM);
+		rel.setDistributorId(DISTRIBUTOR);
+		rel.setStore(2L);
+		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(rel));
+		Items item = new Items();
+		item.setItemId(ITEM);
+		item.setStore(6);
+		when(itemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(inventoryRuleOverrideService.getEffectiveSourceBatch(eq(COMPANY), eq(DISTRIBUTOR), any()))
+				.thenReturn(Map.of(ITEM, new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM)));
+
+		Map<Long, Integer> out = service.mergedSellableBatch(COMPANY, DISTRIBUTOR, List.of(ITEM));
+
+		assertEquals(8, out.get(ITEM));
+		assertTrue(out.containsKey(ITEM));
+	}
+
+}

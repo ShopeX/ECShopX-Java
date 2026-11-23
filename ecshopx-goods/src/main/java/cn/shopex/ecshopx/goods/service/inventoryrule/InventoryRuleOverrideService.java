@@ -19,6 +19,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,6 +119,113 @@ public class InventoryRuleOverrideService {
 	}
 
 	/** 生效规则解析：商品关联优先于全部商品规则；命中后还须门店在规则内。供扣减消费端复用。 */
+	/**
+	 * 生效库存来源读取（ECX-11188/F-235 消费端口）：门店+商品覆盖规则优先，未命中读全局规则
+	 * （全局行不存在时返回 PRD 默认值：门店开/仓库关/门店优先）。供应商商品由调用方先行排除。
+	 */
+	public EffectiveSource getEffectiveSource(long companyId, long distributorId, long itemId) {
+		InventoryRuleOverride rule = resolveRule(companyId, distributorId, itemId);
+		if (rule != null) {
+			return new EffectiveSource(
+					Boolean.TRUE.equals(rule.getOnlineStoreEnabled()),
+					Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()),
+					InventoryRuleOverride.PRIORITY_STORE_FIRST.equals(rule.getOnlinePriority()),
+					EffectiveSource.SOURCE_CUSTOM);
+		}
+		InventoryRuleGlobal global = inventoryRuleGlobalMapper.selectOne(
+				new LambdaQueryWrapper<InventoryRuleGlobal>()
+						.eq(InventoryRuleGlobal::getCompanyId, companyId));
+		return globalSource(global);
+	}
+
+	private EffectiveSource globalSource(InventoryRuleGlobal global) {
+		return new EffectiveSource(
+				global == null || Boolean.TRUE.equals(global.getOnlineStoreEnabled()),
+				global != null && Boolean.TRUE.equals(global.getOnlineWarehouseEnabled()),
+				global == null
+						|| InventoryRuleGlobal.PRIORITY_STORE_FIRST.equals(global.getOnlinePriority()),
+				EffectiveSource.SOURCE_GLOBAL);
+	}
+
+	/**
+	 * 批量生效来源解析（列表/详情多 SKU 用，ECX-11188）：
+	 * 商品关联规则（且门店在规则内）> 全商品规则（且门店在规则内）> 全局。
+	 */
+	public Map<Long, EffectiveSource> getEffectiveSourceBatch(long companyId, long distributorId, List<Long> itemIds) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return Map.of();
+		}
+		InventoryRuleGlobal global = inventoryRuleGlobalMapper.selectOne(
+				new LambdaQueryWrapper<InventoryRuleGlobal>()
+						.eq(InventoryRuleGlobal::getCompanyId, companyId));
+		EffectiveSource globalSrc = globalSource(global);
+		Map<Long, EffectiveSource> out = new HashMap<>();
+		List<InventoryRuleOverrideItem> rels = overrideItemMapper.selectList(
+				new LambdaQueryWrapper<InventoryRuleOverrideItem>()
+						.eq(InventoryRuleOverrideItem::getCompanyId, companyId)
+						.in(InventoryRuleOverrideItem::getItemId, itemIds));
+		Map<Long, Long> itemRule = new HashMap<>();
+		Set<Long> ruleIds = new HashSet<>();
+		for (InventoryRuleOverrideItem rel : rels) {
+			if (rel.getItemId() != null && rel.getRuleId() != null) {
+				itemRule.put(rel.getItemId(), rel.getRuleId());
+				ruleIds.add(rel.getRuleId());
+			}
+		}
+		Map<Long, InventoryRuleOverride> rules = new HashMap<>();
+		if (!ruleIds.isEmpty()) {
+			for (InventoryRuleOverride rule : overrideMapper.selectList(
+					new LambdaQueryWrapper<InventoryRuleOverride>()
+							.eq(InventoryRuleOverride::getCompanyId, companyId)
+							.in(InventoryRuleOverride::getId, ruleIds))) {
+				rules.put(rule.getId(), rule);
+			}
+		}
+		Set<Long> memberRuleIds = new HashSet<>();
+		if (!ruleIds.isEmpty() && distributorId > 0L) {
+			for (InventoryRuleOverrideDistributor rel : overrideDistributorMapper.selectList(
+					new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+							.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+							.eq(InventoryRuleOverrideDistributor::getDistributorId, distributorId)
+							.in(InventoryRuleOverrideDistributor::getRuleId, ruleIds))) {
+				memberRuleIds.add(rel.getRuleId());
+			}
+		}
+		InventoryRuleOverride allItems = overrideMapper.selectOne(
+				new LambdaQueryWrapper<InventoryRuleOverride>()
+						.eq(InventoryRuleOverride::getCompanyId, companyId)
+						.eq(InventoryRuleOverride::getIsAllItems, true)
+						.last("LIMIT 1"));
+		boolean allItemsCovers = allItems != null
+				&& distributorId > 0L
+				&& memberOrDistributorInRule(companyId, allItems.getId(), distributorId);
+		for (Long itemId : itemIds) {
+			Long rid = itemRule.get(itemId);
+			if (rid != null && memberRuleIds.contains(rid) && rules.containsKey(rid)) {
+				out.put(itemId, fromRule(rules.get(rid), EffectiveSource.SOURCE_CUSTOM));
+				continue;
+			}
+			if (allItemsCovers && allItems != null) {
+				out.put(itemId, fromRule(allItems, EffectiveSource.SOURCE_CUSTOM));
+				continue;
+			}
+			out.put(itemId, globalSrc);
+		}
+		return out;
+	}
+
+	private EffectiveSource fromRule(InventoryRuleOverride rule, String source) {
+		return new EffectiveSource(
+				Boolean.TRUE.equals(rule.getOnlineStoreEnabled()),
+				Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()),
+				InventoryRuleOverride.PRIORITY_STORE_FIRST.equals(rule.getOnlinePriority()),
+				source);
+	}
+
+	private boolean memberOrDistributorInRule(long companyId, Long ruleId, long distributorId) {
+		return distributorInRule(companyId, ruleId, distributorId);
+	}
+
 	public InventoryRuleOverride resolveRule(long companyId, long distributorId, long itemId) {
 		InventoryRuleOverrideItem itemRel =
 				overrideItemMapper.selectOne(

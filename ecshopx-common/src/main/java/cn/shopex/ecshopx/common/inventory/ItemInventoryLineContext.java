@@ -34,7 +34,8 @@ public record ItemInventoryLineContext(
 		long distributorId,
 		boolean isTotalStore,
 		String receiptType,
-		long supplierItemId) {
+		long supplierItemId,
+		int storePoolNum) {
 
 	public static ItemInventoryLineContext of(
 			long companyId,
@@ -44,8 +45,20 @@ public record ItemInventoryLineContext(
 			boolean isTotalStore,
 			String receiptType,
 			long supplierItemId) {
+		return of(companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, supplierItemId, 0);
+	}
+
+	public static ItemInventoryLineContext of(
+			long companyId,
+			long itemId,
+			long supplierId,
+			long distributorId,
+			boolean isTotalStore,
+			String receiptType,
+			long supplierItemId,
+			int storePoolNum) {
 		return new ItemInventoryLineContext(
-				companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, supplierItemId);
+				companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, supplierItemId, storePoolNum);
 	}
 
 	/** 从 orders_normal_orders_items 行 + 订单 receipt_type 构建（supplier_item_id 由扣减层按需解析）。 */
@@ -56,10 +69,22 @@ public record ItemInventoryLineContext(
 			Long distributorId,
 			Boolean isTotalStore,
 			String receiptType) {
+		return fromOrderLine(companyId, itemId, supplierId, distributorId, isTotalStore, null, receiptType);
+	}
+
+	/** 同上，附带规则双来源分摊（store_pool_num，ECX-11188/F-235 取消/售后回补用）。 */
+	public static ItemInventoryLineContext fromOrderLine(
+			long companyId,
+			long itemId,
+			Integer supplierId,
+			Long distributorId,
+			Boolean isTotalStore,
+			Integer storePoolNum,
+			String receiptType) {
 		long sid = supplierId != null ? supplierId.longValue() : 0L;
 		long did = distributorId != null ? distributorId : 0L;
 		boolean total = isTotalStore == null || isTotalStore;
 		String rt = receiptType != null ? receiptType.trim() : "";
-		return of(companyId, itemId, sid, did, total, rt, 0L);
+		return of(companyId, itemId, sid, did, total, rt, 0L, storePoolNum != null ? storePoolNum : 0);
 	}
 }

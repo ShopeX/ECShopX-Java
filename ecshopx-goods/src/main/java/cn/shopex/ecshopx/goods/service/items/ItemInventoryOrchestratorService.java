@@ -29,16 +29,19 @@ public class ItemInventoryOrchestratorService {
 	private final SupplierItemStoreService supplierItemStoreService;
 	private final InventoryDeductTargetResolver inventoryDeductTargetResolver;
 	private final ItemsMapper itemsMapper;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public ItemInventoryOrchestratorService(
 			ItemStoreService itemStoreService,
 			SupplierItemStoreService supplierItemStoreService,
 			InventoryDeductTargetResolver inventoryDeductTargetResolver,
-			ItemsMapper itemsMapper) {
+			ItemsMapper itemsMapper,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.itemStoreService = itemStoreService;
 		this.supplierItemStoreService = supplierItemStoreService;
 		this.inventoryDeductTargetResolver = inventoryDeductTargetResolver;
 		this.itemsMapper = itemsMapper;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	/**
@@ -59,9 +62,15 @@ public class ItemInventoryOrchestratorService {
 		};
 	}
 
-	/** 返还库存；{@code restoreQty} 为正，内部走与扣减相同的目标池判定。 */
+	/** 返还库存；{@code restoreQty} 为正。规则双来源单（storePoolNum>0）按分池回补，
+	 *  其余按与扣减相同的目标池判定（规则变更不回写历史订单，F-237 AC-004）。 */
 	public void restoreItemStore(ItemInventoryLineContext ctx, int restoreQty) {
 		if (ctx == null || ctx.itemId() <= 0L || restoreQty <= 0) {
+			return;
+		}
+		if (ctx.storePoolNum() > 0) {
+			onlineRuleInventoryService.restoreBySplit(
+					ctx.companyId(), ctx.itemId(), ctx.distributorId(), ctx.storePoolNum(), restoreQty);
 			return;
 		}
 		minusItemStore(ctx, -restoreQty);

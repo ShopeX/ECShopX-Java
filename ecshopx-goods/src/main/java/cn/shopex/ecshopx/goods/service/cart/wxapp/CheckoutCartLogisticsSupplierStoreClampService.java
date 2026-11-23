@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -36,9 +37,13 @@ import org.springframework.stereotype.Service;
 public class CheckoutCartLogisticsSupplierStoreClampService {
 
 	private final ItemAvailableStoreResolver itemAvailableStoreResolver;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
-	public CheckoutCartLogisticsSupplierStoreClampService(ItemAvailableStoreResolver itemAvailableStoreResolver) {
+	public CheckoutCartLogisticsSupplierStoreClampService(
+			ItemAvailableStoreResolver itemAvailableStoreResolver,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.itemAvailableStoreResolver = itemAvailableStoreResolver;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	/**
@@ -111,7 +116,19 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 				continue;
 			}
 			Map<String, Object> ctx = mergeLineSkuContext(line, sku);
-			int available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+			long distributorId = longVal(line.get("distributor_id"), 0L);
+			int available;
+			if (isSupplierCtx(ctx)) {
+				// 供应商商品不走库存规则（F-234 排除口径）
+				available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+			} else {
+				// ECX-11188/F-235：云店线上普通商品按生效规则合并可售
+				available = onlineRuleInventoryService.mergedSellable(
+						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+						companyId,
+						distributorId,
+						itemId);
+			}
 			int logisticsDisplay =
 					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, ctx, available);
 			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);
@@ -242,6 +259,13 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			case "merchant" -> "同城配送";
 			default -> "";
 		};
+	}
+
+	private static boolean isSupplierCtx(Map<String, Object> ctx) {
+		if (ctx == null) {
+			return false;
+		}
+		return longVal(ctx.get("supplier_id"), 0L) > 0L || longVal(ctx.get("supplier_item_id"), 0L) > 0L;
 	}
 
 	private static String stringVal(Object v) {

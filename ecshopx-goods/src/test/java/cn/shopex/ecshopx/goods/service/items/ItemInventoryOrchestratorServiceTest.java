@@ -22,6 +22,8 @@ class ItemInventoryOrchestratorServiceTest {
 	@Mock
 	private ItemStoreService itemStoreService;
 	@Mock
+	private OnlineRuleInventoryService onlineRuleInventoryService;
+	@Mock
 	private SupplierItemStoreService supplierItemStoreService;
 	@Mock
 	private ItemsMapper itemsMapper;
@@ -34,7 +36,8 @@ class ItemInventoryOrchestratorServiceTest {
 				itemStoreService,
 				supplierItemStoreService,
 				new InventoryDeductTargetResolver(),
-				itemsMapper);
+				itemsMapper,
+				onlineRuleInventoryService);
 	}
 
 	@Test

@@ -80,6 +80,10 @@ public class NormalOrdersItems {
     @MpField(value = "is_total_store", columnType = "boolean", nullable = true, comment = "是否是总部库存(true:总部库存，false:店铺库存)", defaultValue = "True")
     private Boolean isTotalStore = true;
 
+    /** 规则双来源扣减时门店池扣减数量(0=单来源/历史单，按 is_total_store 回补；ECX-11182/F-235) */
+    @MpField(value = "store_pool_num", columnType = "integer", comment = "规则双来源扣减时门店池扣减数量", defaultValue = "0")
+    private Integer storePoolNum = 0;
+
     /** 分销商id */
     @MpField(value = "distributor_id", columnType = "bigint", comment = "分销商id", defaultValue = "0")
     private Long distributorId = 0L;

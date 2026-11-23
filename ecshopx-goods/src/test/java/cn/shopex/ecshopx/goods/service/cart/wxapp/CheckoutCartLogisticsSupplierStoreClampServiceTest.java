@@ -2,9 +2,11 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemStoreService;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,13 +23,15 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 
 	@Mock
 	private SupplierItemStoreService supplierItemStoreService;
+	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 
 	private CheckoutCartLogisticsSupplierStoreClampService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new CheckoutCartLogisticsSupplierStoreClampService(
-				new ItemAvailableStoreResolver(supplierItemStoreService));
+				new ItemAvailableStoreResolver(supplierItemStoreService),
+				onlineRuleInventoryService);
 	}
 
 	@Test
@@ -63,6 +67,15 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		line.put("logistics_store", 0);
 		List<Map<String, Object>> valid = new ArrayList<>();
 		valid.add(line);
+
+		// ECX-11188/F-235：规则感知合并可售（默认来源双开，池库存充足 → 不触发 clamp）
+		when(onlineRuleInventoryService.effectiveSource(141L, 0L, 100L))
+				.thenReturn(new cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource(
+						true, true, true, cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource.SOURCE_GLOBAL));
+		when(onlineRuleInventoryService.mergedSellable(
+				org.mockito.ArgumentMatchers.any(),
+				eq(141L), eq(0L), eq(100L)))
+				.thenReturn(10);
 
 		List<Map<String, Object>> tips = service.clampIfNeeded(
 				141L, true, Map.of("receipt_type", "ziti"), valid, new ArrayList<>(), Map.of());

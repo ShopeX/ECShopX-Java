@@ -1,0 +1,250 @@
+package cn.shopex.ecshopx.goods.service.items;
+
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * 云店线上规则感知库存服务（ECX-11188，F-235）。
+ *
+ * <ul>
+ *   <li>合并可售：按生效规则求启用来源的库存和（未启用来源不计入，AC-001/003）；
+ *   <li>原子扣减：双来源按优先级两段式扣减并补偿（先扣优先池、不足部分扣第二池、
+ *       第二池不足回滚第一池，AC-002/004）；单来源退化为现有 Redis-first 单池扣减；
+ *   <li>分池返还：按订单行记录的 {@code store_pool_num} 回补各池（规则变更不回写历史订单，
+ *       F-237 AC-004）。
+ * </ul>
+ *
+ * <p>Redis 键与 {@link ItemStoreService} 一致：仓库池 {@code item_store:{itemId}}，
+ * 门店池 {@code item_store:{distributorId}_{itemId}}；DB 回写 {@code items.store} /
+ * {@code distributor_items.store}。
+ */
+@Service
+public class OnlineRuleInventoryService {
+
+	private final InventoryRuleOverrideService inventoryRuleOverrideService;
+
+	private final StringRedisTemplate companysRedisTemplate;
+
+	private final ItemsMapper itemsMapper;
+
+	private final DistributorItemsMapper distributorItemsMapper;
+
+	private final ItemStoreService itemStoreService;
+
+	public OnlineRuleInventoryService(
+			InventoryRuleOverrideService inventoryRuleOverrideService,
+			@Qualifier("companysRedisTemplate") StringRedisTemplate companysRedisTemplate,
+			ItemsMapper itemsMapper,
+			DistributorItemsMapper distributorItemsMapper,
+			ItemStoreService itemStoreService) {
+		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
+		this.companysRedisTemplate = companysRedisTemplate;
+		this.itemsMapper = itemsMapper;
+		this.distributorItemsMapper = distributorItemsMapper;
+		this.itemStoreService = itemStoreService;
+	}
+
+	/** 生效来源（覆盖 > 全局）。 */
+	public EffectiveSource effectiveSource(long companyId, long distributorId, long itemId) {
+		return inventoryRuleOverrideService.getEffectiveSource(companyId, distributorId, itemId);
+	}
+
+	/** 合并可售（单商品，DB 口径，与展示/加购校验一致）。 */
+	public int mergedSellable(EffectiveSource src, long companyId, long distributorId, long itemId) {
+		long warehouse = src.warehouseEnabled() ? readWarehouseStore(companyId, itemId) : 0L;
+		long store = src.storeEnabled() && distributorId > 0L ? readStorePoolStore(companyId, distributorId, itemId) : 0L;
+		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
+	}
+
+	/** 合并可售（批量）：列表/详情多 SKU 一次解析来源 + 池库存。 */
+	public Map<Long, Integer> mergedSellableBatch(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Integer> out = new LinkedHashMap<>();
+		if (itemIds == null || itemIds.isEmpty()) {
+			return out;
+		}
+		List<Long> ids = itemIds.stream().filter(id -> id != null && id > 0L).distinct().toList();
+		if (ids.isEmpty()) {
+			return out;
+		}
+		Map<Long, EffectiveSource> sources =
+				inventoryRuleOverrideService.getEffectiveSourceBatch(companyId, distributorId, ids);
+		Map<Long, Long> warehouse = readWarehouseStores(companyId, ids);
+		Map<Long, Long> storePool = distributorId > 0L
+				? readStorePoolStores(companyId, distributorId, ids)
+				: Map.of();
+		for (Long itemId : ids) {
+			EffectiveSource src = sources.getOrDefault(itemId, new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL));
+			long merged = (src.warehouseEnabled() ? warehouse.getOrDefault(itemId, 0L) : 0L)
+					+ (src.storeEnabled() ? storePool.getOrDefault(itemId, 0L) : 0L);
+			out.put(itemId, (int) Math.min(merged, Integer.MAX_VALUE));
+		}
+		return out;
+	}
+
+	/**
+	 * 规则感知扣减。返回扣减分摊；库存不足返回 null（调用方据此拒单，AC-004）。
+	 *
+	 * <p>供应商商品由调用方先行走供应商池（规则不适用，F-234 排除口径）。
+	 */
+	public DeductResult deductByRule(long companyId, long itemId, long distributorId, int need) {
+		if (need <= 0) {
+			return new DeductResult(true, 0, 0);
+		}
+		EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
+		if (!src.storeEnabled() && !src.warehouseEnabled()) {
+			return null;
+		}
+		if (src.isDualSource()) {
+			return deductDualSource(companyId, itemId, distributorId, need, src.storeFirst());
+		}
+		if (src.storeEnabled()) {
+			if (distributorId <= 0L) {
+				// 仅门店库存但行无门店归属：门店池不存在，视为无库存
+				return null;
+			}
+			boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+			return ok ? new DeductResult(true, need, 0) : null;
+		}
+		boolean ok = itemStoreService.minusItemStore(itemId, need, 0L, false, companyId);
+		return ok ? new DeductResult(true, 0, need) : null;
+	}
+
+	/**
+	 * 双来源两段式扣减：先扣优先池，不足部分扣第二池；第二池不足回滚第一池（AC-002/004）。
+	 * 每步 INCRBY 原子，扣后回写对应 DB store（与 {@link ItemStoreService} 同口径）。
+	 */
+	private DeductResult deductDualSource(
+			long companyId, long itemId, long distributorId, int need, boolean storeFirst) {
+		String firstKey = storeFirst ? storeKey(distributorId, itemId) : warehouseKey(itemId);
+		String secondKey = storeFirst ? warehouseKey(itemId) : storeKey(distributorId, itemId);
+		boolean firstIsStore = storeFirst;
+
+		Long newFirst = increment(firstKey, -need);
+		if (newFirst != null && newFirst >= 0L) {
+			writeBack(companyId, itemId, distributorId, firstIsStore, newFirst);
+			return firstIsStore ? new DeductResult(true, need, 0) : new DeductResult(true, 0, need);
+		}
+		// 第一池不足：firstTaken = 扣前值（newFirst + need），且第一池清零
+		long firstTaken = newFirst == null ? 0L : newFirst + need;
+		long remainder = need - firstTaken;
+		if (remainder <= 0L) {
+			// 理论不可达（remainder=0 当且仅当 newFirst=0 已走 full 分支），防御性按失败处理
+			if (firstTaken > 0L) {
+				increment(firstKey, firstTaken);
+			}
+			return null;
+		}
+		Long newSecond = increment(secondKey, -remainder);
+		if (newSecond == null || newSecond < 0L) {
+			// 第二池不足：回滚第一池已扣量（AC-004），整体失败
+			if (firstTaken > 0L) {
+				increment(firstKey, firstTaken);
+			}
+			return null;
+		}
+		writeBack(companyId, itemId, distributorId, firstIsStore, 0L);
+		writeBack(companyId, itemId, distributorId, !firstIsStore, newSecond);
+		return firstIsStore
+				? new DeductResult(true, (int) firstTaken, (int) remainder)
+				: new DeductResult(true, (int) remainder, (int) firstTaken);
+	}
+
+	/** 按订单行记录分池返还：门店池回补 {@code storePoolNum}，其余回补仓库池（AC 取消/售后口径）。 */
+	public void restoreBySplit(long companyId, long itemId, long distributorId, int storePoolNum, int restoreQty) {
+		if (restoreQty <= 0) {
+			return;
+		}
+		int storePart = distributorId > 0L ? Math.min(Math.max(storePoolNum, 0), restoreQty) : 0;
+		int warehousePart = restoreQty - storePart;
+		if (storePart > 0) {
+			itemStoreService.minusItemStore(itemId, -storePart, distributorId, true, companyId);
+		}
+		if (warehousePart > 0) {
+			itemStoreService.minusItemStore(itemId, -warehousePart, 0L, false, companyId);
+		}
+	}
+
+	private Long increment(String key, long delta) {
+		return companysRedisTemplate.opsForValue().increment(key, delta);
+	}
+
+	private String warehouseKey(long itemId) {
+		return "item_store:" + itemId;
+	}
+
+	private String storeKey(long distributorId, long itemId) {
+		return "item_store:" + distributorId + "_" + itemId;
+	}
+
+	private void writeBack(
+			long companyId, long itemId, long distributorId, boolean isStorePool, long newStore) {
+		int storeInt = (int) Math.min(newStore, Integer.MAX_VALUE);
+		if (isStorePool && distributorId > 0L) {
+			distributorItemsMapper.update(null, new LambdaUpdateWrapper<DistributorItems>()
+					.eq(DistributorItems::getCompanyId, companyId)
+					.eq(DistributorItems::getDistributorId, distributorId)
+					.eq(DistributorItems::getItemId, itemId)
+					.set(DistributorItems::getStore, (long) storeInt));
+		} else if (!isStorePool) {
+			itemsMapper.update(null, new LambdaUpdateWrapper<Items>()
+					.eq(Items::getCompanyId, companyId)
+					.eq(Items::getItemId, itemId)
+					.set(Items::getStore, storeInt));
+		}
+	}
+
+	private long readWarehouseStore(long companyId, long itemId) {
+		Items item = itemsMapper.selectOne(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.eq(Items::getItemId, itemId));
+		return item == null || item.getStore() == null ? 0L : item.getStore();
+	}
+
+	private long readStorePoolStore(long companyId, long distributorId, long itemId) {
+		DistributorItems rel = distributorItemsMapper.selectOne(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.eq(DistributorItems::getItemId, itemId));
+		return rel == null || rel.getStore() == null ? 0L : rel.getStore();
+	}
+
+	private Map<Long, Long> readWarehouseStores(long companyId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (Items item : itemsMapper.selectList(new LambdaQueryWrapper<Items>()
+				.eq(Items::getCompanyId, companyId)
+				.in(Items::getItemId, itemIds))) {
+			out.put(item.getItemId(), item.getStore() == null ? 0L : item.getStore());
+		}
+		return out;
+	}
+
+	private Map<Long, Long> readStorePoolStores(long companyId, long distributorId, List<Long> itemIds) {
+		Map<Long, Long> out = new HashMap<>();
+		for (DistributorItems rel : distributorItemsMapper.selectList(new LambdaQueryWrapper<DistributorItems>()
+				.eq(DistributorItems::getCompanyId, companyId)
+				.eq(DistributorItems::getDistributorId, distributorId)
+				.in(DistributorItems::getItemId, itemIds))) {
+			out.put(rel.getItemId(), rel.getStore() == null ? 0L : rel.getStore());
+		}
+		return out;
+	}
+
+	/** 扣减分摊结果。 */
+	public record DeductResult(boolean ok, int storePool, int warehousePool) {
+	}
+}

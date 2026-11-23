@@ -117,6 +117,7 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 									item.getSupplierId(),
 									item.getDistributorId(),
 									item.getIsTotalStore(),
+									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 									receiptType),
 							pending);
 				}
@@ -194,6 +195,7 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 									item.getSupplierId(),
 									item.getDistributorId(),
 									item.getIsTotalStore(),
+									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 									receiptType),
 							num);
 				}
