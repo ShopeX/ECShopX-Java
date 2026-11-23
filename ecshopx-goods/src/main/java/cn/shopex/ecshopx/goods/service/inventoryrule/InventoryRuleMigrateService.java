@@ -133,7 +133,6 @@ public class InventoryRuleMigrateService {
 		row.setOnlinePriority(InventoryRuleGlobal.PRIORITY_WAREHOUSE_FIRST);
 		row.setOfflineStoreEnabled(true);
 		row.setOfflineWarehouseEnabled(false);
-		row.setOfflinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		row.setConfigVersion(1L);
 		row.setCreated(now);
 		row.setUpdated(now);
@@ -252,7 +251,6 @@ public class InventoryRuleMigrateService {
 		rule.setOnlinePriority(InventoryRuleOverride.PRIORITY_STORE_FIRST);
 		rule.setOfflineStoreEnabled(true);
 		rule.setOfflineWarehouseEnabled(offlineWarehouse);
-		rule.setOfflinePriority(InventoryRuleOverride.PRIORITY_STORE_FIRST);
 		rule.setConfigVersion(1L);
 		rule.setCreated(now);
 		rule.setUpdated(now);

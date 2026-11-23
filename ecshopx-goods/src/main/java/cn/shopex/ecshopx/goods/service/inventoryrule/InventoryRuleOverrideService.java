@@ -112,7 +112,6 @@ public class InventoryRuleOverrideService {
 		out.put("online_priority", rule.getOnlinePriority());
 		out.put("offline_store_enabled", Boolean.TRUE.equals(rule.getOfflineStoreEnabled()));
 		out.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
-		out.put("offline_priority", rule.getOfflinePriority());
 		out.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
 		out.put("updated", rule.getUpdated());
 		return out;
@@ -293,7 +292,6 @@ public class InventoryRuleOverrideService {
 			row.put("online_priority", rule.getOnlinePriority());
 			row.put("offline_store_enabled", Boolean.TRUE.equals(rule.getOfflineStoreEnabled()));
 			row.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
-			row.put("offline_priority", rule.getOfflinePriority());
 			row.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
 			row.put("updated", rule.getUpdated());
 			rows.add(row);
@@ -331,7 +329,6 @@ public class InventoryRuleOverrideService {
 		out.put("online_priority", rule.getOnlinePriority());
 		out.put("offline_store_enabled", Boolean.TRUE.equals(rule.getOfflineStoreEnabled()));
 		out.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
-		out.put("offline_priority", rule.getOfflinePriority());
 		out.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
 		out.put("updated", rule.getUpdated());
 		return out;
@@ -430,10 +427,9 @@ public class InventoryRuleOverrideService {
 		rule.setOnlineStoreEnabled(source.onlineStoreEnabled());
 		rule.setOnlineWarehouseEnabled(source.onlineWarehouseEnabled());
 		rule.setOnlinePriority(source.onlinePriority());
-		rule.setOfflineStoreEnabled(source.offlineStoreEnabled());
-		rule.setOfflineWarehouseEnabled(source.offlineWarehouseEnabled());
-		rule.setOfflinePriority(source.offlinePriority());
-		rule.setConfigVersion(1L);
+			rule.setOfflineStoreEnabled(source.offlineStoreEnabled());
+			rule.setOfflineWarehouseEnabled(source.offlineWarehouseEnabled());
+			rule.setConfigVersion(1L);
 		rule.setCreated(now);
 		rule.setUpdated(now);
 		try {
@@ -464,10 +460,9 @@ public class InventoryRuleOverrideService {
 				.set(InventoryRuleOverride::getOnlineStoreEnabled, source.onlineStoreEnabled())
 				.set(InventoryRuleOverride::getOnlineWarehouseEnabled, source.onlineWarehouseEnabled())
 				.set(InventoryRuleOverride::getOnlinePriority, source.onlinePriority())
-				.set(InventoryRuleOverride::getOfflineStoreEnabled, source.offlineStoreEnabled())
-				.set(InventoryRuleOverride::getOfflineWarehouseEnabled, source.offlineWarehouseEnabled())
-				.set(InventoryRuleOverride::getOfflinePriority, source.offlinePriority())
-				.set(InventoryRuleOverride::getUpdated, now)
+					.set(InventoryRuleOverride::getOfflineStoreEnabled, source.offlineStoreEnabled())
+					.set(InventoryRuleOverride::getOfflineWarehouseEnabled, source.offlineWarehouseEnabled())
+					.set(InventoryRuleOverride::getUpdated, now)
 				.set(InventoryRuleOverride::getConfigVersion, dbVersion + 1L);
 		int rows = overrideMapper.update(null, wrapper);
 		if (rows == 0) {

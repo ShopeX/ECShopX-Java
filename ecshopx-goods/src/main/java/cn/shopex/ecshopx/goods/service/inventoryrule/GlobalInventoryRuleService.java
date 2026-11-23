@@ -50,7 +50,6 @@ public class GlobalInventoryRuleService {
 		out.put("online_priority", row.getOnlinePriority());
 		out.put("offline_store_enabled", Boolean.TRUE.equals(row.getOfflineStoreEnabled()));
 		out.put("offline_warehouse_enabled", Boolean.TRUE.equals(row.getOfflineWarehouseEnabled()));
-		out.put("offline_priority", row.getOfflinePriority());
 		out.put("is_custom", true);
 		out.put("config_version", row.getConfigVersion() == null ? 1L : row.getConfigVersion());
 		out.put("updated", row.getUpdated());
@@ -81,7 +80,6 @@ public class GlobalInventoryRuleService {
 		row.setOnlinePriority(rule.onlinePriority());
 		row.setOfflineStoreEnabled(rule.offlineStoreEnabled());
 		row.setOfflineWarehouseEnabled(rule.offlineWarehouseEnabled());
-		row.setOfflinePriority(rule.offlinePriority());
 		row.setConfigVersion(1L);
 		row.setCreated(now);
 		row.setUpdated(now);
@@ -117,7 +115,6 @@ public class GlobalInventoryRuleService {
 				.set(InventoryRuleGlobal::getOnlinePriority, rule.onlinePriority())
 				.set(InventoryRuleGlobal::getOfflineStoreEnabled, rule.offlineStoreEnabled())
 				.set(InventoryRuleGlobal::getOfflineWarehouseEnabled, rule.offlineWarehouseEnabled())
-				.set(InventoryRuleGlobal::getOfflinePriority, rule.offlinePriority())
 				.set(InventoryRuleGlobal::getUpdated, now)
 				.set(InventoryRuleGlobal::getConfigVersion, dbVersion + 1L);
 		int rows = inventoryRuleGlobalMapper.update(null, wrapper);
@@ -151,7 +148,6 @@ public class GlobalInventoryRuleService {
 		row.setOnlinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		row.setOfflineStoreEnabled(true);
 		row.setOfflineWarehouseEnabled(false);
-		row.setOfflinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		row.setConfigVersion(1L);
 		row.setCreated(now);
 		row.setUpdated(now);
@@ -163,14 +159,14 @@ public class GlobalInventoryRuleService {
 	}
 
 	/** F-232 AC-001：首次打开时的约定默认值（未自定义）。 */
-	private static Map<String, Object> defaults() {		Map<String, Object> out = new LinkedHashMap<>();
+	private static Map<String, Object> defaults() {
+		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("online_store_enabled", true);
 		out.put("online_warehouse_enabled", false);
 		// PRD 默认口径「线上门店优先」；入库后单来源保存为 NULL，双来源保存实际选择
 		out.put("online_priority", InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		out.put("offline_store_enabled", true);
 		out.put("offline_warehouse_enabled", false);
-		out.put("offline_priority", InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		out.put("is_custom", false);
 		out.put("config_version", 1L);
 		out.put("updated", null);

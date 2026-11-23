@@ -61,15 +61,6 @@ public class InventoryRuleOverride {
 	@MpField(value = "offline_warehouse_enabled", columnType = "boolean", comment = "线下仓库库存启用", defaultValue = "False")
 	private Boolean offlineWarehouseEnabled = false;
 
-	/** 线下扣减优先级：固定门店→仓库，落库冗余供消费端统一取值 */
-	@MpField(
-			value = "offline_priority",
-			columnType = "string",
-			length = 15,
-			comment = "线下扣减优先级,固定 store_first=门店→仓库",
-			defaultValue = "store_first")
-	private String offlinePriority = PRIORITY_STORE_FIRST;
-
 	/** 乐观锁版本（规则粒度，F-233 AC-007），保存成功 +1 */
 	@MpField(value = "config_version", columnType = "bigint", comment = "乐观锁版本", defaultValue = "1")
 	private Long configVersion = 1L;

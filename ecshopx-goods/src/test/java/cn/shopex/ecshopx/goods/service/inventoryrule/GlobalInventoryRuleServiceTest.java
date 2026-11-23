@@ -60,7 +60,6 @@ class GlobalInventoryRuleServiceTest {
 		row.setOnlinePriority(InventoryRuleGlobal.PRIORITY_WAREHOUSE_FIRST);
 		row.setOfflineStoreEnabled(true);
 		row.setOfflineWarehouseEnabled(true);
-		row.setOfflinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		row.setConfigVersion(version);
 		row.setCreated(1763500000);
 		row.setUpdated(1763500900);
@@ -79,7 +78,7 @@ class GlobalInventoryRuleServiceTest {
 		assertEquals(InventoryRuleGlobal.PRIORITY_STORE_FIRST, out.get("online_priority"));
 		assertEquals(true, out.get("offline_store_enabled"));
 		assertEquals(false, out.get("offline_warehouse_enabled"));
-		assertEquals(InventoryRuleGlobal.PRIORITY_STORE_FIRST, out.get("offline_priority"));
+		assertNull(out.get("offline_priority"));
 		assertEquals(false, out.get("is_custom"));
 		assertEquals(1L, out.get("config_version"));
 		assertNull(out.get("updated"));
@@ -125,7 +124,6 @@ class GlobalInventoryRuleServiceTest {
 		assertEquals(1L, saved.getConfigVersion());
 		assertEquals(true, saved.getOfflineStoreEnabled());
 		assertEquals(true, saved.getOfflineWarehouseEnabled());
-		assertEquals(InventoryRuleGlobal.PRIORITY_STORE_FIRST, saved.getOfflinePriority());
 		assertNull(saved.getOnlinePriority());
 		assertEquals(1L, out.get("config_version"));
 		assertEquals(true, out.get("is_custom"));

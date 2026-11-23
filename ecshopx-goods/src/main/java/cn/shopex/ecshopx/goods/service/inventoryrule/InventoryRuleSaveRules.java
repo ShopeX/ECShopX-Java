@@ -11,7 +11,7 @@ import org.springframework.context.MessageSource;
  *
  * <ul>
  *   <li>线上至少一种来源（AC-002）；双来源必须带合法优先级（AC-003），单来源优先级清空；
- *   <li>线下门店库存恒开（AC-004），线下仓库库存默认关；线下优先级固定门店→仓库；
+ *   <li>线下门店库存恒开（AC-004），线下仓库库存默认关；线下扣减优先级固定门店→仓库（不落库不回显）；
  *   <li>布尔/优先级入参宽松解析（true/1/"1"/"true"），来源字段缺失按 false 处理，
  *       「都不勾选」交由 {@code ONLINE_SOURCE_REQUIRED} 拒绝，不静默回默认。
  * </ul>
@@ -89,8 +89,7 @@ public final class InventoryRuleSaveRules {
 	/**
 	 * 保存入参归一 + 校验；非法组合直接抛 422（错误码见 {@link InventoryRuleErrorCodes}）。
 	 *
-	 * <p>返回的 {@link NormalizedRule} 已落实：单来源清空线上优先级、线下门店恒开（AC-004）、
-	 * 线下优先级固定门店→仓库，可直接入库。
+	 * <p>返回的 {@link NormalizedRule} 已落实：单来源清空线上优先级、线下门店恒开（AC-004），可直接入库。
 	 */
 	public static NormalizedRule normalize(Map<String, Object> input, MessageSource messageSource, Locale locale) {
 		boolean onlineStore = truthy(input.get("online_store_enabled"), false);
@@ -123,8 +122,7 @@ public final class InventoryRuleSaveRules {
 				onlineWarehouse,
 				onlinePriority,
 				/* 线下门店库存恒 true（F-232 AC-004） */ true,
-				truthy(input.get("offline_warehouse_enabled"), false),
-				InventoryRuleGlobal.PRIORITY_STORE_FIRST);
+				truthy(input.get("offline_warehouse_enabled"), false));
 	}
 
 	private static BadRequestException badRequest(
@@ -138,6 +136,5 @@ public final class InventoryRuleSaveRules {
 			boolean onlineWarehouseEnabled,
 			String onlinePriority,
 			boolean offlineStoreEnabled,
-			boolean offlineWarehouseEnabled,
-			String offlinePriority) {}
+			boolean offlineWarehouseEnabled) {}
 }

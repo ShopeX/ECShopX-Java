@@ -14,7 +14,7 @@ import lombok.Data;
  * 幂等；行不存在时由服务层返回 PRD 约定默认值并标记「未自定义」。
  *
  * <p>库存来源术语映射：门店库存 = {@code distribution_distributor_items}，仓库库存 = {@code items}（总部/云仓）。
- * 线下优先级固定「门店→仓库」（{@code offline_priority} 恒为 {@code store_first}，落库冗余便于消费端统一取值）。
+ * 线下扣减优先级固定「门店→仓库」，不落库、不回显（扣减路径硬编码）。
  */
 @Data
 @MpTable(
@@ -57,15 +57,6 @@ public class InventoryRuleGlobal {
 	/** 线下仓库库存启用：默认关，可由店铺管理员开启 */
 	@MpField(value = "offline_warehouse_enabled", columnType = "boolean", comment = "线下仓库库存启用", defaultValue = "False")
 	private Boolean offlineWarehouseEnabled = false;
-
-	/** 线下扣减优先级：固定门店→仓库，落库冗余供消费端统一取值 */
-	@MpField(
-			value = "offline_priority",
-			columnType = "string",
-			length = 15,
-			comment = "线下扣减优先级,固定 store_first=门店→仓库",
-			defaultValue = "store_first")
-	private String offlinePriority = PRIORITY_STORE_FIRST;
 
 	/** 乐观锁版本，保存成功 +1 */
 	@MpField(value = "config_version", columnType = "bigint", comment = "乐观锁版本", defaultValue = "1")

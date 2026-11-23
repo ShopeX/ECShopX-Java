@@ -109,7 +109,6 @@ class InventoryRuleOverrideServiceTest {
 		rule.setOnlinePriority(InventoryRuleGlobal.PRIORITY_WAREHOUSE_FIRST);
 		rule.setOfflineStoreEnabled(true);
 		rule.setOfflineWarehouseEnabled(false);
-		rule.setOfflinePriority(InventoryRuleGlobal.PRIORITY_STORE_FIRST);
 		rule.setConfigVersion(version);
 		rule.setCreated(1795100000);
 		rule.setUpdated(1795100900);
