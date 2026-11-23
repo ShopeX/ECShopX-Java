@@ -2,9 +2,12 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
+import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
+import cn.shopex.ecshopx.orders.domain.CancelOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
+import cn.shopex.ecshopx.orders.mapper.CancelOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
@@ -49,6 +52,8 @@ public class OrderPresaleTailTimeoutService {
 	private final OrderAssociationsMapper orderAssociationsMapper;
 
 	private final OrderPresaleStockReleasePort presaleStockReleasePort;
+	private final CancelOrdersMapper cancelOrdersMapper;
+	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 
 	public OrderPresaleTailTimeoutService(
 			OrderPresalePaymentNodeMapper nodeMapper,
@@ -56,13 +61,17 @@ public class OrderPresaleTailTimeoutService {
 			ObjectMapper objectMapper,
 			OrdersPresaleRefundExecutor refundExecutor,
 			OrderAssociationsMapper orderAssociationsMapper,
-			OrderPresaleStockReleasePort presaleStockReleasePort) {
+			OrderPresaleStockReleasePort presaleStockReleasePort,
+			CancelOrdersMapper cancelOrdersMapper,
+			OrderProcessLogPublishPort orderProcessLogPublishPort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.objectMapper = objectMapper;
 		this.refundExecutor = refundExecutor;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.presaleStockReleasePort = presaleStockReleasePort;
+		this.cancelOrdersMapper = cancelOrdersMapper;
+		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
 	}
 
 	/** 扫描并处理超时订单，返回处理条数。 */
@@ -104,6 +113,7 @@ public class OrderPresaleTailTimeoutService {
 		if (decision.refundDeposit() && decision.depositCash() > 0) {
 			refundExecutor.execute(
 					order.getCompanyId(), order.getOrderId(), decision, "预售尾款超时，自动退定金");
+			markRefundedNode(order, "deposit", now);
 		}
 
 		// 关闭尾款节点：截止后不得继续支付（F-107 边界）
@@ -132,11 +142,64 @@ public class OrderPresaleTailTimeoutService {
 						.eq(OrderAssociations::getOrderId, order.getOrderId())
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
+		writeTimeoutCancelRecord(order, now);
+		publishTimeoutCancelLog(order);
 		releasePresaleStock(order.getPresaleSnapshot());
 		return decision;
 	}
 
 	/** 回补预售库存：下单在预售库存池扣减（普通库存未参与），关单必须原池归还。 */
+	private void markRefundedNode(NormalOrders order, String nodeType, int now) {
+		LambdaUpdateWrapper<OrderPresalePaymentNode> update = new LambdaUpdateWrapper<>();
+		update.eq(OrderPresalePaymentNode::getCompanyId, order.getCompanyId())
+				.eq(OrderPresalePaymentNode::getOrderId, order.getOrderId())
+				.eq(OrderPresalePaymentNode::getNodeType, nodeType)
+				.eq(OrderPresalePaymentNode::getPayStatus, "PAYED")
+				.set(OrderPresalePaymentNode::getPayStatus, "REFUNDED")
+				.set(OrderPresalePaymentNode::getUpdated, now);
+		nodeMapper.update(null, update);
+	}
+
+	private void writeTimeoutCancelRecord(NormalOrders order, int now) {
+		CancelOrders cancel = new CancelOrders();
+		cancel.setOrderId(order.getOrderId());
+		cancel.setCompanyId(order.getCompanyId());
+		cancel.setSupplierId(order.getSupplierId() == null ? 0L : order.getSupplierId());
+		cancel.setShopId(order.getShopId() == null ? 0L : order.getShopId());
+		cancel.setUserId(order.getUserId());
+		cancel.setDistributorId(order.getDistributorId() == null ? 0L : order.getDistributorId());
+		cancel.setOrderType(order.getOrderType());
+		cancel.setTotalFee(parseMoney(order.getTotalFee()));
+		cancel.setPoint(order.getPoint() == null ? 0 : order.getPoint());
+		cancel.setPayType(order.getPayType());
+		cancel.setProgress(3);
+		cancel.setCancelFrom("system");
+		cancel.setCancelReason("预售尾款超时");
+		cancel.setRefundStatus("SUCCESS");
+		cancel.setCreateTime(now);
+		cancel.setUpdateTime(now);
+		cancelOrdersMapper.insert(cancel);
+	}
+
+	private void publishTimeoutCancelLog(NormalOrders order) {
+		Map<String, Object> log = new LinkedHashMap<>();
+		log.put("order_id", order.getOrderId());
+		log.put("company_id", order.getCompanyId());
+		log.put("operator_type", "system");
+		log.put("operator_id", 0L);
+		log.put("remarks", "订单取消");
+		log.put("detail", "订单单号：" + order.getOrderId() + "，预售尾款超时取消");
+		log.put("supplier_id", 0L);
+		log.put("is_show", true);
+		orderProcessLogPublishPort.publish(log);
+	}
+
+	private static long parseMoney(String raw) {
+		if (raw == null || raw.isBlank()) return 0L;
+		try { return new java.math.BigDecimal(raw.trim()).setScale(0, java.math.RoundingMode.HALF_UP).longValue(); }
+		catch (NumberFormatException e) { return 0L; }
+	}
+
 	private void releasePresaleStock(String presaleSnapshotJson) {
 		MapSnapshot snapshot = readSnapshot(presaleSnapshotJson);
 		if (snapshot == null || snapshot.items == null || snapshot.items.isEmpty()) {

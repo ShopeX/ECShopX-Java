@@ -53,6 +53,10 @@ class OrderPresaleTailTimeoutServiceTest {
 
 	@Mock OrderPresaleStockReleasePort presaleStockReleasePort;
 
+	@Mock cn.shopex.ecshopx.orders.mapper.CancelOrdersMapper cancelOrdersMapper;
+
+	@Mock cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort orderProcessLogPublishPort;
+
 	OrderPresaleTailTimeoutService service;
 
 	@BeforeEach
@@ -63,7 +67,7 @@ class OrderPresaleTailTimeoutServiceTest {
 		TableInfoHelper.initTableInfo(assistant, OrderAssociations.class);
 		service = new OrderPresaleTailTimeoutService(
 				nodeMapper, orderMapper, new ObjectMapper(), refundExecutor,
-				orderAssociationsMapper, presaleStockReleasePort);
+				orderAssociationsMapper, presaleStockReleasePort, cancelOrdersMapper, orderProcessLogPublishPort);
 		when(refundExecutor.execute(anyLong(), anyLong(), any(), any())).thenReturn(777777L);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
@@ -104,7 +108,7 @@ class OrderPresaleTailTimeoutServiceTest {
 
 		assertThat(d.refundDeposit()).isTrue();
 		assertThat(d.closeOrder()).isTrue();
-		verify(nodeMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(nodeMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
 	}
 
