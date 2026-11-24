@@ -13,6 +13,7 @@ import cn.shopex.ecshopx.crossborder.mapper.CrossBorderSetMapper;
 import cn.shopex.ecshopx.crossborder.mapper.OriginCountryMapper;
 import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
 import cn.shopex.ecshopx.distribution.service.HandleValidCartValidShopIdsService;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsRelListCoreService;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
@@ -63,6 +64,7 @@ class WxappH5CartListServiceSkuLoadTest {
 	@Mock private GiftActivityStoreAdjustService giftActivityStoreAdjustService;
 	@Mock private ItemAvailableStoreResolver itemAvailableStoreResolver;
 	@Mock private ItemSpecImageLookupService itemSpecImageLookupService;
+	@Mock private GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 
 	private WxappH5CartListService service;
 
@@ -93,7 +95,8 @@ class WxappH5CartListServiceSkuLoadTest {
 						itemLogisticsStoreEnricher,
 						giftActivityStoreAdjustService,
 						itemAvailableStoreResolver,
-						itemSpecImageLookupService);
+						itemSpecImageLookupService,
+						goodsPresaleConfigRepository);
 		when(wxappGoodsItemsListQueryOrchestrator.querySkuItemsList(anyLong(), any(), anyList()))
 				.thenReturn(Map.of("list", List.of(), "total_count", 0L));
 	}

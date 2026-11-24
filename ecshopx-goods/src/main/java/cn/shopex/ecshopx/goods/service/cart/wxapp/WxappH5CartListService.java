@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.crossborder.mapper.OriginCountryMapper;
 import cn.shopex.ecshopx.distribution.domain.Distributor;
 import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
 import cn.shopex.ecshopx.distribution.service.HandleValidCartValidShopIdsService;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsRelListCoreService;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
@@ -64,9 +65,6 @@ import org.springframework.util.StringUtils;
 public class WxappH5CartListService {
 
 	private static final ObjectMapper OM = new ObjectMapper();
-
-	/** Internal: checkout empty-valid tip; stripped before return / throw. */
-	static final String CHECKOUT_INVALID_OFF_SHELF_ONLY_KEY = "__checkout_invalid_off_shelf_only";
 
 	/**
 	 * SKU fields merged into cart lines (narrow per-line column map). Do not
@@ -143,6 +141,7 @@ public class WxappH5CartListService {
 	private final GiftActivityStoreAdjustService giftActivityStoreAdjustService;
 	private final ItemAvailableStoreResolver itemAvailableStoreResolver;
 	private final ItemSpecImageLookupService itemSpecImageLookupService;
+	private final GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 
 	public WxappH5CartListService(
 			CartMapper cartMapper,
@@ -168,7 +167,8 @@ public class WxappH5CartListService {
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
 			GiftActivityStoreAdjustService giftActivityStoreAdjustService,
 			ItemAvailableStoreResolver itemAvailableStoreResolver,
-			ItemSpecImageLookupService itemSpecImageLookupService) {
+			ItemSpecImageLookupService itemSpecImageLookupService,
+			GoodsPresaleConfigRepository goodsPresaleConfigRepository) {
 		this.cartMapper = cartMapper;
 		this.stringRedisTemplate = stringRedisTemplate;
 		this.wxappGoodsItemsListQueryOrchestrator = wxappGoodsItemsListQueryOrchestrator;
@@ -193,6 +193,7 @@ public class WxappH5CartListService {
 		this.giftActivityStoreAdjustService = giftActivityStoreAdjustService;
 		this.itemAvailableStoreResolver = itemAvailableStoreResolver;
 		this.itemSpecImageLookupService = itemSpecImageLookupService;
+		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
 	}
 
 	public Map<String, Object> getCartList(
@@ -294,10 +295,8 @@ public class WxappH5CartListService {
 		assembleCartLinesIntoOut(
 				companyId, userId, shopId, shopType, isCheckout, iscrossborder, isShopScreen, userDevice, inputData, rows, out);
 		if (isCheckout && countLinesInValidCartBlocks(out) == 0) {
-			boolean offShelfOnly = Boolean.TRUE.equals(out.remove(CHECKOUT_INVALID_OFF_SHELF_ONLY_KEY));
-			throw new ResourceException(messageWhenCheckoutValidCartEmpty(offShelfOnly));
+			throw new ResourceException("购物车商品不是来自同一个店铺");
 		}
-		out.remove(CHECKOUT_INVALID_OFF_SHELF_ONLY_KEY);
 		return out;
 	}
 
@@ -709,6 +708,8 @@ public class WxappH5CartListService {
 		partitionCheckoutZeroNumZeroItemStore(isCheckout, validLines, invalidLines, skuByItem);
 		// 对齐 PHP：无可用库存（本地/供应商）的主品移入失效列表
 		partitionZeroStoreValidLines(companyId, validLines, invalidLines, invalidCarts, rows);
+		// 进行中预售须走立即购买，普通购物车列表归入 invalid_cart
+		partitionActivePresaleValidLines(companyId, validLines, invalidLines, invalidCarts, rows, skuByItem);
 		for (Cart c : invalidCarts) {
 			Long cid = c.getCartId();
 			if (cid == null || cid <= 0L) {
@@ -758,11 +759,6 @@ public class WxappH5CartListService {
 		} else {
 			out.put("valid_cart", groupValidByShop(validLines));
 			wxappH5CartListTotalAndPromotionAggregator.apply(companyId, userId, out);
-		}
-		if (isCheckout) {
-			out.put(
-					CHECKOUT_INVALID_OFF_SHELF_ONLY_KEY,
-					allInvalidCartLinesAreOffShelf(invalidLines, validShopSet, shopTypeForList));
 		}
 	}
 
@@ -1077,41 +1073,6 @@ public class WxappH5CartListService {
 		return n;
 	}
 
-	/** Visible for tests: tip when checkout has no valid cart lines. */
-	static String messageWhenCheckoutValidCartEmpty(boolean allInvalidAreOffShelf) {
-		return allInvalidAreOffShelf ? "商品已下架" : "购物车商品不是来自同一个店铺";
-	}
-
-	/**
-	 * Visible for tests: every invalid line is unsellable by approve_status (not stock/member/etc.),
-	 * and not the distributor shop-forced {@code instock} override.
-	 */
-	static boolean allInvalidCartLinesAreOffShelf(
-			List<?> invalidCart, Set<Long> validShopIds, String shopType) {
-		if (invalidCart == null || invalidCart.isEmpty()) {
-			return false;
-		}
-		Set<Long> shops = validShopIds == null ? Set.of() : validShopIds;
-		String st = shopType == null ? "" : shopType.trim();
-		for (Object row : invalidCart) {
-			if (!(row instanceof Map<?, ?> m)) {
-				return false;
-			}
-			if (!m.containsKey("approve_status")) {
-				return false;
-			}
-			String approve = stringVal(m.get("approve_status"));
-			if ("onsale".equals(approve) || "offline_sale".equals(approve)) {
-				return false;
-			}
-			long sid = longObj(m.get("shop_id"));
-			if ("distributor".equals(st) && sid > 0L && !shops.contains(sid)) {
-				return false;
-			}
-		}
-		return true;
-	}
-
 	private static boolean shouldCheckMemberPreferenceForCartList(String rowShopType) {
 		return !"pointsmall".equals(rowShopType) && !"shop_offline".equals(rowShopType);
 	}
@@ -1230,6 +1191,97 @@ public class WxappH5CartListService {
 		}
 		validLines.clear();
 		validLines.addAll(stillValid);
+	}
+
+	/**
+	 * 普通购物车：进行中预售商品（enabled 且未 ended）移入 invalid_cart，并参与取消勾选。
+	 * goods_id 优先取行字段，缺失时回退 SKU 行（BASE shopType 窄字段不含 goods_id）。
+	 */
+	private void partitionActivePresaleValidLines(
+			long companyId,
+			List<Map<String, Object>> validLines,
+			List<Map<String, Object>> invalidLines,
+			List<Cart> invalidCarts,
+			List<Cart> rows,
+			Map<Long, Map<String, Object>> skuByItem) {
+		if (validLines == null || validLines.isEmpty() || goodsPresaleConfigRepository == null) {
+			return;
+		}
+		Set<Long> goodsIds = new LinkedHashSet<>();
+		for (Map<String, Object> line : validLines) {
+			long gid = resolveCartLineGoodsId(line, skuByItem);
+			if (gid > 0L) {
+				goodsIds.add(gid);
+			}
+		}
+		if (goodsIds.isEmpty()) {
+			return;
+		}
+		Set<Long> activePresale = goodsPresaleConfigRepository.findActivePresaleGoodsIds(companyId, goodsIds);
+		if (activePresale == null || activePresale.isEmpty()) {
+			return;
+		}
+		Map<Long, Cart> cartById = new LinkedHashMap<>();
+		if (rows != null) {
+			for (Cart c : rows) {
+				if (c != null && c.getCartId() != null && c.getCartId() > 0L) {
+					cartById.put(c.getCartId(), c);
+				}
+			}
+		}
+		moveActivePresaleCartLines(activePresale, validLines, invalidLines, invalidCarts, cartById, skuByItem);
+	}
+
+	/** package-visible：把 activePresale goods 对应行从 valid 挪到 invalid（单测覆盖）。 */
+	static void moveActivePresaleCartLines(
+			Set<Long> activePresaleGoodsIds,
+			List<Map<String, Object>> validLines,
+			List<Map<String, Object>> invalidLines,
+			List<Cart> invalidCarts,
+			Map<Long, Cart> cartById,
+			Map<Long, Map<String, Object>> skuByItem) {
+		if (activePresaleGoodsIds == null
+				|| activePresaleGoodsIds.isEmpty()
+				|| validLines == null
+				|| validLines.isEmpty()) {
+			return;
+		}
+		List<Map<String, Object>> stillValid = new ArrayList<>(validLines.size());
+		for (Map<String, Object> line : validLines) {
+			if (line == null) {
+				continue;
+			}
+			long gid = resolveCartLineGoodsId(line, skuByItem);
+			if (gid > 0L && activePresaleGoodsIds.contains(gid)) {
+				line.put("is_presale", Boolean.TRUE);
+				invalidLines.add(line);
+				long cartId = longObj(line.get("cart_id"));
+				Cart c = cartById == null ? null : cartById.get(cartId);
+				if (c != null) {
+					invalidCarts.add(c);
+				}
+			} else {
+				stillValid.add(line);
+			}
+		}
+		validLines.clear();
+		validLines.addAll(stillValid);
+	}
+
+	static long resolveCartLineGoodsId(Map<String, Object> line, Map<Long, Map<String, Object>> skuByItem) {
+		if (line == null) {
+			return 0L;
+		}
+		long gid = longObj(line.get("goods_id"));
+		if (gid > 0L) {
+			return gid;
+		}
+		long itemId = longObj(line.get("item_id"));
+		if (itemId <= 0L || skuByItem == null) {
+			return 0L;
+		}
+		Map<String, Object> sku = skuByItem.get(itemId);
+		return sku == null ? 0L : longObj(sku.get("goods_id"));
 	}
 
 	private void assertInjected() {
