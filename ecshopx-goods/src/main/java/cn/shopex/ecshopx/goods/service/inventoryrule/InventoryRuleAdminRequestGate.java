@@ -5,6 +5,8 @@ import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,11 +27,15 @@ public class InventoryRuleAdminRequestGate {
 
 	private final InventoryRuleRoutePermissionService routePermissionService;
 
+	private final ObjectMapper objectMapper;
+
 	public InventoryRuleAdminRequestGate(
 			CompanysActivationService companysActivationService,
-			InventoryRuleRoutePermissionService routePermissionService) {
+			InventoryRuleRoutePermissionService routePermissionService,
+			ObjectMapper objectMapper) {
 		this.companysActivationService = companysActivationService;
 		this.routePermissionService = routePermissionService;
+		this.objectMapper = objectMapper;
 	}
 
 	public void assertCanSaveGlobal(HttpServletRequest request) {
@@ -127,25 +133,54 @@ public class InventoryRuleAdminRequestGate {
 		return allowed;
 	}
 
-	private static List<Map<String, Object>> parseDistributors(Object raw) {
-		if (!(raw instanceof List<?> list)) {
+	private List<Map<String, Object>> parseDistributors(Object raw) {
+		if (raw == null) {
 			return List.of();
 		}
-		List<Map<String, Object>> out = new ArrayList<>();
-		for (Object o : list) {
-			if (o instanceof Map<?, ?> m) {
-				Map<String, Object> row = new LinkedHashMap<>();
-				for (Map.Entry<?, ?> e : m.entrySet()) {
-					row.put(String.valueOf(e.getKey()), e.getValue());
+		if (raw instanceof List<?> list) {
+			List<Map<String, Object>> out = new ArrayList<>();
+			for (Object o : list) {
+				if (o instanceof Map<?, ?> m) {
+					Map<String, Object> row = new LinkedHashMap<>();
+					for (Map.Entry<?, ?> e : m.entrySet()) {
+						row.put(String.valueOf(e.getKey()), e.getValue());
+					}
+					out.add(row);
+				} else if (o instanceof Number n) {
+					Map<String, Object> row = new LinkedHashMap<>();
+					row.put("distributor_id", n.longValue());
+					out.add(row);
 				}
-				out.add(row);
-			} else if (o instanceof Number n) {
-				Map<String, Object> row = new LinkedHashMap<>();
-				row.put("distributor_id", n.longValue());
-				out.add(row);
+			}
+			return out;
+		}
+		// JWT claim 常为 JSON 字符串（与 DistributorItemsListRequestGate 对齐）
+		if (raw instanceof String s && StringUtils.hasText(s)) {
+			try {
+				JsonNode arr = objectMapper.readTree(s);
+				if (!arr.isArray()) {
+					return List.of();
+				}
+				List<Map<String, Object>> out = new ArrayList<>();
+				for (JsonNode n : arr) {
+					if (n.isObject()) {
+						Map<String, Object> row = new LinkedHashMap<>();
+						n.fields()
+								.forEachRemaining(
+										e -> row.put(e.getKey(), objectMapper.convertValue(e.getValue(), Object.class)));
+						out.add(row);
+					} else if (n.isNumber()) {
+						Map<String, Object> row = new LinkedHashMap<>();
+						row.put("distributor_id", n.longValue());
+						out.add(row);
+					}
+				}
+				return out;
+			} catch (Exception e) {
+				return List.of();
 			}
 		}
-		return out;
+		return List.of();
 	}
 
 	private static Map<String, Object> readUser(HttpServletRequest request) {

@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.goods.service.inventoryrule;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -15,6 +16,7 @@ import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.List;
@@ -43,7 +45,8 @@ class InventoryRuleAdminRequestGateTest {
 
 	@BeforeEach
 	void setUp() {
-		gate = new InventoryRuleAdminRequestGate(companysActivationService, routePermissionService);
+		gate = new InventoryRuleAdminRequestGate(
+				companysActivationService, routePermissionService, new ObjectMapper());
 	}
 
 	@Test
@@ -115,6 +118,27 @@ class InventoryRuleAdminRequestGateTest {
 		body.put("distributor_ids", List.of(11L));
 
 		assertDoesNotThrow(() -> gate.assertCanSaveOverride(request, body));
+	}
+
+	@Test
+	@DisplayName("staff 的 distributor_ids 为 JWT JSON 字符串时跨店拒绝")
+	void saveOverride_staffDistributorIdsJsonString_outOfScope_forbidden() {
+		Map<String, Object> user = new HashMap<>();
+		user.put("operator_type", "staff");
+		user.put("company_id", 100L);
+		user.put("distributor_ids", "[{\"distributor_id\":10010,\"name\":\"店A\"}]");
+		when(request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA)).thenReturn(user);
+		doNothing().when(companysActivationService).assertShopOperatorCompanyActive(100L);
+		doNothing()
+				.when(routePermissionService)
+				.assertRouteAllowed(anyMap(), eq("goods.inventory.rule.override.save"));
+
+		Map<String, Object> body = new HashMap<>();
+		body.put("distributor_ids", List.of(10004L));
+
+		ForbiddenException ex =
+				assertThrows(ForbiddenException.class, () -> gate.assertCanSaveOverride(request, body));
+		assertTrue(ex.getMessage().contains("您没有权限管理此店铺"));
 	}
 
 	@Test
