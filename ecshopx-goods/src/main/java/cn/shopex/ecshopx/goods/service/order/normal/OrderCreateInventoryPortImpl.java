@@ -63,9 +63,10 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		Map<String, Object> od = p.getOrderData();
 		long companyId = longVal(od.get("company_id"), 0L);
 		String receiptType = stringVal(od.get("receipt_type"));
-		boolean pointsmallOrder = "pointsmall".equals(stringVal(od.get("order_class")));
-		boolean shopadminOrder = "normal_shopadmin".equals(stringVal(od.get("order_type")));
-		boolean usePlatformItemStock = truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
+			boolean pointsmallOrder = "pointsmall".equals(stringVal(od.get("order_class")));
+			// format 后 orderData.order_type 常归一为 normal，需用 params / order_class 识别店务单
+			boolean shopadminOrder = isShopadminOrder(pr, od);
+			boolean usePlatformItemStock = truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
 		Object itemsRaw = od.get("items");
 		if (!(itemsRaw instanceof List<?> list)) {
 			return;
@@ -231,19 +232,30 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		}
 	}
 
-	private static boolean truthyUsesPlatformItemStock(Object v) {
-		if (v == null) {
-			return false;
+		/** 店务/POS：params.order_type=normal_shopadmin，或 order_class=shopadmin。 */
+		private static boolean isShopadminOrder(Map<String, Object> pr, Map<String, Object> od) {
+			if ("normal_shopadmin".equals(stringVal(pr.get("order_type")))) {
+				return true;
+			}
+			if ("normal_shopadmin".equals(stringVal(od.get("order_type")))) {
+				return true;
+			}
+			return "shopadmin".equals(stringVal(od.get("order_class")));
 		}
-		if (v instanceof Boolean b) {
-			return b;
+
+		private static boolean truthyUsesPlatformItemStock(Object v) {
+			if (v == null) {
+				return false;
+			}
+			if (v instanceof Boolean b) {
+				return b;
+			}
+			if (v instanceof Number n) {
+				return n.intValue() != 0;
+			}
+			String s = v.toString().trim();
+			return "1".equals(s) || "true".equalsIgnoreCase(s);
 		}
-		if (v instanceof Number n) {
-			return n.intValue() != 0;
-		}
-		String s = v.toString().trim();
-		return "1".equals(s) || "true".equalsIgnoreCase(s);
-	}
 
 	private static String stringVal(Object v) {
 		return v == null ? "" : v.toString().trim();

@@ -174,6 +174,8 @@ class OnlineRuleInventoryServiceTest {
 		assertEquals(true, out.ok());
 		assertEquals(3, out.storePool());
 		assertEquals(2, out.warehousePool());
+		// 第一池 INCRBY 后为 -2，补 +2 归零
+		verify(valueOperations).increment(STORE_KEY, 2L);
 	}
 
 	@Test
@@ -188,7 +190,8 @@ class OnlineRuleInventoryServiceTest {
 		OnlineRuleInventoryService.DeductResult out = service.deductByRule(COMPANY, ITEM, DISTRIBUTOR, 5);
 
 		assertNull(out);
-		verify(valueOperations).increment(STORE_KEY, 3L);
+		verify(valueOperations).increment(STORE_KEY, 5L);
+		verify(valueOperations).increment(WAREHOUSE_KEY, 2L);
 		verify(itemsMapper, never()).update(isNull(), any());
 		verify(distributorItemsMapper, never()).update(isNull(), any());
 	}
@@ -288,6 +291,7 @@ class OnlineRuleInventoryServiceTest {
 		assertEquals(true, out.ok());
 		assertEquals(3, out.storePool());
 		assertEquals(1, out.warehousePool());
+		verify(valueOperations).increment(STORE_KEY, 1L);
 	}
 
 	@Test
@@ -310,6 +314,8 @@ class OnlineRuleInventoryServiceTest {
 		stubIncr(WAREHOUSE_KEY, -1L, -1L);
 
 		assertNull(service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 1));
+		verify(valueOperations).increment(STORE_KEY, 1L);
+		verify(valueOperations).increment(WAREHOUSE_KEY, 1L);
 	}
 
 	@Test

@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.inventoryrule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -27,15 +28,17 @@ class InventoryRuleObservabilityTest {
 		assertEquals("global", row.get("inventory_source"));
 		assertEquals("rule_read_fail", row.get("event"));
 		assertEquals("db_error", row.get("reason"));
+		assertFalse(row.containsKey("distributor_id"));
+		assertFalse(row.containsKey("item_id"));
 	}
 
 	@Test
-	@DisplayName("扣减失败日志含店铺/渠道/来源/事件")
+	@DisplayName("扣减失败日志含店铺/渠道/来源/事件及门店商品")
 	void deductFail_fields() {
 		List<Map<String, Object>> captured = new ArrayList<>();
 		InventoryRuleObservability obs = new InventoryRuleObservability(captured::add);
 
-		obs.deductFail(200L, "vshop", "store", "redis_timeout");
+		obs.deductFail(200L, "vshop", "store", "redis_timeout", 11L, 22L);
 
 		Map<String, Object> row = captured.get(0);
 		assertEquals(200L, row.get("company_id"));
@@ -43,6 +46,8 @@ class InventoryRuleObservabilityTest {
 		assertEquals("store", row.get("inventory_source"));
 		assertEquals("deduct_fail", row.get("event"));
 		assertEquals("redis_timeout", row.get("reason"));
+		assertEquals(11L, row.get("distributor_id"));
+		assertEquals(22L, row.get("item_id"));
 	}
 
 	@Test
@@ -66,7 +71,7 @@ class InventoryRuleObservabilityTest {
 	void defaultCtor_safe() {
 		InventoryRuleObservability obs = new InventoryRuleObservability();
 		obs.ruleReadFail(1L, "admin", "global", "x");
-		obs.deductFail(1L, "pos", "warehouse", "y");
+		obs.deductFail(1L, "pos", "warehouse", "y", 2L, 3L);
 		obs.coverage(1L, 0, 0);
 	}
 }

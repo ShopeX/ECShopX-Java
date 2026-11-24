@@ -79,7 +79,8 @@ public class OnlineRuleInventoryService {
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
-			observability.ruleReadFail(companyId, "vshop", "unknown", reasonOf(ex));
+			observability.ruleReadFail(
+					companyId, "vshop", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
 	}
@@ -128,7 +129,8 @@ public class OnlineRuleInventoryService {
 		try {
 			EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
 			if (!src.storeEnabled() && !src.warehouseEnabled()) {
-				observability.deductFail(companyId, "vshop", "none", "no_source");
+				observability.deductFail(
+						companyId, "vshop", "none", "no_source", distributorId, itemId);
 				return null;
 			}
 			DeductResult out;
@@ -136,7 +138,8 @@ public class OnlineRuleInventoryService {
 				out = deductDualSource(companyId, itemId, distributorId, need, src.storeFirst());
 			} else if (src.storeEnabled()) {
 				if (distributorId <= 0L) {
-					observability.deductFail(companyId, "vshop", "store", "no_distributor");
+					observability.deductFail(
+							companyId, "vshop", "store", "no_distributor", distributorId, itemId);
 					return null;
 				}
 				boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
@@ -147,13 +150,19 @@ public class OnlineRuleInventoryService {
 			}
 			if (out == null) {
 				observability.deductFail(
-						companyId, "vshop", src.storeEnabled() ? "store" : "warehouse", "insufficient");
+						companyId,
+						"vshop",
+						src.storeEnabled() ? "store" : "warehouse",
+						"insufficient",
+						distributorId,
+						itemId);
 			}
 			return out;
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
-			observability.deductFail(companyId, "vshop", "unknown", reasonOf(ex));
+			observability.deductFail(
+					companyId, "vshop", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
 	}
@@ -178,18 +187,22 @@ public class OnlineRuleInventoryService {
 		long remainder = need - firstTaken;
 		if (remainder <= 0L) {
 			// 理论不可达（remainder=0 当且仅当 newFirst=0 已走 full 分支），防御性按失败处理
-			if (firstTaken > 0L) {
-				increment(firstKey, firstTaken);
-			}
+			increment(firstKey, need);
 			return null;
 		}
 		Long newSecond = increment(secondKey, -remainder);
 		if (newSecond == null || newSecond < 0L) {
-			// 第二池不足：回滚第一池已扣量（AC-004），整体失败
-			if (firstTaken > 0L) {
-				increment(firstKey, firstTaken);
+			// 第二池不足：整单回滚（AC-004）。第一池按 +need 撤销整次 INCRBY(-need)；
+			// 第二池若已扣成负，按 +remainder 撤销。
+			increment(firstKey, need);
+			if (newSecond != null && newSecond < 0L) {
+				increment(secondKey, remainder);
 			}
 			return null;
+		}
+		// 第一池 INCRBY(-need) 后可能为负：补回到 0，避免 Redis 残留负数
+		if (newFirst != null && newFirst < 0L) {
+			increment(firstKey, -newFirst);
 		}
 		writeBack(companyId, itemId, distributorId, firstIsStore, 0L);
 		writeBack(companyId, itemId, distributorId, !firstIsStore, newSecond);
@@ -222,7 +235,8 @@ public class OnlineRuleInventoryService {
 			return new DeductResult(true, 0, 0);
 		}
 		if (distributorId <= 0L) {
-			observability.deductFail(companyId, "pos", "store", "no_distributor");
+			observability.deductFail(
+					companyId, "pos", "store", "no_distributor", distributorId, itemId);
 			return null;
 		}
 		EffectiveSource src;
@@ -231,12 +245,14 @@ public class OnlineRuleInventoryService {
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
-			observability.ruleReadFail(companyId, "pos", "unknown", reasonOf(ex));
+			observability.ruleReadFail(
+					companyId, "pos", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
 		try {
 			if (!src.storeEnabled()) {
-				observability.deductFail(companyId, "pos", "store", "no_source");
+				observability.deductFail(
+						companyId, "pos", "store", "no_source", distributorId, itemId);
 				return null;
 			}
 			DeductResult out;
@@ -247,13 +263,15 @@ public class OnlineRuleInventoryService {
 				out = ok ? new DeductResult(true, need, 0) : null;
 			}
 			if (out == null) {
-				observability.deductFail(companyId, "pos", "store", "insufficient");
+				observability.deductFail(
+						companyId, "pos", "store", "insufficient", distributorId, itemId);
 			}
 			return out;
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
-			observability.deductFail(companyId, "pos", "unknown", reasonOf(ex));
+			observability.deductFail(
+					companyId, "pos", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
 	}

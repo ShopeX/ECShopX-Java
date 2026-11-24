@@ -10,11 +10,13 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
 import cn.shopex.ecshopx.goods.service.items.ItemInventoryOrchestratorService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
 import cn.shopex.ecshopx.promotions.service.SeckillUserBuysStoreService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -37,12 +39,24 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 	@Mock
 	private SeckillUserBuysStoreService seckillUserBuysStoreService;
 
+	@Mock
+	private OnlineRuleInventoryService onlineRuleInventoryService;
+
 	@InjectMocks
 	private OrderCreateInventoryPortImpl port;
 
+	@BeforeEach
+	void stubDeductOk() {
+		org.mockito.Mockito.lenient()
+				.when(onlineRuleInventoryService.deductByRule(anyLong(), anyLong(), anyLong(), anyInt()))
+				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 1, 0));
+		org.mockito.Mockito.lenient()
+				.when(onlineRuleInventoryService.deductByOfflineRule(anyLong(), anyLong(), anyLong(), anyInt()))
+				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 1, 0));
+	}
+
 	@Test
 	void minusStores_recordsLimitedBuyPurchasesFromItemsPromotion() {
-		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
 
 		Map<String, Object> item = new LinkedHashMap<>();
 		item.put("item_id", 7670L);
@@ -85,9 +99,30 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 	}
 
 	@Test
-	void minusStores_skipsCreateLimitPersonWhenNoLimitedBuyPromotion() {
-		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
+	void minusStores_shopadminByOrderClass_usesOfflineDeduct() {
+		Map<String, Object> item = new LinkedHashMap<>();
+		item.put("item_id", 1L);
+		item.put("num", 2);
+		item.put("distributor_id", 10004L);
 
+		Map<String, Object> od = new LinkedHashMap<>();
+		od.put("company_id", 1L);
+		od.put("order_type", "normal");
+		od.put("order_class", "shopadmin");
+		od.put("receipt_type", "ziti");
+		od.put("items", List.of(item));
+
+		NormalOrderCreateParams p = new NormalOrderCreateParams();
+		p.getParams().put("order_type", "normal_shopadmin");
+		p.setOrderData(od);
+		port.minusStores(p);
+
+		verify(onlineRuleInventoryService).deductByOfflineRule(1L, 1L, 10004L, 2);
+		verify(onlineRuleInventoryService, never()).deductByRule(anyLong(), anyLong(), anyLong(), anyInt());
+	}
+
+	@Test
+	void minusStores_skipsCreateLimitPersonWhenNoLimitedBuyPromotion() {
 		Map<String, Object> item = new LinkedHashMap<>();
 		item.put("item_id", 7670L);
 		item.put("num", 1);
@@ -112,8 +147,6 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 
 	@Test
 	void minusStores_recordsLimitedTimeSalePurchasesFromItemsPromotion() {
-		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
-
 		Map<String, Object> item = new LinkedHashMap<>();
 		item.put("item_id", 7670L);
 		item.put("num", 1);
@@ -148,8 +181,6 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 
 	@Test
 	void minusStores_recordsLimitedTimeSalePurchasesUsingActivityPriceTimesQuantity() {
-		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
-
 		Map<String, Object> item = new LinkedHashMap<>();
 		item.put("item_id", 24385L);
 		item.put("num", 2);

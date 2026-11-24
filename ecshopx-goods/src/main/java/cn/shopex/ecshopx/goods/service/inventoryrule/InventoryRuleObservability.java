@@ -9,7 +9,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * 库存规则可观测性（ECX-11195 / F-238 AC-004）：结构化日志，按店铺/渠道/来源追踪。
+ * 库存规则可观测性（ECX-11195 / F-238 AC-004）：结构化日志，按店铺/渠道/来源追踪；
+ * 扣减/读规则失败路径可附带门店、商品（item）便于排障。
  *
  * <p>本期不引入 Micrometer；覆盖率只输出 override 条数与关联对数，不算全店百分比。
  */
@@ -32,15 +33,35 @@ public class InventoryRuleObservability {
 	}
 
 	public void ruleReadFail(long companyId, String channel, String inventorySource, String reason) {
-		emit(companyId, channel, inventorySource, "rule_read_fail", reason, null, null);
+		ruleReadFail(companyId, channel, inventorySource, reason, null, null);
+	}
+
+	public void ruleReadFail(
+			long companyId,
+			String channel,
+			String inventorySource,
+			String reason,
+			Long distributorId,
+			Long itemId) {
+		emit(companyId, channel, inventorySource, "rule_read_fail", reason, distributorId, itemId, null, null);
 	}
 
 	public void deductFail(long companyId, String channel, String inventorySource, String reason) {
-		emit(companyId, channel, inventorySource, "deduct_fail", reason, null, null);
+		deductFail(companyId, channel, inventorySource, reason, null, null);
+	}
+
+	public void deductFail(
+			long companyId,
+			String channel,
+			String inventorySource,
+			String reason,
+			Long distributorId,
+			Long itemId) {
+		emit(companyId, channel, inventorySource, "deduct_fail", reason, distributorId, itemId, null, null);
 	}
 
 	public void coverage(long companyId, int overrideRuleCount, int overridePairCount) {
-		emit(companyId, "admin", null, "coverage", null, overrideRuleCount, overridePairCount);
+		emit(companyId, "admin", null, "coverage", null, null, null, overrideRuleCount, overridePairCount);
 	}
 
 	private void emit(
@@ -49,6 +70,8 @@ public class InventoryRuleObservability {
 			String inventorySource,
 			String event,
 			String reason,
+			Long distributorId,
+			Long itemId,
 			Integer overrideRuleCount,
 			Integer overridePairCount) {
 		Map<String, Object> row = new LinkedHashMap<>();
@@ -61,6 +84,12 @@ public class InventoryRuleObservability {
 		if (reason != null) {
 			row.put("reason", reason);
 		}
+		if (distributorId != null && distributorId > 0L) {
+			row.put("distributor_id", distributorId);
+		}
+		if (itemId != null && itemId > 0L) {
+			row.put("item_id", itemId);
+		}
 		if (overrideRuleCount != null) {
 			row.put("override_rule_count", overrideRuleCount);
 		}
@@ -72,12 +101,14 @@ public class InventoryRuleObservability {
 
 	private static void defaultSink(Map<String, Object> row) {
 		log.info(
-				"inventory_rule_metric company_id={} channel={} inventory_source={} event={} reason={} override_rule_count={} override_pair_count={}",
+				"inventory_rule_metric company_id={} channel={} inventory_source={} event={} reason={} distributor_id={} item_id={} override_rule_count={} override_pair_count={}",
 				row.get("company_id"),
 				row.get("channel"),
 				row.getOrDefault("inventory_source", ""),
 				row.get("event"),
 				row.getOrDefault("reason", ""),
+				row.getOrDefault("distributor_id", ""),
+				row.getOrDefault("item_id", ""),
 				row.getOrDefault("override_rule_count", ""),
 				row.getOrDefault("override_pair_count", ""));
 	}
