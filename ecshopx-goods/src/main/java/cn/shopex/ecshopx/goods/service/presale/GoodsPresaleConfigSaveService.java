@@ -129,6 +129,11 @@ public class GoodsPresaleConfigSaveService {
 
 		if (enabled) {
 			applyEnabledFields(config, payload);
+			int now = (int) Instant.now().getEpochSecond();
+			Integer end = PRESALE_TYPE_DEPOSIT.equals(config.getPresaleType())
+					? config.getTailEnd()
+					: config.getFullEnd();
+			config.setEndStatus(end != null && end >= now ? "running" : "ended");
 		} else {
 			// 开关关闭：仅允许同步基础字段，不校验、不清空预售专属数据
 			applyIfPresent(payload, END_ACTION, value -> {

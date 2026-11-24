@@ -211,6 +211,29 @@ class GoodsPresaleConfigSaveServiceTest {
 		verify(repository).save(result);
 	}
 
+	@Test
+	void saveFutureWindowReopensEndedPresale() {
+		GoodsPresaleConfig existing = new GoodsPresaleConfig();
+		existing.setEndStatus("ended");
+		existing.setPresaleType(PRESALE_TYPE_FULL);
+		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, (int) Instant.now().getEpochSecond());
+		p.put(FULL_END, (int) Instant.now().getEpochSecond() + 86400);
+		assertThat(service.save(COMPANY_ID, GOODS_ID, p).getEndStatus()).isEqualTo("running");
+	}
+
+	@Test
+	void savePastWindowKeepsEndedStatus() {
+		GoodsPresaleConfig existing = new GoodsPresaleConfig();
+		existing.setEndStatus("ended");
+		when(repository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(existing);
+		Map<String, Object> p = payload(true, PRESALE_TYPE_FULL);
+		p.put(FULL_START, 100);
+		p.put(FULL_END, 200);
+		assertThat(service.save(COMPANY_ID, GOODS_ID, p).getEndStatus()).isEqualTo("ended");
+	}
+
 	/** end_action 非法时拒绝。 */
 	@Test
 	void saveWithInvalidEndActionRejected() {
