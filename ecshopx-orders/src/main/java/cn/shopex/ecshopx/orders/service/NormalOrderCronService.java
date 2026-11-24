@@ -466,6 +466,38 @@ public class NormalOrderCronService {
 		return cancelledCount;
 	}
 
+	/**
+	 * Reuses normal auto-cancel side effects for presale tail timeout.
+	 * Presale inventory, node refunds, and order-level point reversal stay in presale flow.
+	 */
+	public void applyPresaleTimeoutCancelSideEffects(NormalOrders order) {
+		long orderId = order.getOrderId();
+		long companyId = order.getCompanyId();
+		orderInvoiceCancelOnOrderCancelService.updateInvoiceStatusCancel(companyId, orderId, "cancel");
+		supplierOrderMapper.update(
+				null,
+				new LambdaUpdateWrapper<SupplierOrder>()
+						.eq(SupplierOrder::getCompanyId, companyId)
+						.eq(SupplierOrder::getOrderId, orderId)
+						.set(SupplierOrder::getOrderStatus, "CANCEL"));
+		List<OrderPromotions> promotions = orderPromotionsMapper.selectList(
+				new LambdaQueryWrapper<OrderPromotions>().eq(OrderPromotions::getMoid, orderId));
+		for (OrderPromotions promotion : promotions) {
+			if (("marketing_activity".equals(promotion.getActivityType())
+					|| "register_promotion".equals(promotion.getActivityType()))
+					&& promotion.getUserId() != null
+					&& promotion.getActivityId() != null) {
+				orderCancelMarketingJoinCountPort.lessJoinCount(
+						companyId, promotion.getUserId(), promotion.getActivityId());
+			}
+		}
+		if ("employee_purchase".equals(order.getOrderClass())) {
+			employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
+		}
+		normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
+		publishNormalOrderCancelMarketingDispatch(orderId, companyId);
+	}
+
 	private Map<String, Object> buildScheduleCancelNormalOrderProcessLogEntities(NormalOrders order) {
 		LinkedHashMap<String, Object> m = new LinkedHashMap<>();
 		m.put("order_id", order.getOrderId());

@@ -232,7 +232,11 @@ public class AdminNormalOrderFullCancelService {
 					&& !presaleShopadminDone) {
 				throw new ResourceException("订单状态已不能申请取消");
 			}
-			if (!"PENDING".equalsIgnoreCase(deliveryStatus)) {
+			boolean presaleShopadminUnfulfilled = presaleShopadminDone
+					&& ("PENDING".equalsIgnoreCase(deliveryStatus)
+							|| ("ziti".equalsIgnoreCase(receiptType)
+									&& !"DONE".equalsIgnoreCase(safe(normalOrder.getZitiStatus()))));
+			if (!"PENDING".equalsIgnoreCase(deliveryStatus) && !presaleShopadminUnfulfilled) {
 				throw new ResourceException("已发货订单不能取消");
 			}
 		}

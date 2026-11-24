@@ -13,6 +13,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import cn.shopex.ecshopx.orders.service.presale.OrdersPresaleRefundExecutor;
+import cn.shopex.ecshopx.orders.service.NormalOrderCronService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,6 +55,7 @@ public class OrderPresaleTailTimeoutService {
 	private final OrderPresaleStockReleasePort presaleStockReleasePort;
 	private final CancelOrdersMapper cancelOrdersMapper;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
+	private final NormalOrderCronService normalOrderCronService;
 
 	public OrderPresaleTailTimeoutService(
 			OrderPresalePaymentNodeMapper nodeMapper,
@@ -63,7 +65,8 @@ public class OrderPresaleTailTimeoutService {
 			OrderAssociationsMapper orderAssociationsMapper,
 			OrderPresaleStockReleasePort presaleStockReleasePort,
 			CancelOrdersMapper cancelOrdersMapper,
-			OrderProcessLogPublishPort orderProcessLogPublishPort) {
+			OrderProcessLogPublishPort orderProcessLogPublishPort,
+			NormalOrderCronService normalOrderCronService) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.objectMapper = objectMapper;
@@ -72,6 +75,7 @@ public class OrderPresaleTailTimeoutService {
 		this.presaleStockReleasePort = presaleStockReleasePort;
 		this.cancelOrdersMapper = cancelOrdersMapper;
 		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
+		this.normalOrderCronService = normalOrderCronService;
 	}
 
 	/** 扫描并处理超时订单，返回处理条数。 */
@@ -142,6 +146,7 @@ public class OrderPresaleTailTimeoutService {
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
 		writeTimeoutCancelRecord(order, now);
+		normalOrderCronService.applyPresaleTimeoutCancelSideEffects(order);
 		publishTimeoutCancelLog(order);
 		releasePresaleStock(order.getPresaleSnapshot());
 		return decision;
@@ -163,7 +168,7 @@ public class OrderPresaleTailTimeoutService {
 		cancel.setProgress(3);
 		cancel.setCancelFrom("system");
 		cancel.setCancelReason("预售尾款超时");
-		cancel.setRefundStatus("SUCCESS");
+		cancel.setRefundStatus("PROCESSING");
 		cancel.setCreateTime(now);
 		cancel.setUpdateTime(now);
 		cancelOrdersMapper.insert(cancel);
