@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -19,11 +20,13 @@ public class InventoryRuleObservability {
 
 	private final Consumer<Map<String, Object>> sink;
 
+	/** Spring 注入用：必须标 {@link Autowired}，否则双构造器会误选 Consumer 形参构造器。 */
+	@Autowired
 	public InventoryRuleObservability() {
 		this(InventoryRuleObservability::defaultSink);
 	}
 
-	/** 测试可注入 sink 捕获字段。 */
+	/** 测试可注入 sink 捕获字段；无 {@link Autowired}，Spring 不会选用此构造器。 */
 	public InventoryRuleObservability(Consumer<Map<String, Object>> sink) {
 		this.sink = sink != null ? sink : InventoryRuleObservability::defaultSink;
 	}

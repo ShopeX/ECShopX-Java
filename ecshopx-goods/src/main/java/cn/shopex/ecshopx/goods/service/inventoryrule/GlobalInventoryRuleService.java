@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DuplicateKeyException;
@@ -35,11 +36,13 @@ public class GlobalInventoryRuleService {
 
 	private final InventoryRuleObservability observability;
 
+	/** 单测便捷构造：自行 new Observability。 */
 	public GlobalInventoryRuleService(
 			InventoryRuleGlobalMapper inventoryRuleGlobalMapper, MessageSource messageSource) {
 		this(inventoryRuleGlobalMapper, messageSource, new InventoryRuleObservability());
 	}
 
+	@Autowired
 	public GlobalInventoryRuleService(
 			InventoryRuleGlobalMapper inventoryRuleGlobalMapper,
 			MessageSource messageSource,
