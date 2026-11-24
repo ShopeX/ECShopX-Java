@@ -5,6 +5,9 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
+import cn.shopex.ecshopx.aftersales.mapper.AftersalesRefundMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -36,14 +39,17 @@ public class OrdersPresaleRefundExecutor {
 	private final NormalOrdersMapper orderMapper;
 
 	private final NormalOrdersItemsMapper itemsMapper;
+	private final AftersalesRefundMapper refundMapper;
 
 	public OrdersPresaleRefundExecutor(
 			AftersalesShopPartialCancelCreateService aftersalesCreateService,
 			NormalOrdersMapper orderMapper,
-			NormalOrdersItemsMapper itemsMapper) {
+			NormalOrdersItemsMapper itemsMapper,
+			AftersalesRefundMapper refundMapper) {
 		this.aftersalesCreateService = aftersalesCreateService;
 		this.orderMapper = orderMapper;
 		this.itemsMapper = itemsMapper;
+		this.refundMapper = refundMapper;
 	}
 
 	/**
@@ -62,6 +68,15 @@ public class OrdersPresaleRefundExecutor {
 		if (order == null || order.getUserId() == null) {
 			throw new ResourceException("预售订单不存在或缺少用户");
 		}
+		String nodeTypes = nodeTypes(order, decision);
+		long activeRefunds = refundMapper.selectCount(new LambdaQueryWrapper<AftersalesRefund>()
+				.eq(AftersalesRefund::getCompanyId, companyId)
+				.eq(AftersalesRefund::getOrderId, orderId)
+				.eq(AftersalesRefund::getPresaleNodeTypes, nodeTypes)
+				.in(AftersalesRefund::getRefundStatus, "READY", "AUDIT_SUCCESS", "PROCESSING", "CHANGE"));
+		if (activeRefunds > 0) {
+			throw new ResourceException("预售订单退款已提交，请勿重复操作");
+		}
 		int targetCash = (decision.refundDeposit() ? decision.depositCash() : 0)
 				+ (decision.refundTail() ? decision.tailCash() : 0);
 		int targetPoint = (decision.refundDeposit() ? decision.depositPointFee() : 0)
@@ -74,19 +89,18 @@ public class OrdersPresaleRefundExecutor {
 		Map<String, Object> created = aftersalesCreateService.createForShopPartialCancel(
 				companyId, orderId, order.getUserId(), 0L, "system", 0L, reason, detail);
 		long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
-		StringJoiner nodeTypes = new StringJoiner(",");
-		if (decision.refundDeposit()) {
-			nodeTypes.add("deposit");
-		}
-		if (decision.refundTail()) {
-			nodeTypes.add("full".equals(presaleType(order)) ? "full" : "tail");
-		}
-		aftersalesCreateService.setPresaleRefundNodeTypes(
-				companyId, aftersalesBn, nodeTypes.toString());
+		aftersalesCreateService.setPresaleRefundNodeTypes(companyId, aftersalesBn, nodeTypes);
 		aftersalesCreateService.autoApproveOnlyRefund(
 				companyId, aftersalesBn, targetCash, targetPoint, 0, "system", 0L, order.getUserId());
 		log.info("[presale-refund] orderId={} aftersalesBn={} cash={} point={}", orderId, aftersalesBn, targetCash, targetPoint);
 		return aftersalesBn;
+	}
+
+	private static String nodeTypes(NormalOrders order, OrderPresaleRefundPolicy.Decision decision) {
+		StringJoiner nodes = new StringJoiner(",");
+		if (decision.refundDeposit()) nodes.add("deposit");
+		if (decision.refundTail()) nodes.add("full".equals(presaleType(order)) ? "full" : "tail");
+		return nodes.toString();
 	}
 
 	private static String presaleType(NormalOrders order) {

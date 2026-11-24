@@ -68,7 +68,10 @@ public class DefaultAftersalesRefundJobSideEffects implements AftersalesRefundJo
 			BargainOrderActivityStatusPort bargainOrderActivityStatusPort) {
 		this(onlineRefundPort, tradeRefundFinishEventDispatchPublisher, aftersalesMapper, aftersalesDetailMapper,
 				orderNormalOrderHeaderReadPort, aftersalesRefundMapper, tradeByIdReadPort,
-				bargainOrderActivityStatusPort, (companyId, orderId, nodeTypes) -> {});
+				bargainOrderActivityStatusPort, new PresaleRefundNodePort() {
+					@Override public void markRefunded(long companyId, long orderId, String nodeTypes) {}
+					@Override public void markCancelRefunded(long companyId, long orderId) {}
+				});
 	}
 
 	@Override
@@ -190,6 +193,8 @@ public class DefaultAftersalesRefundJobSideEffects implements AftersalesRefundJo
 				refund.getCompanyId(),
 				refund.getOrderId() == null ? 0L : refund.getOrderId(),
 				refund.getPresaleNodeTypes());
+		presaleRefundNodePort.markCancelRefunded(
+				refund.getCompanyId(), refund.getOrderId() == null ? 0L : refund.getOrderId());
 	}
 
 	/**

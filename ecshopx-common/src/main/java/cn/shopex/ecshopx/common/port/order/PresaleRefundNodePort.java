@@ -21,4 +21,7 @@ public interface PresaleRefundNodePort {
 
 	/** No-op for non-presale refunds; node selection comes from refund record metadata. */
 	void markRefunded(long companyId, long orderId, String presaleNodeTypes);
+
+	/** Sync the existing cancel record after refund job reports SUCCESS. */
+	void markCancelRefunded(long companyId, long orderId);
 }
