@@ -58,11 +58,20 @@ public class OrderPresaleCreatePaymentMountService {
 				payable[1], payable[2], points[0], points[1], 0, 0);
 	}
 
+	/**
+	 * 营销优惠（分）：券/满减/满折计入；会员折扣排除。
+	 *
+	 * <p>{@code discount_fee} 为结算汇总（通常已含券与活动），有值时用「汇总 − 会员」避免与
+	 * {@code coupon_discount} 二次相加；仅 coupon 有值（create 路径偶发 discount_fee=0）时兜底用券额。
+	 */
 	static int resolveMarketingDiscount(Map<String, Object> od) {
 		int coupon = intVal(od.get("coupon_discount"), 0);
 		int member = intVal(od.get("member_discount"), 0);
 		int discount = intVal(od.get("discount_fee"), 0);
-		return coupon + Math.max(0, discount - member);
+		if (discount > 0) {
+			return Math.max(0, discount - member);
+		}
+		return Math.max(0, coupon);
 	}
 
 	private SnapshotPayableRule readPayableRule(String snapshotJson) {

@@ -65,6 +65,26 @@ class OrderPresaleCreatePaymentMountServiceTest {
 		assertThat(OrderPresaleCreatePaymentMountService.resolveMarketingDiscount(od)).isEqualTo(1300);
 	}
 
+	/** discount_fee 已含券时不得再加 coupon_discount（否则 A=0、定金变 0）。 */
+	@Test
+	void resolveMarketingDiscountDoesNotDoubleCountCoupon() {
+		Map<String, Object> od = new HashMap<>();
+		od.put("coupon_discount", 500);
+		od.put("member_discount", 0);
+		od.put("discount_fee", 500);
+		assertThat(OrderPresaleCreatePaymentMountService.resolveMarketingDiscount(od)).isEqualTo(500);
+	}
+
+	/** create 路径偶发仅有 coupon、discount_fee=0 时兜底用券额。 */
+	@Test
+	void resolveMarketingDiscountFallsBackToCouponWhenDiscountFeeZero() {
+		Map<String, Object> od = new HashMap<>();
+		od.put("coupon_discount", 3000);
+		od.put("member_discount", 0);
+		od.put("discount_fee", 0);
+		assertThat(OrderPresaleCreatePaymentMountService.resolveMarketingDiscount(od)).isEqualTo(3000);
+	}
+
 	private static NormalOrderCreateParams params(
 			int itemFee, int coupon, int member, int discountFee, int freight, String receipt) {
 		NormalOrderCreateParams p = new NormalOrderCreateParams();

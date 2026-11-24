@@ -57,6 +57,27 @@ class OrderPresaleCheckoutPreviewEnrichmentServiceTest {
 		assertThat(od.get("presale_payable_fee")).isEqualTo(8670);
 	}
 
+	/** 券与 discount_fee 同值时仍按一次优惠拆定金（比例 20% → A=500、D≥1）。 */
+	@Test
+	void depositPresaleCouponSameAsDiscountFeeDoesNotZeroDeposit() {
+		NormalOrderCreateState state = stateWithItem();
+		Map<String, Object> od = state.getOrderData();
+		od.put("item_fee", 1000);
+		od.put("discount_fee", 500);
+		od.put("coupon_discount", 500);
+		od.put("member_discount", 0);
+
+		when(presaleCartPort.isPresaleCart(state)).thenReturn(true);
+		when(payableRulePort.findRule(COMPANY_ID, GOODS_ID))
+				.thenReturn(Optional.of(new PresaleCheckoutPayableRule("deposit", "ratio", 20, null)));
+
+		service.enrich(state);
+
+		assertThat(od.get("presale_item_payable")).isEqualTo(500);
+		assertThat(od.get("presale_deposit_fee")).isEqualTo(100);
+		assertThat(od.get("presale_tail_fee")).isEqualTo(400);
+	}
+
 	@Test
 	void nonPresaleCartNoOp() {
 		NormalOrderCreateState state = stateWithItem();
