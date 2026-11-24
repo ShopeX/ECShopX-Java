@@ -49,3 +49,6 @@ scripts/local-api-smoke/
 .shopex/loop-state.json
 .shopex/release.local.json
 
+
+# 开发期本机 Flyway 时间戳迁移（只留本机；已跟踪的 V0000000000000N.sql 除外）
+ecshopx-bootstrap/src/main/resources/db/migration/V20*.sql
