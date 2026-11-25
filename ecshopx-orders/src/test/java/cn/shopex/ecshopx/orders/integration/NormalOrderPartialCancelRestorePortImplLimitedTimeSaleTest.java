@@ -5,8 +5,12 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
-import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+
+import cn.shopex.ecshopx.common.order.excard.ExcardInventoryPort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
@@ -28,7 +32,8 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 
 	@Mock NormalOrdersMapper normalOrdersMapper;
 	@Mock NormalOrdersItemsMapper normalOrdersItemsMapper;
-	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	@Mock ExcardInventoryPort excardInventoryPort;
+	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 
@@ -40,7 +45,8 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 				new NormalOrderPartialCancelRestorePortImpl(
 						normalOrdersMapper,
 						normalOrdersItemsMapper,
-						orderCancelItemStoreRestorePort,
+						excardInventoryPort,
+						orderPresaleStockReleasePort,
 						pointsmallPartialCancelItemStorePort,
 						partialCancelPromotionRestorePort);
 	}
@@ -76,5 +82,34 @@ class NormalOrderPartialCancelRestorePortImplLimitedTimeSaleTest {
 		Assertions.assertEquals(24385L, row.itemId());
 		Assertions.assertEquals(1, row.cancelItemNum());
 		Assertions.assertEquals(100, row.priceFen());
+	}
+
+	@Test
+	void partialCancelRestore_presale_releasesPresaleStockOnly() {
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(1L);
+		order.setOrderId(100L);
+		order.setUserId(10L);
+		order.setOrderClass("normal");
+		order.setReceiptType("logistics");
+		order.setIsPresale(true);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		NormalOrdersItems item = new NormalOrdersItems();
+		item.setCompanyId(1L);
+		item.setUserId(10L);
+		item.setItemId(24385L);
+		item.setNum(2);
+		item.setCancelItemNum(1);
+		item.setDistributorId(0L);
+		item.setIsTotalStore(true);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+
+		port.partialCancelRestore(1L, 100L, true);
+
+		verify(orderPresaleStockReleasePort).release(24385L, 1);
+		verify(excardInventoryPort, never()).minusItemStore(any(), anyInt());
+		verify(pointsmallPartialCancelItemStorePort, never())
+				.minusItemStore(anyLong(), anyLong(), anyInt(), org.mockito.ArgumentMatchers.anyBoolean());
 	}
 }

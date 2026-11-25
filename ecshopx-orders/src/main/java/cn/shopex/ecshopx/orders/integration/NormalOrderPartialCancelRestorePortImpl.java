@@ -18,9 +18,10 @@ package cn.shopex.ecshopx.orders.integration;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
+import cn.shopex.ecshopx.common.order.excard.ExcardInventoryPort;
 import cn.shopex.ecshopx.common.port.order.LimitedTimeSaleQuotaFen;
 import cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort;
-import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
@@ -39,19 +40,22 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
-	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	private final ExcardInventoryPort excardInventoryPort;
+	private final OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	private final PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 
 	public NormalOrderPartialCancelRestorePortImpl(
 			NormalOrdersMapper normalOrdersMapper,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
-			OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort,
+			ExcardInventoryPort excardInventoryPort,
+			OrderPresaleStockReleasePort orderPresaleStockReleasePort,
 			PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort,
 			PartialCancelPromotionRestorePort partialCancelPromotionRestorePort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
-		this.orderCancelItemStoreRestorePort = orderCancelItemStoreRestorePort;
+		this.excardInventoryPort = excardInventoryPort;
+		this.orderPresaleStockReleasePort = orderPresaleStockReleasePort;
 		this.pointsmallPartialCancelItemStorePort = pointsmallPartialCancelItemStorePort;
 		this.partialCancelPromotionRestorePort = partialCancelPromotionRestorePort;
 	}
@@ -88,36 +92,37 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 		if (orderItems == null || orderItems.isEmpty()) {
 			return;
 		}
-		String oc = orderClass(order);
-		long orderUserId = order.getUserId() == null ? 0L : order.getUserId();
-		for (NormalOrdersItems row : orderItems) {
-			int cancelNum = row.getCancelItemNum() == null ? 0 : row.getCancelItemNum();
-			if (cancelNum <= 0) {
-				continue;
-			}
-			long itemId = row.getItemId() == null ? 0L : row.getItemId();
-			String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
-			if (!inIgnoreCase(oc, "seckill", "pointsmall")) {
-				// ECX-11188/F-235：与整单取消一致，带 store_pool_num 走分池回补
-				orderCancelItemStoreRestorePort.restoreStore(
-						ItemInventoryLineContext.fromOrderLine(
-								companyId,
-								itemId,
-								row.getSupplierId(),
-								row.getDistributorId(),
-								row.getIsTotalStore(),
-								row.getStorePoolNum() == null ? 0 : row.getStorePoolNum(),
-								receiptType),
-						cancelNum);
-			}
-			if ("pointsmall".equalsIgnoreCase(oc)) {
-				boolean ok =
-						pointsmallPartialCancelItemStorePort.minusItemStore(
-								companyId, itemId, -cancelNum, true);
-				if (!ok) {
-					throw new ResourceException("积分商城订单部分取消恢复失败：库存数据异常");
+			String oc = orderClass(order);
+			boolean presale = Boolean.TRUE.equals(order.getIsPresale());
+			long orderUserId = order.getUserId() == null ? 0L : order.getUserId();
+			for (NormalOrdersItems row : orderItems) {
+				int cancelNum = row.getCancelItemNum() == null ? 0 : row.getCancelItemNum();
+				if (cancelNum <= 0) {
+					continue;
 				}
-			}
+				long itemId = row.getItemId() == null ? 0L : row.getItemId();
+				long distributorId = row.getDistributorId() == null ? 0L : row.getDistributorId();
+				boolean isTotal = Boolean.TRUE.equals(row.getIsTotalStore());
+				String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
+				// 预售单只还 items.presale_stock，不碰普通库存池。
+				if (presale) {
+					if (itemId > 0L) {
+						orderPresaleStockReleasePort.release(itemId, cancelNum);
+					}
+				} else if (!inIgnoreCase(oc, "seckill", "pointsmall")) {
+					excardInventoryPort.minusItemStore(
+							ItemInventoryLineContext.fromOrderLine(
+									companyId, itemId, row.getSupplierId(), distributorId, isTotal, receiptType),
+							-cancelNum);
+				}
+				if (!presale && "pointsmall".equalsIgnoreCase(oc)) {
+					boolean ok =
+							pointsmallPartialCancelItemStorePort.minusItemStore(
+									companyId, itemId, -cancelNum, true);
+					if (!ok) {
+						throw new ResourceException("积分商城订单部分取消恢复失败：库存数据异常");
+					}
+				}
 			if ("groups".equalsIgnoreCase(oc)) {
 				partialCancelPromotionRestorePort.restoreGroupItemStore(
 						companyId, orderId, orderUserId, itemId, cancelNum);

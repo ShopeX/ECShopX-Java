@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
@@ -34,6 +35,7 @@ class NormalOrderFullCancelItemStoreRestoreServiceTest {
 	@Mock NormalOrdersMapper normalOrdersMapper;
 	@Mock NormalOrdersItemsMapper normalOrdersItemsMapper;
 	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	@Mock EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
@@ -47,6 +49,7 @@ class NormalOrderFullCancelItemStoreRestoreServiceTest {
 						normalOrdersMapper,
 						normalOrdersItemsMapper,
 						orderCancelItemStoreRestorePort,
+						orderPresaleStockReleasePort,
 						pointsmallPartialCancelItemStorePort,
 						partialCancelPromotionRestorePort,
 						employeePurchaseOrderCancelRestorePort);
@@ -62,6 +65,23 @@ class NormalOrderFullCancelItemStoreRestoreServiceTest {
 		service.restoreOnCancelSuccess(1L, 100L, 0L);
 
 		verify(orderCancelItemStoreRestorePort).restoreStore(any(ItemInventoryLineContext.class), eq(3));
+		verify(partialCancelPromotionRestorePort).reduceLimitPerson(1L, 10L, 200L, 3);
+	}
+
+	@Test
+	void restoreOnCancelSuccess_presale_releasesPresaleStockOnly() {
+		NormalOrders order = order(1L, 100L, "normal");
+		order.setIsPresale(true);
+		NormalOrdersItems item = item(1L, 100L, 10L, 200L, 3);
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+
+		service.restoreOnCancelSuccess(1L, 100L, 0L);
+
+		verify(orderPresaleStockReleasePort).release(200L, 3);
+		verify(orderCancelItemStoreRestorePort, never()).restoreStore(any(), anyInt());
+		verify(pointsmallPartialCancelItemStorePort, never())
+				.minusItemStore(anyLong(), anyLong(), anyInt(), anyBoolean());
 		verify(partialCancelPromotionRestorePort).reduceLimitPerson(1L, 10L, 200L, 3);
 	}
 
