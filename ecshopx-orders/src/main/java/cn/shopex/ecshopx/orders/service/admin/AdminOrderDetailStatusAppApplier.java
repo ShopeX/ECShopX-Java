@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.orders.service.admin;
 
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAppInfoSupport;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleBuyerCancelEligibility;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListStatusSupport;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -66,7 +67,9 @@ public class AdminOrderDetailStatusAppApplier {
 		Map<String, Object> appInfo =
 				OrderAppAttachAdminBuilder.buildAppInfo(dbOrderStatus, receiptType, attach, cancelFrom);
 		if ("front_detail".equals(fromCtx)) {
+			OrderPresaleBuyerCancelEligibility.applyToCanApplyCancel(orderInfo);
 			OrderPresaleAppInfoSupport.stripAdminOnlyButtons(appInfo);
+			OrderPresaleAppInfoSupport.syncCancelButtonWithCanApplyCancel(orderInfo, appInfo);
 		}
 		OrderPresaleAppInfoSupport.adjustPresalePaymentButton(orderInfo, appInfo);
 		orderInfo.put("app_info", appInfo);

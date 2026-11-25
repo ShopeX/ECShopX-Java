@@ -26,6 +26,8 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderFullCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderPartialCancelService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleBuyerCancelEligibility;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -147,6 +149,11 @@ public class WxappOrderCancelService {
 		String mobile = stringVal(params.get("mobile"));
 		String cancelFrom = stringVal(params.get("cancel_from"));
 
+		// 买家取消：预售阶段门禁强校验（与列表/详情 can_apply_cancel 一致）
+		if ("buyer".equalsIgnoreCase(cancelFrom)) {
+			assertBuyerPresaleCancelAllowed(companyId, orderIdNum);
+		}
+
 		String delivery = assoc.getDeliveryStatus() == null ? "" : assoc.getDeliveryStatus().trim();
 		if ("PENDING".equalsIgnoreCase(delivery)) {
 			return adminNormalOrderFullCancelService.execute(
@@ -163,6 +170,30 @@ public class WxappOrderCancelService {
 		}
 		return adminNormalOrderPartialCancelService.execute(
 				companyId, "buyer", 0L, 0L, userIdForRow, orderIdNum, reasonText);
+	}
+
+	private void assertBuyerPresaleCancelAllowed(long companyId, long orderIdNum) {
+		NormalOrders order =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderIdNum)
+								.last("LIMIT 1"));
+		if (order == null) {
+			throw new ResourceException("订单不存在");
+		}
+		if (!Boolean.TRUE.equals(order.getIsPresale())) {
+			return;
+		}
+		Map<String, Object> gate = new LinkedHashMap<>();
+		gate.put("is_presale", true);
+		gate.put("pay_status", order.getPayStatus());
+		gate.put("order_status", order.getOrderStatus());
+		gate.put("presale_snapshot", order.getPresaleSnapshot());
+		OrderPresaleSnapshotSupport.putListPresaleFields(gate, true, order.getPresaleSnapshot());
+		if (!OrderPresaleBuyerCancelEligibility.allowsCancel(gate)) {
+			throw new ResourceException("当前预售阶段不可取消订单");
+		}
 	}
 
 	private static String trimToEmpty(Object v) {

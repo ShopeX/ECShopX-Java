@@ -81,6 +81,16 @@ class OrderPresaleAppInfoSupportTest {
 		assertThat(buttonTypes(app)).containsExactly("payment", "cancel");
 	}
 
+	@Test
+	@DisplayName("can_apply_cancel=0 时去掉 cancel 按钮")
+	void syncCancelButtonRemovesWhenCannotApply() {
+		Map<String, Object> order = new LinkedHashMap<>();
+		order.put("can_apply_cancel", 0);
+		Map<String, Object> app = appWithButtons("payment", "cancel");
+		OrderPresaleAppInfoSupport.syncCancelButtonWithCanApplyCancel(order, app);
+		assertThat(buttonTypes(app)).containsExactly("payment");
+	}
+
 	@SuppressWarnings("unchecked")
 	private static List<String> buttonTypes(Map<String, Object> app) {
 		List<Map<String, Object>> buttons = (List<Map<String, Object>>) app.get("buttons");

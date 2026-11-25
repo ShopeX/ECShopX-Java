@@ -36,6 +36,18 @@ public final class OrderPresaleAppInfoSupport {
 		removeButtonTypes(appInfo, ADMIN_ONLY_BUTTON_TYPES);
 	}
 
+	/** C 端：{@code can_apply_cancel!=1} 时去掉取消按钮。 */
+	public static void syncCancelButtonWithCanApplyCancel(Map<String, Object> orderInfo, Map<String, Object> appInfo) {
+		if (orderInfo == null || appInfo == null) {
+			return;
+		}
+		Object raw = orderInfo.get("can_apply_cancel");
+		boolean allowed = raw instanceof Number n ? n.intValue() == 1 : "1".equals(String.valueOf(raw == null ? "" : raw).trim());
+		if (!allowed) {
+			removeButtonTypes(appInfo, Set.of("cancel"));
+		}
+	}
+
 	/**
 	 * 预售未全款前：已付定金且未到/已过尾款窗时不展示 {@code payment}；全款或待付定金/全款保持默认可付。
 	 */

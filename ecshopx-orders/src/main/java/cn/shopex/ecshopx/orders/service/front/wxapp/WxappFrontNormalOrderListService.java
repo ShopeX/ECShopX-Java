@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.orders.service.admin.AdminOrderDetailPayloadMaps;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderDetailStatusAppApplier;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListExecutorKind;
 import cn.shopex.ecshopx.orders.service.admin.orderlist.AdminOrderListQueryExecutor;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleBuyerCancelEligibility;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -209,6 +210,8 @@ public class WxappFrontNormalOrderListService {
 							: new LinkedHashMap<>();
 			String cancelFrom = cancelData.isEmpty() ? "" : str(cancelData.get("cancel_from"));
 			adminOrderDetailStatusAppApplier.apply(row, dadaMap, cancelFrom, listFrom);
+			// C 列表与详情同一买家预售取消门禁（列表最终看 can_apply_cancel）
+			OrderPresaleBuyerCancelEligibility.applyToCanApplyCancel(row);
 		}
 	}
 
