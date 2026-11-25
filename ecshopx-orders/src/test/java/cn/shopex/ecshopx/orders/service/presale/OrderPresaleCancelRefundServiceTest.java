@@ -3,10 +3,7 @@ package cn.shopex.ecshopx.orders.service.presale;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -37,9 +34,6 @@ class OrderPresaleCancelRefundServiceTest {
 	@Mock
 	OrderPresaleTailTimeoutService tailTimeoutService;
 
-	@Mock
-	OrdersPresaleRefundExecutor refundExecutor;
-
 	OrderPresaleCancelRefundService service;
 
 	@BeforeAll
@@ -51,7 +45,7 @@ class OrderPresaleCancelRefundServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new OrderPresaleCancelRefundService(nodeMapper, tailTimeoutService, refundExecutor);
+		service = new OrderPresaleCancelRefundService(nodeMapper, tailTimeoutService);
 	}
 
 	@Test
@@ -60,7 +54,6 @@ class OrderPresaleCancelRefundServiceTest {
 		var outcome = service.onNotPayCancel(order, "用户取消");
 
 		assertThat(outcome.needsReadyRefund()).isFalse();
-		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
 	@Test
@@ -78,7 +71,6 @@ class OrderPresaleCancelRefundServiceTest {
 		assertThat(outcome.decision()).isNotNull();
 		assertThat(outcome.decision().refundDeposit()).isTrue();
 		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(5700);
-		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
 	@Test
@@ -94,11 +86,10 @@ class OrderPresaleCancelRefundServiceTest {
 		assertThat(outcome.needsReadyRefund()).isTrue();
 		assertThat(outcome.decision().refundDeposit()).isFalse();
 		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(0);
-		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
 	@Test
-	void payedCancelSkipsWhenFullPresaleRefundViaExecutor() {
+	void payedCancelFullPresaleNeedsReadyRefundLikeNormalOrder() {
 		OrderPresalePaymentNode full = node("full", "PAYED", 10000, 0);
 		when(nodeMapper.selectOne(any())).thenReturn(full);
 
@@ -106,8 +97,25 @@ class OrderPresaleCancelRefundServiceTest {
 		var outcome = service.onPayedCancel(order, "PENDING", "取消");
 
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
-		assertThat(outcome.needsReadyRefund()).isFalse();
-		verify(refundExecutor).execute(eq(COMPANY_ID), eq(ORDER_ID), any(), eq("取消"));
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.decision()).isNotNull();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(10000);
+	}
+
+	@Test
+	void payedCancelDepositTailPaidUnshippedNeedsReadyRefund() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
+		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 0);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		// SNAPSHOT deposit_refundable=false → 只退尾款
+		NormalOrders order = presaleOrder("PAYED", "PAYED");
+		var outcome = service.onPayedCancel(order, "PENDING", "取消");
+
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.skipStandardPayedRefund()).isTrue();
+		assertThat(outcome.decision().refundDeposit()).isFalse();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(14000);
 	}
 
 	private NormalOrders presaleOrder(String payStatus, String orderStatus) {

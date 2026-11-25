@@ -764,7 +764,8 @@ public class AdminNormalOrderFullCancelService {
 	}
 
 	/**
-	 * 预售待付尾款取消：按退款矩阵金额建 READY 退款单，等取消审批通过后再打款关单。
+	 * 预售已付取消（待付尾款 / 全款已付 / 定金+尾款已付等）：按退款矩阵金额建 READY 退款单，
+	 * 与普通单一致等取消审批（confirmcancel）通过后再打款关单。
 	 * closeOnly（不退定金）也建 0 元 READY，便于走同一审批入口。
 	 */
 	private void createPresaleMatrixReadyRefund(

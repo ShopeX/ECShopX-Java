@@ -16,11 +16,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * 预售订单取消退款编排（ECX-10826 / F-207）：矩阵裁决 + {@link OrdersPresaleRefundExecutor} 落地。
+ * 预售订单取消退款编排（ECX-10826 / F-207）：矩阵裁决后由 FullCancel 建 READY 退款，
+ * 与普通单一致走取消审批（confirmcancel），不在此自动售后退款。
  *
  * <p>挂接 {@link cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderFullCancelService}：
- * 定金/全款未付走未付关单；待付尾款（定金已付）走已付取消审批并建 READY 退款；
- * 待发货等已付未发取消走节点退款并跳过整单退款金额估算。
+ * 定金/全款未付走未付关单；待付尾款（定金已付）、全款已付待发货、定金+尾款已付待发货等
+ * 一律按矩阵建 READY 退款等审。超时未付尾款等系统关单仍由 {@link OrdersPresaleRefundExecutor} 处理。
  */
 @Service
 public class OrderPresaleCancelRefundService {
@@ -42,15 +43,12 @@ public class OrderPresaleCancelRefundService {
 
 	private final OrderPresalePaymentNodeMapper nodeMapper;
 	private final OrderPresaleTailTimeoutService tailTimeoutService;
-	private final OrdersPresaleRefundExecutor refundExecutor;
 
 	public OrderPresaleCancelRefundService(
 			OrderPresalePaymentNodeMapper nodeMapper,
-			OrderPresaleTailTimeoutService tailTimeoutService,
-			OrdersPresaleRefundExecutor refundExecutor) {
+			OrderPresaleTailTimeoutService tailTimeoutService) {
 		this.nodeMapper = nodeMapper;
 		this.tailTimeoutService = tailTimeoutService;
-		this.refundExecutor = refundExecutor;
 	}
 
 	/**
@@ -65,7 +63,10 @@ public class OrderPresaleCancelRefundService {
 		return new Outcome(true, false, null, false);
 	}
 
-	/** 已付/待发货/待付尾款等取消分支。 */
+	/**
+	 * 已付/待发货/待付尾款等取消分支：与普通单一致，只裁决并标记 needsReadyRefund，
+	 * 由 FullCancel 建 READY 退款，等 confirmcancel / 自动审通过后再打款关单。
+	 */
 	public Outcome onPayedCancel(NormalOrders order, String deliveryStatus, String reason) {
 		if (!isPresale(order)) {
 			return Outcome.notPresale();
@@ -97,9 +98,7 @@ public class OrderPresaleCancelRefundService {
 			return new Outcome(true, false, null, false);
 		}
 		maybeCloseTailNode(order, decision, now);
-		boolean skipStandard = shouldSkipStandardPayedRefund(decision);
-		executeRefundIfNeeded(order, decision, reason);
-		return new Outcome(true, skipStandard, decision, false);
+		return new Outcome(true, true, decision, true);
 	}
 
 	/** 矩阵现金合计（供 FullCancel 建 READY 退款）。 */
@@ -164,15 +163,6 @@ public class OrderPresaleCancelRefundService {
 				Scenario.CANCEL_AFTER_TAIL_PAID_UNSHIPPED, depositRefundable, deposit, tail);
 	}
 
-	private static boolean shouldSkipStandardPayedRefund(Decision decision) {
-		return decision.refundDeposit()
-				|| decision.refundTail()
-				|| decision.depositCash() > 0
-				|| decision.tailCash() > 0
-				|| decision.depositPointFee() > 0
-				|| decision.tailPointFee() > 0;
-	}
-
 	private void maybeCloseTailNode(NormalOrders order, Decision decision, int now) {
 		if (!decision.closeOrder()) {
 			return;
@@ -187,19 +177,6 @@ public class OrderPresaleCancelRefundService {
 		tu.set(OrderPresalePaymentNode::getPayStatus, "CLOSED");
 		tu.set(OrderPresalePaymentNode::getUpdated, now);
 		nodeMapper.update(null, tu);
-	}
-
-	private void executeRefundIfNeeded(NormalOrders order, Decision decision, String reason) {
-		if (!decision.refundDeposit() && !decision.refundTail()) {
-			return;
-		}
-		int cash = cashOf(decision);
-		int point = pointOf(decision);
-		if (cash <= 0 && point <= 0) {
-			return;
-		}
-		String r = StringUtils.hasText(reason) ? reason : "预售订单取消退款";
-		refundExecutor.execute(order.getCompanyId(), order.getOrderId(), decision, r);
 	}
 
 	private OrderPresalePaymentNode requireNode(NormalOrders order, String nodeType) {
