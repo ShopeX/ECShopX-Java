@@ -21,9 +21,9 @@ public interface OrderCreateFormatDataPort {
 	void format(NormalOrderCreateParams p);
 
 	/**
-	 * 储值（pay_type=deposit）余额校验：仅在真实创建订单路径调用。
-	 * 结算页预览（wxapp getOrderTempInfo / shopadmin checkout）不得调用，
-	 * 余额不足由提交订单时拦截（ECX-10469）。
+	 * 储值（pay_type=deposit）余额校验：仅在真实创建订单路径、且积分抵扣/预售首期应付算完后调用。
+	 * 预售优先比 {@code presale_payable_fee}，否则比 {@code total_fee}。
+	 * 结算页预览（wxapp getOrderTempInfo / shopadmin checkout）不得调用（ECX-10469）。
 	 */
 	void assertDepositBalance(NormalOrderCreateParams p);
 

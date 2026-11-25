@@ -126,7 +126,9 @@ class WxappNormalOrderCreateOrchestratorNormalOrderAddDispatchPublishProbeTest {
 						org.mockito.Mockito.mock(cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort.class),
 						org.mockito.Mockito.mock(
 								cn.shopex.ecshopx.orders.service.normal.create
-										.OrderPresaleCheckoutPreviewEnrichmentService.class));
+										.OrderPresaleCheckoutPreviewEnrichmentService.class),
+						org.mockito.Mockito.mock(
+								cn.shopex.ecshopx.orders.service.normal.create.NormalOrderPointDeductFormatter.class));
 	}
 
 	@Test

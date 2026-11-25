@@ -45,6 +45,11 @@ public class NormalOrderPointDeductFormatter {
 		if (od == null) {
 			return;
 		}
+		Map<String, Object> params = p.getParams();
+		// 下单路径可能在事务外先扣积分再做储值校验，事务内勿重复扣减 total_fee
+		if (params != null && Boolean.TRUE.equals(params.get(POINT_DEDUCT_APPLIED_KEY))) {
+			return;
+		}
 		if (isEmployeePurchaseOrder(p, od) || isPointsmallOrder(p, od)) {
 			return;
 		}
@@ -55,16 +60,17 @@ public class NormalOrderPointDeductFormatter {
 		}
 		int pointUseRequested = intFrom(od.get("point_use"));
 		if (pointUseRequested <= 0) {
-			Object fromParams = p.getParams() != null ? p.getParams().get("point_use") : null;
+			Object fromParams = params != null ? params.get("point_use") : null;
 			pointUseRequested = intFrom(fromParams);
 		}
 		// Align PHP OrderService::getPointDeduction: pay_type=point still runs checkout
 		// deduct (force max_point when full_amount). Skipping here left total_fee unpaid.
 		String payType = String.valueOf(od.getOrDefault("pay_type", ""));
-		if (!"point".equals(payType) && p.getParams() != null && p.getParams().get("pay_type") != null) {
-			payType = String.valueOf(p.getParams().get("pay_type"));
+		if (!"point".equals(payType) && params != null && params.get("pay_type") != null) {
+			payType = String.valueOf(params.get("pay_type"));
 		}
 		if (pointUseRequested <= 0 && !"point".equals(payType)) {
+			markPointDeductApplied(params);
 			return;
 		}
 		long companyId = longVal(od.get("company_id"), 0L);
@@ -86,12 +92,26 @@ public class NormalOrderPointDeductFormatter {
 		}
 		Map<String, Object> rule = pointMemberRuleReadService.getPointRule(companyId);
 		long memberPoint = pointMemberBalanceReadService.getPointBalance(companyId, userId);
-		Map<String, Object> params = p.getParams() != null ? p.getParams() : Map.of();
-		if (params.get("point_use") == null) {
+		Map<String, Object> deductParams = params != null ? params : Map.of();
+		if (deductParams.get("point_use") == null) {
 			od.put("point_use", pointUseRequested);
 		}
 		normalOrderCheckoutPointDeductService.applyCheckoutPointDeduct(
-				od, params, companyId, userId, rule, memberPoint);
+				od, deductParams, companyId, userId, rule, memberPoint);
+		markPointDeductApplied(params);
+	}
+
+	static final String POINT_DEDUCT_APPLIED_KEY = "_point_deduct_applied";
+
+	private static void markPointDeductApplied(Map<String, Object> params) {
+		if (params == null) {
+			return;
+		}
+		try {
+			params.put(POINT_DEDUCT_APPLIED_KEY, Boolean.TRUE);
+		} catch (UnsupportedOperationException ignored) {
+			// immutable params
+		}
 	}
 
 	/**

@@ -70,8 +70,8 @@ public class ShopadminNormalOrderCreateOrchestrator {
 		orderCreateItemCheckPort.check(state);
 		orderCreateDistributorCheckPort.check(state);
 		orderCreateFormatDataPort.format(state);
-		orderCreateFormatDataPort.assertDepositBalance(state);
 		shopadminNormalOrderCreateTransactionalRunner.preparePricingSnapshot(state);
+		orderCreateFormatDataPort.assertDepositBalance(state);
 
 		Map<String, Object> od = state.getOrderData();
 		long companyId = longVal(od.get("company_id"), longVal(state.getParams().get("company_id"), 0L));

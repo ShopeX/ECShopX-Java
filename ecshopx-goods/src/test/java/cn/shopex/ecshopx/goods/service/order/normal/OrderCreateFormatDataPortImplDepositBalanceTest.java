@@ -58,8 +58,6 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 
 	@Mock
 	private cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService itemSpecImageLookupService;
-	@Mock
-	private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private OrderCreateFormatDataPortImpl port;
 
@@ -74,8 +72,7 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 						orderCheckoutFullGiftService,
 						orderCheckoutPlusBuyService,
 						itemSpecImageLookupService,
-						messageSource,
-						itemsCategoryDistributorIdResolver);
+						messageSource);
 		doNothing().when(normalOrderCheckoutCouponFacade).applyOptimalCouponAndSilentDeduction(any());
 		doNothing().when(orderDirectedCrowdDiscountPort).applySetUserTotalDiscountIfNeeded(any());
 	}
@@ -146,5 +143,35 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 
 		assertThatCode(() -> port.assertDepositBalance(p)).doesNotThrowAnyException();
 		verifyNoInteractions(userDepositBalanceReadService);
+	}
+
+	@Test
+	void assertDepositBalance_presale_usesPresalePayableFeeNotTotalFee() {
+		when(userDepositBalanceReadService.getUserDepositTotal(38L, 3847L)).thenReturn(170L);
+		NormalOrderCreateParams p = depositParams();
+		port.format(p);
+		Map<String, Object> od = p.getOrderData();
+		od.put("total_fee", 1000);
+		od.put("is_presale", true);
+		od.put("presale_payable_fee", 1);
+
+		assertThatCode(() -> port.assertDepositBalance(p)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void assertDepositBalance_presale_throwsWhenBalanceShortOfPresalePayable() {
+		when(messageSource.getMessage(anyString(), any(), anyString(), any(Locale.class)))
+				.thenReturn("余额不足");
+		when(userDepositBalanceReadService.getUserDepositTotal(38L, 3847L)).thenReturn(0L);
+		NormalOrderCreateParams p = depositParams();
+		port.format(p);
+		Map<String, Object> od = p.getOrderData();
+		od.put("total_fee", 1000);
+		od.put("is_presale", true);
+		od.put("presale_payable_fee", 1);
+
+		assertThatThrownBy(() -> port.assertDepositBalance(p))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("余额不足");
 	}
 }

@@ -22,7 +22,6 @@ import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateFormatDataPort;
 import cn.shopex.ecshopx.common.order.normal.OrderDirectedCrowdDiscountPort;
 import cn.shopex.ecshopx.deposit.service.UserDepositBalanceReadService;
-import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
 import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendCheckoutMergeService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListQueryOrchestrator;
@@ -60,7 +59,6 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 	private final OrderCheckoutPlusBuyService orderCheckoutPlusBuyService;
 	private final ItemSpecImageLookupService itemSpecImageLookupService;
 	private final MessageSource messageSource;
-	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public OrderCreateFormatDataPortImpl(
 			OrderDirectedCrowdDiscountPort orderDirectedCrowdDiscountPort,
@@ -70,8 +68,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 			OrderCheckoutFullGiftService orderCheckoutFullGiftService,
 			OrderCheckoutPlusBuyService orderCheckoutPlusBuyService,
 			ItemSpecImageLookupService itemSpecImageLookupService,
-			MessageSource messageSource,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			MessageSource messageSource) {
 		this.orderDirectedCrowdDiscountPort = orderDirectedCrowdDiscountPort;
 		this.normalOrderCheckoutCouponFacade = normalOrderCheckoutCouponFacade;
 		this.userDepositBalanceReadService = userDepositBalanceReadService;
@@ -80,7 +77,6 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 		this.orderCheckoutPlusBuyService = orderCheckoutPlusBuyService;
 		this.itemSpecImageLookupService = itemSpecImageLookupService;
 		this.messageSource = messageSource;
-		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	@Override
@@ -219,8 +215,6 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 		if (storeQtyTip != null && !storeQtyTip.toString().isBlank()) {
 			od.put("store_quantity_adjust_tip", storeQtyTip.toString());
 		}
-		boolean omitLineTotalStore =
-				itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		Object itemsRaw = pr.get("items");
 		List<Map<String, Object>> orderItems = new ArrayList<>();
 		BigDecimal sumItemFeeBd = BigDecimal.ZERO;
@@ -256,15 +250,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 
 				Map<String, Object> mainLine =
 						buildOrderLineSkeleton(
-								itemId,
-								num,
-								companyId,
-								userId,
-								distributorId,
-								cartRow,
-								activityId,
-								activityType,
-								omitLineTotalStore);
+								itemId, num, companyId, userId, distributorId, cartRow, activityId, activityType);
 				if (recommendLine) {
 					mainLine.put(GoodsRecommendCheckoutMergeService.ITEM_IS_RECOMMEND, Boolean.TRUE);
 				}
@@ -292,8 +278,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 										distributorId,
 										pkgChild.isEmpty() ? cartRow : pkgChild,
 										activityId,
-										activityType,
-										omitLineTotalStore);
+										activityType);
 						if (!pkgChild.isEmpty()) {
 							childLine.put("item_name", stringVal(pkgChild.get("item_name")));
 							childLine.put(
@@ -340,7 +325,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 						mainLine.put("item_point", itemPoint);
 						mainLine.put("point", itemPoint * num);
 						sumItemPoint += (long) itemPoint * num;
-						copyPointsmallCartFieldsOntoLine(mainLine, cartRow, omitLineTotalStore);
+						copyPointsmallCartFieldsOntoLine(mainLine, cartRow);
 					}
 					orderItems.add(mainLine);
 				}
@@ -417,16 +402,25 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 	@Override
 	public void assertDepositBalance(NormalOrderCreateParams p) {
 		Map<String, Object> pr = p.getParams();
-		if (!"deposit".equals(stringVal(pr.get("pay_type")))) {
+		Map<String, Object> od = p.getOrderData();
+		String payType = stringVal(pr.get("pay_type"));
+		if (!StringUtils.hasText(payType) && od != null) {
+			payType = stringVal(od.get("pay_type"));
+		}
+		if (!"deposit".equals(payType)) {
 			return;
 		}
 		long companyId = longVal(pr.get("company_id"), 0L);
 		long uid = longVal(pr.get("user_id"), 0L);
+		if (uid <= 0L && od != null) {
+			uid = longVal(od.get("user_id"), 0L);
+		}
 		if (uid <= 0L) {
 			return;
 		}
 		long balance = userDepositBalanceReadService.getUserDepositTotal(companyId, uid);
-		long needPay = longVal(p.getOrderData().get("total_fee"), 0L);
+		// 预售定金：与支付首期现金一致（presale_payable_fee）；普通单用扣积分后的 total_fee
+		long needPay = resolveDepositNeedPayFen(od);
 		if (balance < needPay) {
 			throw new ResourceException(
 					messageSource.getMessage(
@@ -435,6 +429,31 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 							DEFAULT_INSUFFICIENT_BALANCE,
 							resolveLocale()));
 		}
+	}
+
+	/** 储值应付：预售有首期现金字段时优先用之，否则整单 total_fee。 */
+	static long resolveDepositNeedPayFen(Map<String, Object> od) {
+		if (od == null) {
+			return 0L;
+		}
+		if (isTruthyPresale(od.get("is_presale")) && od.containsKey("presale_payable_fee")) {
+			return longVal(od.get("presale_payable_fee"), 0L);
+		}
+		return longVal(od.get("total_fee"), 0L);
+	}
+
+	private static boolean isTruthyPresale(Object v) {
+		if (v == null) {
+			return false;
+		}
+		if (Boolean.TRUE.equals(v)) {
+			return true;
+		}
+		if (v instanceof Number n) {
+			return n.intValue() != 0;
+		}
+		String s = v.toString().trim();
+		return "1".equals(s) || "true".equalsIgnoreCase(s);
 	}
 
 	@Override
@@ -924,8 +943,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 		return v == null ? "" : v.toString();
 	}
 
-	private static void copyPointsmallCartFieldsOntoLine(
-			Map<String, Object> line, Map<String, Object> cartRow, boolean omitLineTotalStore) {
+	private static void copyPointsmallCartFieldsOntoLine(Map<String, Object> line, Map<String, Object> cartRow) {
 		if (cartRow.get("templates_id") != null) {
 			line.put("templates_id", cartRow.get("templates_id"));
 		}
@@ -938,7 +956,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 		if (cartRow.get("item_category") != null) {
 			line.put("item_category", cartRow.get("item_category"));
 		}
-		if (!omitLineTotalStore && cartRow.get("is_total_store") != null) {
+		if (cartRow.get("is_total_store") != null) {
 			line.put("is_total_store", cartRow.get("is_total_store"));
 		}
 		if (cartRow.get("weight") != null) {
@@ -954,8 +972,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 			long distributorId,
 			Map<String, Object> cartRow,
 			Object activityId,
-			String activityType,
-			boolean omitLineTotalStore) {
+			String activityType) {
 		Map<String, Object> line = new LinkedHashMap<>();
 		int price = intVal(cartRow.get("price"), 0);
 		line.put("item_id", itemId);
@@ -989,9 +1006,7 @@ public class OrderCreateFormatDataPortImpl implements OrderCreateFormatDataPort 
 						cartRow.get("spec_image_url")));
 		line.put("cost_price", intVal(cartRow.get("cost_price"), 0));
 		line.put("market_price", intVal(cartRow.get("market_price"), price));
-		if (!omitLineTotalStore) {
-			line.put("is_total_store", !Boolean.FALSE.equals(cartRow.get("is_total_store")));
-		}
+		line.put("is_total_store", !Boolean.FALSE.equals(cartRow.get("is_total_store")));
 		line.put("activity_id", activityId);
 		line.put("activity_type", activityType);
 		line.put("discount_info", new ArrayList<Map<String, Object>>());
