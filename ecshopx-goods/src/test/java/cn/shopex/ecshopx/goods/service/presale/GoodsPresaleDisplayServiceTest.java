@@ -184,6 +184,44 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(presale).containsEntry("presale_stock", 12).doesNotContainKey("spec_items");
 	}
 
+	/** 定金窗已过、尾款未过：仍返回预售字段，但不可买。 */
+	@Test
+	void depositEndedTailOpenStillShowsPresaleButNotBuyable() {
+		GoodsPresaleConfig config = activeDepositConfig();
+		config.setDepositStart(NOW - 10_000);
+		config.setDepositEnd(NOW - 100);
+		config.setTailStart(NOW - 50);
+		config.setTailEnd(NOW + 10_000);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(config);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10)));
+
+		Map<String, Object> view = service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null);
+		assertThat(view)
+				.containsEntry("is_presale", true)
+				.containsEntry("presale_status", "ended")
+				.containsEntry("buyable", false)
+				.containsEntry("buyable_reason", "预售已结束")
+				.containsKey("deposit_end")
+				.containsKey("tail_end");
+
+		List<Map<String, Object>> list = service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW);
+		assertThat(list).hasSize(1);
+		assertThat(list.get(0)).containsEntry("is_presale", true).containsEntry("buyable", false);
+	}
+
+	/** 尾款截止后：不再作为预售展示。 */
+	@Test
+	void afterTailEndHidesPresaleDisplay() {
+		GoodsPresaleConfig config = activeDepositConfig();
+		config.setDepositEnd(NOW - 200);
+		config.setTailEnd(NOW - 1);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(config);
+
+		assertThat(service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null)).containsEntry("is_presale", false);
+		assertThat(service.displayForGoodsList(COMPANY_ID, List.of(GOODS_ID), NOW)).isEmpty();
+	}
+
 	/** F-105：退款说明按定金可退配置输出。 */
 	@Test
 	void refundNoteFollowsDepositRefundable() {

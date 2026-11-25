@@ -277,14 +277,26 @@ public class GoodsPresaleDisplayService {
 		return view;
 	}
 
-	private boolean isActive(GoodsPresaleConfig config, int now) {
-		if (config == null || !Boolean.TRUE.equals(config.getEnabled()) || !"running".equals(config.getEndStatus())) {
-			return false;
+		/**
+		 * 展示寿命：开关开、未 ended，且未过生命周期截止。
+		 * 定金预售生命周期到 {@code tail_end}（缺省退回 {@code deposit_end}）；全款到 {@code full_end}。
+		 * 可买窗口仍由 {@link #baseView} 的定金/全款支付窗决定（定金已过 → status=ended、buyable=false）。
+		 */
+		private boolean isActive(GoodsPresaleConfig config, int now) {
+			if (config == null || !Boolean.TRUE.equals(config.getEnabled()) || !"running".equals(config.getEndStatus())) {
+				return false;
+			}
+			Integer end = displayLifecycleEnd(config);
+			return end != null && end >= now;
 		}
-		boolean deposit = "deposit".equals(config.getPresaleType());
-		Integer end = deposit ? config.getDepositEnd() : config.getFullEnd();
-		return end != null && end >= now;
-	}
+
+		/** 定金：tail_end（空则 deposit_end）；全款：full_end。 */
+		private static Integer displayLifecycleEnd(GoodsPresaleConfig config) {
+			if ("deposit".equals(config.getPresaleType())) {
+				return config.getTailEnd() != null ? config.getTailEnd() : config.getDepositEnd();
+			}
+			return config.getFullEnd();
+		}
 
 	private static void putPresalePayableFields(Map<String, Object> target, GoodsPresaleConfig config, int itemFeeFen) {
 		if (config == null) {
