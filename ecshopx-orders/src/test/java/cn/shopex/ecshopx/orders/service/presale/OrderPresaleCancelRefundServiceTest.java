@@ -55,29 +55,45 @@ class OrderPresaleCancelRefundServiceTest {
 	}
 
 	@Test
-	void notPayCancelBeforeTailWindowRefundsDepositDespiteConfig() {
-		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(false);
-		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
-		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
-
+	void notPayCancelNoLongerRefundsDepositPhase() {
 		NormalOrders order = presaleOrder("ADVANCE_PAY", "NOTPAY");
-		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+		var outcome = service.onNotPayCancel(order, "用户取消");
 
-		service.onNotPayCancel(order, "用户取消");
-
-		verify(refundExecutor).execute(eq(COMPANY_ID), eq(ORDER_ID), any(), eq("用户取消"));
+		assertThat(outcome.needsReadyRefund()).isFalse();
+		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
 	@Test
-	void notPayCancelInTailWindowNonRefundableDoesNotRefund() {
+	void payedCancelDepositPhaseNeedsReadyRefundBeforeTailWindow() {
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(false);
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
+		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		NormalOrders order = presaleOrder("ADVANCE_PAY", "NOTPAY");
+		var outcome = service.onPayedCancel(order, "PENDING", "用户取消");
+
+		assertThat(outcome.skipStandardPayedRefund()).isTrue();
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.decision()).isNotNull();
+		assertThat(outcome.decision().refundDeposit()).isTrue();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(5700);
+		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
+	}
+
+	@Test
+	void payedCancelDepositPhaseCloseOnlyInTailWindowNonRefundable() {
 		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
 		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail, tail);
 
 		NormalOrders order = presaleOrder("TAIL_PAY", "NOTPAY");
-		service.onNotPayCancel(order, "用户取消");
+		var outcome = service.onPayedCancel(order, "PENDING", "用户取消");
 
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.decision().refundDeposit()).isFalse();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(0);
 		verify(refundExecutor, never()).execute(anyLong(), anyLong(), any(), any());
 	}
 
@@ -90,6 +106,7 @@ class OrderPresaleCancelRefundServiceTest {
 		var outcome = service.onPayedCancel(order, "PENDING", "取消");
 
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
+		assertThat(outcome.needsReadyRefund()).isFalse();
 		verify(refundExecutor).execute(eq(COMPANY_ID), eq(ORDER_ID), any(), eq("取消"));
 	}
 

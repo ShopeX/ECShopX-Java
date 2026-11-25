@@ -19,16 +19,24 @@ import org.springframework.util.StringUtils;
  * 预售订单取消退款编排（ECX-10826 / F-207）：矩阵裁决 + {@link OrdersPresaleRefundExecutor} 落地。
  *
  * <p>挂接 {@link cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderFullCancelService}：
- * 未付关单路径处理定金/尾款阶段退款；已付未发取消走节点退款并跳过整单退款金额估算。
+ * 定金/全款未付走未付关单；待付尾款（定金已付）走已付取消审批并建 READY 退款；
+ * 待发货等已付未发取消走节点退款并跳过整单退款金额估算。
  */
 @Service
 public class OrderPresaleCancelRefundService {
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
-	public record Outcome(boolean presaleOrder, boolean skipStandardPayedRefund, Decision decision) {
+	/**
+	 * @param needsReadyRefund true 时由 FullCancel 按矩阵金额建 READY 退款单（待审），不走自动通过售后
+	 */
+	public record Outcome(
+			boolean presaleOrder,
+			boolean skipStandardPayedRefund,
+			Decision decision,
+			boolean needsReadyRefund) {
 		public static Outcome notPresale() {
-			return new Outcome(false, false, null);
+			return new Outcome(false, false, null, false);
 		}
 	}
 
@@ -45,48 +53,71 @@ public class OrderPresaleCancelRefundService {
 		this.refundExecutor = refundExecutor;
 	}
 
-	/** 未支付关单分支：定金已付、尾款未付等（主单 order_status 仍为 NOTPAY）。 */
+	/**
+	 * 未支付关单分支：仅定金/全款未付（{@code pay_status=NOTPAY}）。
+	 * 待付尾款已改走已付取消审批，不再在此立刻退款。
+	 */
 	public Outcome onNotPayCancel(NormalOrders order, String reason) {
 		if (!isPresale(order)) {
 			return Outcome.notPresale();
 		}
-		String payStatus = safe(order.getPayStatus());
-		if ("NOTPAY".equals(payStatus)) {
-			return new Outcome(true, false, null);
-		}
-		int now = nowEpoch();
-		Decision decision = resolveDepositPhaseDecision(order, now);
-		if (decision == null) {
-			return new Outcome(true, false, null);
-		}
-		maybeCloseTailNode(order, decision, now);
-		executeRefundIfNeeded(order, decision, reason);
-		return new Outcome(true, false, decision);
+		// 定金已付/待付尾款：由 onPayedCancel 处理，此处不退
+		return new Outcome(true, false, null, false);
 	}
 
-	/** 已付/待发货等取消分支：全款付清或尾款已付未发。 */
+	/** 已付/待发货/待付尾款等取消分支。 */
 	public Outcome onPayedCancel(NormalOrders order, String deliveryStatus, String reason) {
 		if (!isPresale(order)) {
 			return Outcome.notPresale();
 		}
 		String orderStatus = safe(order.getOrderStatus());
+		String payStatus = safe(order.getPayStatus());
+		// 待付尾款：主单仍为 NOTPAY，但定金已付 → 裁决后建 READY 退款，等取消审批
+		if ("NOTPAY".equalsIgnoreCase(orderStatus)
+				&& ("ADVANCE_PAY".equalsIgnoreCase(payStatus) || "TAIL_PAY".equalsIgnoreCase(payStatus))) {
+			int now = nowEpoch();
+			Decision decision = resolveDepositPhaseDecision(order, now);
+			if (decision == null) {
+				return new Outcome(true, true, null, false);
+			}
+			maybeCloseTailNode(order, decision, now);
+			return new Outcome(true, true, decision, true);
+		}
 		boolean shopadminDone = "DONE".equalsIgnoreCase(orderStatus)
 				&& "shopadmin".equalsIgnoreCase(safe(order.getOrderClass()));
 		if (!"PAYED".equalsIgnoreCase(orderStatus)
 				&& !"REVIEW_PASS".equalsIgnoreCase(orderStatus)
 				&& !shopadminDone) {
-			return new Outcome(true, false, null);
+			return new Outcome(true, false, null, false);
 		}
 		boolean pendingDelivery = "PENDING".equalsIgnoreCase(safe(deliveryStatus));
 		int now = nowEpoch();
 		Decision decision = resolvePayedCancelDecision(order, pendingDelivery);
 		if (decision == null) {
-			return new Outcome(true, false, null);
+			return new Outcome(true, false, null, false);
 		}
 		maybeCloseTailNode(order, decision, now);
 		boolean skipStandard = shouldSkipStandardPayedRefund(decision);
 		executeRefundIfNeeded(order, decision, reason);
-		return new Outcome(true, skipStandard, decision);
+		return new Outcome(true, skipStandard, decision, false);
+	}
+
+	/** 矩阵现金合计（供 FullCancel 建 READY 退款）。 */
+	public static int cashOf(Decision decision) {
+		if (decision == null) {
+			return 0;
+		}
+		return (decision.refundDeposit() ? decision.depositCash() : 0)
+				+ (decision.refundTail() ? decision.tailCash() : 0);
+	}
+
+	/** 矩阵积分合计（供 FullCancel 建 READY 退款）。 */
+	public static int pointOf(Decision decision) {
+		if (decision == null) {
+			return 0;
+		}
+		return (decision.refundDeposit() ? decision.depositPointFee() : 0)
+				+ (decision.refundTail() ? decision.tailPointFee() : 0);
 	}
 
 	private Decision resolveDepositPhaseDecision(NormalOrders order, int now) {
@@ -162,10 +193,8 @@ public class OrderPresaleCancelRefundService {
 		if (!decision.refundDeposit() && !decision.refundTail()) {
 			return;
 		}
-		int cash = (decision.refundDeposit() ? decision.depositCash() : 0)
-				+ (decision.refundTail() ? decision.tailCash() : 0);
-		int point = (decision.refundDeposit() ? decision.depositPointFee() : 0)
-				+ (decision.refundTail() ? decision.tailPointFee() : 0);
+		int cash = cashOf(decision);
+		int point = pointOf(decision);
 		if (cash <= 0 && point <= 0) {
 			return;
 		}

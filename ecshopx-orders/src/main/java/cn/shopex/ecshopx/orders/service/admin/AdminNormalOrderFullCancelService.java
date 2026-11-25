@@ -266,7 +266,17 @@ public class AdminNormalOrderFullCancelService {
 			}
 		}
 
+		// 预售待付尾款（定金已付、主单仍 NOTPAY）走已付取消审批，不当场关单
 		boolean notPay = "NOTPAY".equalsIgnoreCase(orderStatus);
+		if (notPay
+				&& !supplierMode
+				&& normalOrder != null
+				&& Boolean.TRUE.equals(normalOrder.getIsPresale())) {
+			String payStatus = safe(normalOrder.getPayStatus());
+			if ("ADVANCE_PAY".equalsIgnoreCase(payStatus) || "TAIL_PAY".equalsIgnoreCase(payStatus)) {
+				notPay = false;
+			}
+		}
 		boolean skipStandardPayedRefund = false;
 		Map<String, Object> reqParams = mergedRequestParams == null ? Map.of() : mergedRequestParams;
 		if (!notPay) {
@@ -320,13 +330,23 @@ public class AdminNormalOrderFullCancelService {
 							supplierOrder,
 							reasonText,
 							cancelFromNorm);
+			OrderPresaleCancelRefundService.Outcome presaleOutcome = null;
 			if (!supplierMode && normalOrder != null) {
-				OrderPresaleCancelRefundService.Outcome presaleOutcome =
+				presaleOutcome =
 						orderPresaleCancelRefundService.onPayedCancel(
 								normalOrder, deliveryStatus, reasonText);
-				skipStandardPayedRefund = presaleOutcome.skipStandardPayedRefund();
+				if (presaleOutcome != null) {
+					skipStandardPayedRefund = presaleOutcome.skipStandardPayedRefund();
+				}
 			}
-			if (!skipStandardPayedRefund) {
+			if (presaleOutcome != null
+					&& presaleOutcome.needsReadyRefund()
+					&& presaleOutcome.decision() != null
+					&& !supplierMode
+					&& normalOrder != null) {
+				createPresaleMatrixReadyRefund(
+						companyId, userId, orderId, normalOrder, presaleOutcome.decision());
+			} else if (!skipStandardPayedRefund) {
 				createPayedRefunds(
 						companyId,
 						userId,
@@ -726,6 +746,53 @@ public class AdminNormalOrderFullCancelService {
 		p.put("refund_point", refundPoint);
 		p.put("return_freight", 1);
 		p.put("freight", freightFee);
+		p.put("freight_type", freightType);
+		p.put("pay_type", payType);
+		p.put("refund_type", "1");
+		p.put("refund_channel", refundChannel);
+		p.put("refund_status", "READY");
+		p.put("currency", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("fee_type")));
+		p.put("cur_fee_type", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_type")));
+		p.put("cur_fee_rate", trade.get("cur_fee_rate"));
+		p.put("cur_fee_symbol", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_symbol")));
+		p.put(
+				"cur_pay_fee",
+				"point".equalsIgnoreCase(tradePayType)
+						? String.valueOf(refundPoint)
+						: String.valueOf((int) Math.round(refundFee * doubleVal(trade.get("cur_fee_rate")))));
+		aftersalesRefundService.createRefund(p);
+	}
+
+	/**
+	 * 预售待付尾款取消：按退款矩阵金额建 READY 退款单，等取消审批通过后再打款关单。
+	 * closeOnly（不退定金）也建 0 元 READY，便于走同一审批入口。
+	 */
+	private void createPresaleMatrixReadyRefund(
+			long companyId,
+			long userId,
+			long orderId,
+			NormalOrders normalOrder,
+			cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision decision) {
+		Optional<Map<String, Object>> tradeOpt = orderSuccessTradeReadPort.primarySuccessTrade(companyId, orderId);
+		if (tradeOpt.isEmpty()) {
+			throw new ResourceException("支付信息未找到！");
+		}
+		Map<String, Object> trade = tradeOpt.get();
+		String tradeId = String.valueOf(trade.get("trade_id"));
+		String tradePayType = safe(String.valueOf(trade.get("pay_type")));
+		int refundFee = OrderPresaleCancelRefundService.cashOf(decision);
+		int refundPoint = OrderPresaleCancelRefundService.pointOf(decision);
+		long shopId = normalOrder.getShopId() == null ? 0L : normalOrder.getShopId();
+		long distributorId = normalOrder.getDistributorId() == null ? 0L : normalOrder.getDistributorId();
+		String payType = safe(normalOrder.getPayType());
+		String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
+		String freightType = safe(normalOrder.getFreightType());
+		Map<String, Object> p = baseRefundParams(companyId, userId, orderId, trade, tradeId, shopId, distributorId);
+		p.put("supplier_id", 0L);
+		p.put("refund_fee", refundFee);
+		p.put("refund_point", refundPoint);
+		p.put("return_freight", 0);
+		p.put("freight", 0);
 		p.put("freight_type", freightType);
 		p.put("pay_type", payType);
 		p.put("refund_type", "1");

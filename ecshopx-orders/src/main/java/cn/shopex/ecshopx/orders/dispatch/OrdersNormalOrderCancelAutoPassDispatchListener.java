@@ -76,7 +76,7 @@ public class OrdersNormalOrderCancelAutoPassDispatchListener implements Dispatch
 		if (order == null) {
 			return;
 		}
-		if (!"PAYED".equalsIgnoreCase(safe(order.getOrderStatus()))) {
+		if (!isAutoPassEligibleOrder(order)) {
 			return;
 		}
 		if (!"WAIT_PROCESS".equalsIgnoreCase(safe(order.getCancelStatus()))) {
@@ -119,6 +119,19 @@ public class OrdersNormalOrderCancelAutoPassDispatchListener implements Dispatch
 				break;
 			}
 		}
+	}
+
+	/** 待发货已付，或预售待付尾款（定金已付、主单仍 NOTPAY）。 */
+	private static boolean isAutoPassEligibleOrder(NormalOrders order) {
+		String orderStatus = safe(order.getOrderStatus());
+		if ("PAYED".equalsIgnoreCase(orderStatus)) {
+			return true;
+		}
+		if (!"NOTPAY".equalsIgnoreCase(orderStatus) || !Boolean.TRUE.equals(order.getIsPresale())) {
+			return false;
+		}
+		String payStatus = safe(order.getPayStatus());
+		return "ADVANCE_PAY".equalsIgnoreCase(payStatus) || "TAIL_PAY".equalsIgnoreCase(payStatus);
 	}
 
 	private static Long longObject(Object raw) {

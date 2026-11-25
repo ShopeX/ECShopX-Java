@@ -116,6 +116,39 @@ class OrdersNormalOrderCancelAutoPassDispatchListenerTest {
 	}
 
 	@Test
+	@DisplayName("auto pass: 预售待付尾款 NOTPAY+ADVANCE_PAY 也可 passRefund")
+	void onEvent_presaleAwaitingTail_invokesPassRefund() {
+		long companyId = 7L;
+		long orderId = 88L;
+		Map<String, Object> payload = Map.of("company_id", companyId, "order_id", orderId);
+
+		Map<String, Object> platform = new HashMap<>();
+		platform.put("auto_aftersales", Boolean.TRUE);
+		when(orderValiditySettingRedisReadService.readPlatformSetting(companyId)).thenReturn(platform);
+
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(companyId);
+		order.setOrderId(orderId);
+		order.setIsPresale(true);
+		order.setOrderStatus("NOTPAY");
+		order.setPayStatus("ADVANCE_PAY");
+		order.setCancelStatus("WAIT_PROCESS");
+		order.setOrderType("normal");
+		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
+
+		AftersalesRefund refund = new AftersalesRefund();
+		refund.setRefundStatus("READY");
+		refund.setSupplierId(0L);
+		when(aftersalesRefundService.listReadyCancelRefundsAsc(companyId, orderId, 0L))
+				.thenReturn(List.of(refund))
+				.thenReturn(List.of());
+
+		listener.onEvent(payload);
+
+		verify(adminOrderPassRefundService, times(1)).passRefund(anyMap(), eq(refund), anyMap());
+	}
+
+	@Test
 	@DisplayName("normal_order_cancel listener: auto_aftersales off skips passRefund")
 	void onEvent_whenAutoAftersalesDisabled_neverCallsPassRefund() {
 		long companyId = 7L;
