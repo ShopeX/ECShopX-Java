@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
 import cn.shopex.ecshopx.kaquan.service.vipgrade.VipGradeUserVipGradeGetService;
+import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -8,20 +9,20 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * 会员等级校验实现（ECX-10797）：用户当前 vip_grade_id / grade_id 任一命中配置即通过。
- *
- * <p>⚠️ R2 口径验证点：契约 grade_ids 取自 membercard_grade；双体系并集匹配为过渡口径，
- * 待产品确认后收敛（矩阵 §6 记录）。
+ * 会员等级校验实现（ECX-10797 / ECX-11313）：优先匹配 {@code members.grade_id}
+ *（membercard_grade），付费卡 {@code vip_grade_id} 作为并集过渡口径（R2）。
  */
 @Service
 public class GoodsPresaleMemberGradeCheckerImpl implements GoodsPresaleMemberGradeChecker {
 
-	private static final Set<String> GRADE_KEYS = Set.of("vip_grade_id", "grade_id");
-
 	private final VipGradeUserVipGradeGetService vipGradeUserVipGradeGetService;
+	private final MemberAccountService memberAccountService;
 
-	public GoodsPresaleMemberGradeCheckerImpl(VipGradeUserVipGradeGetService vipGradeUserVipGradeGetService) {
+	public GoodsPresaleMemberGradeCheckerImpl(
+			VipGradeUserVipGradeGetService vipGradeUserVipGradeGetService,
+			MemberAccountService memberAccountService) {
 		this.vipGradeUserVipGradeGetService = vipGradeUserVipGradeGetService;
+		this.memberAccountService = memberAccountService;
 	}
 
 	@Override
@@ -29,15 +30,23 @@ public class GoodsPresaleMemberGradeCheckerImpl implements GoodsPresaleMemberGra
 		if (gradeIds == null || gradeIds.isEmpty()) {
 			return false;
 		}
-		Map<String, Object> userGrade = vipGradeUserVipGradeGetService.userVipGradeGet(companyId, userId, false);
-		if (userGrade == null) {
-			return false;
-		}
 		Set<Long> allowed = new HashSet<>(gradeIds);
-		for (String key : GRADE_KEYS) {
-			Object value = userGrade.get(key);
-			Long gradeId = toLong(value);
-			if (gradeId != null && allowed.contains(gradeId)) {
+
+		Map<String, Object> member = memberAccountService.getMemberInfo(userId, companyId);
+		Long memberGradeId = toLong(member == null ? null : member.get("grade_id"));
+		if (memberGradeId != null && allowed.contains(memberGradeId)) {
+			return true;
+		}
+
+		Map<String, Object> userGrade = vipGradeUserVipGradeGetService.userVipGradeGet(companyId, userId, false);
+		if (userGrade != null) {
+			Long vipGradeId = toLong(userGrade.get("vip_grade_id"));
+			if (vipGradeId != null && allowed.contains(vipGradeId)) {
+				return true;
+			}
+			// 兼容旧实现曾读到的 grade_id（付费卡 map 偶发带出）
+			Long vipSideGradeId = toLong(userGrade.get("grade_id"));
+			if (vipSideGradeId != null && allowed.contains(vipSideGradeId)) {
 				return true;
 			}
 		}

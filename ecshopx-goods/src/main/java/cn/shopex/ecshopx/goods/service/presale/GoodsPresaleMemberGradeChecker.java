@@ -2,7 +2,7 @@ package cn.shopex.ecshopx.goods.service.presale;
 
 import java.util.List;
 
-/** 预售特定会员等级校验端口（ECX-10797 / F-103；R2 口径：membercard_grade / vip_grade 并集匹配）。 */
+/** 预售特定会员等级校验端口（ECX-10797 / F-103 / ECX-11313；members.grade_id 优先，vip_grade_id 并集）。 */
 public interface GoodsPresaleMemberGradeChecker {
 
 	/**
