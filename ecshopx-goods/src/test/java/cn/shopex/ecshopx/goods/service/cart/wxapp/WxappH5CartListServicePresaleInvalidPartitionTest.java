@@ -14,6 +14,15 @@ import org.junit.jupiter.api.Test;
 class WxappH5CartListServicePresaleInvalidPartitionTest {
 
 	@Test
+	void shouldPartitionActivePresaleSkipsFastbuyOnly() {
+		assertThat(WxappH5CartListService.shouldPartitionActivePresale("cart")).isTrue();
+		assertThat(WxappH5CartListService.shouldPartitionActivePresale("offline")).isTrue();
+		assertThat(WxappH5CartListService.shouldPartitionActivePresale(null)).isTrue();
+		assertThat(WxappH5CartListService.shouldPartitionActivePresale("fastbuy")).isFalse();
+		assertThat(WxappH5CartListService.shouldPartitionActivePresale(" fastbuy ")).isFalse();
+	}
+
+	@Test
 	void moveActivePresaleCartLinesMovesMatchingGoodsToInvalid() {
 		Map<String, Object> presale = line(11L, 9001L, 101L);
 		Map<String, Object> normal = line(12L, 9002L, 102L);

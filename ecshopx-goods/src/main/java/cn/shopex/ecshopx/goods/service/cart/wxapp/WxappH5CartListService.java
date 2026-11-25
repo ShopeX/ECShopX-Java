@@ -244,7 +244,18 @@ public class WxappH5CartListService {
 			List<Cart> rows = buildOfflineCartsFromItems(offlineItems, companyId, userId, shopType, shopId, inputData);
 			out.put("total_count", (long) rows.size());
 			assembleCartLinesIntoOut(
-					companyId, userId, shopId, shopType, isCheckout, iscrossborder, isShopScreen, userDevice, inputData, rows, out);
+					companyId,
+					userId,
+					shopId,
+					shopType,
+					cartType,
+					isCheckout,
+					iscrossborder,
+					isShopScreen,
+					userDevice,
+					inputData,
+					rows,
+					out);
 			return out;
 		}
 		if (userId <= 0L) {
@@ -261,6 +272,7 @@ public class WxappH5CartListService {
 						userId,
 						shopId,
 						shopType,
+						cartType,
 						isCheckout,
 						iscrossborder,
 						isShopScreen,
@@ -293,7 +305,18 @@ public class WxappH5CartListService {
 			return out;
 		}
 		assembleCartLinesIntoOut(
-				companyId, userId, shopId, shopType, isCheckout, iscrossborder, isShopScreen, userDevice, inputData, rows, out);
+				companyId,
+				userId,
+				shopId,
+				shopType,
+				cartType,
+				isCheckout,
+				iscrossborder,
+				isShopScreen,
+				userDevice,
+				inputData,
+				rows,
+				out);
 		if (isCheckout && countLinesInValidCartBlocks(out) == 0) {
 			throw new ResourceException("购物车商品不是来自同一个店铺");
 		}
@@ -639,6 +662,7 @@ public class WxappH5CartListService {
 			long userId,
 			long shopId,
 			String shopType,
+			String cartType,
 			boolean isCheckout,
 			int iscrossborder,
 			int isShopScreen,
@@ -708,8 +732,10 @@ public class WxappH5CartListService {
 		partitionCheckoutZeroNumZeroItemStore(isCheckout, validLines, invalidLines, skuByItem);
 		// 对齐 PHP：无可用库存（本地/供应商）的主品移入失效列表
 		partitionZeroStoreValidLines(companyId, validLines, invalidLines, invalidCarts, rows);
-		// 进行中预售须走立即购买，普通购物车列表归入 invalid_cart
-		partitionActivePresaleValidLines(companyId, validLines, invalidLines, invalidCarts, rows, skuByItem);
+		// 进行中预售须走立即购买：仅普通购物车归入 invalid_cart；fastbuy 保留在 valid
+		if (shouldPartitionActivePresale(cartType)) {
+			partitionActivePresaleValidLines(companyId, validLines, invalidLines, invalidCarts, rows, skuByItem);
+		}
 		for (Cart c : invalidCarts) {
 			Long cid = c.getCartId();
 			if (cid == null || cid <= 0L) {
@@ -1193,11 +1219,18 @@ public class WxappH5CartListService {
 		validLines.addAll(stillValid);
 	}
 
-	/**
-	 * 普通购物车：进行中预售商品（enabled 且未 ended）移入 invalid_cart，并参与取消勾选。
-	 * goods_id 优先取行字段，缺失时回退 SKU 行（BASE shopType 窄字段不含 goods_id）。
-	 */
-	private void partitionActivePresaleValidLines(
+		/**
+		 * 仅普通购物车做预售→失效；fastbuy 是预售合法购买路径，不分区。
+		 */
+		static boolean shouldPartitionActivePresale(String cartType) {
+			return !"fastbuy".equals(cartType == null ? "" : cartType.trim());
+		}
+
+		/**
+		 * 普通购物车：进行中预售商品（enabled 且未 ended）移入 invalid_cart，并参与取消勾选。
+		 * goods_id 优先取行字段，缺失时回退 SKU 行（BASE shopType 窄字段不含 goods_id）。
+		 */
+		private void partitionActivePresaleValidLines(
 			long companyId,
 			List<Map<String, Object>> validLines,
 			List<Map<String, Object>> invalidLines,
