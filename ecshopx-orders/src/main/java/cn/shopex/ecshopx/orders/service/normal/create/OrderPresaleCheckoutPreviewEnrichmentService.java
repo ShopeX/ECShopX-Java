@@ -63,25 +63,29 @@ public class OrderPresaleCheckoutPreviewEnrichmentService {
 		od.put("presale_deposit_fee", d);
 		od.put("presale_tail_fee", t);
 
-		int cashPayable;
+		int freight = intVal(od.get("freight_fee"), 0);
+		String receipt = str(od.get("receipt_type"));
+		String deliveryType =
+				"ziti".equals(receipt) ? PresaleFreightPolicy.DELIVERY_ZITI : PresaleFreightPolicy.DELIVERY_EXPRESS;
+		int[] nodeFreight = PresaleFreightPolicy.nodeFreight(presaleType, deliveryType, freight);
+
+		// 现金应付始终回写（含 0）：避免全额积分时前端误用金额字段当待付
 		if ("deposit".equals(presaleType)) {
 			int[] points = PresaleNodeMath.splitPoints(a, pointFee, d);
 			int pDeposit = points[0];
-			int balanceOnDeposit = PresaleNodeMath.clampBalance(d, pDeposit, depositBalanceUse);
-			cashPayable = Math.max(0, d - pDeposit - balanceOnDeposit);
+			int pTail = points[1];
+			int depositAmount = d + nodeFreight[0];
+			int tailAmount = t + nodeFreight[1];
+			int balanceOnDeposit = PresaleNodeMath.clampBalance(depositAmount, pDeposit, depositBalanceUse);
+			int depositCash = Math.max(0, depositAmount - pDeposit - balanceOnDeposit);
+			int tailCash = Math.max(0, tailAmount - pTail);
+			od.put("presale_payable_fee", depositCash);
+			od.put("presale_tail_payable_fee", tailCash);
 		} else {
-			int freight = intVal(od.get("freight_fee"), 0);
-			String receipt = str(od.get("receipt_type"));
-			String deliveryType =
-					"ziti".equals(receipt) ? PresaleFreightPolicy.DELIVERY_ZITI : PresaleFreightPolicy.DELIVERY_EXPRESS;
-			int[] nodeFreight = PresaleFreightPolicy.nodeFreight("full", deliveryType, freight);
 			int fullAmount = a + nodeFreight[0];
 			int[] points = PresaleNodeMath.splitPoints(a, pointFee, 0);
 			int balance = PresaleNodeMath.clampBalance(fullAmount, points[1], depositBalanceUse);
-			cashPayable = Math.max(0, fullAmount - points[1] - balance);
-		}
-		if (cashPayable > 0) {
-			od.put("presale_payable_fee", cashPayable);
+			od.put("presale_payable_fee", Math.max(0, fullAmount - points[1] - balance));
 		}
 	}
 
