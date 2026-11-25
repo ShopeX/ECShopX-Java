@@ -280,13 +280,18 @@
 	</select>
 
 	<!-- 线下转账超时关单候选：无待审核凭证（check_status=0）才可取消。
-	     用 NOT EXISTS 而非 LEFT JOIN：预售同订单有定金/尾款多条凭证，JOIN 会重复计数并让待审核单漏判。 -->
+	     用 NOT EXISTS 而非 LEFT JOIN：预售同订单有定金/尾款多条凭证，JOIN 会重复计数并让待审核单漏判。
+	     预售仅纳入定金/全款未付（pay_status=NOTPAY）；已付定金仍走尾款超时。 -->
 	<sql id="offlinePayCancelableWhere">
 		CAST(o.auto_cancel_time AS UNSIGNED) &lt; #{threshold}
 		AND o.order_status = 'NOTPAY'
 		AND o.order_class IN ('normal', 'shopguide', 'employee_purchase')
 		AND o.pay_type = 'offline_pay'
-		AND (o.is_presale IS NULL OR o.is_presale = 0)
+		AND (
+			o.is_presale IS NULL
+			OR o.is_presale = 0
+			OR (o.is_presale = 1 AND o.pay_status = 'NOTPAY')
+		)
 		AND NOT EXISTS (
 			SELECT 1 FROM offline_payment op
 			WHERE op.order_id = o.order_id

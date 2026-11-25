@@ -18,6 +18,7 @@ import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePor
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
@@ -84,6 +85,7 @@ class NormalOrderCronServiceTest {
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	@Mock OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
 	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	@Mock NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	@Mock OfflinePaymentMapper offlinePaymentMapper;
@@ -354,6 +356,25 @@ class NormalOrderCronServiceTest {
 		service.scheduleCancelOrders();
 		verify(orderCancelItemStoreRestorePort, times(1))
 				.restoreStore(any(ItemInventoryLineContext.class), eq(3));
+		verify(orderPresaleStockReleasePort, never()).release(anyLong(), anyInt());
+	}
+
+	@Test
+	void scheduleCancelOrders_presaleUnpaid_releasesPresaleStockOnly() {
+		NormalOrders order = makeOrder(100L, 1L, 10L, "normal", "wechat", 0, 0);
+		order.setIsPresale(true);
+		order.setPayStatus("NOTPAY");
+		NormalOrdersItems item = makeItem(100L, 1L, 10L, 200L, 3);
+		when(normalOrdersMapper.selectCount(any())).thenReturn(1L);
+		when(normalOrdersMapper.selectList(any())).thenReturn(List.of(order));
+		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
+		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
+
+		service.scheduleCancelOrders();
+
+		verify(orderPresaleStockReleasePort, times(1)).release(200L, 3);
+		verify(orderCancelItemStoreRestorePort, never()).restoreStore(any(), anyInt());
 	}
 
 	// §3 step 5-3-e reduceLimitPerson 限购恢复

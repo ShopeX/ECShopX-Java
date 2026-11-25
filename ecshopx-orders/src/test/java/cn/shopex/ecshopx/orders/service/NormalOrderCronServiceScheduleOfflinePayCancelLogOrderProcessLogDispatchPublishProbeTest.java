@@ -13,10 +13,9 @@ import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
 import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
-import cn.shopex.ecshopx.common.port.order.OrderCancelScdRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
-import cn.shopex.ecshopx.common.port.order.OrderCancelUserDiscountRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -29,6 +28,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
+import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
 import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
@@ -36,7 +36,6 @@ import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -79,9 +78,9 @@ class NormalOrderCronServiceScheduleOfflinePayCancelLogOrderProcessLogDispatchPu
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	@Mock OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
 	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
-	@Mock OrderCancelUserDiscountRestorePort orderCancelUserDiscountRestorePort;
-	@Mock OrderCancelScdRestorePort orderCancelScdRestorePort;
+	@Mock NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	@Mock OfflinePaymentMapper offlinePaymentMapper;
 	@Mock OrderProcessLogPublishPort orderProcessLogPublishPort;
 	@Mock NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
@@ -90,11 +89,8 @@ class NormalOrderCronServiceScheduleOfflinePayCancelLogOrderProcessLogDispatchPu
 
 	@InjectMocks NormalOrderCronService service;
 
-	private final ObjectMapper objectMapper = new ObjectMapper();
-
 	@BeforeEach
-	void injectObjectMapper() {
-		ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
+	void injectOemFlag() {
 		ReflectionTestUtils.setField(service, "oemShuyun", false);
 	}
 

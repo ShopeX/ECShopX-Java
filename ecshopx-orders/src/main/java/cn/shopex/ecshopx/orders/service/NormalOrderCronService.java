@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
+import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
 import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
@@ -83,6 +84,7 @@ public class NormalOrderCronService {
 	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	private final OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
 	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
+	private final OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	private final OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	private final OfflinePaymentMapper offlinePaymentMapper;
@@ -129,19 +131,7 @@ public class NormalOrderCronService {
 		long nowEpoch = System.currentTimeMillis() / 1000L;
 		long autoCancelThreshold = nowEpoch + 60;
 
-		long totalCount = normalOrdersMapper.selectCount(
-				new LambdaQueryWrapper<NormalOrders>()
-						.apply("CAST(auto_cancel_time AS UNSIGNED) < {0}", autoCancelThreshold)
-						.gt(NormalOrders::getAutoCancelTime, "0")
-						.eq(NormalOrders::getOrderStatus, "NOTPAY")
-						.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
-						.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"))
-						// 预售单（ECX-10653）由 OrderPresaleTailTimeoutService 按尾款节点处理：
-						// 通用关单不退款、不回预售库存，会误杀已付定金的单。
-						// 用 OR NULL 兜底：列可空或历史数据缺默认值时 `is_presale = 0` 匹配不到
-						.and(w -> w.isNull(NormalOrders::getIsPresale)
-								.or()
-								.eq(NormalOrders::getIsPresale, false)));
+		long totalCount = normalOrdersMapper.selectCount(autoCancelUnpaidQuery(autoCancelThreshold));
 
 		if (totalCount == 0) {
 			return 0;
@@ -152,16 +142,7 @@ public class NormalOrderCronService {
 
 		for (int i = 1; i <= totalPage; i++) {
 			List<NormalOrders> result = normalOrdersMapper.selectList(
-					new LambdaQueryWrapper<NormalOrders>()
-							.apply("CAST(auto_cancel_time AS UNSIGNED) < {0}", autoCancelThreshold)
-							.gt(NormalOrders::getAutoCancelTime, "0")
-							.eq(NormalOrders::getOrderStatus, "NOTPAY")
-							.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
-							.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"))
-							.and(w -> w.isNull(NormalOrders::getIsPresale)
-									.or()
-									.eq(NormalOrders::getIsPresale, false))
-							.last("LIMIT " + PAGE_SIZE));
+					autoCancelUnpaidQuery(autoCancelThreshold).last("LIMIT " + PAGE_SIZE));
 
 			List<Long> orderIds = result.stream()
 					.map(NormalOrders::getOrderId)
@@ -263,21 +244,29 @@ public class NormalOrderCronService {
 			// 步骤 5-3-e: 逐商品处理库存/限时特惠额度/限购
 			Map<Long, String> receiptTypeByOrderId = result.stream()
 					.collect(Collectors.toMap(NormalOrders::getOrderId, o -> o.getReceiptType() != null ? o.getReceiptType() : "", (a, b) -> a));
+			Map<Long, Boolean> presaleByOrderId = result.stream()
+					.filter(o -> o.getOrderId() != null)
+					.collect(Collectors.toMap(
+							NormalOrders::getOrderId, o -> Boolean.TRUE.equals(o.getIsPresale()), (a, b) -> a));
 			restoreLimitedTimeSaleQuotasOnCancel(result, orderItems, limitedTimeSaleItemIds);
 			for (NormalOrdersItems item : orderItems) {
-				// 商品库存回补（DB + Redis）
+				// 商品库存回补：预售只还 items.presale_stock；普通单还通用库存池
 				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
 					long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-					String receiptType = receiptTypeByOrderId.getOrDefault(orderId, "");
-					orderCancelItemStoreRestorePort.restoreStore(
-							ItemInventoryLineContext.fromOrderLine(
-									item.getCompanyId(),
-									item.getItemId(),
-									item.getSupplierId(),
-									item.getDistributorId(),
-									item.getIsTotalStore(),
-									receiptType),
-							item.getNum());
+					if (Boolean.TRUE.equals(presaleByOrderId.get(orderId))) {
+						orderPresaleStockReleasePort.release(item.getItemId(), item.getNum());
+					} else {
+						String receiptType = receiptTypeByOrderId.getOrDefault(orderId, "");
+						orderCancelItemStoreRestorePort.restoreStore(
+								ItemInventoryLineContext.fromOrderLine(
+										item.getCompanyId(),
+										item.getItemId(),
+										item.getSupplierId(),
+										item.getDistributorId(),
+										item.getIsTotalStore(),
+										receiptType),
+								item.getNum());
+					}
 				}
 
 				// 限购恢复
@@ -299,6 +288,24 @@ public class NormalOrderCronService {
 		}
 
 		return cancelledCount;
+	}
+
+	/**
+	 * 超时未支付关单候选：普通单 + 预售定金/全款未付（{@code pay_status=NOTPAY}）。
+	 * 已付定金的预售（{@code ADVANCE_PAY}/{@code TAIL_PAY}）仍由尾款超时处理，避免通用关单误杀且不退款。
+	 */
+	private static LambdaQueryWrapper<NormalOrders> autoCancelUnpaidQuery(long autoCancelThreshold) {
+		return new LambdaQueryWrapper<NormalOrders>()
+				.apply("CAST(auto_cancel_time AS UNSIGNED) < {0}", autoCancelThreshold)
+				.gt(NormalOrders::getAutoCancelTime, "0")
+				.eq(NormalOrders::getOrderStatus, "NOTPAY")
+				.in(NormalOrders::getOrderClass, List.of("normal", "shopguide", "employee_purchase"))
+				.notIn(NormalOrders::getPayType, List.of("offline_pay", "point"))
+				.and(w -> w.isNull(NormalOrders::getIsPresale)
+						.or()
+						.eq(NormalOrders::getIsPresale, false)
+						.or(p -> p.eq(NormalOrders::getIsPresale, true)
+								.eq(NormalOrders::getPayStatus, "NOTPAY")));
 	}
 
 	/**
@@ -417,20 +424,28 @@ public class NormalOrderCronService {
 			// 4-A-2-a/b/c: 逐商品处理限时特惠额度/库存/限购
 			Map<Long, String> receiptTypeByOrderIdOffline = result.stream()
 					.collect(Collectors.toMap(NormalOrders::getOrderId, o -> o.getReceiptType() != null ? o.getReceiptType() : "", (a, b) -> a));
+			Map<Long, Boolean> presaleByOrderIdOffline = result.stream()
+					.filter(o -> o.getOrderId() != null)
+					.collect(Collectors.toMap(
+							NormalOrders::getOrderId, o -> Boolean.TRUE.equals(o.getIsPresale()), (a, b) -> a));
 			restoreLimitedTimeSaleQuotasOnCancel(result, orderItems, limitedTimeSaleMap.keySet());
 			for (NormalOrdersItems item : orderItems) {
 				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
 					long orderId = item.getOrderId() != null ? item.getOrderId() : 0L;
-					String receiptType = receiptTypeByOrderIdOffline.getOrDefault(orderId, "");
-					orderCancelItemStoreRestorePort.restoreStore(
-							ItemInventoryLineContext.fromOrderLine(
-									item.getCompanyId(),
-									item.getItemId(),
-									item.getSupplierId(),
-									item.getDistributorId(),
-									item.getIsTotalStore(),
-									receiptType),
-							item.getNum());
+					if (Boolean.TRUE.equals(presaleByOrderIdOffline.get(orderId))) {
+						orderPresaleStockReleasePort.release(item.getItemId(), item.getNum());
+					} else {
+						String receiptType = receiptTypeByOrderIdOffline.getOrDefault(orderId, "");
+						orderCancelItemStoreRestorePort.restoreStore(
+								ItemInventoryLineContext.fromOrderLine(
+										item.getCompanyId(),
+										item.getItemId(),
+										item.getSupplierId(),
+										item.getDistributorId(),
+										item.getIsTotalStore(),
+										receiptType),
+								item.getNum());
+					}
 				}
 
 				if (item.getItemId() != null && item.getNum() != null && item.getNum() > 0) {
