@@ -76,6 +76,8 @@ public final class OrderPresaleSnapshotSupport {
 		if (tailEnd != null) {
 			target.put("presale_tail_end", tailEnd);
 		}
+		// C/后管文案用：是否可退定金（只读快照；取消按钮仍只信 can_apply_cancel）
+		target.put("deposit_refundable", depositRefundable(presaleSnapshotJson));
 	}
 
 	public static boolean isPresaleFlag(Object raw) {

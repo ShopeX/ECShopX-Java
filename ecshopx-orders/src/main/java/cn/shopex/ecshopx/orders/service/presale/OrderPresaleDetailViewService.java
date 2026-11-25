@@ -61,11 +61,17 @@ public class OrderPresaleDetailViewService {
 		view.put("presale_type", presaleType);
 		view.put("pay_status", orderRow.get("pay_status"));
 		view.put("order_status", orderRow.get("order_status"));
+		Object snap = orderRow.get("presale_snapshot");
+		String snapshotJson = snap == null ? "" : String.valueOf(snap);
+		Object depositRefundableRaw = orderRow.get("deposit_refundable");
+		boolean depositRefundable =
+				depositRefundableRaw instanceof Boolean b
+						? b
+						: OrderPresaleSnapshotSupport.depositRefundable(snapshotJson);
+		view.put("deposit_refundable", depositRefundable);
 		view.put("nodes", nodeViews(nodes));
 		view.put("progress", progress(nodes));
 		view.put("tail_window", tailWindowFromRow(orderRow));
-		Object snap = orderRow.get("presale_snapshot");
-		String snapshotJson = snap == null ? "" : String.valueOf(snap);
 		view.put("shipping", orderPresaleEstimatedShipService.buildShipping(snapshotJson, nodes));
 		return view;
 	}
@@ -87,6 +93,7 @@ public class OrderPresaleDetailViewService {
 		view.put("presale_type", presaleType);
 		view.put("pay_status", order.getPayStatus());
 		view.put("order_status", order.getOrderStatus());
+		view.put("deposit_refundable", OrderPresaleSnapshotSupport.depositRefundable(order.getPresaleSnapshot()));
 		view.put("nodes", nodeViews(nodes));
 		view.put("progress", progress(nodes));
 		view.put("tail_window", tailWindow(order.getPresaleSnapshot()));

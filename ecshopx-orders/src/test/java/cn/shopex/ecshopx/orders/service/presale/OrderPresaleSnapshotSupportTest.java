@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 class OrderPresaleSnapshotSupportTest {
 
 	private static final String SNAPSHOT =
-			"{\"presale_type\":\"deposit\",\"tail_start\":1790000000,\"tail_end\":1790008640}";
+			"{\"presale_type\":\"deposit\",\"deposit_refundable\":true,\"tail_start\":1790000000,\"tail_end\":1790008640}";
 
 	@Test
 	void parsesShipRuleFields() {
@@ -41,6 +41,15 @@ class OrderPresaleSnapshotSupportTest {
 				.containsEntry("is_presale", true)
 				.containsEntry("presale_type", "deposit")
 				.containsEntry("presale_tail_start", 1790000000)
-				.containsEntry("presale_tail_end", 1790008640);
+				.containsEntry("presale_tail_end", 1790008640)
+				.containsEntry("deposit_refundable", true);
+	}
+
+	@Test
+	void putListPresaleFieldsDepositRefundableDefaultsFalse() {
+		Map<String, Object> m = new LinkedHashMap<>();
+		OrderPresaleSnapshotSupport.putListPresaleFields(
+				m, true, "{\"presale_type\":\"deposit\",\"tail_start\":1,\"tail_end\":2}");
+		assertThat(m).containsEntry("deposit_refundable", false);
 	}
 }

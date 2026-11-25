@@ -83,12 +83,13 @@ class OrderPresaleDetailViewServiceTest {
 	void detailIncludesTailWindowFromSnapshot() {
 		NormalOrders o = order("ADVANCE_PAY", "NOTPAY", "NO_APPLY_CANCEL");
 		o.setPresaleSnapshot(
-				"{\"presale_type\":\"deposit\",\"tail_start\":1790000000,\"tail_end\":1790008640}");
+				"{\"presale_type\":\"deposit\",\"deposit_refundable\":true,\"tail_start\":1790000000,\"tail_end\":1790008640}");
 		when(orderMapper.selectOne(any())).thenReturn(o);
 		when(nodeMapper.selectList(any())).thenReturn(List.of(node("deposit", "PAYED"), node("tail", "NOTPAY")));
 
 		Map<String, Object> view = service.detail(COMPANY_ID, ORDER_ID);
 
+		assertThat(view.get("deposit_refundable")).isEqualTo(true);
 		assertThat((Map<String, Object>) view.get("tail_window"))
 				.containsEntry("tail_start", 1790000000)
 				.containsEntry("tail_end", 1790008640);
@@ -168,6 +169,7 @@ class OrderPresaleDetailViewServiceTest {
 		assertThat(block).isNotNull();
 		assertThat(block).doesNotContainKey("invoice");
 		assertThat(block.get("nodes")).asList().hasSize(2);
+		assertThat(block.get("deposit_refundable")).isEqualTo(false);
 		assertThat((Map<String, Object>) block.get("tail_window"))
 				.containsEntry("tail_start", 1790000000);
 	}
