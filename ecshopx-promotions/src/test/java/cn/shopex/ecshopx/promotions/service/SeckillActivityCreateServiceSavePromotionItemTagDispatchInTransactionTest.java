@@ -123,7 +123,8 @@ class SeckillActivityCreateServiceSavePromotionItemTagDispatchInTransactionTest 
 						new ObjectMapper(),
 						tagPublisher,
 						shelvesPublisher,
-						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class));
+						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class),
+				mock(PresalePromotionItemGuard.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))
@@ -246,7 +247,8 @@ class SeckillActivityCreateServiceSavePromotionItemTagDispatchInTransactionTest 
 						new ObjectMapper(),
 						tagPublisher,
 						shelvesPublisher,
-						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class));
+						mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class),
+				mock(PresalePromotionItemGuard.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))

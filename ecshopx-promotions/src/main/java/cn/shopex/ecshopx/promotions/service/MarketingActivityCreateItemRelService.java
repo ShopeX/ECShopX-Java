@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.promotions.service;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.goods.MarketingActivityCatalogAccess;
+import cn.shopex.ecshopx.common.goods.PresalePromotionStackPolicy;
 import cn.shopex.ecshopx.promotions.domain.MarketingActivityItems;
 import cn.shopex.ecshopx.promotions.domain.MarketingGiftItems;
 import cn.shopex.ecshopx.promotions.mapper.MarketingActivityItemsMapper;
@@ -39,14 +40,17 @@ public class MarketingActivityCreateItemRelService {
 	private final MarketingActivityItemsMapper marketingActivityItemsMapper;
 	private final MarketingGiftItemsMapper marketingGiftItemsMapper;
 	private final MarketingActivityCatalogAccess marketingActivityCatalogAccess;
+	private final PresalePromotionItemGuard presalePromotionItemGuard;
 
 	public MarketingActivityCreateItemRelService(
 			MarketingActivityItemsMapper marketingActivityItemsMapper,
 			MarketingGiftItemsMapper marketingGiftItemsMapper,
-			MarketingActivityCatalogAccess marketingActivityCatalogAccess) {
+			MarketingActivityCatalogAccess marketingActivityCatalogAccess,
+			PresalePromotionItemGuard presalePromotionItemGuard) {
 		this.marketingActivityItemsMapper = marketingActivityItemsMapper;
 		this.marketingGiftItemsMapper = marketingGiftItemsMapper;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
+		this.presalePromotionItemGuard = presalePromotionItemGuard;
 	}
 
 	public void createMarketingItemRel(Map<String, Object> activityRow, Map<String, Object> params) {
@@ -61,6 +65,11 @@ public class MarketingActivityCreateItemRelService {
 		if (useBound == 1) {
 			params.put("item_type", "normal");
 			itemTypeForJob = "normal";
+			String mt = String.valueOf(params.get("marketing_type"));
+			if (PresalePromotionStackPolicy.blocksPresaleOnItemSelect(mt)) {
+				presalePromotionItemGuard.assertNoActivePresaleItems(
+						companyId, itemIds, "预售商品不可加入该促销活动");
+			}
 		}
 		String defaultItemName = "";
 		if (useBound == 2) {
@@ -167,6 +176,9 @@ public class MarketingActivityCreateItemRelService {
 				}
 			}
 		}
+		// ECX-11325：赠品/加价购品一律排斥预售（含满赠、加价购）
+		presalePromotionItemGuard.assertNoActivePresaleItems(
+				companyId, giftItemIds, "预售商品不可设为促销赠品");
 		Map<String, Object> skuResult = marketingActivityCatalogAccess.loadSkuItemsList(companyId, giftItemIds);
 		@SuppressWarnings("unchecked")
 		List<Map<String, Object>> skuList = (List<Map<String, Object>>) skuResult.get("list");

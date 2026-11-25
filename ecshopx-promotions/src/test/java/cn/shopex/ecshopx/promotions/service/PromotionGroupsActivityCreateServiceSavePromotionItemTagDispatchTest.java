@@ -137,7 +137,8 @@ class PromotionGroupsActivityCreateServiceSavePromotionItemTagDispatchTest {
 						validationService,
 						tagPublisher,
 						postCommitJobs,
-						relGoodsWriteService);
+						relGoodsWriteService,
+				mock(PresalePromotionItemGuard.class));
 
 		PlatformTransactionManager txMgr = mock(PlatformTransactionManager.class);
 		when(txMgr.getTransaction(any()))

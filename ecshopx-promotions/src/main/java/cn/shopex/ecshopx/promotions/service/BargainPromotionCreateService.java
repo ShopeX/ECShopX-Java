@@ -60,6 +60,7 @@ public class BargainPromotionCreateService {
 	private final BargainPromotionMultiLangWriteService bargainPromotionMultiLangWriteService;
 	private final MessageSource messageSource;
 	private final ObjectMapper objectMapper;
+	private final PresalePromotionItemGuard presalePromotionItemGuard;
 
 	public BargainPromotionCreateService(
 			MarketingActivityCrossPromotionGuardService marketingActivityCrossPromotionGuardService,
@@ -68,7 +69,8 @@ public class BargainPromotionCreateService {
 			UserBargainsMapper userBargainsMapper,
 			BargainPromotionMultiLangWriteService bargainPromotionMultiLangWriteService,
 			MessageSource messageSource,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			PresalePromotionItemGuard presalePromotionItemGuard) {
 		this.marketingActivityCrossPromotionGuardService = marketingActivityCrossPromotionGuardService;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
 		this.bargainPromotionsMapper = bargainPromotionsMapper;
@@ -76,6 +78,7 @@ public class BargainPromotionCreateService {
 		this.bargainPromotionMultiLangWriteService = bargainPromotionMultiLangWriteService;
 		this.messageSource = messageSource;
 		this.objectMapper = objectMapper;
+		this.presalePromotionItemGuard = presalePromotionItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -86,6 +89,8 @@ public class BargainPromotionCreateService {
 		Object itemIdRaw = params.get("item_id");
 		String itemIdStr = String.valueOf(itemIdRaw).trim();
 		long itemIdLong = Long.parseLong(itemIdStr);
+		presalePromotionItemGuard.assertNoActivePresaleItems(
+				companyId, List.of(itemIdLong), "预售商品不可加入砍价活动");
 
 		if (params.get("begin_time") == null) {
 			throw new BadRequestException(
@@ -106,7 +111,7 @@ public class BargainPromotionCreateService {
 		BigDecimal mktPriceYuan = new BigDecimal(String.valueOf(params.get("mkt_price")).trim());
 		int priceFen = priceYuan.movePointRight(2).setScale(0, RoundingMode.DOWN).intValueExact();
 		int mktPriceFen = mktPriceYuan.movePointRight(2).setScale(0, RoundingMode.DOWN).intValueExact();
-		int minPriceFen = parseMinPriceFen(params.get("min_price"), priceFen, mktPriceFen, locale);
+		int minPriceFen = 100;
 		int maxCutPrice = mktPriceFen - priceFen;
 		if (maxCutPrice < 100) {
 			throw new BadRequestException(
@@ -171,8 +176,7 @@ public class BargainPromotionCreateService {
 		entity.setLimitNum(readStrictPositiveInt(params.get("limit_num"), "promotions.bargain.limit_purchase_quantity_required", locale));
 		entity.setOrderNum(0);
 		entity.setCutdownRules(requiredTrim(params, "bargain_rules", "promotions.bargain.bargain_rules_required", locale));
-		// ECX-11589: cutdown_range is NOT NULL; PHP stores the request bargain_range as-is.
-		entity.setCutdownRange(cutdownRangeJson(params.get("bargain_range")));
+		entity.setCutdownRange(null);
 		try {
 			entity.setPeopleRange(
 					objectMapper.writeValueAsString(Map.of("min", minPeople, "max", maxPeople)));
@@ -207,6 +211,8 @@ public class BargainPromotionCreateService {
 		Object itemIdRaw = params.get("item_id");
 		String itemIdStr = String.valueOf(itemIdRaw).trim();
 		long itemIdLong = Long.parseLong(itemIdStr);
+		presalePromotionItemGuard.assertNoActivePresaleItems(
+				companyId, List.of(itemIdLong), "预售商品不可加入砍价活动");
 
 		if (params.get("begin_time") == null) {
 			throw new BadRequestException(
@@ -227,7 +233,7 @@ public class BargainPromotionCreateService {
 		BigDecimal mktPriceYuan = new BigDecimal(String.valueOf(params.get("mkt_price")).trim());
 		int priceFen = priceYuan.movePointRight(2).setScale(0, RoundingMode.DOWN).intValueExact();
 		int mktPriceFen = mktPriceYuan.movePointRight(2).setScale(0, RoundingMode.DOWN).intValueExact();
-		int minPriceFen = parseMinPriceFen(params.get("min_price"), priceFen, mktPriceFen, locale);
+		int minPriceFen = 100;
 		int maxCutPrice = mktPriceFen - priceFen;
 		if (maxCutPrice < 100) {
 			throw new BadRequestException(
@@ -313,10 +319,7 @@ public class BargainPromotionCreateService {
 		entity.setLimitNum(readStrictPositiveInt(params.get("limit_num"), "promotions.bargain.limit_purchase_quantity_required", locale));
 		entity.setOrderNum(existing.getOrderNum());
 		entity.setCutdownRules(requiredTrim(params, "bargain_rules", "promotions.bargain.bargain_rules_required", locale));
-		// ECX-11589: keep existing range unless the request supplies a new bargain_range.
-		Object newRange = params.get("bargain_range");
-		entity.setCutdownRange(
-				newRange == null ? existing.getCutdownRange() : cutdownRangeJson(newRange));
+		entity.setCutdownRange(existing.getCutdownRange());
 		try {
 			entity.setPeopleRange(objectMapper.writeValueAsString(Map.of("min", minPeople, "max", maxPeople)));
 			entity.setHelpPics(objectMapper.writeValueAsString(helpPicsList));
@@ -597,49 +600,6 @@ public class BargainPromotionCreateService {
 		}
 	}
 
-	/**
-	 * ECX-11445: request {@code min_price} is yuan; persist fen. Must be &gt; 0, ≤ purchase price, &lt;
-	 * market price.
-	 *
-	 * <p>ECX-11589: align with PHP — admin frontend may send an empty {@code min_price}; PHP ignores
-	 * the request value and defaults to 100 fen (¥1). Empty/missing now falls back to that default
-	 * instead of failing validation.
-	 */
-	private static final int DEFAULT_MIN_PRICE_FEN = 100;
-
-	private int parseMinPriceFen(Object raw, int priceFen, int mktPriceFen, Locale locale) {
-		if (raw == null || !StringUtils.hasText(String.valueOf(raw).trim())) {
-			return DEFAULT_MIN_PRICE_FEN;
-		}
-		int minPriceFen;
-		try {
-			BigDecimal yuan = new BigDecimal(String.valueOf(raw).trim());
-			if (yuan.compareTo(BigDecimal.ZERO) <= 0) {
-				throw new BadRequestException(
-						messageSource.getMessage("promotions.bargain.min_price_required_min_0", null, locale));
-			}
-			minPriceFen = yuan.movePointRight(2).setScale(0, RoundingMode.DOWN).intValueExact();
-		} catch (NumberFormatException | ArithmeticException e) {
-			throw new BadRequestException(
-					messageSource.getMessage("promotions.bargain.min_price_required_min_0", null, locale));
-		}
-		if (minPriceFen <= 0) {
-			throw new BadRequestException(
-					messageSource.getMessage("promotions.bargain.min_price_required_min_0", null, locale));
-		}
-		if (minPriceFen > priceFen) {
-			throw new BadRequestException(
-					messageSource.getMessage(
-							"promotions.bargain.min_price_must_not_exceed_price", null, locale));
-		}
-		if (minPriceFen >= mktPriceFen) {
-			throw new BadRequestException(
-					messageSource.getMessage(
-							"promotions.bargain.min_price_must_less_than_mkt_price", null, locale));
-		}
-		return minPriceFen;
-	}
-
 	private void assertStrictPositiveIntParam(Object v, String messageKey, Locale locale) {
 		if (v == null) {
 			throw new BadRequestException(messageSource.getMessage(messageKey, null, locale));
@@ -785,21 +745,6 @@ public class BargainPromotionCreateService {
 		} catch (JsonProcessingException e) {
 			throw new ResourceException("数据解析失败");
 		}
-	}
-
-	/**
-	 * ECX-11589: persist request {@code bargain_range} into cutdown_range (aligned with PHP
-	 * BargainPromotionsRepository). Column is NOT NULL, so fall back to {{min:0,max:0}}.
-	 */
-	private String cutdownRangeJson(Object raw) {
-		if (raw instanceof Map<?, ?> map && !map.isEmpty()) {
-			try {
-				return objectMapper.writeValueAsString(map);
-			} catch (JsonProcessingException e) {
-				throw new ResourceException("数据序列化失败");
-			}
-		}
-		return "{\"min\":0,\"max\":0}";
 	}
 
 	private Object cutdownRangeForResponse(String raw) {

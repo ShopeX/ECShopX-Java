@@ -17,9 +17,12 @@
 package cn.shopex.ecshopx.promotions.service;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.goods.PresalePromotionStackPolicy;
 import cn.shopex.ecshopx.promotions.domain.BargainPromotions;
 import cn.shopex.ecshopx.promotions.domain.LimitItemPromotions;
+import cn.shopex.ecshopx.promotions.domain.MarketingActivity;
 import cn.shopex.ecshopx.promotions.domain.MarketingActivityItems;
+import cn.shopex.ecshopx.promotions.domain.MarketingGiftItems;
 import cn.shopex.ecshopx.promotions.domain.MemberPrice;
 import cn.shopex.ecshopx.promotions.domain.PackageItemPromotions;
 import cn.shopex.ecshopx.promotions.domain.PackagePromotions;
@@ -28,6 +31,8 @@ import cn.shopex.ecshopx.promotions.domain.SeckillRelGoods;
 import cn.shopex.ecshopx.promotions.mapper.BargainPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.LimitItemPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.MarketingActivityItemsMapper;
+import cn.shopex.ecshopx.promotions.mapper.MarketingActivityMapper;
+import cn.shopex.ecshopx.promotions.mapper.MarketingGiftItemsMapper;
 import cn.shopex.ecshopx.promotions.mapper.MemberPriceMapper;
 import cn.shopex.ecshopx.promotions.mapper.PackageItemPromotionsMapper;
 import cn.shopex.ecshopx.promotions.mapper.PackagePromotionsMapper;
@@ -37,10 +42,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -50,6 +57,8 @@ public class ItemCreatePromotionGuardService {
 	private final PromotionGroupsActivityMapper promotionGroupsActivityMapper;
 	private final LimitItemPromotionsMapper limitItemPromotionsMapper;
 	private final MarketingActivityItemsMapper marketingActivityItemsMapper;
+	private final MarketingGiftItemsMapper marketingGiftItemsMapper;
+	private final MarketingActivityMapper marketingActivityMapper;
 	private final PackagePromotionsMapper packagePromotionsMapper;
 	private final PackageItemPromotionsMapper packageItemPromotionsMapper;
 	private final BargainPromotionsMapper bargainPromotionsMapper;
@@ -61,6 +70,8 @@ public class ItemCreatePromotionGuardService {
 			PromotionGroupsActivityMapper promotionGroupsActivityMapper,
 			LimitItemPromotionsMapper limitItemPromotionsMapper,
 			MarketingActivityItemsMapper marketingActivityItemsMapper,
+			MarketingGiftItemsMapper marketingGiftItemsMapper,
+			MarketingActivityMapper marketingActivityMapper,
 			PackagePromotionsMapper packagePromotionsMapper,
 			PackageItemPromotionsMapper packageItemPromotionsMapper,
 			BargainPromotionsMapper bargainPromotionsMapper,
@@ -70,6 +81,8 @@ public class ItemCreatePromotionGuardService {
 		this.promotionGroupsActivityMapper = promotionGroupsActivityMapper;
 		this.limitItemPromotionsMapper = limitItemPromotionsMapper;
 		this.marketingActivityItemsMapper = marketingActivityItemsMapper;
+		this.marketingGiftItemsMapper = marketingGiftItemsMapper;
+		this.marketingActivityMapper = marketingActivityMapper;
 		this.packagePromotionsMapper = packagePromotionsMapper;
 		this.packageItemPromotionsMapper = packageItemPromotionsMapper;
 		this.bargainPromotionsMapper = bargainPromotionsMapper;
@@ -93,6 +106,74 @@ public class ItemCreatePromotionGuardService {
 				.eq(MarketingActivityItems::getMarketingType, "full_gift")
 				.ge(MarketingActivityItems::getEndTime, now));
 		return c != null && c > 0;
+	}
+
+	/**
+	 * 是否被未结束且「不可与预售叠加」的营销主品引用（ECX-11325：排除满减/满折）。
+	 */
+	public boolean hasActiveBlockedMarketingBinding(long companyId, List<Long> itemIds, int now) {
+		List<Long> normItemIds = distinctPositive(itemIds);
+		if (normItemIds.isEmpty()) {
+			return false;
+		}
+		Long c = marketingActivityItemsMapper.selectCount(new LambdaQueryWrapper<MarketingActivityItems>()
+				.eq(MarketingActivityItems::getCompanyId, companyId)
+				.in(MarketingActivityItems::getItemId, normItemIds)
+				.notIn(
+						MarketingActivityItems::getMarketingType,
+						PresalePromotionStackPolicy.STACKABLE_MARKETING_TYPES)
+				.ge(MarketingActivityItems::getEndTime, now));
+		return c != null && c > 0;
+	}
+
+	/**
+	 * 是否作为未结束营销活动的赠品/加价购品（{@code promotions_marketing_gift_items}）被引用。
+	 */
+	public boolean hasActiveMarketingGiftBinding(long companyId, List<Long> itemIds, int now) {
+		List<Long> normItemIds = distinctPositive(itemIds);
+		if (normItemIds.isEmpty()) {
+			return false;
+		}
+		List<MarketingGiftItems> giftRows = marketingGiftItemsMapper.selectList(
+				new LambdaQueryWrapper<MarketingGiftItems>()
+						.eq(MarketingGiftItems::getCompanyId, companyId)
+						.in(MarketingGiftItems::getItemId, normItemIds));
+		if (giftRows == null || giftRows.isEmpty()) {
+			return false;
+		}
+		Set<Long> marketingIds = new HashSet<>();
+		for (MarketingGiftItems row : giftRows) {
+			if (row.getMarketingId() != null && row.getMarketingId() > 0) {
+				marketingIds.add(row.getMarketingId());
+			}
+		}
+		if (marketingIds.isEmpty()) {
+			return false;
+		}
+		Long c = marketingActivityMapper.selectCount(new LambdaQueryWrapper<MarketingActivity>()
+				.eq(MarketingActivity::getCompanyId, companyId)
+				.in(MarketingActivity::getMarketingId, marketingIds)
+				.ge(MarketingActivity::getEndTime, now));
+		return c != null && c > 0;
+	}
+
+	/**
+	 * 开启预售前：黑名单营销主品/赠品 + 秒杀/拼团/套餐/砍价未结束引用 → 硬拒绝（限购仍走确认剔除流，此处不查）。
+	 */
+	public void assertNoBlockingPromotionsForEnablePresale(
+			long companyId, List<Long> itemIds, List<Long> goodsIds, int now) {
+		List<Long> normItemIds = distinctPositive(itemIds);
+		List<Long> normGoodsIds = distinctPositive(goodsIds == null ? List.of() : goodsIds);
+		long nowL = now;
+		if (hasActiveBlockedMarketingBinding(companyId, normItemIds, now)
+				|| hasActiveMarketingGiftBinding(companyId, normItemIds, now)
+				|| existsSeckillRelNotFinished(companyId, normItemIds, now)
+				|| (!normGoodsIds.isEmpty() && existsGroupActivityNotFinished(normGoodsIds, nowL))
+				|| (!normGoodsIds.isEmpty() && existsPackageMainNotFinished(companyId, normGoodsIds, now))
+				|| existsPackageItemNotFinished(companyId, normItemIds, now)
+				|| existsBargainNotFinished(companyId, normItemIds, nowL)) {
+			throw new ResourceException("当前商品仍在促销活动中，请先移出后再开启预售");
+		}
 	}
 
 	public void checkNotFinishedActivityValid(long companyId, boolean isGift, List<Long> itemIds, List<Long> goodsIds) {

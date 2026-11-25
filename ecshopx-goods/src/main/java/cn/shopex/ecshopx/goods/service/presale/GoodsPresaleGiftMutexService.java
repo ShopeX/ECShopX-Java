@@ -36,7 +36,9 @@ public class GoodsPresaleGiftMutexService {
 		this.promotionGuardService = promotionGuardService;
 	}
 
-	/** AC-001：开启预售前的赠品互斥校验（SKU 标记或满赠活动引用任一命中即拒绝）。 */
+	/**
+	 * 开启预售前互斥：SKU 赠品标记（F-210）+ 黑名单促销/秒杀/拼团/套餐/砍价未结束引用（ECX-11325，硬拒绝）。
+	 */
 	public void assertCanEnablePresale(long companyId, long goodsId) {
 		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
 		boolean giftFlagOn = skus.stream().anyMatch(it -> Boolean.TRUE.equals(it.getIsGift()));
@@ -45,9 +47,12 @@ public class GoodsPresaleGiftMutexService {
 		}
 		List<Long> itemIds = skus.stream().map(Items::getItemId).toList();
 		int now = (int) Instant.now().getEpochSecond();
+		// 兼容 F-210 文案：仅满赠主品引用时仍提示关闭赠品
 		if (promotionGuardService.hasActiveFullGiftBinding(companyId, itemIds, now)) {
 			throw new ResourceException("当前商品已开启赠品，请先关闭赠品后再开启预售");
 		}
+		promotionGuardService.assertNoBlockingPromotionsForEnablePresale(
+				companyId, itemIds, List.of(goodsId), now);
 	}
 
 	/** AC-002/AC-003：开启/批量开启赠品前的预售互斥校验（服务端原子拒绝，不部分更新）。 */

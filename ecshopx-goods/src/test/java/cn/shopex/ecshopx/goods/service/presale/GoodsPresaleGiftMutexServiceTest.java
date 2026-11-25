@@ -78,6 +78,22 @@ class GoodsPresaleGiftMutexServiceTest {
 		assertThatCode(() -> service.assertCanEnablePresale(COMPANY_ID, GOODS_ID)).doesNotThrowAnyException();
 	}
 
+	/** ECX-11325：非满赠黑名单促销引用时开预售硬拒绝。 */
+	@Test
+	void enablePresaleRejectedWhenBlockedPromotionBinding() {
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(false)));
+		when(promotionGuardService.hasActiveFullGiftBinding(eq(COMPANY_ID), anyList(), anyInt()))
+				.thenReturn(false);
+		org.mockito.Mockito.doThrow(new ResourceException("当前商品仍在促销活动中，请先移出后再开启预售"))
+				.when(promotionGuardService)
+				.assertNoBlockingPromotionsForEnablePresale(eq(COMPANY_ID), anyList(), anyList(), anyInt());
+
+		assertThatThrownBy(() -> service.assertCanEnablePresale(COMPANY_ID, GOODS_ID))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("仍在促销活动中");
+	}
+
 	/** F-210 AC-002/003：预售进行中时开启赠品被拒绝；未开预售时放行。 */
 	@Test
 	void enableGiftRejectedWhenPresaleActive() {

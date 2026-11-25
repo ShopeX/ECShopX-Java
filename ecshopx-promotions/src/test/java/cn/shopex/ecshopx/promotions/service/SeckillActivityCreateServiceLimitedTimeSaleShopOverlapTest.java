@@ -212,7 +212,8 @@ class SeckillActivityCreateServiceLimitedTimeSaleShopOverlapTest {
 				new ObjectMapper(),
 				tagPublisher,
 				mock(SalespersonItemsShelvesJobDispatchPublisher.class),
-				mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class));
+				mock(cn.shopex.ecshopx.members.service.systemtag.MemberAudienceTagValidator.class),
+				mock(PresalePromotionItemGuard.class));
 	}
 
 	private static void initSync() {
