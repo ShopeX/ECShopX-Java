@@ -546,6 +546,15 @@ public class WxappPaymentService {
 			Object resultPayType = payResult.get("pay_type");
 			orderInfo.put("pay_type", resultPayType == null ? "" : String.valueOf(resultPayType));
 		}
+		// 去支付金额（预售=节点现金）；order_info.total_fee 仍是整单，勿当转账金额
+		Object payFeeObj = payResult.get("pay_fee");
+		if (payFeeObj == null) {
+			payFeeObj = data.get("pay_fee");
+			payResult.put("pay_fee", payFeeObj);
+		}
+		if (Boolean.TRUE.equals(orderInfo.get("is_presale")) && payFeeObj != null) {
+			orderInfo.put("presale_payable_fee", payFeeObj);
+		}
 		payResult.put("order_id", orderIdCanonicalStr);
 		payResult.put("team_id", orderInfo.get("team_id"));
 		payResult.put("order_info", orderInfo);
