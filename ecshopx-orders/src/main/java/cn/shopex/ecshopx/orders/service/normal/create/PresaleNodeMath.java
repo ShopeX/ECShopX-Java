@@ -3,10 +3,13 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 /**
  * 预售节点金额与抵扣分摊数学（ECX-10824 / F-206 + 开发逻辑整理 §7，纯函数便于验证）。
  *
- * <p>口径（2026-11-04/05 产品拍板）：
+ * <p>口径（2026-11-04/05 产品拍板 + ECX-11325 金额定金优惠分摊）：
  * · 优惠后应付总额 A = 原价合计 − 营销优惠（优惠券/满减/满折；会员折扣排除，记 0）；
- * · 定金 D：比例模式 = floor(A × 比例 / 100)，金额模式 = min(配置金额, A)；
- *   A>0 时 D 至少 1 分；尾款 T = A − D（差额归尾款，D+T=A，AC-002）；
+ * · 定金 D：
+ *   比例模式 = floor(A × 比例 / 100)；
+ *   金额模式 = 配置定金按「配置额:原价」比例分摊营销优惠后，D = 配置额 − 定金分摊优惠，
+ *   差额归尾款（与积分 D:A 分摊同形，舍入向下）；
+ *   A&gt;0 时 D 至少 1 分；尾款 T = A − D（D+T=A，AC-002）；
  * · 积分 P（分，1 积分=1 分）：付定金时一次性抵扣，按 D:A 比例分摊；
  *   P=0 时 P定金=0；P&gt;0 时 P定金 = min(D, max(1, floor(P × D / A)))，P尾款 = P − P定金（尾款节点不再用积分，预写快照）；
  *   P ≥ A（全额积分覆盖）时定金/尾款节点全额覆盖（P定金=D、P尾款=A−D）；
@@ -21,13 +24,15 @@ public final class PresaleNodeMath {
 	public static int[] splitPayable(
 			String presaleType, int baseItemFee, int marketingDiscount,
 			String depositMode, Integer depositRatio, Integer depositAmountConfig) {
-		int a = Math.max(0, baseItemFee - Math.max(0, marketingDiscount));
+		int base = Math.max(0, baseItemFee);
+		int discount = Math.max(0, Math.min(Math.max(0, marketingDiscount), base));
+		int a = base - discount;
 		if (!"deposit".equals(presaleType)) {
 			return new int[] {a, 0, 0};
 		}
 		int d;
 		if ("amount".equals(depositMode) && depositAmountConfig != null) {
-			d = Math.min(depositAmountConfig, a);
+			d = splitAmountModeDeposit(base, discount, a, depositAmountConfig);
 		} else if (depositRatio != null) {
 			d = (int) Math.floor((long) a * depositRatio / 100.0);
 		} else {
@@ -38,6 +43,26 @@ public final class PresaleNodeMath {
 		}
 		d = Math.min(d, a);
 		return new int[] {a, d, a - d};
+	}
+
+	/**
+	 * 金额定金：按配置额占原价比例分摊营销优惠；定金应付 = 配置额 − 定金分摊额。
+	 * 配置额先钳到原价；无原价时定金 0。
+	 */
+	static int splitAmountModeDeposit(int base, int discount, int a, int depositAmountConfig) {
+		if (base <= 0 || a <= 0) {
+			return 0;
+		}
+		int d0 = Math.min(Math.max(0, depositAmountConfig), base);
+		if (d0 <= 0) {
+			return 0;
+		}
+		if (discount <= 0) {
+			return Math.min(d0, a);
+		}
+		int dDiscount = (int) Math.floor((long) discount * d0 / (double) base);
+		dDiscount = Math.min(dDiscount, discount);
+		return Math.max(0, d0 - dDiscount);
 	}
 
 	/** 积分分摊：P 需先 cap 到 A；返回 [pDeposit, pTail]（金额分）。D=0 时全归尾款。 */

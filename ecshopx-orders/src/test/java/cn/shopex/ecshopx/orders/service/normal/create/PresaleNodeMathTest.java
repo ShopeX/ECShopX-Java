@@ -21,14 +21,31 @@ class PresaleNodeMathTest {
 		assertThat(r).containsExactly(17000, 5100, 11900);
 	}
 
-	/** 金额模式：优惠后 A 低于配置金额时钳到 A（保证 D+T=A 且不产生负尾款）。 */
+	/**
+	 * 金额模式：营销优惠按「配置定金:原价」比例分摊；原价 100、定金配置 5、优惠 90 →
+	 * 定金分摊 4.5→4（分）、D=1、A=10、T=9。
+	 */
 	@Test
-	void splitPayableAmountModeClampedToPayable() {
+	void splitPayableAmountModeAllocatesDiscountByDepositShare() {
 		int[] r = PresaleNodeMath.splitPayable("deposit", 10000, 9000, "amount", null, 500);
-		assertThat(r).containsExactly(1000, 500, 500);
+		assertThat(r).containsExactly(1000, 50, 950);
 
 		int[] r2 = PresaleNodeMath.splitPayable("deposit", 10000, 9999, "amount", null, 500);
 		assertThat(r2).containsExactly(1, 1, 0);
+	}
+
+	/** 金额模式：原价 10、定金 5、券 5 → 定金/尾款各吃 2.5，D=T=2.5。 */
+	@Test
+	void splitPayableAmountModeHalfDepositWithHalfCoupon() {
+		int[] r = PresaleNodeMath.splitPayable("deposit", 1000, 500, "amount", null, 500);
+		assertThat(r).containsExactly(500, 250, 250);
+	}
+
+	/** 金额模式：定金很小且优惠极大时 A&gt;0 仍保底 1 分。 */
+	@Test
+	void splitPayableAmountModeKeepsMinimumOneFen() {
+		int[] r = PresaleNodeMath.splitPayable("deposit", 1000, 999, "amount", null, 10);
+		assertThat(r).containsExactly(1, 1, 0);
 	}
 
 	/** 全款预售：单节点，D=T=0。 */
