@@ -88,6 +88,47 @@ class GoodsPresaleDisplayServiceTest {
 		assertThat(presale).containsEntry("presale_stock_total", 10L);
 	}
 
+	/** 预售不享受会员价：挂载 is_presale 后清掉 member_price / vip 引导价。 */
+	@Test
+	void applyPresaleToListRowsClearsMemberPriceDisplay() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10)));
+
+		Map<String, Object> row = new java.util.LinkedHashMap<>();
+		row.put("goods_id", GOODS_ID);
+		row.put("member_price", 8800);
+		row.put("vip_price", 8000);
+		row.put("svip_price", 7500);
+		row.put("member_grade_name", "金卡");
+		service.applyPresaleToListRows(COMPANY_ID, List.of(row), NOW, (c, r) -> GOODS_ID);
+
+		assertThat(row)
+				.containsEntry("is_presale", true)
+				.containsEntry("member_grade_name", "金卡")
+				.doesNotContainKeys("member_price", "vip_price", "svip_price", "member_discount");
+	}
+
+	@Test
+	void applyPresaleToDetailClearsMemberPriceOnRootAndSpecItems() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10)));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3001L);
+		detail.put("nospec", true);
+		detail.put("member_price", 8800);
+		detail.put("vip_price", 8000);
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("is_presale", true);
+		assertThat(detail).doesNotContainKeys("member_price", "vip_price");
+	}
+
 	/** F-100：列表返回预售标识、窗口、库存合计；非进行中预售不出现在结果。 */
 	@Test
 	void listDisplayReturnsActiveOnlyWithStockTotal() {

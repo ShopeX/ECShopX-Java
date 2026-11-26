@@ -25,6 +25,7 @@ import org.springframework.util.StringUtils;
  * 规则说明（F-105）：定金可退/不可退说明、预计发货规则。
  * 应付拆分（F-101，与结算预览 {@code presale_*_fee} 同源 {@link PresaleNodeMath}，无营销优惠）；
  * 商品详情按当前 SKU 价、列表卡片取 SKU 最低价（分）。
+ * 预售不享受会员价：挂载 {@code is_presale=true} 时清除 {@code member_price} 等展示字段，与创单拆分口径一致。
  * 订单创建后历史规则由订单快照返回，本服务只输出当前配置。
  */
 @Service
@@ -132,6 +133,7 @@ public class GoodsPresaleDisplayService {
 			if (Boolean.TRUE.equals(presale.get("is_presale"))) {
 				row.put("presale_type", presale.get("presale_type"));
 				row.put("presale_status", presale.get("presale_status"));
+				clearInapplicableMemberPriceFields(row);
 			}
 		}
 	}
@@ -153,6 +155,7 @@ public class GoodsPresaleDisplayService {
 		if (!Boolean.TRUE.equals(presale.get("is_presale"))) {
 			return;
 		}
+		clearInapplicableMemberPriceFields(detail);
 		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, gid);
 		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, gid, false);
 		if (isMultiSpec(detail.get("nospec"))) {
@@ -160,6 +163,31 @@ public class GoodsPresaleDisplayService {
 		} else {
 			resolveAnchorSku(skus, anchor)
 					.ifPresent(sku -> presale.put("presale_stock", presaleStock(sku)));
+		}
+	}
+
+	/**
+	 * 预售不享受会员价：去掉当前档会员价与 VIP 引导价字段，避免 C 端误当作应付价。
+	 * 保留 {@code member_grade_name}（非价格承诺）。
+	 */
+	static void clearInapplicableMemberPriceFields(Map<String, Object> target) {
+		if (target == null || target.isEmpty()) {
+			return;
+		}
+		target.remove("member_price");
+		target.remove("member_discount");
+		target.remove("vip_price");
+		target.remove("svip_price");
+		Object raw = target.get("spec_items");
+		if (!(raw instanceof List<?> list)) {
+			return;
+		}
+		for (Object o : list) {
+			if (o instanceof Map<?, ?> rowMap) {
+				@SuppressWarnings("unchecked")
+				Map<String, Object> row = (Map<String, Object>) rowMap;
+				clearInapplicableMemberPriceFields(row);
+			}
 		}
 	}
 

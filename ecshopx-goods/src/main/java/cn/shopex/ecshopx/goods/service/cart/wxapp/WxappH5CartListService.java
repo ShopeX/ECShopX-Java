@@ -732,9 +732,11 @@ public class WxappH5CartListService {
 		partitionCheckoutZeroNumZeroItemStore(isCheckout, validLines, invalidLines, skuByItem);
 		// 对齐 PHP：无可用库存（本地/供应商）的主品移入失效列表
 		partitionZeroStoreValidLines(companyId, validLines, invalidLines, invalidCarts, rows);
-		// 进行中预售须走立即购买：仅普通购物车归入 invalid_cart；fastbuy 保留在 valid
+		// 进行中预售须走立即购买：仅普通购物车归入 invalid_cart；fastbuy 保留在 valid 并打 is_presale
 		if (shouldPartitionActivePresale(cartType)) {
 			partitionActivePresaleValidLines(companyId, validLines, invalidLines, invalidCarts, rows, skuByItem);
+		} else {
+			tagActivePresaleOnValidLines(companyId, validLines, skuByItem);
 		}
 		for (Cart c : invalidCarts) {
 			Long cid = c.getCartId();
@@ -1299,6 +1301,39 @@ public class WxappH5CartListService {
 		}
 		validLines.clear();
 		validLines.addAll(stillValid);
+	}
+
+	/**
+	 * fastbuy：进行中预售行留在 valid，仅打 {@code is_presale}，供会员价 enrichment 跳过。
+	 */
+	private void tagActivePresaleOnValidLines(
+			long companyId, List<Map<String, Object>> validLines, Map<Long, Map<String, Object>> skuByItem) {
+		if (validLines == null || validLines.isEmpty() || goodsPresaleConfigRepository == null) {
+			return;
+		}
+		Set<Long> goodsIds = new LinkedHashSet<>();
+		for (Map<String, Object> line : validLines) {
+			long gid = resolveCartLineGoodsId(line, skuByItem);
+			if (gid > 0L) {
+				goodsIds.add(gid);
+			}
+		}
+		if (goodsIds.isEmpty()) {
+			return;
+		}
+		Set<Long> activePresale = goodsPresaleConfigRepository.findActivePresaleGoodsIds(companyId, goodsIds);
+		if (activePresale == null || activePresale.isEmpty()) {
+			return;
+		}
+		for (Map<String, Object> line : validLines) {
+			if (line == null) {
+				continue;
+			}
+			long gid = resolveCartLineGoodsId(line, skuByItem);
+			if (gid > 0L && activePresale.contains(gid)) {
+				line.put("is_presale", Boolean.TRUE);
+			}
+		}
 	}
 
 	static long resolveCartLineGoodsId(Map<String, Object> line, Map<Long, Map<String, Object>> skuByItem) {

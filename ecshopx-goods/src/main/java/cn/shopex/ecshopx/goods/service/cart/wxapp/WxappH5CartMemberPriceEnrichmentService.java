@@ -88,6 +88,10 @@ public class WxappH5CartMemberPriceEnrichmentService {
 			if ("package".equals(stringVal(line.get("activity_type")))) {
 				continue;
 			}
+			// 预售不享受会员价（与创单 resolveMarketingDiscount 排除会员折扣一致）
+			if (truthy(line.get("is_presale"))) {
+				continue;
+			}
 			if (line.get("limitedTimeSaleAct") != null && truthy(line.get("limitedTimeSaleAct"))) {
 				continue;
 			}
