@@ -307,7 +307,7 @@ public class InventoryRuleOverrideService {
 								.eq(InventoryRuleOverride::getCompanyId, companyId)
 								.orderByDesc(InventoryRuleOverride::getUpdated)
 								.orderByDesc(InventoryRuleOverride::getId));
-		List<Map<String, Object>> rows = new ArrayList<>();
+		List<Map<String, Object>> list = new ArrayList<>();
 		Map<Long, Long> itemCounts = countByRule(
 				overrideItemMapper.selectList(
 						new LambdaQueryWrapper<InventoryRuleOverrideItem>()
@@ -331,13 +331,11 @@ public class InventoryRuleOverrideService {
 			row.put("offline_warehouse_enabled", Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled()));
 			row.put("config_version", rule.getConfigVersion() == null ? 1L : rule.getConfigVersion());
 			row.put("updated", rule.getUpdated());
-			rows.add(row);
+			list.add(row);
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("page", p);
-		out.put("page_size", ps);
-		out.put("total", result.getTotal());
-		out.put("rows", rows);
+		out.put("total_count", result.getTotal());
+		out.put("list", list);
 		recordCoverage(companyId);
 		return out;
 	}
