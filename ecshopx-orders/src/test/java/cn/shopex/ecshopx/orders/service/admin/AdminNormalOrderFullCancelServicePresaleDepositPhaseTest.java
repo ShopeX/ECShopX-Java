@@ -115,7 +115,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 
 		OrderPresaleRefundPolicy.Decision decision =
 				new OrderPresaleRefundPolicy.Decision(true, 5700, 300, false, 0, 0, false, true);
-		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了")))
+		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了"), eq(true)))
 				.thenReturn(new OrderPresaleCancelRefundService.Outcome(true, true, decision, true));
 		when(presaleCancelRefund.buildReadyRefundSlices(eq(order), eq(decision)))
 				.thenReturn(
@@ -227,7 +227,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 
 		OrderPresaleRefundPolicy.Decision decision =
 				new OrderPresaleRefundPolicy.Decision(false, 0, 0, true, 100, 0, false, true);
-		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了")))
+		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了"), eq(true)))
 				.thenReturn(new OrderPresaleCancelRefundService.Outcome(true, true, decision, true));
 		when(presaleCancelRefund.buildReadyRefundSlices(eq(order), eq(decision)))
 				.thenReturn(

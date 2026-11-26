@@ -68,8 +68,12 @@ public class OrderPresaleCancelRefundService {
 	/**
 	 * 已付/待发货/待付尾款等取消分支：与普通单一致，只裁决并标记 needsReadyRefund，
 	 * 由 FullCancel 建 READY 退款，等 confirmcancel / 自动审通过后再打款关单。
+	 *
+	 * @param forceRefundDeposit true=后管取消：无视快照 {@code deposit_refundable}，一律按可退定金裁决；
+	 *     false=C/买家：仍读快照（待发货不可退只退尾款；尾款期内不可退为 closeOnly 且不建 READY）
 	 */
-	public Outcome onPayedCancel(NormalOrders order, String deliveryStatus, String reason) {
+	public Outcome onPayedCancel(
+			NormalOrders order, String deliveryStatus, String reason, boolean forceRefundDeposit) {
 		if (!isPresale(order)) {
 			return Outcome.notPresale();
 		}
@@ -79,12 +83,12 @@ public class OrderPresaleCancelRefundService {
 		if ("NOTPAY".equalsIgnoreCase(orderStatus)
 				&& ("ADVANCE_PAY".equalsIgnoreCase(payStatus) || "TAIL_PAY".equalsIgnoreCase(payStatus))) {
 			int now = nowEpoch();
-			Decision decision = resolveDepositPhaseDecision(order, now);
+			Decision decision = resolveDepositPhaseDecision(order, now, forceRefundDeposit);
 			if (decision == null) {
 				return new Outcome(true, true, null, false);
 			}
 			maybeCloseTailNode(order, decision, now);
-			return new Outcome(true, true, decision, true);
+			return outcomeForDecision(decision);
 		}
 		boolean shopadminDone = "DONE".equalsIgnoreCase(orderStatus)
 				&& "shopadmin".equalsIgnoreCase(safe(order.getOrderClass()));
@@ -95,12 +99,18 @@ public class OrderPresaleCancelRefundService {
 		}
 		boolean pendingDelivery = "PENDING".equalsIgnoreCase(safe(deliveryStatus));
 		int now = nowEpoch();
-		Decision decision = resolvePayedCancelDecision(order, pendingDelivery);
+		Decision decision = resolvePayedCancelDecision(order, pendingDelivery, forceRefundDeposit);
 		if (decision == null) {
 			return new Outcome(true, false, null, false);
 		}
 		maybeCloseTailNode(order, decision, now);
-		return new Outcome(true, true, decision, true);
+		return outcomeForDecision(decision);
+	}
+
+	/** closeOnly（无可退现金/积分）不建 READY，避免 0 元定金退款单。 */
+	private static Outcome outcomeForDecision(Decision decision) {
+		boolean hasRefund = cashOf(decision) > 0 || pointOf(decision) > 0;
+		return new Outcome(true, true, decision, hasRefund);
 	}
 
 	/** 矩阵现金合计（供 FullCancel 建 READY 退款）。 */
@@ -123,7 +133,7 @@ public class OrderPresaleCancelRefundService {
 
 	/**
 	 * 按可退节点拆 READY 退款蓝图：每节点一张，绑定节点上的 trade_id。
-	 * 现金大于 0 却无 trade_id 时抛错；closeOnly（无可退）返回一笔 0 元切片（trade_id 可空，由调用方兜底）。
+	 * 现金大于 0 却无 trade_id 时抛错；closeOnly（无可退）返回空列表（不建 0 元单）。
 	 */
 	public List<NodeReadyRefundSlice> buildReadyRefundSlices(NormalOrders order, Decision decision) {
 		if (decision == null) {
@@ -144,20 +154,6 @@ public class OrderPresaleCancelRefundService {
 			slices.add(
 					requireSlice(order, nodeType, decision.tailCash(), decision.tailPointFee()));
 		}
-		if (slices.isEmpty()) {
-			// closeOnly：仍建 0 元 READY，便于走 confirmcancel；优先挂已付定金节点的 trade
-			OrderPresalePaymentNode deposit = optionalNode(order, "deposit");
-			OrderPresalePaymentNode full = optionalNode(order, "full");
-			String tid = null;
-			String nodeType = "deposit";
-			if (deposit != null && StringUtils.hasText(deposit.getTradeId())) {
-				tid = deposit.getTradeId().trim();
-			} else if (full != null && StringUtils.hasText(full.getTradeId())) {
-				tid = full.getTradeId().trim();
-				nodeType = "full";
-			}
-			slices.add(new NodeReadyRefundSlice(nodeType, 0, 0, tid));
-		}
 		return slices;
 	}
 
@@ -174,7 +170,8 @@ public class OrderPresaleCancelRefundService {
 		return new NodeReadyRefundSlice(nodeType, refundFee, refundPoint, tid.isEmpty() ? null : tid);
 	}
 
-	private Decision resolveDepositPhaseDecision(NormalOrders order, int now) {
+	private Decision resolveDepositPhaseDecision(
+			NormalOrders order, int now, boolean forceRefundDeposit) {
 		if ("full".equals(presaleType(order))) {
 			return null;
 		}
@@ -184,7 +181,8 @@ public class OrderPresaleCancelRefundService {
 		}
 		OrderPresalePaymentNode deposit = requireNode(order, "deposit");
 		OrderPresalePaymentNode tail = requireNode(order, "tail");
-		boolean depositRefundable = depositRefundable(order.getPresaleSnapshot());
+		boolean depositRefundable =
+				forceRefundDeposit || depositRefundable(order.getPresaleSnapshot());
 		Scenario scenario =
 				tailTimeoutService.inTailWindow(order.getPresaleSnapshot(), now)
 						? Scenario.CANCEL_IN_TAIL_WINDOW
@@ -192,7 +190,8 @@ public class OrderPresaleCancelRefundService {
 		return OrderPresaleRefundPolicy.decide(scenario, depositRefundable, deposit, tail);
 	}
 
-	private Decision resolvePayedCancelDecision(NormalOrders order, boolean pendingDelivery) {
+	private Decision resolvePayedCancelDecision(
+			NormalOrders order, boolean pendingDelivery, boolean forceRefundDeposit) {
 		if ("full".equals(presaleType(order))) {
 			OrderPresalePaymentNode full = optionalNode(order, "full");
 			if (full == null || !"PAYED".equals(safe(full.getPayStatus()))) {
@@ -205,15 +204,15 @@ public class OrderPresaleCancelRefundService {
 		if (deposit == null || tail == null) {
 			return null;
 		}
+		boolean depositRefundable =
+				forceRefundDeposit || depositRefundable(order.getPresaleSnapshot());
 		if (!pendingDelivery) {
-			boolean depositRefundable = depositRefundable(order.getPresaleSnapshot());
 			return OrderPresaleRefundPolicy.decide(
 					Scenario.AFTER_SHIPPED_AFTERSALE, depositRefundable, deposit, tail);
 		}
 		if (!"PAYED".equals(safe(tail.getPayStatus()))) {
 			return null;
 		}
-		boolean depositRefundable = depositRefundable(order.getPresaleSnapshot());
 		return OrderPresaleRefundPolicy.decide(
 				Scenario.CANCEL_AFTER_TAIL_PAID_UNSHIPPED, depositRefundable, deposit, tail);
 	}

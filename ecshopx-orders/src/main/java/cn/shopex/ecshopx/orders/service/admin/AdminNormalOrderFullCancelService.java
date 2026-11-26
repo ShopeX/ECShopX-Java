@@ -332,9 +332,11 @@ public class AdminNormalOrderFullCancelService {
 							cancelFromNorm);
 			OrderPresaleCancelRefundService.Outcome presaleOutcome = null;
 			if (!supplierMode && normalOrder != null) {
+				// 后管/非买家：强制退定金；C 买家仍读快照（待发货不可退只退尾款）
+				boolean forceRefundDeposit = !"buyer".equalsIgnoreCase(cancelFromNorm);
 				presaleOutcome =
 						orderPresaleCancelRefundService.onPayedCancel(
-								normalOrder, deliveryStatus, reasonText);
+								normalOrder, deliveryStatus, reasonText, forceRefundDeposit);
 				if (presaleOutcome != null) {
 					skipStandardPayedRefund = presaleOutcome.skipStandardPayedRefund();
 				}
@@ -765,7 +767,7 @@ public class AdminNormalOrderFullCancelService {
 
 	/**
 	 * 预售已付取消：按可退节点各建一张 READY（绑定节点 trade_id），与普通单一致等 confirmcancel。
-	 * closeOnly（不退定金）也建 0 元 READY，便于走同一审批入口。
+	 * closeOnly（无可退）不建单；调用方应在 {@code needsReadyRefund=false} 时跳过本方法。
 	 */
 	private void createPresaleMatrixReadyRefund(
 			long companyId,

@@ -68,7 +68,7 @@ class OrderPresaleCancelRefundServiceTest {
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
 
 		NormalOrders order = presaleOrder("ADVANCE_PAY", "NOTPAY");
-		var outcome = service.onPayedCancel(order, "PENDING", "用户取消");
+		var outcome = service.onPayedCancel(order, "PENDING", "用户取消", false);
 
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
 		assertThat(outcome.needsReadyRefund()).isTrue();
@@ -78,18 +78,34 @@ class OrderPresaleCancelRefundServiceTest {
 	}
 
 	@Test
-	void payedCancelDepositPhaseCloseOnlyInTailWindowNonRefundable() {
+	void buyerCancelInTailWindowNonRefundableNeedsNoReadyRefund() {
 		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
 		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail, tail);
 
 		NormalOrders order = presaleOrder("TAIL_PAY", "NOTPAY");
-		var outcome = service.onPayedCancel(order, "PENDING", "用户取消");
+		var outcome = service.onPayedCancel(order, "PENDING", "用户取消", false);
 
-		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.skipStandardPayedRefund()).isTrue();
+		assertThat(outcome.needsReadyRefund()).isFalse();
 		assertThat(outcome.decision().refundDeposit()).isFalse();
 		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(0);
+	}
+
+	@Test
+	void adminCancelInTailWindowNonRefundableStillRefundsDeposit() {
+		when(tailTimeoutService.inTailWindow(eq(SNAPSHOT), anyInt())).thenReturn(true);
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
+		OrderPresalePaymentNode tail = node("tail", "NOTPAY", 14000, 0);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		NormalOrders order = presaleOrder("TAIL_PAY", "NOTPAY");
+		var outcome = service.onPayedCancel(order, "PENDING", "后管取消", true);
+
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.decision().refundDeposit()).isTrue();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(5700);
 	}
 
 	@Test
@@ -98,7 +114,7 @@ class OrderPresaleCancelRefundServiceTest {
 		when(nodeMapper.selectOne(any())).thenReturn(full);
 
 		NormalOrders order = presaleFullOrder();
-		var outcome = service.onPayedCancel(order, "PENDING", "取消");
+		var outcome = service.onPayedCancel(order, "PENDING", "取消", false);
 
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
 		assertThat(outcome.needsReadyRefund()).isTrue();
@@ -107,19 +123,43 @@ class OrderPresaleCancelRefundServiceTest {
 	}
 
 	@Test
-	void payedCancelDepositTailPaidUnshippedNeedsReadyRefund() {
+	void buyerCancelWaitShipNonRefundableRefundsTailOnly() {
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
 		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 0);
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
 
-		// SNAPSHOT deposit_refundable=false → 只退尾款
 		NormalOrders order = presaleOrder("PAYED", "PAYED");
-		var outcome = service.onPayedCancel(order, "PENDING", "取消");
+		var outcome = service.onPayedCancel(order, "PENDING", "取消", false);
 
 		assertThat(outcome.needsReadyRefund()).isTrue();
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
 		assertThat(outcome.decision().refundDeposit()).isFalse();
+		assertThat(outcome.decision().refundTail()).isTrue();
 		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(14000);
+	}
+
+	@Test
+	void adminCancelWaitShipNonRefundableRefundsDepositAndTail() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
+		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 0);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		NormalOrders order = presaleOrder("PAYED", "PAYED");
+		var outcome = service.onPayedCancel(order, "PENDING", "后管取消", true);
+
+		assertThat(outcome.needsReadyRefund()).isTrue();
+		assertThat(outcome.decision().refundDeposit()).isTrue();
+		assertThat(outcome.decision().refundTail()).isTrue();
+		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(20000);
+	}
+
+	@Test
+	void buildReadyRefundSlices_closeOnlyReturnsEmptyNoZeroYuanSlice() {
+		OrderPresaleRefundPolicy.Decision closeOnly =
+				new OrderPresaleRefundPolicy.Decision(false, 0, 0, false, 0, 0, true, false);
+		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
+				service.buildReadyRefundSlices(presaleOrder("TAIL_PAY", "NOTPAY"), closeOnly);
+		assertThat(slices).isEmpty();
 	}
 
 	@Test
