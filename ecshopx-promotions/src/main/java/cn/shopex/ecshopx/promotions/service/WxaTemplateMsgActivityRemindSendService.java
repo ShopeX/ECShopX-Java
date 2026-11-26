@@ -289,14 +289,15 @@ public class WxaTemplateMsgActivityRemindSendService {
 		return sb.toString();
 	}
 
-	private static String resolvePagePath(String scenesName) {
-		return switch (scenesName) {
-			case "registrationActivityNotice" -> PAGE_REGISTRATION_ACTIVITY_DETAIL;
-			case "aftersalesSuccess" -> PAGE_AFTERSALES_DETAIL;
-			case "member_signin_reminder" -> PAGE_MEMBER_SIGNIN;
-			default -> "pages/index";
-		};
-	}
+		private static String resolvePagePath(String scenesName) {
+			return switch (scenesName) {
+				case "registrationActivityNotice" -> PAGE_REGISTRATION_ACTIVITY_DETAIL;
+				case "aftersalesSuccess" -> PAGE_AFTERSALES_DETAIL;
+				case "member_signin_reminder" -> PAGE_MEMBER_SIGNIN;
+				case "presaleStartNotice" -> "pages/item/espier-detail";
+				default -> "pages/index";
+			};
+		}
 
 	private int delayMinutesFromSendTimeDesc(String raw) {
 		try {

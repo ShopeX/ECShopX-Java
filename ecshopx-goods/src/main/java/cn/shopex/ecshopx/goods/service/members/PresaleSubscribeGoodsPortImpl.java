@@ -1,0 +1,77 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.goods.service.members;
+
+import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+@Service
+public class PresaleSubscribeGoodsPortImpl implements PresaleSubscribeGoodsPort {
+
+	private final ItemsRepository itemsRepository;
+	private final ItemsListMultiLangApplier itemsListMultiLangApplier;
+
+	public PresaleSubscribeGoodsPortImpl(
+			ItemsRepository itemsRepository, ItemsListMultiLangApplier itemsListMultiLangApplier) {
+		this.itemsRepository = itemsRepository;
+		this.itemsListMultiLangApplier = itemsListMultiLangApplier;
+	}
+
+	@Override
+	public boolean goodsExists(long companyId, long goodsId) {
+		if (goodsId <= 0L) {
+			return false;
+		}
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		return skus != null && !skus.isEmpty();
+	}
+
+	@Override
+	public String resolveGoodsName(long companyId, long goodsId, String acceptLanguageHeader) {
+		if (goodsId <= 0L) {
+			return "";
+		}
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus == null || skus.isEmpty()) {
+			return "";
+		}
+		Items pick = skus.get(0);
+		for (Items sku : skus) {
+			if (Boolean.TRUE.equals(sku.getIsDefault())) {
+				pick = sku;
+				break;
+			}
+		}
+		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", pick.getItemId());
+		row.put("item_name", pick.getItemName() == null ? "" : pick.getItemName());
+		List<Map<String, Object>> rows = new ArrayList<>(1);
+		rows.add(row);
+		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
+		Object name = rows.get(0).get("item_name");
+		return name == null ? "" : String.valueOf(name);
+	}
+}

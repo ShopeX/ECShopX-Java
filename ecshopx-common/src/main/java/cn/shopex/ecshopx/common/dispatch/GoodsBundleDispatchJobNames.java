@@ -45,6 +45,10 @@ public final class GoodsBundleDispatchJobNames {
 	public static final String INVENTORY_QUERY_FROM_JUSHUITAN =
 			"job:84:SystemLinkBundle\\Jobs\\InventoryQueryFromJushuitanJob";
 
+	/** ECX-11314：预售开售订阅消息发送（按 deposit_start / full_start 延迟投递）。 */
+	public static final String PRESALE_START_NOTICE_SEND =
+			"job:presale-start-notice-send";
+
 	private GoodsBundleDispatchJobNames() {
 	}
 }

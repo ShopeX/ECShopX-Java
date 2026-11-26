@@ -29,6 +29,7 @@ import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAI
 import static cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigKeys.TAIL_START;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeSchedulePort;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import java.time.Instant;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -74,17 +76,21 @@ public class GoodsPresaleConfigSaveService {
 
 	private final GoodsPresaleLimitMutexService limitMutex;
 
+	private final ObjectProvider<PresaleStartNoticeSchedulePort> presaleStartNoticeSchedulePort;
+
 	public GoodsPresaleConfigSaveService(
 			GoodsPresaleConfigRepository repository,
 			GoodsPresaleSkuPricePort skuPricePort,
 			GoodsPresaleRecommendMutexService recommendMutex,
 			GoodsPresaleGiftMutexService giftMutex,
-			GoodsPresaleLimitMutexService limitMutex) {
+			GoodsPresaleLimitMutexService limitMutex,
+			ObjectProvider<PresaleStartNoticeSchedulePort> presaleStartNoticeSchedulePort) {
 		this.repository = repository;
 		this.skuPricePort = skuPricePort;
 		this.recommendMutex = recommendMutex;
 		this.giftMutex = giftMutex;
 		this.limitMutex = limitMutex;
+		this.presaleStartNoticeSchedulePort = presaleStartNoticeSchedulePort;
 	}
 
 	/**
@@ -151,7 +157,29 @@ public class GoodsPresaleConfigSaveService {
 		}
 		config.setUpdated(now);
 		repository.save(config);
+		schedulePresaleStartNotice(config);
 		return config;
+	}
+
+	/** ECX-11314：开启且 running 时按开售时间调度订阅消息。 */
+	private void schedulePresaleStartNotice(GoodsPresaleConfig config) {
+		if (config == null
+				|| !Boolean.TRUE.equals(config.getEnabled())
+				|| !"running".equals(config.getEndStatus())) {
+			return;
+		}
+		Integer saleStart =
+				PRESALE_TYPE_DEPOSIT.equals(config.getPresaleType())
+						? config.getDepositStart()
+						: config.getFullStart();
+		if (saleStart == null || saleStart <= 0) {
+			return;
+		}
+		PresaleStartNoticeSchedulePort port = presaleStartNoticeSchedulePort.getIfAvailable();
+		if (port == null) {
+			return;
+		}
+		port.scheduleAtSaleStart(config.getCompanyId(), config.getGoodsId(), saleStart);
 	}
 
 	private void applyEnabledFields(GoodsPresaleConfig config, Map<String, Object> payload) {

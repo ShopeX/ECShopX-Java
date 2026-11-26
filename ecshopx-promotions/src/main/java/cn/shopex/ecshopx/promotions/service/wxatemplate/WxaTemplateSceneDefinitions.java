@@ -47,6 +47,7 @@ public final class WxaTemplateSceneDefinitions {
 		tmp.put("registrationActivityNotice", WxaTemplateSceneDefinition.REGISTRATION_ACTIVITY_NOTICE);
 		tmp.put("goodsArrivalNotice", WxaTemplateSceneDefinition.GOODS_ARRIVAL_NOTICE);
 		tmp.put("member_signin_reminder", WxaTemplateSceneDefinition.MEMBER_SIGNIN_REMINDER);
+		tmp.put("presaleStartNotice", WxaTemplateSceneDefinition.PRESALE_START_NOTICE);
 		BY_NAME = Map.copyOf(tmp);
 		List<Map.Entry<String, WxaTemplateSceneDefinition>> order = new ArrayList<>();
 		for (Map.Entry<String, WxaTemplateSceneDefinition> e : tmp.entrySet()) {
@@ -260,20 +261,34 @@ public final class WxaTemplateSceneDefinitions {
 						"会员提醒",
 						desc("缺货商品到货通知到会员"));
 
-		public static final WxaTemplateSceneDefinition MEMBER_SIGNIN_REMINDER =
-				new WxaTemplateSceneDefinition(
-						"6240",
-						List.of(5, 3),
-						List.of("yykweishop", "appleweishop"),
-						"签到提醒",
-						"签到提醒",
-						List.of(
-								row("activity_name", "活动名称", "thing5"),
-								row("notice", "温馨提示", "thing3")),
-						"会员提醒",
-						desc("会员签到漏签提醒"));
+			public static final WxaTemplateSceneDefinition MEMBER_SIGNIN_REMINDER =
+					new WxaTemplateSceneDefinition(
+							"6240",
+							List.of(5, 3),
+							List.of("yykweishop", "appleweishop"),
+							"签到提醒",
+							"签到提醒",
+							List.of(
+									row("activity_name", "活动名称", "thing5"),
+									row("notice", "温馨提示", "thing3")),
+							"会员提醒",
+							desc("会员签到漏签提醒"));
 
-		private final String id;
+			/** ECX-11314：预售开售通知（微信模板库编号 16235）。发送字段对齐到货通知两字段口径，后续可按模板实参调整。 */
+			public static final WxaTemplateSceneDefinition PRESALE_START_NOTICE =
+					new WxaTemplateSceneDefinition(
+							"16235",
+							List.of(1, 2),
+							List.of("yykweishop", "appleweishop"),
+							"预售开售通知",
+							"预售开售通知",
+							List.of(
+									row("item_name", "商品名称", "thing1"),
+									row("notice", "温馨提示", "thing2")),
+							"会员提醒",
+							desc("预售支付开始时间触发开售通知"));
+
+			private final String id;
 		private final List<Integer> keywordIdList;
 		private final List<String> allowedTemplateNames;
 		private final String listTitle;

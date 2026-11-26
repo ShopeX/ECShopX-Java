@@ -30,12 +30,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeSchedulePort;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import java.time.Instant;
@@ -48,6 +50,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 /** ECX-10814 / F-201 商品预售配置保存校验。 */
 @ExtendWith(MockitoExtension.class)
@@ -66,11 +69,23 @@ class GoodsPresaleConfigSaveServiceTest {
 
 	@Mock GoodsPresaleLimitMutexService limitMutex;
 
+	@Mock ObjectProvider<PresaleStartNoticeSchedulePort> presaleStartNoticeSchedulePort;
+
+	@Mock PresaleStartNoticeSchedulePort schedulePort;
+
 	GoodsPresaleConfigSaveService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleConfigSaveService(repository, skuPricePort, recommendMutex, giftMutex, limitMutex);
+		lenient().when(presaleStartNoticeSchedulePort.getIfAvailable()).thenReturn(null);
+		service =
+				new GoodsPresaleConfigSaveService(
+						repository,
+						skuPricePort,
+						recommendMutex,
+						giftMutex,
+						limitMutex,
+						presaleStartNoticeSchedulePort);
 	}
 
 	private Map<String, Object> payload(boolean enabled, String presaleType) {

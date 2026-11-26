@@ -275,10 +275,16 @@ public class GoodsPresaleDisplayService {
 		Integer weRaw = deposit ? config.getDepositEnd() : config.getFullEnd();
 		long ws = wsRaw == null ? 0L : wsRaw.longValue();
 		long we = weRaw == null ? Long.MAX_VALUE : weRaw.longValue();
-		String presaleStatus = now < ws ? "not_started" : (now > we ? "ended" : "in_progress");
-		view.put("presale_status", presaleStatus);
-		view.put("presale_sale_start", ws);
-		view.put("presale_end", we);
+			String presaleStatus = now < ws ? "not_started" : (now > we ? "ended" : "in_progress");
+			view.put("presale_status", presaleStatus);
+			view.put("presale_sale_start", ws);
+			view.put("presale_end", we);
+			if ("not_started".equals(presaleStatus)) {
+				Map<String, Object> subscribeNotice = new LinkedHashMap<>();
+				subscribeNotice.put("source_type", "presale");
+				subscribeNotice.put("tip", "开售温馨提示：您预约的商品即将发售～～");
+				view.put("subscribe_notice", subscribeNotice);
+			}
 		view.put("enabled", Boolean.TRUE.equals(config.getEnabled()));
 		view.put("deposit_refundable", Boolean.TRUE.equals(config.getDepositRefundable()));
 		view.put("special_user_only", Boolean.TRUE.equals(config.getSpecialUserOnly()));

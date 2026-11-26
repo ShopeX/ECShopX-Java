@@ -42,9 +42,10 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 				List.of("reservationRemind", "registrationResultNotice", "registrationActivityNotice"));
 		m.put("member", List.of("memberCreateSucc"));
 		m.put("coupon", List.of("userGetCardSucc"));
-		m.put("goods", List.of("goodsArrivalNotice"));
-		m.put("member_signin", List.of("member_signin_reminder"));
-		SOURCE_TYPE_TO_SCENES = Collections.unmodifiableMap(m);
+			m.put("goods", List.of("goodsArrivalNotice"));
+			m.put("member_signin", List.of("member_signin_reminder"));
+			m.put("presale", List.of("presaleStartNotice"));
+			SOURCE_TYPE_TO_SCENES = Collections.unmodifiableMap(m);
 	}
 
 	private final WxaNoticeTemplateMapper wxaNoticeTemplateMapper;
