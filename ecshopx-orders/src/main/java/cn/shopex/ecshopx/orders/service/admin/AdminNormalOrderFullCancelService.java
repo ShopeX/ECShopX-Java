@@ -764,8 +764,7 @@ public class AdminNormalOrderFullCancelService {
 	}
 
 	/**
-	 * 预售已付取消（待付尾款 / 全款已付 / 定金+尾款已付等）：按退款矩阵金额建 READY 退款单，
-	 * 与普通单一致等取消审批（confirmcancel）通过后再打款关单。
+	 * 预售已付取消：按可退节点各建一张 READY（绑定节点 trade_id），与普通单一致等 confirmcancel。
 	 * closeOnly（不退定金）也建 0 元 READY，便于走同一审批入口。
 	 */
 	private void createPresaleMatrixReadyRefund(
@@ -774,41 +773,67 @@ public class AdminNormalOrderFullCancelService {
 			long orderId,
 			NormalOrders normalOrder,
 			cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy.Decision decision) {
-		Optional<Map<String, Object>> tradeOpt = orderSuccessTradeReadPort.primarySuccessTrade(companyId, orderId);
-		if (tradeOpt.isEmpty()) {
-			throw new ResourceException("支付信息未找到！");
+		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
+				orderPresaleCancelRefundService.buildReadyRefundSlices(normalOrder, decision);
+		if (slices.isEmpty()) {
+			throw new ResourceException("预售退款切片为空");
 		}
-		Map<String, Object> trade = tradeOpt.get();
-		String tradeId = String.valueOf(trade.get("trade_id"));
-		String tradePayType = safe(String.valueOf(trade.get("pay_type")));
-		int refundFee = OrderPresaleCancelRefundService.cashOf(decision);
-		int refundPoint = OrderPresaleCancelRefundService.pointOf(decision);
 		long shopId = normalOrder.getShopId() == null ? 0L : normalOrder.getShopId();
 		long distributorId = normalOrder.getDistributorId() == null ? 0L : normalOrder.getDistributorId();
 		String payType = safe(normalOrder.getPayType());
-		String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
 		String freightType = safe(normalOrder.getFreightType());
-		Map<String, Object> p = baseRefundParams(companyId, userId, orderId, trade, tradeId, shopId, distributorId);
-		p.put("supplier_id", 0L);
-		p.put("refund_fee", refundFee);
-		p.put("refund_point", refundPoint);
-		p.put("return_freight", 0);
-		p.put("freight", 0);
-		p.put("freight_type", freightType);
-		p.put("pay_type", payType);
-		p.put("refund_type", "1");
-		p.put("refund_channel", refundChannel);
-		p.put("refund_status", "READY");
-		p.put("currency", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("fee_type")));
-		p.put("cur_fee_type", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_type")));
-		p.put("cur_fee_rate", trade.get("cur_fee_rate"));
-		p.put("cur_fee_symbol", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_symbol")));
-		p.put(
-				"cur_pay_fee",
-				"point".equalsIgnoreCase(tradePayType)
-						? String.valueOf(refundPoint)
-						: String.valueOf((int) Math.round(refundFee * doubleVal(trade.get("cur_fee_rate")))));
-		aftersalesRefundService.createRefund(p);
+		for (OrderPresaleCancelRefundService.NodeReadyRefundSlice slice : slices) {
+			Map<String, Object> trade = resolveTradeForPresaleSlice(companyId, orderId, slice);
+			String tradeId = String.valueOf(trade.get("trade_id"));
+			String tradePayType = safe(String.valueOf(trade.get("pay_type")));
+			int refundFee = slice.refundFee();
+			int refundPoint = slice.refundPoint();
+			String refundChannel = "offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
+			Map<String, Object> p = baseRefundParams(companyId, userId, orderId, trade, tradeId, shopId, distributorId);
+			p.put("supplier_id", 0L);
+			p.put("refund_fee", refundFee);
+			p.put("refund_point", refundPoint);
+			p.put("return_freight", 0);
+			p.put("freight", 0);
+			p.put("freight_type", freightType);
+			p.put("pay_type", payType);
+			p.put("refund_type", "1");
+			p.put("refund_channel", refundChannel);
+			p.put("refund_status", "READY");
+			p.put("presale_node_types", slice.nodeType());
+			p.put("currency", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("fee_type")));
+			p.put("cur_fee_type", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_type")));
+			p.put("cur_fee_rate", trade.get("cur_fee_rate"));
+			p.put("cur_fee_symbol", "point".equalsIgnoreCase(tradePayType) ? "" : String.valueOf(trade.get("cur_fee_symbol")));
+			p.put(
+					"cur_pay_fee",
+					"point".equalsIgnoreCase(tradePayType)
+							? String.valueOf(refundPoint)
+							: String.valueOf((int) Math.round(refundFee * doubleVal(trade.get("cur_fee_rate")))));
+			aftersalesRefundService.createRefund(p);
+		}
+	}
+
+	private Map<String, Object> resolveTradeForPresaleSlice(
+			long companyId,
+			long orderId,
+			OrderPresaleCancelRefundService.NodeReadyRefundSlice slice) {
+		if (StringUtils.hasText(slice.tradeId())) {
+			Optional<Map<String, Object>> byId =
+					orderSuccessTradeReadPort.successTradeByTradeId(companyId, slice.tradeId());
+			if (byId.isEmpty()) {
+				throw new ResourceException("预售节点支付单不存在或未成功: " + slice.nodeType());
+			}
+			return byId.get();
+		}
+		if (slice.refundFee() > 0) {
+			throw new ResourceException("预售节点缺少支付单，无法退款: " + slice.nodeType());
+		}
+		Optional<Map<String, Object>> primary = orderSuccessTradeReadPort.primarySuccessTrade(companyId, orderId);
+		if (primary.isEmpty()) {
+			throw new ResourceException("支付信息未找到！");
+		}
+		return primary.get();
 	}
 
 	private static Map<String, Object> baseRefundParams(

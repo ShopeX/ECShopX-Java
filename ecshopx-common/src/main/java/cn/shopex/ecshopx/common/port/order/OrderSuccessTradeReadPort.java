@@ -26,4 +26,7 @@ public interface OrderSuccessTradeReadPort {
 	 * 多条成功记录时排除纯积分支付再取一条。
 	 */
 	Optional<Map<String, Object>> primarySuccessTrade(long companyId, long orderId);
+
+	/** 按 trade_id 读取 SUCCESS 支付单（预售按节点拆退款用）。 */
+	Optional<Map<String, Object>> successTradeByTradeId(long companyId, String tradeId);
 }

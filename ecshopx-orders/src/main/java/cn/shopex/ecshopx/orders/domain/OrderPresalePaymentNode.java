@@ -65,6 +65,10 @@ public class OrderPresalePaymentNode {
 	@MpField(value = "pay_time", columnType = "integer", nullable = true, comment = "支付完成时间,epoch秒")
 	private Integer payTime;
 
+	/** 对应渠道支付单 trade_id；有现金应付时支付成功必写，退款按节点拆单用 */
+	@MpField(value = "trade_id", columnType = "string", length = 64, nullable = true, comment = "对应渠道支付单trade_id")
+	private String tradeId;
+
 	/** 创建时间 */
 	@MpField(value = "created", columnType = "integer", comment = "创建时间")
 	private Integer created;

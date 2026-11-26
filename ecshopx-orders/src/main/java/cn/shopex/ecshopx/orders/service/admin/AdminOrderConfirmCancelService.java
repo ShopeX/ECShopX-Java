@@ -129,21 +129,55 @@ public class AdminOrderConfirmCancelService {
 			Map<String, Object> merged,
 			String checkCancel,
 			Map<String, Object> params) {
-		AftersalesRefund refund =
-				aftersalesRefundService.findSingleForConfirmCancel(
-						companyId,
-						orderIdNum,
-						supplierId,
-						merged.get("refund_bn"),
-						OrdersConfirmCancelRefundStatuses.REFUND_STATUSES_FOR_ABSTRACT_CANCEL_LOOKUP);
-		if (refund == null) {
+		// 指定 refund_bn：只处理该单；否则一次审完全部 READY（预售定金+尾款可能两张）
+		Object refundBnRaw = merged.get("refund_bn");
+		if (refundBnRaw != null && String.valueOf(refundBnRaw).trim().length() > 0
+				&& !"0".equals(String.valueOf(refundBnRaw).trim())) {
+			AftersalesRefund refund =
+					aftersalesRefundService.findSingleForConfirmCancel(
+							companyId,
+							orderIdNum,
+							supplierId,
+							refundBnRaw,
+							OrdersConfirmCancelRefundStatuses.REFUND_STATUSES_FOR_ABSTRACT_CANCEL_LOOKUP);
+			if (refund == null) {
+				throw new ResourceException("未找到可处理的退款单");
+			}
+			return passOrRejectOne(companyId, orderIdNum, supplierId, refundBnRaw, checkCancel, params, refund);
+		}
+		List<AftersalesRefund> ready =
+				aftersalesRefundService.listReadyCancelRefundsAsc(companyId, orderIdNum, supplierId);
+		if (ready == null || ready.isEmpty()) {
 			throw new ResourceException("未找到可处理的退款单");
 		}
+		Map<String, Object> last = null;
+		for (AftersalesRefund refund : ready) {
+			last =
+					passOrRejectOne(
+							companyId,
+							orderIdNum,
+							supplierId,
+							refund.getRefundBn(),
+							checkCancel,
+							params,
+							refund);
+		}
+		return last != null ? last : Collections.emptyMap();
+	}
+
+	private Map<String, Object> passOrRejectOne(
+			long companyId,
+			long orderIdNum,
+			long supplierId,
+			Object refundBn,
+			String checkCancel,
+			Map<String, Object> params,
+			AftersalesRefund refund) {
 		Map<String, Object> refundFilter = new LinkedHashMap<>();
 		refundFilter.put("company_id", companyId);
 		refundFilter.put("order_id", orderIdNum);
 		refundFilter.put("supplier_id", supplierId);
-		refundFilter.put("refund_bn", merged.get("refund_bn"));
+		refundFilter.put("refund_bn", refundBn);
 		if ("1".equals(checkCancel)) {
 			return adminOrderPassRefundService.passRefund(refundFilter, refund, params);
 		}

@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.orders.service.tradefinish;
 
+import cn.shopex.ecshopx.common.dispatch.ThirdPartyTradeUpdateDispatchPublisher;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
@@ -34,11 +35,19 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
+
+	private static final Logger log =
+			LoggerFactory.getLogger(OrdersTradeFinishNormalOrderPaySuccessApplyService.class);
 
 	private static final Set<String> NORMAL_TRADE_SOURCE_TYPES = Set.of(
 			"normal",
@@ -57,6 +66,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 	private final SupplierOrderMapper supplierOrderMapper;
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 	private final OrderPresalePaymentStateService presalePaymentStateService;
+	private final ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher;
 
 	public OrdersTradeFinishNormalOrderPaySuccessApplyService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -64,20 +74,27 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			OrderAssociationsMapper orderAssociationsMapper,
 			SupplierOrderMapper supplierOrderMapper,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
-			OrderPresalePaymentStateService presalePaymentStateService) {
+			OrderPresalePaymentStateService presalePaymentStateService,
+			ThirdPartyTradeUpdateDispatchPublisher thirdPartyTradeUpdateDispatchPublisher) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderAssociationsMapper = orderAssociationsMapper;
 		this.supplierOrderMapper = supplierOrderMapper;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
 		this.presalePaymentStateService = presalePaymentStateService;
+		this.thirdPartyTradeUpdateDispatchPublisher = thirdPartyTradeUpdateDispatchPublisher;
 	}
 
 	/**
 	 * When trade finish indicates a successful mall normal-order payment, transitions {@code NOTPAY} rows to
 	 * the trade-success status and returns the async follow-up payload; otherwise empty.
+	 *
+	 * <p>{@link Propagation#REQUIRES_NEW} is required because TradeFinish often runs inside an outer payment
+	 * TX {@code afterCommit}: joining that already-committed TX and registering another {@code afterCommit}
+	 * never fires (Spring snapshots synchronizations before invoking them). A fresh TX commits PAYED, then
+	 * its own afterCommit publishes {@code TradeUpdate}.
 	 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public Optional<Map<String, Object>> markPayedIfNeeded(Map<String, Object> tradeFinishPayload) {
 		if (tradeFinishPayload == null || tradeFinishPayload.isEmpty()) {
 			return Optional.empty();
@@ -152,6 +169,7 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 		existing.setOrderStatus(targetOrderStatus);
 		existing.setPayStatus("PAYED");
 		maybeAutoCompleteShopadminOrShopscreenZiti(companyId, orderId, existing);
+		scheduleSaasErpTradeUpdateAfterCommit(companyId, orderId, existing);
 
 		return Optional.of(buildPaySuccessPayload(tradeFinishPayload, companyId, orderId));
 	}
@@ -168,15 +186,19 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			String tradeSource) {
 		String payStatus = trim(order.getPayStatus());
 		String presaleType = presaleTypeOf(order);
+		String tradeId = trim(tradeFinishPayload.get("trade_id"));
+		if (tradeId.isEmpty()) {
+			tradeId = null;
+		}
 		switch (payStatus) {
 			case "NOTPAY" -> {
 				if ("full".equals(presaleType)) {
-					presalePaymentStateService.completeFull(companyId, orderId);
+					presalePaymentStateService.completeFull(companyId, orderId, tradeId);
 				} else {
-					presalePaymentStateService.completeDeposit(companyId, orderId);
+					presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
 				}
 			}
-			case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId);
+			case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId, tradeId);
 			default -> {
 				return Optional.empty();
 			}
@@ -230,6 +252,57 @@ public class OrdersTradeFinishNormalOrderPaySuccessApplyService {
 			return "full";
 		}
 		return "deposit";
+	}
+
+	/**
+	 * PHP {@code AbstractNormalOrder::orderStatusUpdate} fires {@code TradeUpdateEvent} whenever the new status is
+	 * not {@code PART_PAYMENT}. This path only leaves {@code NOTPAY}, so the SaasErp add is always scheduled.
+	 *
+	 * <p>Defer only while a real TX is still open ({@link
+	 * TransactionSynchronizationManager#isActualTransactionActive()}). With {@code REQUIRES_NEW} on {@link
+	 * #markPayedIfNeeded}, that is this method's own TX — its afterCommit will fire. If somehow called with
+	 * synchronizations but no actual TX (zombie afterCommit without a new TX), publish immediately.
+	 */
+	private void scheduleSaasErpTradeUpdateAfterCommit(long companyId, long orderId, NormalOrders order) {
+		Map<String, Object> erp = new LinkedHashMap<>();
+		erp.put("company_id", companyId);
+		erp.put("order_id", orderId);
+		if (order.getUserId() != null) {
+			erp.put("user_id", order.getUserId());
+		}
+		String orderClass = trim(order.getOrderClass());
+		erp.put("order_class", orderClass.isEmpty() ? "normal" : orderClass);
+		Runnable publish =
+				() -> {
+					log.info(
+							"SaasErp TradeUpdate publish companyId={} orderId={} orderClass={}",
+							companyId,
+							orderId,
+							erp.get("order_class"));
+					thirdPartyTradeUpdateDispatchPublisher.publish(erp);
+				};
+		// Only defer when a real TX is still open; sync-without-actual-TX must publish now.
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			log.info(
+					"SaasErp TradeUpdate schedule afterCommit companyId={} orderId={} orderClass={}",
+					companyId,
+					orderId,
+					erp.get("order_class"));
+			TransactionSynchronizationManager.registerSynchronization(
+					new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							publish.run();
+						}
+					});
+			return;
+		}
+		log.info(
+				"SaasErp TradeUpdate publish immediate companyId={} orderId={} orderClass={} (no active TX)",
+				companyId,
+				orderId,
+				erp.get("order_class"));
+		publish.run();
 	}
 
 	/** 店务代客 / 大屏自提单支付成功后自动完成自提与收货。 */

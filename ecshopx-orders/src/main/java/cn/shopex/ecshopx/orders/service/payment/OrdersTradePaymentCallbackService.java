@@ -157,15 +157,16 @@ public class OrdersTradePaymentCallbackService {
 				return;
 			}
 			long companyId = order.getCompanyId() == null ? 0L : order.getCompanyId();
+			String tradeId = trade.getTradeId() == null ? null : trade.getTradeId().trim();
 			switch (order.getPayStatus() == null ? "" : order.getPayStatus()) {
 				case "NOTPAY" -> {
 					if ("full".equals(presaleTypeOf(order))) {
-						presalePaymentStateService.completeFull(companyId, orderId);
+						presalePaymentStateService.completeFull(companyId, orderId, tradeId);
 					} else {
-						presalePaymentStateService.completeDeposit(companyId, orderId);
+						presalePaymentStateService.completeDeposit(companyId, orderId, tradeId);
 					}
 				}
-				case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId);
+				case "TAIL_PAY" -> presalePaymentStateService.completeTail(companyId, orderId, tradeId);
 				default -> {
 					// ADVANCE_PAY 等中间态：节点完成由对应阶段回调触发
 				}

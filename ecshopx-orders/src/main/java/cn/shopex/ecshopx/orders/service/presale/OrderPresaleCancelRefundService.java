@@ -12,6 +12,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -117,6 +119,59 @@ public class OrderPresaleCancelRefundService {
 		}
 		return (decision.refundDeposit() ? decision.depositPointFee() : 0)
 				+ (decision.refundTail() ? decision.tailPointFee() : 0);
+	}
+
+	/**
+	 * 按可退节点拆 READY 退款蓝图：每节点一张，绑定节点上的 trade_id。
+	 * 现金大于 0 却无 trade_id 时抛错；closeOnly（无可退）返回一笔 0 元切片（trade_id 可空，由调用方兜底）。
+	 */
+	public List<NodeReadyRefundSlice> buildReadyRefundSlices(NormalOrders order, Decision decision) {
+		if (decision == null) {
+			return List.of();
+		}
+		List<NodeReadyRefundSlice> slices = new ArrayList<>();
+		boolean fullType = "full".equals(presaleType(order));
+		if (decision.refundDeposit()) {
+			slices.add(
+					requireSlice(
+							order,
+							"deposit",
+							decision.depositCash(),
+							decision.depositPointFee()));
+		}
+		if (decision.refundTail()) {
+			String nodeType = fullType ? "full" : "tail";
+			slices.add(
+					requireSlice(order, nodeType, decision.tailCash(), decision.tailPointFee()));
+		}
+		if (slices.isEmpty()) {
+			// closeOnly：仍建 0 元 READY，便于走 confirmcancel；优先挂已付定金节点的 trade
+			OrderPresalePaymentNode deposit = optionalNode(order, "deposit");
+			OrderPresalePaymentNode full = optionalNode(order, "full");
+			String tid = null;
+			String nodeType = "deposit";
+			if (deposit != null && StringUtils.hasText(deposit.getTradeId())) {
+				tid = deposit.getTradeId().trim();
+			} else if (full != null && StringUtils.hasText(full.getTradeId())) {
+				tid = full.getTradeId().trim();
+				nodeType = "full";
+			}
+			slices.add(new NodeReadyRefundSlice(nodeType, 0, 0, tid));
+		}
+		return slices;
+	}
+
+	/** 单节点 READY 退款切片。 */
+	public record NodeReadyRefundSlice(String nodeType, int refundFee, int refundPoint, String tradeId) {}
+
+	private NodeReadyRefundSlice requireSlice(
+			NormalOrders order, String nodeType, int refundFee, int refundPoint) {
+		OrderPresalePaymentNode node = requireNode(order, nodeType);
+		String tid = node.getTradeId() == null ? "" : node.getTradeId().trim();
+		if (refundFee > 0 && tid.isEmpty()) {
+			throw new ResourceException("预售节点缺少支付单，无法退款: " + nodeType);
+		}
+		return new NodeReadyRefundSlice(nodeType, refundFee, refundPoint, tid.isEmpty() ? null : tid);
 	}
 
 	private Decision resolveDepositPhaseDecision(NormalOrders order, int now) {

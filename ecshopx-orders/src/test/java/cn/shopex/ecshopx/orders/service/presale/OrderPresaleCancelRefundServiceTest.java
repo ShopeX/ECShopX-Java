@@ -1,17 +1,21 @@
 package cn.shopex.ecshopx.orders.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleTailTimeoutService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -116,6 +120,42 @@ class OrderPresaleCancelRefundServiceTest {
 		assertThat(outcome.skipStandardPayedRefund()).isTrue();
 		assertThat(outcome.decision().refundDeposit()).isFalse();
 		assertThat(OrderPresaleCancelRefundService.cashOf(outcome.decision())).isEqualTo(14000);
+	}
+
+	@Test
+	void buildReadyRefundSlices_splitsDepositAndTailByTradeId() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
+		deposit.setTradeId("tid-d");
+		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 0);
+		tail.setTradeId("tid-t");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+
+		OrderPresaleRefundPolicy.Decision decision =
+				new OrderPresaleRefundPolicy.Decision(true, 6000, 0, true, 14000, 0, false, true);
+		List<OrderPresaleCancelRefundService.NodeReadyRefundSlice> slices =
+				service.buildReadyRefundSlices(presaleOrder("PAYED", "PAYED"), decision);
+
+		assertThat(slices).hasSize(2);
+		assertThat(slices.get(0).nodeType()).isEqualTo("deposit");
+		assertThat(slices.get(0).tradeId()).isEqualTo("tid-d");
+		assertThat(slices.get(0).refundFee()).isEqualTo(6000);
+		assertThat(slices.get(1).nodeType()).isEqualTo("tail");
+		assertThat(slices.get(1).tradeId()).isEqualTo("tid-t");
+		assertThat(slices.get(1).refundFee()).isEqualTo(14000);
+	}
+
+	@Test
+	void buildReadyRefundSlices_cashWithoutTradeIdThrows() {
+		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 0);
+		deposit.setTradeId(null);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		OrderPresaleRefundPolicy.Decision decision =
+				new OrderPresaleRefundPolicy.Decision(true, 5700, 300, false, 0, 0, false, true);
+		assertThatThrownBy(
+						() -> service.buildReadyRefundSlices(presaleOrder("ADVANCE_PAY", "NOTPAY"), decision))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("缺少支付单");
 	}
 
 	private NormalOrders presaleOrder(String payStatus, String orderStatus) {

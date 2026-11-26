@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -174,7 +175,7 @@ class OrdersTradeFinishNormalOrderPaySuccessApplyServiceTest {
 		payload.put("trade_source_type", "normal_normal");
 
 		assertTrue(service.markPayedIfNeeded(payload).isEmpty());
-		verify(presalePaymentStateService).completeDeposit(1L, 5435620000250002L);
+		verify(presalePaymentStateService).completeDeposit(eq(1L), eq(5435620000250002L), any());
 		verify(normalOrdersMapper, never()).update(any(), any());
 		verifyNoInteractions(orderAssociationsMapper);
 		}

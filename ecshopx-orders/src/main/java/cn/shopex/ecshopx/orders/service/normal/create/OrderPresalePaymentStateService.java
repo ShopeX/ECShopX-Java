@@ -10,6 +10,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 /**
  * 预售支付节点状态机（ECX-10800 / F-104 + C5 拍板流转）。
@@ -18,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 定金完成 → 订单 ADVANCE_PAY；尾款现金应付=0（积分/储值全额覆盖）时尾款节点
  * 同步自动完成并直接置订单 PAYED、清除 tail_pay_deadline，不经 TAIL_PAY；
  * 尾款仍有现金应付时按 ADVANCE_PAY→（进入尾款窗口）TAIL_PAY→PAYED。
- * 幂等（AC-005）：节点已 PAYED 的重复回调直接返回，不重复扣款/扣额度。
+ * 幂等（AC-005）：节点已 PAYED 的重复回调直接返回，不重复扣款/扣额度；
+ * 已付但缺 trade_id 时允许回写支付单号。
  * 渠道支付单创建/回调挂载由编排层调用本服务（AC-003：0 元节点不建渠道单）。
  */
 @Service
@@ -37,8 +39,13 @@ public class OrderPresalePaymentStateService {
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
 	@Transactional(rollbackFor = Exception.class)
 	public void completeDeposit(long companyId, long orderId) {
+		completeDeposit(companyId, orderId, null);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void completeDeposit(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "deposit");
-		if (!markNodePayed(node)) {
+		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
 		// 0 元节点由 10824 分摊产生：不建渠道支付单（AC-003），直接流转
@@ -49,8 +56,13 @@ public class OrderPresalePaymentStateService {
 	/** 全款节点支付完成：PAYED + 订单 PAYED。 */
 	@Transactional(rollbackFor = Exception.class)
 	public void completeFull(long companyId, long orderId) {
+		completeFull(companyId, orderId, null);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void completeFull(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "full");
-		if (!markNodePayed(node)) {
+		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
 		updateOrderPayStatus(orderId, "PAYED");
@@ -59,8 +71,13 @@ public class OrderPresalePaymentStateService {
 	/** 尾款节点支付完成：PAYED + 订单 PAYED（尾款窗口校验由创建支付单处负责）。 */
 	@Transactional(rollbackFor = Exception.class)
 	public void completeTail(long companyId, long orderId) {
+		completeTail(companyId, orderId, null);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void completeTail(long companyId, long orderId, String tradeId) {
 		OrderPresalePaymentNode node = requireNode(companyId, orderId, "tail");
-		if (!markNodePayed(node)) {
+		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
 		updateOrderPayStatus(orderId, "PAYED");
@@ -108,7 +125,7 @@ public class OrderPresalePaymentStateService {
 		if (cashPayable(tail) > 0) {
 			return;
 		}
-		// C5 边界：尾款现金应付=0（积分/储值全额覆盖）→ 同步完成，不经 TAIL_PAY
+		// C5 边界：尾款现金应付=0（积分/储值全额覆盖）→ 同步完成，不经 TAIL_PAY；无渠道单故 trade_id 为空
 		int now = (int) Instant.now().getEpochSecond();
 		LambdaUpdateWrapper<OrderPresalePaymentNode> u = new LambdaUpdateWrapper<>();
 		u.eq(OrderPresalePaymentNode::getId, tail.getId())
@@ -126,10 +143,25 @@ public class OrderPresalePaymentStateService {
 		orderMapper.update(null, ou);
 	}
 
-	/** 幂等标记节点已付：已 PAYED 返回 false（AC-005 重复回调不重复处理）。 */
-	private boolean markNodePayed(OrderPresalePaymentNode node) {
+	/**
+	 * 幂等标记节点已付：已 PAYED 返回 false（AC-005 重复回调不重复处理）；
+	 * 已付但缺 trade_id 且本次带了 tradeId 时回写。
+	 */
+	private boolean markNodePayed(OrderPresalePaymentNode node, String tradeId) {
+		String tid = StringUtils.hasText(tradeId) ? tradeId.trim() : null;
 		if ("PAYED".equals(node.getPayStatus())) {
+			if (tid != null && !StringUtils.hasText(node.getTradeId())) {
+				LambdaUpdateWrapper<OrderPresalePaymentNode> fill = new LambdaUpdateWrapper<>();
+				fill.eq(OrderPresalePaymentNode::getId, node.getId())
+						.isNull(OrderPresalePaymentNode::getTradeId)
+						.set(OrderPresalePaymentNode::getTradeId, tid)
+						.set(OrderPresalePaymentNode::getUpdated, (int) Instant.now().getEpochSecond());
+				nodeMapper.update(null, fill);
+			}
 			return false;
+		}
+		if (cashPayable(node) > 0 && tid == null) {
+			throw new ResourceException("预售节点现金支付缺少支付单号: " + node.getNodeType());
 		}
 		int now = (int) Instant.now().getEpochSecond();
 		LambdaUpdateWrapper<OrderPresalePaymentNode> u = new LambdaUpdateWrapper<>();
@@ -138,6 +170,9 @@ public class OrderPresalePaymentStateService {
 		u.set(OrderPresalePaymentNode::getPayStatus, "PAYED");
 		u.set(OrderPresalePaymentNode::getPayTime, now);
 		u.set(OrderPresalePaymentNode::getUpdated, now);
+		if (tid != null) {
+			u.set(OrderPresalePaymentNode::getTradeId, tid);
+		}
 		return nodeMapper.update(null, u) > 0;
 	}
 

@@ -35,6 +35,7 @@ import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -116,6 +117,11 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 				new OrderPresaleRefundPolicy.Decision(true, 5700, 300, false, 0, 0, false, true);
 		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了")))
 				.thenReturn(new OrderPresaleCancelRefundService.Outcome(true, true, decision, true));
+		when(presaleCancelRefund.buildReadyRefundSlices(eq(order), eq(decision)))
+				.thenReturn(
+						List.of(
+								new OrderPresaleCancelRefundService.NodeReadyRefundSlice(
+										"deposit", 5700, 300, "tid-deposit")));
 
 		Map<String, Object> trade = new LinkedHashMap<>();
 		trade.put("trade_id", "tid-deposit");
@@ -125,7 +131,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		trade.put("cur_fee_rate", 1.0f);
 		trade.put("cur_fee_symbol", "￥");
 		trade.put("merchant_id", 0L);
-		when(orderSuccessTradeReadPort.primarySuccessTrade(1L, 300L)).thenReturn(Optional.of(trade));
+		when(orderSuccessTradeReadPort.successTradeByTradeId(1L, "tid-deposit")).thenReturn(Optional.of(trade));
 
 		AdminNormalOrderFullCancelService svc =
 				new AdminNormalOrderFullCancelService(
@@ -223,6 +229,11 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 				new OrderPresaleRefundPolicy.Decision(false, 0, 0, true, 100, 0, false, true);
 		when(presaleCancelRefund.onPayedCancel(eq(order), eq("PENDING"), eq("不想要了")))
 				.thenReturn(new OrderPresaleCancelRefundService.Outcome(true, true, decision, true));
+		when(presaleCancelRefund.buildReadyRefundSlices(eq(order), eq(decision)))
+				.thenReturn(
+						List.of(
+								new OrderPresaleCancelRefundService.NodeReadyRefundSlice(
+										"full", 100, 0, "tid-full")));
 
 		Map<String, Object> trade = new LinkedHashMap<>();
 		trade.put("trade_id", "tid-full");
@@ -232,7 +243,7 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 		trade.put("cur_fee_rate", 1.0f);
 		trade.put("cur_fee_symbol", "￥");
 		trade.put("merchant_id", 0L);
-		when(orderSuccessTradeReadPort.primarySuccessTrade(1L, 301L)).thenReturn(Optional.of(trade));
+		when(orderSuccessTradeReadPort.successTradeByTradeId(1L, "tid-full")).thenReturn(Optional.of(trade));
 
 		AdminNormalOrderFullCancelService svc =
 				new AdminNormalOrderFullCancelService(

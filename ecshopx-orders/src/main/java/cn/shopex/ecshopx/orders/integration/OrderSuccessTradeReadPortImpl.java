@@ -57,6 +57,21 @@ public class OrderSuccessTradeReadPortImpl implements OrderSuccessTradeReadPort 
 		return Optional.of(tradeToMap(t));
 	}
 
+	@Override
+	public Optional<Map<String, Object>> successTradeByTradeId(long companyId, String tradeId) {
+		if (tradeId == null || tradeId.isBlank()) {
+			return Optional.empty();
+		}
+		Trade t =
+				tradeMapper.selectOne(
+						new LambdaQueryWrapper<Trade>()
+								.eq(Trade::getCompanyId, String.valueOf(companyId))
+								.eq(Trade::getTradeId, tradeId.trim())
+								.eq(Trade::getTradeState, "SUCCESS")
+								.last("LIMIT 1"));
+		return t == null ? Optional.empty() : Optional.of(tradeToMap(t));
+	}
+
 	private static Map<String, Object> tradeToMap(Trade t) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("trade_id", t.getTradeId());

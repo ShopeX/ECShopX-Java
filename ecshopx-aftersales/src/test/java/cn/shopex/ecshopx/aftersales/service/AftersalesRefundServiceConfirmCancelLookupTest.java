@@ -7,9 +7,6 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
 import cn.shopex.ecshopx.aftersales.mapper.AftersalesRefundMapper;
 import cn.shopex.ecshopx.common.dispatch.AftersalesRefundJobDispatchPublisher;
-import cn.shopex.ecshopx.common.port.aftersales.AftersalesRefundAbnormalChannelPort;
-import cn.shopex.ecshopx.common.port.order.OrderNormalOrderHeaderReadPort;
-import org.springframework.beans.factory.ObjectProvider;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,22 +24,11 @@ class AftersalesRefundServiceConfirmCancelLookupTest {
 	@Mock
 	private AftersalesRefundJobDispatchPublisher aftersalesRefundJobDispatchPublisher;
 
-	@Mock
-	private AftersalesRefundAbnormalChannelPort aftersalesRefundAbnormalChannelPort;
-
-	@Mock
-	private ObjectProvider<OrderNormalOrderHeaderReadPort> orderNormalOrderHeaderReadPort;
-
 	private AftersalesRefundService service;
 
 	@BeforeEach
 	void init() {
-		service =
-				new AftersalesRefundService(
-						aftersalesRefundMapper,
-						aftersalesRefundJobDispatchPublisher,
-						aftersalesRefundAbnormalChannelPort,
-						orderNormalOrderHeaderReadPort);
+		service = new AftersalesRefundService(aftersalesRefundMapper, aftersalesRefundJobDispatchPublisher);
 	}
 
 	@Test
@@ -89,5 +75,19 @@ class AftersalesRefundServiceConfirmCancelLookupTest {
 				service.findSingleForConfirmCancel(1L, 100L, 0L, "9001", List.of("READY"));
 
 		assertThat(found).isSameAs(matched);
+	}
+
+	@Test
+	@DisplayName("listReadyCancelRefundsAsc：按 create_time ASC 返回全部 READY")
+	void listReadyCancelRefundsAsc_returnsAllReadyOrdered() {
+		AftersalesRefund first = new AftersalesRefund();
+		first.setRefundBn(1L);
+		AftersalesRefund second = new AftersalesRefund();
+		second.setRefundBn(2L);
+		when(aftersalesRefundMapper.selectList(any())).thenReturn(List.of(first, second));
+
+		List<AftersalesRefund> ready = service.listReadyCancelRefundsAsc(1L, 100L, 0L);
+
+		assertThat(ready).containsExactly(first, second);
 	}
 }

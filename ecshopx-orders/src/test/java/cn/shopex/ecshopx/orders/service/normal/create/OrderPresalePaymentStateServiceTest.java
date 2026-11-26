@@ -1,13 +1,14 @@
 package cn.shopex.ecshopx.orders.service.normal.create;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
@@ -68,7 +69,7 @@ class OrderPresalePaymentStateServiceTest {
 		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
 
-		service.completeDeposit(COMPANY_ID, ORDER_ID);
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-deposit");
 
 		assertThat(service.cashPayable(tail)).isGreaterThan(0);
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
@@ -82,7 +83,7 @@ class OrderPresalePaymentStateServiceTest {
 		OrderPresalePaymentNode tail = node("tail", 14000, 14000, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
 
-		service.completeDeposit(COMPANY_ID, ORDER_ID);
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-deposit");
 
 		// 节点条件 UPDATE ×2（deposit、tail 联动）+ 订单 UPDATE ×2（ADVANCE_PAY、PAYED 并清 deadline）
 		verify(nodeMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
@@ -93,12 +94,37 @@ class OrderPresalePaymentStateServiceTest {
 	@Test
 	void completeDepositIsIdempotent() {
 		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "PAYED");
+		deposit.setTradeId("tid-deposit");
 		when(nodeMapper.selectOne(any())).thenReturn(deposit);
 
-		service.completeDeposit(COMPANY_ID, ORDER_ID);
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-deposit");
 
 		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** 已付但缺 trade_id：重复回调可回写支付单号。 */
+	@Test
+	void completeDepositBackfillsMissingTradeIdWhenAlreadyPayed() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "PAYED");
+		deposit.setTradeId(null);
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-backfill");
+
+		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** 现金应付 > 0 却无 trade_id → 拒绝流转。 */
+	@Test
+	void completeDepositRequiresTradeIdWhenCashPayable() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		assertThatThrownBy(() -> service.completeDeposit(COMPANY_ID, ORDER_ID))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("缺少支付单号");
 	}
 
 	/** AC-004：全款支付成功 → 订单 PAYED。 */
@@ -107,7 +133,7 @@ class OrderPresalePaymentStateServiceTest {
 		OrderPresalePaymentNode full = node("full", 17000, 0, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(full);
 
-		service.completeFull(COMPANY_ID, ORDER_ID);
+		service.completeFull(COMPANY_ID, ORDER_ID, "tid-full");
 
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
@@ -119,7 +145,7 @@ class OrderPresalePaymentStateServiceTest {
 		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(tail);
 
-		service.completeTail(COMPANY_ID, ORDER_ID);
+		service.completeTail(COMPANY_ID, ORDER_ID, "tid-tail");
 
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper).update(any(), any(LambdaUpdateWrapper.class));
