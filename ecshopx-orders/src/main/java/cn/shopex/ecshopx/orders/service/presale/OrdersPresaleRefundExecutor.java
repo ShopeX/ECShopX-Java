@@ -102,14 +102,34 @@ public class OrdersPresaleRefundExecutor {
 			throw new ResourceException("退款金额为零，无需发起售后");
 		}
 
-		String opType = operatorType == null || operatorType.isBlank() ? "system" : operatorType.trim();
-		List<Map<String, Object>> detail = fullLinesDetail(companyId, orderId);
-		Map<String, Object> created = aftersalesCreateService.createForShopPartialCancel(
-				companyId, orderId, order.getUserId(), 0L, opType, operatorId, reason, detail);
-		long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
-		aftersalesCreateService.setPresaleRefundNodeTypes(companyId, aftersalesBn, nodeTypes);
-		aftersalesCreateService.autoApproveOnlyRefund(
-				companyId, aftersalesBn, targetCash, targetPoint, 0, opType, operatorId, order.getUserId());
+			String opType = operatorType == null || operatorType.isBlank() ? "system" : operatorType.trim();
+			List<Map<String, Object>> detail = fullLinesDetail(companyId, orderId);
+			// 传入节点快照上限：明细行合计可能低于节点金额（积分分摊不一致），建单后由 autoApprove 以节点金额为准
+			Map<String, Object> created =
+					aftersalesCreateService.createForShopPartialCancel(
+							companyId,
+							orderId,
+							order.getUserId(),
+							0L,
+							opType,
+							operatorId,
+							reason,
+							detail,
+							targetCash,
+							targetPoint);
+			long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
+			aftersalesCreateService.setPresaleRefundNodeTypes(companyId, aftersalesBn, nodeTypes);
+			// 预售：允许节点快照金额高于建单明细行合计；普通部分取消仍走 8 参重载（严格上限）
+			aftersalesCreateService.autoApproveOnlyRefund(
+					companyId,
+					aftersalesBn,
+					targetCash,
+					targetPoint,
+					0,
+					opType,
+					operatorId,
+					order.getUserId(),
+					true);
 		if (decision.refundDeposit()) {
 			nodeRefundMarker.markDepositProcessing(companyId, orderId);
 		}
