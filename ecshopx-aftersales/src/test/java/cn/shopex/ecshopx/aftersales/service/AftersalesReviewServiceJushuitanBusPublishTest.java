@@ -213,7 +213,7 @@ class AftersalesReviewServiceJushuitanBusPublishTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", companyId);
@@ -393,7 +393,7 @@ class AftersalesReviewServiceJushuitanBusPublishTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", companyId);
@@ -585,7 +585,7 @@ class AftersalesReviewServiceJushuitanBusPublishTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", companyId);

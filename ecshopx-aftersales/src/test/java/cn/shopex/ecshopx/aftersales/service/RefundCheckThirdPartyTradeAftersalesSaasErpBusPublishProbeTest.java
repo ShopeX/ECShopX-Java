@@ -169,7 +169,7 @@ class RefundCheckThirdPartyTradeAftersalesSaasErpBusPublishProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
 						mock(cn.shopex.ecshopx.common.auth.PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", COMPANY_ID);
@@ -303,7 +303,7 @@ class RefundCheckThirdPartyTradeAftersalesSaasErpBusPublishProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
 						mock(cn.shopex.ecshopx.common.auth.PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.put("aftersales_bn", AFTERSALES_BN);
@@ -432,7 +432,7 @@ class RefundCheckThirdPartyTradeAftersalesSaasErpBusPublishProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
 						mock(cn.shopex.ecshopx.common.auth.PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", COMPANY_ID);

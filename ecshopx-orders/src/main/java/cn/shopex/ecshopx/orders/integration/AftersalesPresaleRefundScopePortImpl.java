@@ -23,12 +23,12 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.StringJoiner;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 /** 复用 {@link OrderPresaleRefundPolicy} 的已发货售后裁决，作为售后退款上限。 */
 @Service
@@ -38,15 +38,12 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 
 	private final OrderPresalePaymentNodeMapper nodeMapper;
 
-	private final ObjectMapper objectMapper;
-
 	public AftersalesPresaleRefundScopePortImpl(
 			NormalOrdersMapper normalOrdersMapper,
 			OrderPresalePaymentNodeMapper nodeMapper,
 			ObjectMapper objectMapper) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.nodeMapper = nodeMapper;
-		this.objectMapper = objectMapper;
 	}
 
 	@Override
@@ -68,33 +65,58 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 		if (full) {
 			int cash = cash(fullNode);
 			int point = point(fullNode);
-			return Optional.of(new PresaleRefundScope(cash, point, false, "full"));
+			String tid = tradeId(fullNode);
+			return Optional.of(new PresaleRefundScope(
+					cash, point, false, "full", List.of(new NodeCap("full", cash, point, tid))));
 		}
+		// depositRefundable 传 false 亦会被 AFTER_SHIPPED 忽略，恒含已付定金
 		OrderPresaleRefundPolicy.Decision decision = OrderPresaleRefundPolicy.decide(
 				OrderPresaleRefundPolicy.Scenario.AFTER_SHIPPED_AFTERSALE,
-				depositRefundable(order.getPresaleSnapshot()),
+				false,
 				deposit,
 				tail);
 		int cash = (decision.refundDeposit() ? decision.depositCash() : 0)
 				+ (decision.refundTail() ? decision.tailCash() : 0);
 		int point = (decision.refundDeposit() ? decision.depositPointFee() : 0)
 				+ (decision.refundTail() ? decision.tailPointFee() : 0);
-		boolean withheld = "PAYED".equals(deposit.getPayStatus()) && !decision.refundDeposit();
 		StringJoiner nodes = new StringJoiner(",");
-		if (decision.refundDeposit()) nodes.add("deposit");
-		if (decision.refundTail()) nodes.add("tail");
-		return Optional.of(new PresaleRefundScope(cash, point, withheld, nodes.toString()));
+		List<NodeCap> caps = new ArrayList<>(2);
+		if (decision.refundDeposit()) {
+			nodes.add("deposit");
+			caps.add(new NodeCap(
+					"deposit", decision.depositCash(), decision.depositPointFee(), tradeId(deposit)));
+		}
+		if (decision.refundTail()) {
+			nodes.add("tail");
+			caps.add(new NodeCap("tail", decision.tailCash(), decision.tailPointFee(), tradeId(tail)));
+		}
+		return Optional.of(new PresaleRefundScope(cash, point, false, nodes.toString(), caps));
 	}
 
 	private int cash(OrderPresalePaymentNode node) {
 		return Math.max(0, nz(node.getAmount()) - nz(node.getPointFee()) - nz(node.getDepositFee()));
 	}
 
-	private int point(OrderPresalePaymentNode node) { return nz(node.getPointFee()); }
-	private int nz(Integer value) { return value == null ? 0 : value; }
+	private int point(OrderPresalePaymentNode node) {
+		return nz(node.getPointFee());
+	}
+
+	private int nz(Integer value) {
+		return value == null ? 0 : value;
+	}
+
+	private static String tradeId(OrderPresalePaymentNode node) {
+		if (node == null || node.getTradeId() == null) {
+			return "";
+		}
+		return node.getTradeId().trim();
+	}
 
 	private String presaleType(NormalOrders order) {
-		return order.getPresaleSnapshot() != null && order.getPresaleSnapshot().contains("\"presale_type\":\"full\"") ? "full" : "deposit";
+		return order.getPresaleSnapshot() != null
+						&& order.getPresaleSnapshot().contains("\"presale_type\":\"full\"")
+				? "full"
+				: "deposit";
 	}
 
 	private OrderPresalePaymentNode node(long companyId, long orderId, String nodeType) {
@@ -103,17 +125,5 @@ public class AftersalesPresaleRefundScopePortImpl implements AftersalesPresaleRe
 				.eq(OrderPresalePaymentNode::getOrderId, orderId)
 				.eq(OrderPresalePaymentNode::getNodeType, nodeType)
 				.last("LIMIT 1"));
-	}
-
-	private boolean depositRefundable(String presaleSnapshotJson) {
-		if (!StringUtils.hasText(presaleSnapshotJson)) {
-			return false;
-		}
-		try {
-			JsonNode root = objectMapper.readTree(presaleSnapshotJson.trim());
-			return root.path("deposit_refundable").asBoolean(false);
-		} catch (Exception e) {
-			return false;
-		}
 	}
 }

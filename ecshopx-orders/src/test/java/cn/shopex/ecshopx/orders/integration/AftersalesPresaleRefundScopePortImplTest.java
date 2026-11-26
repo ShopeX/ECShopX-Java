@@ -23,7 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
-/** ECX-10653 / F-207 AC-005/007：已发货售后按节点快照封顶，定金不可退时扣留定金。 */
+/** ECX-10653 / F-207：已发货售后按节点快照封顶；定金无视 deposit_refundable 必可申请。 */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AftersalesPresaleRefundScopePortImplTest {
@@ -56,7 +56,7 @@ class AftersalesPresaleRefundScopePortImplTest {
 	}
 
 	@Test
-	void nonRefundableDepositIsWithheld() {
+	void nonRefundableConfigStillIncludesDeposit() {
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order(true, snapshot(false)));
 		when(nodeMapper.selectOne(any()))
 				.thenReturn(node("deposit", "PAYED", 6000, 300), node("tail", "PAYED", 14000, 700));
@@ -64,10 +64,11 @@ class AftersalesPresaleRefundScopePortImplTest {
 		Optional<PresaleRefundScope> scope = port.resolveScope(COMPANY_ID, ORDER_ID);
 
 		assertThat(scope).isPresent();
-		// 只退尾款现金 13300（14000-700 积分）与尾款积分 700，定金全部扣留
-		assertThat(scope.get().refundableCash()).isEqualTo(13300);
-		assertThat(scope.get().refundablePoint()).isEqualTo(700);
-		assertThat(scope.get().depositWithheld()).isTrue();
+		assertThat(scope.get().refundableCash()).isEqualTo(19000);
+		assertThat(scope.get().refundablePoint()).isEqualTo(1000);
+		assertThat(scope.get().depositWithheld()).isFalse();
+		assertThat(scope.get().nodeTypes()).isEqualTo("deposit,tail");
+		assertThat(scope.get().nodes()).hasSize(2);
 	}
 
 	@Test

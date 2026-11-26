@@ -13,7 +13,7 @@ import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
  * 尾款窗口内超时未付             | 退定金（关单）        | 不退定金（关单，不建退款单）
  * 尾款窗口内取消                 | 退定金               | 不退定金（C 无取消按钮；后管走可退列）
  * 尾款已付+未发货取消            | 退定金+尾款          | 只退尾款（C）；后管走可退列=两张单
- * 已发货售后                    | 转现有售后/退款规则   | 定金不退（另切片改为必退）
+ * 已发货售后                    | 定金+尾款均可申请（无视配置） | 定金+尾款均可申请（无视配置）
  * </pre>
  * 退款金额以节点支付快照为准；积分按节点已保存分摊额退回，不重新计算（AC-007）。
  */
@@ -80,9 +80,9 @@ public final class OrderPresaleRefundPolicy {
 							? new Decision(depositPaid, depositCash, depositPoint, true, tailCash, tailPoint, false, true)
 							: new Decision(false, 0, 0, true, tailCash, tailPoint, false, true))
 					: closeOnly();
-			// 已发货售后：转现有售后规则；不可退时定金不退（AC-005/007）
+			// 已发货售后：转现有售后；定金+尾款均可申请，不看 deposit_refundable（产品拍板）
 			case AFTER_SHIPPED_AFTERSALE -> new Decision(
-					depositRefundable && depositPaid, depositRefundable ? depositCash : 0, depositRefundable ? depositPoint : 0,
+					depositPaid, depositPaid ? depositCash : 0, depositPaid ? depositPoint : 0,
 					tailPaid, tailCash, tailPoint, false, true);
 		};
 	}

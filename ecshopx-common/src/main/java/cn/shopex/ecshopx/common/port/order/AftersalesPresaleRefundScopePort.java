@@ -16,12 +16,13 @@
 
 package cn.shopex.ecshopx.common.port.order;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
- * 预售订单售后退款上限（ECX-10653 / F-207 AC-005/007）。
+ * 预售订单售后退款上限（ECX-10653 / F-207）。
  *
- * <p>已发货进入售后时：定金不可退的订单不得退还已支付定金，尾款及其他金额按现有售后规则处理；
+ * <p>已发货进入售后时：定金+尾款均可申请（不看 {@code deposit_refundable}）；
  * 积分按定金/尾款节点已分摊快照退回，不按商品当前价格重算。
  */
 public interface AftersalesPresaleRefundScopePort {
@@ -33,14 +34,26 @@ public interface AftersalesPresaleRefundScopePort {
 	Optional<PresaleRefundScope> resolveScope(long companyId, long orderId);
 
 	/**
-	 * @param refundableCash  本单可退现金上限（分），已扣除不可退定金
+	 * @param refundableCash  本单可退现金上限（分）
 	 * @param refundablePoint 本单可退积分上限，取自节点分摊快照
-	 * @param depositWithheld 是否扣留了定金（命中「定金不可退 + 已发货售后」）
+	 * @param depositWithheld 历史字段：已发货售后恒为 false（定金必可申请）
+	 * @param nodeTypes       逗号串，如 {@code deposit,tail} 或 {@code full}
+	 * @param nodes           各节点封顶与 trade_id（定金预售双退款单用）
 	 */
 	record PresaleRefundScope(
 			int refundableCash,
 			int refundablePoint,
 			boolean depositWithheld,
-			String nodeTypes) {
+			String nodeTypes,
+			List<NodeCap> nodes) {
+
+		/** 兼容旧 4 参构造（无节点明细）。 */
+		public PresaleRefundScope(
+				int refundableCash, int refundablePoint, boolean depositWithheld, String nodeTypes) {
+			this(refundableCash, refundablePoint, depositWithheld, nodeTypes, List.of());
+		}
 	}
+
+	/** 单支付节点可退上限。 */
+	record NodeCap(String nodeType, int cashCap, int pointCap, String tradeId) {}
 }

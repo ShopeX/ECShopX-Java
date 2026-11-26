@@ -156,7 +156,7 @@ class AftersalesRefundConfirmAgreedCouponRestoreTest {
 						mock(ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher.class),
 						aftersalesAgreedCouponRestorePort,
 						mock(PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", 1L);
@@ -217,7 +217,7 @@ class AftersalesRefundConfirmAgreedCouponRestoreTest {
 						mock(ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher.class),
 						aftersalesAgreedCouponRestorePort,
 						mock(PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", 1L);
@@ -299,7 +299,7 @@ class AftersalesRefundConfirmAgreedCouponRestoreTest {
 						mock(ThirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher.class),
 						aftersalesAgreedCouponRestorePort,
 						mock(PosOrderDocAccessPort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> param = new LinkedHashMap<>();
 		param.put("company_id", 1L);

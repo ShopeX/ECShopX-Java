@@ -98,18 +98,20 @@ class OrderPresaleRefundPolicyTest {
 		assertThat(d.refundTail()).isTrue();
 	}
 
-	/** AC-005/007：已发货售后 → 转现有售后；不可退时定金现金不退。 */
+	/** 已发货售后：无视 deposit_refundable，定金+尾款均可申请。 */
 	@Test
-	void afterShippedAftersaleTransfersAndKeepsDepositWhenNonRefundable() {
+	void afterShippedAftersaleIncludesDepositEvenWhenNonRefundableConfig() {
 		OrderPresalePaymentNode deposit = node("deposit", "PAYED", 6000, 300);
 		OrderPresalePaymentNode tail = node("tail", "PAYED", 14000, 700);
 
 		Decision d = OrderPresaleRefundPolicy.decide(Scenario.AFTER_SHIPPED_AFTERSALE, false, deposit, tail);
 
 		assertThat(d.transferToAftersale()).isTrue();
-		assertThat(d.refundDeposit()).isFalse();
-		assertThat(d.depositCash()).isZero();
+		assertThat(d.refundDeposit()).isTrue();
+		assertThat(d.depositCash()).isEqualTo(5700);
+		assertThat(d.depositPointFee()).isEqualTo(300);
 		assertThat(d.refundTail()).isTrue();
+		assertThat(d.tailCash()).isEqualTo(13300);
 	}
 
 	/** 全款预售：整单原路退。 */

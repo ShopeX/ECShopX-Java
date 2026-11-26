@@ -193,7 +193,7 @@ class AftersalesAdminAftersalesReviewOrderProcessLogBusProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("aftersales_bn", AFTERSALES_BN);
@@ -309,7 +309,7 @@ class AftersalesAdminAftersalesReviewOrderProcessLogBusProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("aftersales_bn", AFTERSALES_BN);
@@ -422,7 +422,7 @@ class AftersalesAdminAftersalesReviewOrderProcessLogBusProbeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						tradeAftersalesDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
-						mock(AftersalesRefuseWxaNotifyService.class));
+						mock(AftersalesRefuseWxaNotifyService.class), mock(AftersalesPresaleRefundAmountApplier.class));
 
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("aftersales_bn", AFTERSALES_BN);

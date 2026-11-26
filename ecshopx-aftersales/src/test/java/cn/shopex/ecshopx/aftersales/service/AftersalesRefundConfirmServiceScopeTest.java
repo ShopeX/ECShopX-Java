@@ -147,7 +147,7 @@ class AftersalesRefundConfirmServiceScopeTest {
 						thirdPartyTradeAftersalesUpdateSaasErpDispatchPublisher,
 						mock(AftersalesAgreedCouponRestorePort.class),
 						posOrderDocAccessPort,
-						aftersalesRefuseWxaNotifyService);
+						aftersalesRefuseWxaNotifyService, mock(AftersalesPresaleRefundAmountApplier.class));
 	}
 
 	@Test

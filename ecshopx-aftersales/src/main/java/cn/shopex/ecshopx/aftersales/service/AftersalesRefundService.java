@@ -19,6 +19,9 @@ package cn.shopex.ecshopx.aftersales.service;
 import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
 import cn.shopex.ecshopx.aftersales.mapper.AftersalesRefundMapper;
 import cn.shopex.ecshopx.common.dispatch.AftersalesRefundJobDispatchPublisher;
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.aftersales.AftersalesRefundAbnormalChannelPort;
+import cn.shopex.ecshopx.common.port.order.OrderNormalOrderHeaderReadPort;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -36,6 +39,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -45,14 +49,337 @@ public class AftersalesRefundService {
 	/** Lower bound for order creation time (Unix epoch seconds); scheduled refunds only include orders created at or after this instant. */
 	public static final int SCHEDULE_REFUND_MIN_CREATE_TIME_EPOCH_SEC = 1607616000;
 
+	/** TradeFinish 逾期支付待人工审批退款（Spec §2.1） */
+	public static final String REFUND_STATUS_PAY_AFTER_CANCEL = "PAY_AFTER_CANCEL";
+
+	/** TradeFinish 重复支付待人工审批退款（Spec §2.1） */
+	public static final String REFUND_STATUS_DUP_PAY = "DUP_PAY";
+
+	private static final List<String> ABNORMAL_TRADE_REFUND_IDEMPOTENT_STATUSES =
+			List.of(
+					REFUND_STATUS_PAY_AFTER_CANCEL,
+					REFUND_STATUS_DUP_PAY,
+					"PROCESSING",
+					"SUCCESS");
+
+	private static final List<String> ABNORMAL_TRADE_REFUND_CAS_FROM =
+			List.of(REFUND_STATUS_PAY_AFTER_CANCEL, REFUND_STATUS_DUP_PAY);
+
+	/** 支付完结异常退款单（售前路径与错误日志重提均需隔离，对齐 PHP {@code isTradeFinishAbnormalRefund}）。 */
+	public static boolean isTradeFinishAbnormalRefund(AftersalesRefund refund) {
+		if (refund == null) {
+			return false;
+		}
+		String status = str(refund.getRefundStatus());
+		if (ABNORMAL_TRADE_REFUND_CAS_FROM.contains(status)) {
+			return true;
+		}
+		int returnFreight = refund.getReturnFreight() == null ? 0 : refund.getReturnFreight();
+		if ("PROCESSING".equals(status)
+				&& "1".equals(str(refund.getRefundType()))
+				&& returnFreight == 0
+				&& refund.getAftersalesBn() == null) {
+			return true;
+		}
+		return false;
+	}
+
+	/** 管理端退款状态展示文案（列表/导出与 PHP {@code refundStatusLabel} 对齐）。 */
+	public static String refundStatusLabel(String status) {
+		if (status == null || status.isBlank()) {
+			return status;
+		}
+		return switch (status) {
+			case "READY" -> "待审核";
+			case "AUDIT_SUCCESS" -> "审核成功待退款";
+			case "SUCCESS" -> "退款成功";
+			case "REFUSE" -> "退款驳回";
+			case "CANCEL" -> "撤销退款";
+			case "REFUNDCLOSE" -> "退款关闭";
+			case "PROCESSING" -> "已发起退款等待到账";
+			case "CHANGE" -> "退款异常";
+			case REFUND_STATUS_PAY_AFTER_CANCEL -> "逾期支付待退款";
+			case REFUND_STATUS_DUP_PAY -> "重复支付待退款";
+			default -> status;
+		};
+	}
+
 	private final AftersalesRefundMapper aftersalesRefundMapper;
 	private final AftersalesRefundJobDispatchPublisher aftersalesRefundJobDispatchPublisher;
+	private final AftersalesRefundAbnormalChannelPort aftersalesRefundAbnormalChannelPort;
+	private final ObjectProvider<OrderNormalOrderHeaderReadPort> orderNormalOrderHeaderReadPort;
 
 	public AftersalesRefundService(
 			AftersalesRefundMapper aftersalesRefundMapper,
-			AftersalesRefundJobDispatchPublisher aftersalesRefundJobDispatchPublisher) {
+			AftersalesRefundJobDispatchPublisher aftersalesRefundJobDispatchPublisher,
+			AftersalesRefundAbnormalChannelPort aftersalesRefundAbnormalChannelPort,
+			ObjectProvider<OrderNormalOrderHeaderReadPort> orderNormalOrderHeaderReadPort) {
 		this.aftersalesRefundMapper = aftersalesRefundMapper;
 		this.aftersalesRefundJobDispatchPublisher = aftersalesRefundJobDispatchPublisher;
+		this.aftersalesRefundAbnormalChannelPort = aftersalesRefundAbnormalChannelPort;
+		this.orderNormalOrderHeaderReadPort = orderNormalOrderHeaderReadPort;
+	}
+
+	/**
+	 * TradeFinish 异常退款建单工厂：绑定本笔 {@code trade_id}，状态为 {@link #REFUND_STATUS_PAY_AFTER_CANCEL} 或
+	 * {@link #REFUND_STATUS_DUP_PAY}。同 {@code company_id + trade_id} 在待审/处理中/已成功时幂等返回已有单。
+	 */
+	public AftersalesRefund createAbnormalTradeRefund(
+			Map<String, Object> order, Map<String, Object> tradeRow, String refundStatus) {
+		if (order == null || tradeRow == null) {
+			throw new IllegalArgumentException("order and tradeRow required");
+		}
+		String status = str(refundStatus);
+		if (!REFUND_STATUS_PAY_AFTER_CANCEL.equals(status) && !REFUND_STATUS_DUP_PAY.equals(status)) {
+			throw new IllegalArgumentException("abnormal refund_status must be PAY_AFTER_CANCEL or DUP_PAY");
+		}
+		long companyId = longVal(order.get("company_id"));
+		String tradeId = str(tradeRow.get("trade_id"));
+		if (companyId <= 0L || tradeId.isEmpty()) {
+			throw new IllegalArgumentException("company_id and trade_id required");
+		}
+		AftersalesRefund existing = findAbnormalTradeRefundIdempotent(companyId, tradeId);
+		if (existing != null) {
+			return existing;
+		}
+
+		String tradePayType = str(tradeRow.get("pay_type"));
+		int payFee = intVal(tradeRow.get("pay_fee"));
+		int refundFee = "point".equalsIgnoreCase(tradePayType) ? 0 : payFee;
+		int refundPoint = "point".equalsIgnoreCase(tradePayType) ? payFee : 0;
+		String refundChannel =
+				"offline_pay".equalsIgnoreCase(tradePayType) ? "offline" : "original";
+
+		long userId = longVal(order.get("user_id"));
+		long orderId = longVal(order.get("order_id"));
+		long shopId = longVal(order.get("shop_id"));
+		long distributorId = longVal(order.get("distributor_id"));
+		long merchantId = longVal(tradeRow.get("merchant_id"));
+		String freightType = str(order.get("freight_type"));
+		if (freightType.isEmpty()) {
+			freightType = "cash";
+		}
+		String curFeeType = str(tradeRow.get("cur_fee_type"));
+		if (curFeeType.isEmpty()) {
+			curFeeType = "CNY";
+		}
+		BigDecimal curFeeRateBd = toBigDecimal(tradeRow.get("cur_fee_rate"));
+		String curFeeSymbol = str(tradeRow.get("cur_fee_symbol"));
+		if (curFeeSymbol.isEmpty()) {
+			curFeeSymbol = "￥";
+		}
+		String curPayFee =
+				"point".equalsIgnoreCase(tradePayType)
+						? String.valueOf(refundPoint)
+						: BigDecimal.valueOf(refundFee)
+								.multiply(curFeeRateBd)
+								.setScale(0, RoundingMode.HALF_UP)
+								.toPlainString();
+
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		AftersalesRefund row = new AftersalesRefund();
+		row.setRefundBn(genRefundBnLong());
+		row.setOrderId(orderId);
+		row.setTradeId(tradeId);
+		row.setCompanyId(companyId);
+		row.setSupplierId(0L);
+		row.setUserId(userId);
+		row.setShopId(shopId);
+		row.setDistributorId(distributorId);
+		row.setRefundType("1");
+		row.setRefundChannel(refundChannel);
+		row.setRefundStatus(status);
+		row.setRefundFee(refundFee);
+		row.setRefundPoint(refundPoint);
+		row.setReturnFreight(0);
+		row.setFreight(0);
+		row.setFreightType(freightType);
+		row.setPayType(tradePayType);
+		row.setCurrency("point".equalsIgnoreCase(tradePayType) ? "" : str(tradeRow.get("fee_type")));
+		row.setCurFeeType(
+				"point".equalsIgnoreCase(tradePayType) ? "" : curFeeType);
+		row.setCurFeeRate(curFeeRateBd.setScale(4, RoundingMode.HALF_UP).doubleValue());
+		row.setCurFeeSymbol(
+				"point".equalsIgnoreCase(tradePayType) ? "" : curFeeSymbol);
+		row.setCurPayFee(curPayFee);
+		row.setReturnPoint(0);
+		row.setMerchantId(merchantId);
+		row.setCreateTime(now);
+		row.setUpdateTime(now);
+		aftersalesRefundMapper.insert(row);
+		return row;
+	}
+
+	AftersalesRefund findAbnormalTradeRefundIdempotent(long companyId, String tradeId) {
+		LambdaQueryWrapper<AftersalesRefund> w =
+				new LambdaQueryWrapper<AftersalesRefund>()
+						.eq(AftersalesRefund::getCompanyId, companyId)
+						.eq(AftersalesRefund::getTradeId, tradeId)
+						.in(AftersalesRefund::getRefundStatus, ABNORMAL_TRADE_REFUND_IDEMPOTENT_STATUSES)
+						.orderByDesc(AftersalesRefund::getCreateTime)
+						.last("LIMIT 1");
+		return aftersalesRefundMapper.selectOne(w);
+	}
+
+	/**
+	 * TradeFinish 异常退款实退（Spec §4.3）：CAS 待审异常态 → 渠道打款 → SUCCESS 或回原状态；无订单收尾。
+	 */
+	public AftersalesRefund refundAbnormalTrade(long companyId, long refundBn) {
+		AftersalesRefund refund = loadRefundByBn(companyId, refundBn);
+		if (refund == null) {
+			throw new ResourceException("退款单不存在");
+		}
+		String orderStatus = resolveOrderStatusForAbnormalLog(companyId, refund.getOrderId());
+		String refundStatus = str(refund.getRefundStatus());
+		if ("SUCCESS".equals(refundStatus)) {
+			logRefundAbnormal(
+					refund,
+					orderStatus,
+					refundStatus,
+					"already_success");
+			return refund;
+		}
+		if ("PROCESSING".equals(refundStatus)) {
+			throw new ResourceException("该退款单处理中");
+		}
+		if (!ABNORMAL_TRADE_REFUND_CAS_FROM.contains(refundStatus)) {
+			throw new ResourceException("退款单状态不支持异常实退");
+		}
+
+		String priorStatus = refundStatus;
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		int claimed =
+				aftersalesRefundMapper.update(
+						null,
+						new LambdaUpdateWrapper<AftersalesRefund>()
+								.eq(AftersalesRefund::getCompanyId, companyId)
+								.eq(AftersalesRefund::getRefundBn, refundBn)
+								.eq(AftersalesRefund::getRefundStatus, priorStatus)
+								.set(AftersalesRefund::getRefundStatus, "PROCESSING")
+								.set(AftersalesRefund::getUpdateTime, now));
+		if (claimed <= 0) {
+			return refundAbnormalTradeCasMiss(companyId, refundBn, orderStatus);
+		}
+
+		Map<String, Object> payRes;
+		try {
+			payRes =
+					aftersalesRefundAbnormalChannelPort.dispatchAbnormalRefundChannel(
+							companyId, refundBn);
+		} catch (RuntimeException ex) {
+			restoreAbnormalRefundPriorStatus(companyId, refundBn, priorStatus, now);
+			AftersalesRefund restored = loadRefundByBn(companyId, refundBn);
+			logRefundAbnormal(
+					restored != null ? restored : refund,
+					orderStatus,
+					priorStatus,
+					"channel_throw");
+			throw ex;
+		}
+		String payStatus = String.valueOf(payRes.getOrDefault("status", ""));
+		int effectiveRefundFee = refund.getRefundFee() == null ? 0 : refund.getRefundFee();
+		int effectiveRefundPoint = refund.getRefundPoint() == null ? 0 : refund.getRefundPoint();
+
+		if ("SUCCESS".equals(payStatus) || "PROCESSING".equals(payStatus)) {
+			String refundId = payRes.get("refund_id") == null ? "" : String.valueOf(payRes.get("refund_id"));
+			aftersalesRefundMapper.update(
+					null,
+					new LambdaUpdateWrapper<AftersalesRefund>()
+							.eq(AftersalesRefund::getCompanyId, companyId)
+							.eq(AftersalesRefund::getRefundBn, refundBn)
+							.eq(AftersalesRefund::getRefundStatus, "PROCESSING")
+							.set(AftersalesRefund::getRefundId, refundId)
+							.set(AftersalesRefund::getRefundStatus, "SUCCESS")
+							.set(AftersalesRefund::getRefundedFee, effectiveRefundFee)
+							.set(AftersalesRefund::getRefundedPoint, effectiveRefundPoint)
+							.set(AftersalesRefund::getRefundSuccessTime, (long) now)
+							.set(AftersalesRefund::getUpdateTime, now));
+			AftersalesRefund fresh = loadRefundByBn(companyId, refundBn);
+			logRefundAbnormal(
+					fresh != null ? fresh : refund,
+					orderStatus,
+					"SUCCESS",
+					"channel_success");
+			return fresh != null ? fresh : refund;
+		}
+
+		restoreAbnormalRefundPriorStatus(companyId, refundBn, priorStatus, now);
+		AftersalesRefund restored = loadRefundByBn(companyId, refundBn);
+		logRefundAbnormal(
+				restored != null ? restored : refund,
+				orderStatus,
+				priorStatus,
+				"channel_fail");
+		Object err = payRes.get("error_desc");
+		if (err == null) {
+			err = payRes.get("error_msg");
+		}
+		String msg = err == null ? "退款失败" : String.valueOf(err);
+		throw new ResourceException(msg.isBlank() ? "退款失败" : msg);
+	}
+
+	private void restoreAbnormalRefundPriorStatus(
+			long companyId, long refundBn, String priorStatus, int now) {
+		aftersalesRefundMapper.update(
+				null,
+				new LambdaUpdateWrapper<AftersalesRefund>()
+						.eq(AftersalesRefund::getCompanyId, companyId)
+						.eq(AftersalesRefund::getRefundBn, refundBn)
+						.eq(AftersalesRefund::getRefundStatus, "PROCESSING")
+						.set(AftersalesRefund::getRefundStatus, priorStatus)
+						.set(AftersalesRefund::getUpdateTime, now));
+	}
+
+	private AftersalesRefund refundAbnormalTradeCasMiss(
+			long companyId, long refundBn, String orderStatus) {
+		AftersalesRefund again = loadRefundByBn(companyId, refundBn);
+		if (again == null) {
+			throw new ResourceException("退款单不存在");
+		}
+		String rs = str(again.getRefundStatus());
+		if ("SUCCESS".equals(rs)) {
+			logRefundAbnormal(again, orderStatus, rs, "already_success");
+			return again;
+		}
+		if ("PROCESSING".equals(rs)) {
+			throw new ResourceException("该退款单处理中");
+		}
+		throw new ResourceException("退款单状态已变化，请重试");
+	}
+
+	private AftersalesRefund loadRefundByBn(long companyId, long refundBn) {
+		return aftersalesRefundMapper.selectOne(
+				new LambdaQueryWrapper<AftersalesRefund>()
+						.eq(AftersalesRefund::getCompanyId, companyId)
+						.eq(AftersalesRefund::getRefundBn, refundBn)
+						.last("LIMIT 1"));
+	}
+
+	private String resolveOrderStatusForAbnormalLog(long companyId, Long orderId) {
+		if (orderId == null || orderId <= 0L) {
+			return "";
+		}
+		OrderNormalOrderHeaderReadPort port =
+				orderNormalOrderHeaderReadPort == null ? null : orderNormalOrderHeaderReadPort.getIfAvailable();
+		if (port == null) {
+			return "";
+		}
+		return port.getHeader(companyId, orderId)
+				.map(h -> str(h.get("order_status")))
+				.orElse("");
+	}
+
+	private void logRefundAbnormal(
+			AftersalesRefund refund, String orderStatus, String refundStatus, String result) {
+		log.info(
+				"refund_abnormal_refund order_id={} company_id={} trade_id={} order_status={} refund_status={} refund_bn={} result={}",
+				refund.getOrderId(),
+				refund.getCompanyId(),
+				refund.getTradeId(),
+				orderStatus,
+				refundStatus,
+				refund.getRefundBn(),
+				result);
 	}
 
 	/**
@@ -389,12 +716,25 @@ public class AftersalesRefundService {
 			}
 			switch (k) {
 				case "refund_status" -> u.set(AftersalesRefund::getRefundStatus, v == null ? null : String.valueOf(v));
+				case "refund_channel" -> u.set(AftersalesRefund::getRefundChannel, v == null ? null : String.valueOf(v));
+				case "refunds_memo" -> u.set(AftersalesRefund::getRefundsMemo, v == null ? null : String.valueOf(v));
+				case "refund_fee" -> u.set(
+						AftersalesRefund::getRefundFee,
+						v instanceof Number n ? n.intValue() : intVal(v));
+				case "refund_point" -> u.set(
+						AftersalesRefund::getRefundPoint,
+						v instanceof Number n ? n.intValue() : intVal(v));
+				case "freight" -> u.set(
+						AftersalesRefund::getFreight,
+						v instanceof Number n ? n.intValue() : intVal(v));
+				case "return_freight" -> u.set(
+						AftersalesRefund::getReturnFreight,
+						v instanceof Number n ? n.intValue() : intVal(v));
 				case "update_time" -> u.set(
 						AftersalesRefund::getUpdateTime,
 						v instanceof Number n ? n.intValue() : intVal(v));
-				case "refunds_memo" -> u.set(AftersalesRefund::getRefundsMemo, v == null ? null : String.valueOf(v));
 				default -> {
-					// 仅支持确认取消审核涉及的列，避免误传任意列名
+					// 仅允许计划列出的列
 				}
 			}
 		}
@@ -442,11 +782,17 @@ public class AftersalesRefundService {
 	}
 
 	public AftersalesRefund findRefundByAftersalesBn(long companyId, long aftersalesBn) {
-		LambdaQueryWrapper<AftersalesRefund> w =
+		List<AftersalesRefund> rows = listRefundsByAftersalesBn(companyId, aftersalesBn);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	/** 同售后单可能有多张预售节点退款单。 */
+	public List<AftersalesRefund> listRefundsByAftersalesBn(long companyId, long aftersalesBn) {
+		return aftersalesRefundMapper.selectList(
 				new LambdaQueryWrapper<AftersalesRefund>()
 						.eq(AftersalesRefund::getCompanyId, companyId)
-						.eq(AftersalesRefund::getAftersalesBn, aftersalesBn);
-		return aftersalesRefundMapper.selectOne(w);
+						.eq(AftersalesRefund::getAftersalesBn, aftersalesBn)
+						.orderByAsc(AftersalesRefund::getCreateTime));
 	}
 
 	public List<AftersalesRefund> listByCompanyAndAftersalesBns(long companyId, List<Long> aftersalesBns) {
@@ -467,36 +813,20 @@ public class AftersalesRefundService {
 				new LambdaUpdateWrapper<AftersalesRefund>()
 						.eq(AftersalesRefund::getCompanyId, companyId)
 						.eq(AftersalesRefund::getAftersalesBn, aftersalesBn);
-		for (Map.Entry<String, Object> e : fields.entrySet()) {
-			String k = e.getKey();
-			Object v = e.getValue();
-			if (k == null || k.isBlank()) {
-				continue;
-			}
-			switch (k) {
-				case "refund_status" -> u.set(AftersalesRefund::getRefundStatus, v == null ? null : String.valueOf(v));
-				case "refund_channel" -> u.set(AftersalesRefund::getRefundChannel, v == null ? null : String.valueOf(v));
-				case "refunds_memo" -> u.set(AftersalesRefund::getRefundsMemo, v == null ? null : String.valueOf(v));
-				case "refund_fee" -> u.set(
-						AftersalesRefund::getRefundFee,
-						v instanceof Number n ? n.intValue() : intVal(v));
-				case "refund_point" -> u.set(
-						AftersalesRefund::getRefundPoint,
-						v instanceof Number n ? n.intValue() : intVal(v));
-				case "freight" -> u.set(
-						AftersalesRefund::getFreight,
-						v instanceof Number n ? n.intValue() : intVal(v));
-				case "return_freight" -> u.set(
-						AftersalesRefund::getReturnFreight,
-						v instanceof Number n ? n.intValue() : intVal(v));
-				case "update_time" -> u.set(
-						AftersalesRefund::getUpdateTime,
-						v instanceof Number n ? n.intValue() : intVal(v));
-				default -> {
-					// 仅允许计划列出的列
-				}
-			}
+		applyRefundUpdateFields(u, fields);
+		return aftersalesRefundMapper.update(null, u);
+	}
+
+	/** 按退款单号更新（定金预售双退款单分摊写回）。 */
+	public int updateRefundByRefundBn(long companyId, long refundBn, Map<String, Object> fields) {
+		if (fields == null || fields.isEmpty() || refundBn <= 0L) {
+			return 0;
 		}
+		LambdaUpdateWrapper<AftersalesRefund> u =
+				new LambdaUpdateWrapper<AftersalesRefund>()
+						.eq(AftersalesRefund::getCompanyId, companyId)
+						.eq(AftersalesRefund::getRefundBn, refundBn);
+		applyRefundUpdateFields(u, fields);
 		return aftersalesRefundMapper.update(null, u);
 	}
 
