@@ -45,12 +45,15 @@ public class OrderPresaleCancelRefundService {
 
 	private final OrderPresalePaymentNodeMapper nodeMapper;
 	private final OrderPresaleTailTimeoutService tailTimeoutService;
+	private final OrderPresaleNodeRefundMarker nodeRefundMarker;
 
 	public OrderPresaleCancelRefundService(
 			OrderPresalePaymentNodeMapper nodeMapper,
-			OrderPresaleTailTimeoutService tailTimeoutService) {
+			OrderPresaleTailTimeoutService tailTimeoutService,
+			OrderPresaleNodeRefundMarker nodeRefundMarker) {
 		this.nodeMapper = nodeMapper;
 		this.tailTimeoutService = tailTimeoutService;
+		this.nodeRefundMarker = nodeRefundMarker;
 	}
 
 	/**
@@ -231,6 +234,11 @@ public class OrderPresaleCancelRefundService {
 		tu.set(OrderPresalePaymentNode::getPayStatus, "CLOSED");
 		tu.set(OrderPresalePaymentNode::getUpdated, now);
 		nodeMapper.update(null, tu);
+	}
+
+	/** 建定金退款单后写节点 {@code refund_status=PROCESSING}，隐藏后管「退定金」。 */
+	public void markDepositRefundProcessing(long companyId, long orderId) {
+		nodeRefundMarker.markDepositProcessing(companyId, orderId);
 	}
 
 	private OrderPresalePaymentNode requireNode(NormalOrders order, String nodeType) {

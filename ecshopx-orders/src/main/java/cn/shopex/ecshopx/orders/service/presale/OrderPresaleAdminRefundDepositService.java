@@ -1,0 +1,94 @@
+package cn.shopex.ecshopx.orders.service.presale;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
+import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
+import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 后管补退定金（免审）：建 ONLY_REFUND 并自动审过，写节点 {@code refund_status=PROCESSING}。
+ */
+@Service
+public class OrderPresaleAdminRefundDepositService {
+
+	private final NormalOrdersMapper normalOrdersMapper;
+	private final OrderPresalePaymentNodeMapper nodeMapper;
+	private final OrdersPresaleRefundExecutor refundExecutor;
+
+	public OrderPresaleAdminRefundDepositService(
+			NormalOrdersMapper normalOrdersMapper,
+			OrderPresalePaymentNodeMapper nodeMapper,
+			OrdersPresaleRefundExecutor refundExecutor) {
+		this.normalOrdersMapper = normalOrdersMapper;
+		this.nodeMapper = nodeMapper;
+		this.refundExecutor = refundExecutor;
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public Map<String, Object> refundDeposit(
+			long companyId, long orderId, String operatorType, long operatorId) {
+		NormalOrders order =
+				normalOrdersMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+			throw new ResourceException("预售订单不存在");
+		}
+		OrderPresalePaymentNode deposit = requireDeposit(companyId, orderId);
+		Map<String, Object> gate = new LinkedHashMap<>();
+		gate.put("is_presale", true);
+		gate.put("order_status", order.getOrderStatus());
+		gate.put("company_id", companyId);
+		gate.put("order_id", orderId);
+		if (!OrderPresaleDepositRefundEligibility.canRefundDeposit(gate, deposit)) {
+			throw new ResourceException("当前订单不可退定金");
+		}
+		int cash = cashOf(deposit);
+		int point = deposit.getPointFee() == null ? 0 : deposit.getPointFee();
+		if (cash <= 0 && point <= 0) {
+			throw new ResourceException("定金无可退金额");
+		}
+		OrderPresaleRefundPolicy.Decision decision =
+				new OrderPresaleRefundPolicy.Decision(true, cash, point, false, 0, 0, false, true);
+		long aftersalesBn =
+				refundExecutor.execute(
+						companyId, orderId, decision, "后管补退定金", operatorType, operatorId);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("order_id", orderId);
+		out.put("aftersales_bn", aftersalesBn);
+		out.put("refund_fee", cash);
+		out.put("refund_point", point);
+		out.put("refund_status", OrderPresaleDepositRefundEligibility.REFUND_PROCESSING);
+		return out;
+	}
+
+	private OrderPresalePaymentNode requireDeposit(long companyId, long orderId) {
+		OrderPresalePaymentNode deposit =
+				nodeMapper.selectOne(
+						new LambdaQueryWrapper<OrderPresalePaymentNode>()
+								.eq(OrderPresalePaymentNode::getCompanyId, companyId)
+								.eq(OrderPresalePaymentNode::getOrderId, orderId)
+								.eq(OrderPresalePaymentNode::getNodeType, "deposit")
+								.last("LIMIT 1"));
+		if (deposit == null) {
+			throw new ResourceException("预售定金节点不存在");
+		}
+		return deposit;
+	}
+
+	static int cashOf(OrderPresalePaymentNode node) {
+		int amount = node.getAmount() == null ? 0 : node.getAmount();
+		int pointFee = node.getPointFee() == null ? 0 : node.getPointFee();
+		int depositFee = node.getDepositFee() == null ? 0 : node.getDepositFee();
+		return Math.max(0, amount - pointFee - depositFee);
+	}
+}

@@ -38,6 +38,9 @@ class OrderPresaleCancelRefundServiceTest {
 	@Mock
 	OrderPresaleTailTimeoutService tailTimeoutService;
 
+	@Mock
+	OrderPresaleNodeRefundMarker nodeRefundMarker;
+
 	OrderPresaleCancelRefundService service;
 
 	@BeforeAll
@@ -49,7 +52,7 @@ class OrderPresaleCancelRefundServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new OrderPresaleCancelRefundService(nodeMapper, tailTimeoutService);
+		service = new OrderPresaleCancelRefundService(nodeMapper, tailTimeoutService, nodeRefundMarker);
 	}
 
 	@Test

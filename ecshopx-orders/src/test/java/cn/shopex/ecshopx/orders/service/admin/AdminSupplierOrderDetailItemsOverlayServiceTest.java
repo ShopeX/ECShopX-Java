@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.companys.service.setting.TradeCancelSettingRedisService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleRefundDepositButtonSupport;
 import cn.shopex.ecshopx.supplier.domain.SupplierOrder;
 import cn.shopex.ecshopx.supplier.mapper.SupplierOrderMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -22,7 +23,8 @@ class AdminSupplierOrderDetailItemsOverlayServiceTest {
 	@DisplayName("Supplier overlay rebuilds app_info for PAYED/PENDING sub-order after main PARTAIL cancel reject")
 	void supplierOverlayRebuildsCancelAndDeliveryButtons() {
 		SupplierOrderMapper supplierOrderMapper = mock(SupplierOrderMapper.class);
-		AdminOrderDetailStatusAppApplier statusApplier = new AdminOrderDetailStatusAppApplier();
+		AdminOrderDetailStatusAppApplier statusApplier =
+				new AdminOrderDetailStatusAppApplier(mock(OrderPresaleRefundDepositButtonSupport.class));
 		TradeCancelSettingRedisService tradeCancelSettingRedisService = mock(TradeCancelSettingRedisService.class);
 		when(tradeCancelSettingRedisService.getCancelSetting(1L)).thenReturn(Map.of("repeat_cancel", false));
 

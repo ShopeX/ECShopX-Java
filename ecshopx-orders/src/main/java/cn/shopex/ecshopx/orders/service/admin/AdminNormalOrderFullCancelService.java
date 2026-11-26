@@ -813,6 +813,9 @@ public class AdminNormalOrderFullCancelService {
 							? String.valueOf(refundPoint)
 							: String.valueOf((int) Math.round(refundFee * doubleVal(trade.get("cur_fee_rate")))));
 			aftersalesRefundService.createRefund(p);
+			if ("deposit".equalsIgnoreCase(slice.nodeType())) {
+				orderPresaleCancelRefundService.markDepositRefundProcessing(companyId, orderId);
+			}
 		}
 	}
 

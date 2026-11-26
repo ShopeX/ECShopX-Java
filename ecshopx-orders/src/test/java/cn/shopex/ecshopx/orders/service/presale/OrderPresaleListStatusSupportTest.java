@@ -2,6 +2,8 @@ package cn.shopex.ecshopx.orders.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import static org.mockito.Mockito.mock;
+
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderDetailStatusAppApplier;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,7 +11,8 @@ import org.junit.jupiter.api.Test;
 
 class OrderPresaleListStatusSupportTest {
 
-	private final AdminOrderDetailStatusAppApplier applier = new AdminOrderDetailStatusAppApplier();
+	private final AdminOrderDetailStatusAppApplier applier =
+			new AdminOrderDetailStatusAppApplier(mock(OrderPresaleRefundDepositButtonSupport.class));
 
 	@Test
 	void depositNotPayShowsWaitDeposit() {

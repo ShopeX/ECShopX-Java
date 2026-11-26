@@ -69,6 +69,13 @@ public class OrderPresalePaymentNode {
 	@MpField(value = "trade_id", columnType = "string", length = 64, nullable = true, comment = "对应渠道支付单trade_id")
 	private String tradeId;
 
+	/**
+	 * 节点退款态。空/NONE 未退；PROCESSING 退款中（含已审待打款）；SUCCESS 已退成功。
+	 * 用于后管「退定金」露出与防重复补退。
+	 */
+	@MpField(value = "refund_status", columnType = "string", length = 20, nullable = true, comment = "节点退款态 NONE/PROCESSING/SUCCESS")
+	private String refundStatus;
+
 	/** 创建时间 */
 	@MpField(value = "created", columnType = "integer", comment = "创建时间")
 	private Integer created;

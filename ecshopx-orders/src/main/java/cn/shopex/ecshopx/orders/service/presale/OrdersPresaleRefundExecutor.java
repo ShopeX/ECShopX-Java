@@ -7,7 +7,6 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.aftersales.domain.AftersalesRefund;
 import cn.shopex.ecshopx.aftersales.mapper.AftersalesRefundMapper;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresaleRefundPolicy;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -40,25 +39,43 @@ public class OrdersPresaleRefundExecutor {
 
 	private final NormalOrdersItemsMapper itemsMapper;
 	private final AftersalesRefundMapper refundMapper;
+	private final OrderPresaleNodeRefundMarker nodeRefundMarker;
 
 	public OrdersPresaleRefundExecutor(
 			AftersalesShopPartialCancelCreateService aftersalesCreateService,
 			NormalOrdersMapper orderMapper,
 			NormalOrdersItemsMapper itemsMapper,
-			AftersalesRefundMapper refundMapper) {
+			AftersalesRefundMapper refundMapper,
+			OrderPresaleNodeRefundMarker nodeRefundMarker) {
 		this.aftersalesCreateService = aftersalesCreateService;
 		this.orderMapper = orderMapper;
 		this.itemsMapper = itemsMapper;
 		this.refundMapper = refundMapper;
+		this.nodeRefundMarker = nodeRefundMarker;
 	}
 
 	/**
-	 * 按退款裁决发起 ONLY_REFUND 售后并自动通过。
+	 * 按退款裁决发起 ONLY_REFUND 售后并自动通过（系统超时等）。
 	 *
 	 * @return 售后单号
 	 */
 	public long execute(
 			long companyId, long orderId, OrderPresaleRefundPolicy.Decision decision, String reason) {
+		return execute(companyId, orderId, decision, reason, "system", 0L);
+	}
+
+	/**
+	 * 按退款裁决发起 ONLY_REFUND 售后并自动通过（免审；后管补退定金可带操作者）。
+	 *
+	 * @return 售后单号
+	 */
+	public long execute(
+			long companyId,
+			long orderId,
+			OrderPresaleRefundPolicy.Decision decision,
+			String reason,
+			String operatorType,
+			long operatorId) {
 		if (decision == null || (!decision.refundDeposit() && !decision.refundTail())) {
 			throw new ResourceException("退款裁决无可退金额");
 		}
@@ -85,13 +102,17 @@ public class OrdersPresaleRefundExecutor {
 			throw new ResourceException("退款金额为零，无需发起售后");
 		}
 
+		String opType = operatorType == null || operatorType.isBlank() ? "system" : operatorType.trim();
 		List<Map<String, Object>> detail = fullLinesDetail(companyId, orderId);
 		Map<String, Object> created = aftersalesCreateService.createForShopPartialCancel(
-				companyId, orderId, order.getUserId(), 0L, "system", 0L, reason, detail);
+				companyId, orderId, order.getUserId(), 0L, opType, operatorId, reason, detail);
 		long aftersalesBn = Long.parseLong(String.valueOf(created.get("aftersales_bn")));
 		aftersalesCreateService.setPresaleRefundNodeTypes(companyId, aftersalesBn, nodeTypes);
 		aftersalesCreateService.autoApproveOnlyRefund(
-				companyId, aftersalesBn, targetCash, targetPoint, 0, "system", 0L, order.getUserId());
+				companyId, aftersalesBn, targetCash, targetPoint, 0, opType, operatorId, order.getUserId());
+		if (decision.refundDeposit()) {
+			nodeRefundMarker.markDepositProcessing(companyId, orderId);
+		}
 		log.info("[presale-refund] orderId={} aftersalesBn={} cash={} point={}", orderId, aftersalesBn, targetCash, targetPoint);
 		return aftersalesBn;
 	}

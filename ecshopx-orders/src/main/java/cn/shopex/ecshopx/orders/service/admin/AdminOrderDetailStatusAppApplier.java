@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.orders.service.admin;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAppInfoSupport;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleBuyerCancelEligibility;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListStatusSupport;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleRefundDepositButtonSupport;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Component;
@@ -28,6 +29,13 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class AdminOrderDetailStatusAppApplier {
+
+	private final OrderPresaleRefundDepositButtonSupport refundDepositButtonSupport;
+
+	public AdminOrderDetailStatusAppApplier(
+			OrderPresaleRefundDepositButtonSupport refundDepositButtonSupport) {
+		this.refundDepositButtonSupport = refundDepositButtonSupport;
+	}
 
 	public void apply(Map<String, Object> orderInfo, Map<String, Object> dadaMap, String cancelFrom) {
 		apply(orderInfo, dadaMap, cancelFrom, "api");
@@ -72,6 +80,9 @@ public class AdminOrderDetailStatusAppApplier {
 			OrderPresaleAppInfoSupport.syncCancelButtonWithCanApplyCancel(orderInfo, appInfo);
 		}
 		OrderPresaleAppInfoSupport.adjustPresalePaymentButton(orderInfo, appInfo);
+		if (!"front_detail".equals(fromCtx)) {
+			refundDepositButtonSupport.maybeAddButton(orderInfo, appInfo);
+		}
 		orderInfo.put("app_info", appInfo);
 	}
 

@@ -374,6 +374,7 @@ public final class OrderAppAttachAdminBuilder {
 		putBtn("consume", "consume", "核销");
 		putBtn("accept", "accept", "接单");
 		putBtn("confirmcancel", "confirmcancel", "退款");
+		putBtn("refund_deposit", "refund_deposit", "退定金");
 		putBtn("markdown", "markdown", "改价");
 		putBtn("aftersales", "aftersales", "申请售后");
 		putBtn("payment", "payment", "收款");

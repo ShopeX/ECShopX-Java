@@ -74,9 +74,10 @@ class OrderPresaleAppInfoSupportTest {
 	}
 
 	@Test
-	@DisplayName("C 端详情去掉后管按钮")
+	@DisplayName("C 端详情去掉后管按钮含 refund_deposit")
 	void stripAdminOnlyButtons() {
-		Map<String, Object> app = appWithButtons("payment", "cancel", "markdown", "contact");
+		Map<String, Object> app =
+				appWithButtons("payment", "cancel", "markdown", "contact", "refund_deposit");
 		OrderPresaleAppInfoSupport.stripAdminOnlyButtons(app);
 		assertThat(buttonTypes(app)).containsExactly("payment", "cancel");
 	}

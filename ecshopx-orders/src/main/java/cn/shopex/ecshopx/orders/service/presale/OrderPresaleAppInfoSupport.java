@@ -12,19 +12,20 @@ import org.springframework.util.StringUtils;
  */
 public final class OrderPresaleAppInfoSupport {
 
-	private static final Set<String> ADMIN_ONLY_BUTTON_TYPES = Set.of(
-			"contact",
-			"mark",
-			"confirmdeliverystaff",
-			"canceldeliverystaff",
-			"confirmpackag",
-			"delivery",
-			"delivery2",
-			"updatedelivery",
-			"consume",
-			"accept",
-			"confirmcancel",
-			"markdown");
+		private static final Set<String> ADMIN_ONLY_BUTTON_TYPES = Set.of(
+				"contact",
+				"mark",
+				"confirmdeliverystaff",
+				"canceldeliverystaff",
+				"confirmpackag",
+				"delivery",
+				"delivery2",
+				"updatedelivery",
+				"consume",
+				"accept",
+				"confirmcancel",
+				"refund_deposit",
+				"markdown");
 
 	private OrderPresaleAppInfoSupport() {}
 
