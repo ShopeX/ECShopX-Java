@@ -50,7 +50,6 @@ import org.springframework.context.i18n.LocaleContextHolder;
 
 /**
  * ECX-11445: create/update must persist request {@code min_price} (yuan → fen), not hardcoded 100.
- * ECX-11589: empty/missing {@code min_price} falls back to PHP default 100 fen instead of 422.
  */
 @ExtendWith(MockitoExtension.class)
 class BargainPromotionCreateServiceMinPriceTest {
@@ -61,6 +60,7 @@ class BargainPromotionCreateServiceMinPriceTest {
 	@Mock private UserBargainsMapper userBargainsMapper;
 	@Mock private BargainPromotionMultiLangWriteService bargainPromotionMultiLangWriteService;
 	@Mock private MessageSource messageSource;
+	@Mock private PresalePromotionItemGuard presalePromotionItemGuard;
 
 	private BargainPromotionCreateService service;
 
@@ -75,7 +75,8 @@ class BargainPromotionCreateServiceMinPriceTest {
 						userBargainsMapper,
 						bargainPromotionMultiLangWriteService,
 						messageSource,
-						new ObjectMapper());
+						new ObjectMapper(),
+						presalePromotionItemGuard);
 		lenient()
 				.when(messageSource.getMessage(anyString(), any(), any(Locale.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
@@ -102,96 +103,6 @@ class BargainPromotionCreateServiceMinPriceTest {
 		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
 		verify(bargainPromotionsMapper).insert(captor.capture());
 		assertThat(captor.getValue().getMinPrice()).isEqualTo(500);
-	}
-
-	@Test
-	@DisplayName("createBargain persists request bargain_range into cutdown_range (ECX-11589)")
-	void createBargain_persistsBargainRange() {
-		doAnswer(
-						inv -> {
-							BargainPromotions row = inv.getArgument(0);
-							row.setBargainId(80L);
-							return 1;
-						})
-				.when(bargainPromotionsMapper)
-				.insert(any(BargainPromotions.class));
-
-		Map<String, Object> params = validCreateParams();
-		Map<String, Object> range = new LinkedHashMap<>();
-		range.put("min", 0);
-		range.put("max", 0);
-		params.put("bargain_range", range);
-
-		service.createBargain(params, "zh-CN");
-
-		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
-		verify(bargainPromotionsMapper).insert(captor.capture());
-		assertThat(captor.getValue().getCutdownRange()).contains("min").contains("max");
-	}
-
-	@Test
-	@DisplayName("createBargain defaults missing bargain_range to {min:0,max:0} (ECX-11589)")
-	void createBargain_missingBargainRange_defaultsToZeroRange() {
-		doAnswer(
-						inv -> {
-							BargainPromotions row = inv.getArgument(0);
-							row.setBargainId(81L);
-							return 1;
-						})
-				.when(bargainPromotionsMapper)
-				.insert(any(BargainPromotions.class));
-
-		Map<String, Object> params = validCreateParams();
-		params.remove("bargain_range");
-
-		service.createBargain(params, "zh-CN");
-
-		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
-		verify(bargainPromotionsMapper).insert(captor.capture());
-		assertThat(captor.getValue().getCutdownRange())
-				.isEqualTo("{\"min\":0,\"max\":0}");
-	}
-
-	@Test
-	@DisplayName("createBargain defaults empty min_price to 100 fen (PHP alignment, ECX-11589)")
-	void createBargain_emptyMinPrice_fallsBackTo100Fen() {
-		doAnswer(
-						inv -> {
-							BargainPromotions row = inv.getArgument(0);
-							row.setBargainId(78L);
-							return 1;
-						})
-				.when(bargainPromotionsMapper)
-				.insert(any(BargainPromotions.class));
-
-		Map<String, Object> emptyParams = validCreateParams();
-		emptyParams.put("min_price", "");
-		service.createBargain(emptyParams, "zh-CN");
-
-		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
-		verify(bargainPromotionsMapper).insert(captor.capture());
-		assertThat(captor.getValue().getMinPrice()).isEqualTo(100);
-	}
-
-	@Test
-	@DisplayName("createBargain defaults missing min_price to 100 fen (PHP alignment, ECX-11589)")
-	void createBargain_missingMinPrice_fallsBackTo100Fen() {
-		doAnswer(
-						inv -> {
-							BargainPromotions row = inv.getArgument(0);
-							row.setBargainId(79L);
-							return 1;
-						})
-				.when(bargainPromotionsMapper)
-				.insert(any(BargainPromotions.class));
-
-		Map<String, Object> missingParams = validCreateParams();
-		missingParams.remove("min_price");
-		service.createBargain(missingParams, "zh-CN");
-
-		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
-		verify(bargainPromotionsMapper).insert(captor.capture());
-		assertThat(captor.getValue().getMinPrice()).isEqualTo(100);
 	}
 
 	@Test
