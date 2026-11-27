@@ -108,8 +108,8 @@ class DistributorItemsRelListCoreServiceTest {
 	}
 
 	@Test
-	@DisplayName("is_total_store=false：store 换门店库存，logistics_store 保留总部库存")
-	void applyDistributorSkuReplace_independentStore_overlaysShopStock() {
+	@DisplayName("门店关联：同时返回平台/门店价与平台/门店库存，distributor_store 兼容别名")
+	void applyDistributorSkuReplace_dualPriceAndStore() {
 		DistributorItems di = new DistributorItems();
 		di.setItemId(7666L);
 		di.setStore(5L);
@@ -125,23 +125,28 @@ class DistributorItemsRelListCoreServiceTest {
 		row.put("item_id", 7666L);
 		row.put("distributor_id", 0L);
 		row.put("store", 94);
+		row.put("price", 8800);
 		row.put("approve_status", "onsale");
 		rows.add(row);
 
 		service.applyDistributorSkuReplace(38L, 289L, rows, true);
 
 		assertEquals(false, rows.get(0).get("is_total_store"));
+		assertEquals(8800, rows.get(0).get("platform_price"));
+		assertEquals(19900, rows.get(0).get("price"));
+		assertEquals(94, rows.get(0).get("platform_store"));
+		assertEquals(94, rows.get(0).get("logistics_store"));
 		assertEquals(5, rows.get(0).get("store"));
 		assertEquals(5, rows.get(0).get("distributor_store"));
-		assertEquals(94, rows.get(0).get("logistics_store"));
 		assertEquals(289L, rows.get(0).get("distributor_id"));
+		assertEquals("onsale", rows.get(0).get("approve_status"));
 		OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, true);
 		assertEquals(94, rows.get(0).get("platform_store"));
 	}
 
 	@Test
-	@DisplayName("is_total_store=true：保留总部 store，但仍覆盖门店销售价")
-	void applyDistributorSkuReplace_totalStore_keepsPlatformStock_overlaysShopPrice() {
+	@DisplayName("is_total_store=true 也覆盖门店价与门店库存，平台值写入 platform_*")
+	void applyDistributorSkuReplace_totalStore_stillOverlaysShopPriceAndStore() {
 		DistributorItems di = new DistributorItems();
 		di.setItemId(7666L);
 		di.setStore(5L);
@@ -157,15 +162,57 @@ class DistributorItemsRelListCoreServiceTest {
 		row.put("item_id", 7666L);
 		row.put("store", 94);
 		row.put("price", 8800);
-		row.put("approve_status", "onsale");
-		row.put("logistics_store", 0);
+		row.put("approve_status", "instock");
 		rows.add(row);
 
 		service.applyDistributorSkuReplace(38L, 289L, rows, true);
 
 		assertEquals(true, rows.get(0).get("is_total_store"));
-		assertEquals(94, rows.get(0).get("store"));
-		assertEquals(0, rows.get(0).get("logistics_store"));
+		assertEquals(8800, rows.get(0).get("platform_price"));
 		assertEquals(19900, rows.get(0).get("price"));
+		assertEquals(94, rows.get(0).get("platform_store"));
+		assertEquals(94, rows.get(0).get("logistics_store"));
+		assertEquals(5, rows.get(0).get("store"));
+		assertEquals(5, rows.get(0).get("distributor_store"));
+		assertEquals("onsale", rows.get(0).get("approve_status"));
+	}
+
+	@Test
+	@DisplayName("SPU 列表分别汇总平台库存与门店库存")
+	void dealListStoreBySpuForDistributor_sumsPlatformAndShopSeparately() {
+		cn.shopex.ecshopx.goods.domain.Items sku1 = new cn.shopex.ecshopx.goods.domain.Items();
+		sku1.setItemId(1001L);
+		sku1.setGoodsId(1000L);
+		sku1.setStore(10);
+		cn.shopex.ecshopx.goods.domain.Items sku2 = new cn.shopex.ecshopx.goods.domain.Items();
+		sku2.setItemId(1002L);
+		sku2.setGoodsId(1000L);
+		sku2.setStore(20);
+		when(itemsRepository.listItemIdGoodsIdStoreByCompanyAndGoodsIds(eq(38L), any()))
+				.thenReturn(List.of(sku1, sku2));
+
+		DistributorItems di1 = new DistributorItems();
+		di1.setItemId(1001L);
+		di1.setStore(3L);
+		DistributorItems di2 = new DistributorItems();
+		di2.setItemId(1002L);
+		di2.setStore(4L);
+		when(distributorItemsRepository.listByDistributorAndItemIds(eq(38L), eq(289L), any()))
+				.thenReturn(List.of(di1, di2));
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		Map<String, Object> row = new HashMap<>();
+		row.put("item_id", 1001L);
+		row.put("goods_id", 1000L);
+		row.put("store", 10);
+		rows.add(row);
+
+		service.dealListStoreBySpuForDistributor(38L, 289L, rows);
+
+		assertEquals(30, rows.get(0).get("platform_store"));
+		assertEquals(30, rows.get(0).get("logistics_store"));
+		assertEquals(7, rows.get(0).get("store"));
+		assertEquals(7, rows.get(0).get("distributor_store"));
+		assertEquals(1, rows.get(0).get("v_store"));
 	}
 }

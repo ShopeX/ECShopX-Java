@@ -427,7 +427,11 @@ public class DistributorItemsRelListCoreService {
 		}
 	}
 
-	private void dealListStoreBySpuForDistributor(long companyId, long distributorId, List<Map<String, Object>> rows) {
+	/**
+	 * SPU 列表：分别汇总平台库存与门店库存（不再按 {@code is_total_store} 二选一）。
+	 * {@code store}/{@code distributor_store}=门店库存之和；{@code platform_store}/{@code logistics_store}=平台库存之和。
+	 */
+	void dealListStoreBySpuForDistributor(long companyId, long distributorId, List<Map<String, Object>> rows) {
 		if (rows == null || rows.isEmpty()) {
 			return;
 		}
@@ -449,32 +453,37 @@ public class DistributorItemsRelListCoreService {
 		Map<Long, DistributorItems> diByItem =
 				distributorItemsRepository.listByDistributorAndItemIds(companyId, distributorId, itemIds).stream()
 						.collect(Collectors.toMap(DistributorItems::getItemId, x -> x, (a, b) -> a));
-		Map<Long, Integer> sumByGoods = new LinkedHashMap<>();
+		Map<Long, Integer> platformSumByGoods = new LinkedHashMap<>();
+		Map<Long, Integer> shopSumByGoods = new LinkedHashMap<>();
 		for (Items sku : skus) {
 			Long gid = sku.getGoodsId();
 			if (gid == null || gid <= 0) {
 				continue;
 			}
 			long itemId = sku.getItemId() != null ? sku.getItemId() : 0L;
-			int effective = resolveEffectiveListStore(sku, itemId > 0 ? diByItem.get(itemId) : null);
-			sumByGoods.merge(gid, effective, Integer::sum);
+			int platformStore = sku.getStore() != null ? sku.getStore() : 0;
+			DistributorItems di = itemId > 0 ? diByItem.get(itemId) : null;
+			int shopStore = di != null && di.getStore() != null ? di.getStore().intValue() : 0;
+			platformSumByGoods.merge(gid, platformStore, Integer::sum);
+			shopSumByGoods.merge(gid, shopStore, Integer::sum);
 		}
 		for (Map<String, Object> r : rows) {
 			long gid = longVal(r.get("goods_id"));
-			if (gid <= 0 || !sumByGoods.containsKey(gid)) {
+			if (gid <= 0) {
 				continue;
 			}
-			int total = sumByGoods.get(gid);
-			r.put("store", total);
-			r.put("v_store", total != 0 ? 1 : 0);
+			if (platformSumByGoods.containsKey(gid)) {
+				int platformTotal = platformSumByGoods.get(gid);
+				r.put("platform_store", platformTotal);
+				r.put("logistics_store", platformTotal);
+			}
+			if (shopSumByGoods.containsKey(gid)) {
+				int shopTotal = shopSumByGoods.get(gid);
+				r.put("store", shopTotal);
+				r.put("distributor_store", shopTotal);
+				r.put("v_store", shopTotal != 0 ? 1 : 0);
+			}
 		}
-	}
-
-	private static int resolveEffectiveListStore(Items sku, DistributorItems di) {
-		if (di != null && !Boolean.TRUE.equals(di.getIsTotalStore()) && di.getStore() != null) {
-			return di.getStore().intValue();
-		}
-		return sku.getStore() != null ? sku.getStore() : 0;
 	}
 
 	/** 与 PHP {@code dealListStore($result, $isGetSkuList)} 一致：SKU 列表不汇总 SPU 库存。 */
@@ -494,9 +503,11 @@ public class DistributorItemsRelListCoreService {
 	}
 
 	/**
-	 * 对齐 PHP {@code DistributorItemsService::getDistributorSkuReplace}：
-	 * 门店销售价一律读 {@code distributor_items.price}；
-	 * {@code is_total_store=false} 时 {@code store} 换门店库存，并把原总部库存写入 {@code logistics_store}。
+	 * 门店列表 SKU 字段契约（库存规则）：
+	 * {@code platform_price}/{@code price}=平台/门店销售价；
+	 * {@code platform_store}/{@code store}=平台/门店库存；
+	 * {@code distributor_store} 暂作 {@code store} 兼容别名；{@code logistics_store} 同步平台库存供旧路径使用。
+	 * 不再按 {@code is_total_store} 二选一覆盖价或库存。
 	 */
 	public void applyDistributorSkuReplace(
 			long companyId, long distributorId, List<Map<String, Object>> rows, boolean replaceApprove) {
@@ -512,27 +523,25 @@ public class DistributorItemsRelListCoreService {
 			DistributorItems di = byItem.get(itemId);
 			row.put("item_owner_distributor_id", row.get("distributor_id"));
 			row.put("distributor_id", distributorId);
+
+			int platformPrice = intVal(row.get("price"));
+			int platformStore = intVal(row.get("store"));
+			row.put("platform_price", platformPrice);
+			row.put("platform_store", platformStore);
+			row.put("logistics_store", platformStore);
+
 			if (di != null) {
-				row.put("distributor_store", di.getStore() != null ? di.getStore().intValue() : -1);
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
-				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
 				if (di.getPrice() != null) {
 					row.put("price", di.getPrice().intValue());
 				}
-				if (!totalStore) {
-					// PHP replaceItemInfo：替换店存前保留总部可补货量到 logistics_store（仅 onsale）
-					if ("onsale".equals(str(row.get("approve_status")))) {
-						row.put("logistics_store", intVal(row.get("store")));
-					}
-					if (di.getStore() != null) {
-						row.put("store", di.getStore().intValue());
-					}
-				}
+				int shopStore = di.getStore() != null ? di.getStore().intValue() : 0;
+				row.put("store", shopStore);
+				row.put("distributor_store", shopStore);
 				if (replaceApprove) {
 					if (Boolean.FALSE.equals(di.getIsCanSale()) || (di.getIsCanSale() == null)) {
 						row.put("approve_status", "instock");
-					}
-					if (Boolean.TRUE.equals(di.getIsCanSale()) && !totalStore) {
+					} else if (Boolean.TRUE.equals(di.getIsCanSale())) {
 						row.put("approve_status", "onsale");
 					}
 				}
