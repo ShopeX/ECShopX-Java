@@ -20,11 +20,8 @@ import cn.shopex.ecshopx.distribution.domain.Distributor;
 import cn.shopex.ecshopx.distribution.service.DistributorListQueryService;
 import cn.shopex.ecshopx.espier.service.ExportCsvFileService;
 import cn.shopex.ecshopx.espier.service.ExportLogCreateService;
-import cn.shopex.ecshopx.goods.domain.ItemsCategory;
-import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.goods.service.distributor.dto.DistributorItemsExportContext;
 import cn.shopex.ecshopx.kaquan.domain.MemberCardGrade;
-import cn.shopex.ecshopx.supplier.repository.SupplierOperatorQueryRepository;
 import cn.shopex.ecshopx.kaquan.domain.VipGrade;
 import cn.shopex.ecshopx.kaquan.mapper.MemberCardGradeMapper;
 import cn.shopex.ecshopx.kaquan.mapper.VipGradeMapper;
@@ -40,12 +37,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -66,8 +60,6 @@ public class DistributorItemsCsvExportService {
 	private final MemberCardGradeMapper memberCardGradeMapper;
 	private final VipGradeMapper vipGradeMapper;
 	private final ObjectMapper objectMapper;
-	private final SupplierOperatorQueryRepository supplierOperatorQueryRepository;
-	private final ItemsCategoryRepository itemsCategoryRepository;
 
 	public DistributorItemsCsvExportService(
 			DistributorItemsRelListCoreService relListCore,
@@ -77,9 +69,7 @@ public class DistributorItemsCsvExportService {
 			DistributorListQueryService distributorListQueryService,
 			MemberCardGradeMapper memberCardGradeMapper,
 			VipGradeMapper vipGradeMapper,
-			ObjectMapper objectMapper,
-			SupplierOperatorQueryRepository supplierOperatorQueryRepository,
-			ItemsCategoryRepository itemsCategoryRepository) {
+			ObjectMapper objectMapper) {
 		this.relListCore = relListCore;
 		this.memberPriceExportQueryRepository = memberPriceExportQueryRepository;
 		this.exportCsvFileService = exportCsvFileService;
@@ -88,8 +78,6 @@ public class DistributorItemsCsvExportService {
 		this.memberCardGradeMapper = memberCardGradeMapper;
 		this.vipGradeMapper = vipGradeMapper;
 		this.objectMapper = objectMapper;
-		this.supplierOperatorQueryRepository = supplierOperatorQueryRepository;
-		this.itemsCategoryRepository = itemsCategoryRepository;
 	}
 
 	public void runExport(DistributorItemsExportContext ctx) {
@@ -116,7 +104,6 @@ public class DistributorItemsCsvExportService {
 				any = true;
 				List<Long> pageItemIds = list.stream().map(r -> longVal(r.get("item_id"))).filter(id -> id > 0).distinct()
 						.toList();
-				enrichSupplierAndCategoryFields(companyId, list);
 				Map<Long, String> mpriceJsonByItem = memberPriceExportQueryRepository.mapMpriceJsonByItemId(companyId,
 						pageItemIds);
 				for (Map<String, Object> row : list) {
@@ -177,16 +164,18 @@ public class DistributorItemsCsvExportService {
 		return vipGradeMapper.selectList(w);
 	}
 
-	private static LinkedHashMap<String, String> buildTitles(List<MemberCardGrade> memberGrades, List<VipGrade> vipGrades) {
+	static LinkedHashMap<String, String> buildTitles(List<MemberCardGrade> memberGrades, List<VipGrade> vipGrades) {
 		LinkedHashMap<String, String> titles = new LinkedHashMap<>();
+		// 库存规则：店铺名称前置；去掉 is_total_store；分列门店/平台库存与价格
+		titles.put("distributor_name", "店铺名称");
 		titles.put("item_name", "名称");
 		titles.put("item_bn", "货号");
-		titles.put("store", "库存");
-		titles.put("is_can_sale", "上下架状态");
-		titles.put("is_total_store", "店铺库存");
+		titles.put("store", "门店库存");
+		titles.put("platform_store", "平台库存");
+		titles.put("is_can_sale", "门店上架状态");
+		titles.put("price", "门店价格");
+		titles.put("platform_price", "平台价格");
 		titles.put("barcode", "条码");
-		titles.put("distributor_name", "店铺名称");
-		titles.put("price", "商品价格");
 		titles.put("market_price", "市场价");
 		titles.put("cost_price", "成本价");
 		for (MemberCardGrade g : memberGrades) {
@@ -201,67 +190,7 @@ public class DistributorItemsCsvExportService {
 				titles.put("vip_grade_price" + v.getVipGradeId(), nm);
 			}
 		}
-		titles.put("supplier_name", "所属供应商");
-		titles.put("item_main_category", "管理分类");
-		titles.put("item_category", "销售分类");
 		return titles;
-	}
-
-	/** 与店铺商品列表 {@link DistributorItemsListOrchestratorImpl} 的供应商/类目展示一致。 */
-	private void enrichSupplierAndCategoryFields(long companyId, List<Map<String, Object>> rows) {
-		if (rows == null || rows.isEmpty()) {
-			return;
-		}
-		Set<Long> supOpIds = new LinkedHashSet<>();
-		Set<Long> allCategoryIds = new LinkedHashSet<>();
-		for (Map<String, Object> r : rows) {
-			long sid = longVal(r.get("supplier_id"));
-			if (sid > 0) {
-				supOpIds.add(sid);
-			}
-			long mainCat = parseCatId(r.get("item_main_cat_id"));
-			if (mainCat > 0) {
-				allCategoryIds.add(mainCat);
-			}
-			@SuppressWarnings("unchecked")
-			List<Object> catObjs = (List<Object>) r.get("item_cat_id");
-			if (catObjs != null) {
-				for (Object c : catObjs) {
-					long cid = longVal(c);
-					if (cid > 0) {
-						allCategoryIds.add(cid);
-					}
-				}
-			}
-		}
-		Map<Long, String> supNames = supplierOperatorQueryRepository.mapSupplierNameByOperatorIds(companyId, supOpIds);
-		Map<Long, String> idToName = new HashMap<>();
-		if (!allCategoryIds.isEmpty()) {
-			for (ItemsCategory c : itemsCategoryRepository.listByCompanyAndCategoryIdIn(companyId, allCategoryIds)) {
-				if (c.getCategoryId() != null && StringUtils.hasText(c.getCategoryName())) {
-					idToName.put(c.getCategoryId(), c.getCategoryName());
-				}
-			}
-		}
-		for (Map<String, Object> r : rows) {
-			long sid = longVal(r.get("supplier_id"));
-			r.put("supplier_name", supNames.getOrDefault(sid, ""));
-			long mainCat = parseCatId(r.get("item_main_cat_id"));
-			r.put("itemMainCatName", mainCat > 0 ? idToName.getOrDefault(mainCat, "") : "");
-			@SuppressWarnings("unchecked")
-			List<Object> catObjs = (List<Object>) r.get("item_cat_id");
-			List<String> itemCatName = new ArrayList<>();
-			if (catObjs != null) {
-				for (Object c : catObjs) {
-					long cid = longVal(c);
-					String nm = idToName.get(cid);
-					if (nm != null) {
-						itemCatName.add("[" + nm + "]");
-					}
-				}
-			}
-			r.put("itemCatName", itemCatName);
-		}
 	}
 
 	private Map<String, String> buildCsvRow(Map<String, Object> r, LinkedHashMap<String, String> titles,
@@ -272,15 +201,15 @@ public class DistributorItemsCsvExportService {
 			row.put(k, "");
 		}
 
+		row.put("distributor_name", distributorName);
 		row.put("item_name", str(r.get("item_name")));
 		row.put("item_bn", excelTextCell(str(r.get("item_bn"))));
 		row.put("store", formatStore(r.get("store")));
+		row.put("platform_store", formatStore(r.get("platform_store")));
 		row.put("is_can_sale", Boolean.TRUE.equals(r.get("is_can_sale")) ? "是" : "否");
-		boolean totalStore = Boolean.TRUE.equals(r.get("is_total_store"));
-		row.put("is_total_store", totalStore ? "否" : "是");
-		row.put("barcode", excelTextCell(str(r.get("barcode"))));
-		row.put("distributor_name", distributorName);
 		row.put("price", centsToYuanStr(r.get("price")));
+		row.put("platform_price", centsToYuanStr(r.get("platform_price")));
+		row.put("barcode", excelTextCell(str(r.get("barcode"))));
 		row.put("market_price", centsToYuanStr(r.get("market_price")));
 		row.put("cost_price", centsToYuanStr(r.get("cost_price")));
 
@@ -299,41 +228,7 @@ public class DistributorItemsCsvExportService {
 			String k = "vip_grade_price" + v.getVipGradeId();
 			row.put(k, tierPriceYuanFromJson(mpriceRoot, "vipGrade", v.getVipGradeId()));
 		}
-		row.put("supplier_name", str(r.get("supplier_name")));
-		row.put("item_main_category", str(r.get("itemMainCatName")));
-		row.put("item_category", formatSaleCategoryNames(r.get("itemCatName")));
 		return row;
-	}
-
-	private static String formatSaleCategoryNames(Object raw) {
-		if (!(raw instanceof List<?> list) || list.isEmpty()) {
-			return "";
-		}
-		StringBuilder sb = new StringBuilder();
-		for (Object o : list) {
-			if (o != null) {
-				sb.append(o);
-			}
-		}
-		return sb.toString();
-	}
-
-	private static long parseCatId(Object raw) {
-		if (raw == null) {
-			return 0L;
-		}
-		if (raw instanceof Number n) {
-			return n.longValue();
-		}
-		String s = raw.toString().trim();
-		if (s.isEmpty()) {
-			return 0L;
-		}
-		try {
-			return Long.parseLong(s);
-		} catch (NumberFormatException e) {
-			return 0L;
-		}
 	}
 
 	private JsonNode parseMpriceRoot(String raw) {
