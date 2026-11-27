@@ -78,7 +78,8 @@ public final class DistributorItemsUpdateParamParser {
 
 	public static DistributorItemsUpdateColumnPatch toColumnPatch(Parsed p) {
 		Optional<Boolean> isCanSale = p.isCanSaleKeyPresent ? Optional.of(p.isCanSaleNormalized) : Optional.empty();
-		Optional<Boolean> isTotalStore = p.isTotalStoreKeyPresent ? Optional.of(p.isTotalStoreNormalized) : Optional.empty();
+		// ECX-11192 / F-237：旧 is_total_store 写入口静默忽略，不落库、不报错；其余字段照常保存
+		Optional<Boolean> isTotalStore = Optional.empty();
 		Optional<Long> store = p.storeKeyPresent ? p.store : Optional.empty();
 		Optional<Long> price = p.priceKeyPresent ? p.price : Optional.empty();
 		return new DistributorItemsUpdateColumnPatch(isCanSale, isTotalStore, store, price);
