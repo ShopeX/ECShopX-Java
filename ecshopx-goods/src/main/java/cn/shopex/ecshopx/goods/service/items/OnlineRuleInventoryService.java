@@ -12,6 +12,8 @@ import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleObservability;
 import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.ArrayList;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -115,6 +117,80 @@ public class OnlineRuleInventoryService {
 			out.put(itemId, (int) Math.min(merged, Integer.MAX_VALUE));
 		}
 		return out;
+	}
+
+	/**
+	 * 云店详情：主 SKU + 规格 SKU 的 {@code store} 改写为线上规则合并可售，并重算
+	 * {@code item_total_store}（各规格合并后之和；无规格则等于主 {@code store}）。
+	 */
+	public void applyMergedSellableToDetail(
+			Map<String, Object> data, long companyId, long distributorId, long mainItemId) {
+		if (data == null || data.isEmpty() || mainItemId < 1L) {
+			return;
+		}
+		List<Long> ids = new ArrayList<>();
+		ids.add(mainItemId);
+		List<Map<String, Object>> specRows = new ArrayList<>();
+		Object specRaw = data.get("spec_items");
+		if (specRaw instanceof List<?> list) {
+			for (Object o : list) {
+				if (!(o instanceof Map<?, ?> rm)) {
+					continue;
+				}
+				@SuppressWarnings("unchecked")
+				Map<String, Object> row = (Map<String, Object>) rm;
+				long sid = longValOf(row.get("item_id"));
+				if (sid > 0L) {
+					ids.add(sid);
+					specRows.add(row);
+				}
+			}
+		}
+		Map<Long, Integer> merged = mergedSellableBatch(companyId, distributorId, ids);
+		Integer mainMerged = merged.get(mainItemId);
+		if (mainMerged != null) {
+			data.put("store", mainMerged);
+		}
+		int total = 0;
+		if (specRows.isEmpty()) {
+			total = mainMerged != null ? mainMerged : intValOf(data.get("store"));
+		} else {
+			for (Map<String, Object> row : specRows) {
+				Integer m = merged.get(longValOf(row.get("item_id")));
+				if (m != null) {
+					row.put("store", m);
+					total += m;
+				} else {
+					total += intValOf(row.get("store"));
+				}
+			}
+		}
+		data.put("item_total_store", total);
+	}
+
+	private static long longValOf(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
+	private static int intValOf(Object v) {
+		long n = longValOf(v);
+		if (n > Integer.MAX_VALUE) {
+			return Integer.MAX_VALUE;
+		}
+		if (n < Integer.MIN_VALUE) {
+			return Integer.MIN_VALUE;
+		}
+		return (int) n;
 	}
 
 	/**

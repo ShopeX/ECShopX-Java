@@ -125,7 +125,8 @@ public class WxappGoodsItemsPriceAndStoreService {
 		if (!shopScreen
 				&& !isActivitySkipType(activityType)
 				&& !isSupplierDetail(data)) {
-			applyMergedSellableToDetail(data, companyId, distributorId, effectiveItemId);
+			onlineRuleInventoryService.applyMergedSellableToDetail(
+					data, companyId, distributorId, effectiveItemId);
 		}
 		return projectPriceAndStoreWhitelist(data);
 	}
@@ -262,40 +263,6 @@ public class WxappGoodsItemsPriceAndStoreService {
 			return Long.parseLong(v.toString().trim());
 		} catch (NumberFormatException e) {
 			return 0L;
-		}
-	}
-
-	/** ECX-11188/F-235：主 SKU + 规格 SKU 的 store 改写为生效规则合并可售 */
-	private void applyMergedSellableToDetail(
-			Map<String, Object> data, long companyId, long distributorId, long mainItemId) {
-		List<Long> ids = new ArrayList<>();
-		ids.add(mainItemId);
-		List<Map<String, Object>> specRows = new ArrayList<>();
-		Object specRaw = data.get("spec_items");
-		if (specRaw instanceof List<?> list) {
-			for (Object o : list) {
-				if (!(o instanceof Map<?, ?> rm)) {
-					continue;
-				}
-				@SuppressWarnings("unchecked")
-				Map<String, Object> row = (Map<String, Object>) rm;
-				long sid = longValOf(row.get("item_id"));
-				if (sid > 0L) {
-					ids.add(sid);
-					specRows.add(row);
-				}
-			}
-		}
-		Map<Long, Integer> merged = onlineRuleInventoryService.mergedSellableBatch(companyId, distributorId, ids);
-		Integer mainMerged = merged.get(mainItemId);
-		if (mainMerged != null) {
-			data.put("store", mainMerged);
-		}
-		for (Map<String, Object> row : specRows) {
-			Integer m = merged.get(longValOf(row.get("item_id")));
-			if (m != null) {
-				row.put("store", m);
-			}
 		}
 	}
 

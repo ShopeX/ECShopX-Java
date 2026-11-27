@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,7 @@ import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideServic
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -275,7 +277,51 @@ class OnlineRuleInventoryServiceTest {
 		assertTrue(out.containsKey(ITEM));
 	}
 
+	@Test
+	@DisplayName("详情合并可售：主+规格 store 改写并重算 item_total_store")
+	void applyMergedSellableToDetail_rewritesStoreAndTotal() {
+		long sku2 = 1002L;
+		DistributorItems rel1 = new DistributorItems();
+		rel1.setItemId(ITEM);
+		rel1.setDistributorId(DISTRIBUTOR);
+		rel1.setStore(2L);
+		DistributorItems rel2 = new DistributorItems();
+		rel2.setItemId(sku2);
+		rel2.setDistributorId(DISTRIBUTOR);
+		rel2.setStore(3L);
+		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(rel1, rel2));
+		Items item1 = new Items();
+		item1.setItemId(ITEM);
+		item1.setStore(6);
+		Items item2 = new Items();
+		item2.setItemId(sku2);
+		item2.setStore(4);
+		when(itemsMapper.selectList(any())).thenReturn(List.of(item1, item2));
+		when(inventoryRuleOverrideService.getEffectiveSourceBatch(eq(COMPANY), eq(DISTRIBUTOR), any()))
+				.thenReturn(Map.of(
+						ITEM, new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM),
+						sku2, new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM)));
 
+		Map<String, Object> detail = new HashMap<>();
+		detail.put("item_id", ITEM);
+		detail.put("store", 999);
+		detail.put("item_total_store", 9999);
+		Map<String, Object> spec1 = new HashMap<>();
+		spec1.put("item_id", ITEM);
+		spec1.put("store", 111);
+		Map<String, Object> spec2 = new HashMap<>();
+		spec2.put("item_id", sku2);
+		spec2.put("store", 222);
+		detail.put("spec_items", new ArrayList<>(List.of(spec1, spec2)));
+
+		service.applyMergedSellableToDetail(detail, COMPANY, DISTRIBUTOR, ITEM);
+
+		assertEquals(8, detail.get("store"));
+		assertEquals(8, spec1.get("store"));
+		assertEquals(7, spec2.get("store"));
+		assertEquals(15, detail.get("item_total_store"));
+		assertFalse(detail.containsKey("is_total_store"));
+	}
 
 	@Test
 	@DisplayName("F-236 AC-001：线下仓库开启、门店不足 → 先门店后仓库跨池分摊")
