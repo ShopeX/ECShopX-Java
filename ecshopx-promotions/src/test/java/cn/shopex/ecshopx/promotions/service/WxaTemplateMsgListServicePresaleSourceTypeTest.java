@@ -12,7 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-/** ECX-11314/11315：开售走商品详情 presale；尾款走订单侧 presale_order。 */
+/** ECX-11314/11315：开售走商品详情 presale；尾款走下单 logistics_order/ziti_order。 */
 @ExtendWith(MockitoExtension.class)
 class WxaTemplateMsgListServicePresaleSourceTypeTest {
 
@@ -27,10 +27,24 @@ class WxaTemplateMsgListServicePresaleSourceTypeTest {
 	}
 
 	@Test
-	void listTemplateIds_presaleOrder_recognized() {
+	void listTemplateIds_logisticsOrder_recognized() {
 		when(wxaNoticeTemplateMapper.selectList(any())).thenReturn(List.of());
 		WxaTemplateMsgListService service = new WxaTemplateMsgListService(wxaNoticeTemplateMapper);
-		assertThat(service.listTemplateIds(1L, "presale_order", "yykweishop")).isEmpty();
+		assertThat(service.listTemplateIds(1L, "logistics_order", "yykweishop")).isEmpty();
 		verify(wxaNoticeTemplateMapper).selectList(any());
+	}
+
+	@Test
+	void listTemplateIds_zitiOrder_recognized() {
+		when(wxaNoticeTemplateMapper.selectList(any())).thenReturn(List.of());
+		WxaTemplateMsgListService service = new WxaTemplateMsgListService(wxaNoticeTemplateMapper);
+		assertThat(service.listTemplateIds(1L, "ziti_order", "yykweishop")).isEmpty();
+		verify(wxaNoticeTemplateMapper).selectList(any());
+	}
+
+	@Test
+	void listTemplateIds_presaleOrder_removed() {
+		WxaTemplateMsgListService service = new WxaTemplateMsgListService(wxaNoticeTemplateMapper);
+		assertThat(service.listTemplateIds(1L, "presale_order", "yykweishop")).isEmpty();
 	}
 }

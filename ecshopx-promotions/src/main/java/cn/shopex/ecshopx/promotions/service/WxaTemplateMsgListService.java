@@ -34,8 +34,13 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 
 	static {
 		Map<String, List<String>> m = new LinkedHashMap<>();
-		m.put("logistics_order", List.of("paymentSucc", "payOrdersRemind", "orderDeliverySucc"));
-		m.put("ziti_order", List.of("paymentSucc", "payOrdersRemind", "pickSuccess"));
+		// 下单页：支付成功/催付/发货 + 预售尾款通知（ECX-11315，与开售订阅分离）
+		m.put(
+				"logistics_order",
+				List.of("paymentSucc", "payOrdersRemind", "orderDeliverySucc", "presaleTailPayNotice"));
+		m.put(
+				"ziti_order",
+				List.of("paymentSucc", "payOrdersRemind", "pickSuccess", "presaleTailPayNotice"));
 		m.put("after_refund", List.of("aftersalesRefuse", "aftersalesSuccess"));
 		m.put(
 				"activity",
@@ -46,8 +51,6 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 			m.put("member_signin", List.of("member_signin_reminder"));
 			// 商品详情：仅开售订阅（ECX-11314）
 			m.put("presale", List.of("presaleStartNotice"));
-			// 定金支付/预售订单侧：尾款支付通知（ECX-11315，不与商品详情混用）
-			m.put("presale_order", List.of("presaleTailPayNotice"));
 			SOURCE_TYPE_TO_SCENES = Collections.unmodifiableMap(m);
 	}
 
