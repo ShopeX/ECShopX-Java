@@ -30,7 +30,7 @@ public final class UpdateDistributionItemHeaderInfo {
 		map.put("店铺号", new UploadHeaderColumnInfo(32, "店铺ID和店铺号需选一项进行填写", false));
 		map.put("商品SPU", new UploadHeaderColumnInfo(32, "商品SPU货号，32位", true));
 		map.put("商品货号", new UploadHeaderColumnInfo(32, "商品SKU货号，32位", true));
-		map.put("是否上架", new UploadHeaderColumnInfo(32, "是否上架: 0否, 1是", false));
+		map.put("是否上架", new UploadHeaderColumnInfo(32, "是否上架: 0否, 1是", true));
 		// 库存规则：去掉「是否总部发货」；门店库存/价格不再受总部发货限制
 		map.put("商品库存", new UploadHeaderColumnInfo(32, "库存为0-999999的整数", false));
 		map.put("商品价格", new UploadHeaderColumnInfo(32, "价格需大于0元", false));

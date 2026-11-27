@@ -83,12 +83,13 @@ public class UpdateDistributionItemImportRowService {
 		if (!StringUtils.hasText(itemBn)) {
 			throw new BadRequestException("未填写商品货号");
 		}
-
-		Boolean updateIsCanSale = null;
-		if (StringUtils.hasText(isOnsaleRaw)) {
-			Integer v = parseBoolChoice(isOnsaleRaw, "更新是否上架数据失败,请查看填写说明重新上传或联系客服处理");
-			updateIsCanSale = v == BOOL_TRUE;
+		if (!StringUtils.hasText(isOnsaleRaw)) {
+			throw new BadRequestException("未填写是否上架");
 		}
+
+		Integer onsaleChoice =
+				parseBoolChoice(isOnsaleRaw, "更新是否上架数据失败,请查看填写说明重新上传或联系客服处理");
+		Boolean updateIsCanSale = onsaleChoice == BOOL_TRUE;
 
 		Long updateStore = null;
 		if (StringUtils.hasText(itemStoreRaw)) {
@@ -112,11 +113,6 @@ public class UpdateDistributionItemImportRowService {
 				throw new ResourceException("更新价格数据失败,请查看填写说明重新上传或联系客服处理");
 			}
 			updatePriceFen = yuan.multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.HALF_UP).longValue();
-		}
-
-		boolean anyUpdate = updateIsCanSale != null || updateStore != null || updatePriceFen != null;
-		if (!anyUpdate) {
-			return;
 		}
 
 		Items itemInfo = itemsRepository.findByItemBnAndCompany(itemBn, companyId);

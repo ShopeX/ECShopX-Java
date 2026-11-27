@@ -651,6 +651,7 @@ public final class EspierUploadHeaderCatalog {
 		NEED_UPDATE_DISTRIBUTION_ITEM = new LinkedHashMap<>();
 		NEED_UPDATE_DISTRIBUTION_ITEM.put("商品SPU", "spu_bn");
 		NEED_UPDATE_DISTRIBUTION_ITEM.put("商品货号", "item_bn");
+		NEED_UPDATE_DISTRIBUTION_ITEM.put("是否上架", "is_onsale");
 	}
 
 	public static UploadHeaderTitle UPDATE_DISTRIBUTION_ITEM() {
