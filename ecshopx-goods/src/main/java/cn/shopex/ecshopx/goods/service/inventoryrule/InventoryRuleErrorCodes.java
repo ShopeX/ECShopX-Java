@@ -30,6 +30,9 @@ public final class InventoryRuleErrorCodes {
 	/** 覆盖规则未指定门店 */
 	public static final String DISTRIBUTOR_EMPTY = "INVENTORY_RULE_DISTRIBUTOR_EMPTY";
 
+	/** 覆盖规则未填写名称 */
+	public static final String NAME_EMPTY = "INVENTORY_RULE_NAME_EMPTY";
+
 	/** 商品未同步到所选门店（distribution_distributor_items 无对应行） */
 	public static final String ITEM_NOT_SYNCED = "INVENTORY_RULE_ITEM_NOT_SYNCED";
 

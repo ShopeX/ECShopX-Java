@@ -41,6 +41,9 @@ public final class InventoryRuleErrorMessages {
 							InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY,
 							"goods.inventory.rule.distributor_empty"),
 					Map.entry(
+							InventoryRuleErrorCodes.NAME_EMPTY,
+							"goods.inventory.rule.name_empty"),
+					Map.entry(
 							InventoryRuleErrorCodes.ITEM_NOT_SYNCED,
 							"goods.inventory.rule.item_not_synced"),
 					Map.entry(
@@ -70,6 +73,7 @@ public final class InventoryRuleErrorMessages {
 					Map.entry(InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT, "设置重复"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_EMPTY, "请至少选择一个商品"),
 					Map.entry(InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY, "请至少选择一个门店"),
+					Map.entry(InventoryRuleErrorCodes.NAME_EMPTY, "请填写规则名称"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_NOT_SYNCED, "商品未同步到店铺，无法加入规则"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN, "供应商商品不支持设置库存规则"),
 					Map.entry(InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND, "规则不存在"),

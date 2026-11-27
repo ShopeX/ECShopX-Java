@@ -16,9 +16,11 @@ import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleGlobal;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleMigrateLog;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverride;
+import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideDistributor;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideItem;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleGlobalMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleMigrateLogMapper;
+import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideItemMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -52,6 +54,9 @@ class InventoryRuleMigrateServiceTest {
 	private InventoryRuleOverrideItemMapper overrideItemMapper;
 
 	@Mock
+	private InventoryRuleOverrideDistributorMapper overrideDistributorMapper;
+
+	@Mock
 	private InventoryRuleMigrateLogMapper migrateLogMapper;
 
 	@Mock
@@ -69,6 +74,7 @@ class InventoryRuleMigrateServiceTest {
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleGlobal.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverride.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverrideItem.class);
+		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverrideDistributor.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleMigrateLog.class);
 		TableInfoHelper.initTableInfo(assistant, Distributor.class);
 		TableInfoHelper.initTableInfo(assistant, DistributorItems.class);
@@ -80,9 +86,11 @@ class InventoryRuleMigrateServiceTest {
 				inventoryRuleGlobalMapper,
 				overrideMapper,
 				overrideItemMapper,
+				overrideDistributorMapper,
 				migrateLogMapper,
 				distributorMapper,
 				distributorItemsMapper);
+		when(overrideDistributorMapper.selectCount(any())).thenReturn(0L);
 	}
 
 	private static DistributorItems di(long distributorId, long itemId, boolean totalStore) {
@@ -102,6 +110,7 @@ class InventoryRuleMigrateServiceTest {
 		Distributor d = new Distributor();
 		d.setDistributorId(id);
 		d.setCompanyId(100L);
+		d.setName("测试店" + id);
 		d.setIsValid(isValid);
 		d.setIsPlatformStoreBuy(warehouseOn);
 		return d;
@@ -138,11 +147,13 @@ class InventoryRuleMigrateServiceTest {
 		assertEquals(true, gCap.getValue().getOnlineWarehouseEnabled());
 		assertEquals(true, gCap.getValue().getOfflineStoreEnabled());
 		assertEquals(false, gCap.getValue().getOfflineWarehouseEnabled());
-		// 门店库存商品 → 覆盖规则（线上门店开/仓库关）
+		// 门店库存商品 → 覆盖规则（线上门店开/仓库关）+ 名称 + 门店关联
 		ArgumentCaptor<InventoryRuleOverride> oCap = ArgumentCaptor.forClass(InventoryRuleOverride.class);
 		verify(overrideMapper).insert(oCap.capture());
 		assertEquals(true, oCap.getValue().getOnlineStoreEnabled());
 		assertEquals(false, oCap.getValue().getOnlineWarehouseEnabled());
+		assertEquals("测试店11-门店库存", oCap.getValue().getName());
+		verify(overrideDistributorMapper).insert(any(InventoryRuleOverrideDistributor.class));
 		// 覆盖规则商品对：仅 is_total_store=false 的 1001
 		ArgumentCaptor<InventoryRuleOverrideItem> iCap = ArgumentCaptor.forClass(InventoryRuleOverrideItem.class);
 		verify(overrideItemMapper, atLeastOnce()).insert(iCap.capture());
@@ -151,7 +162,7 @@ class InventoryRuleMigrateServiceTest {
 	}
 
 	@Test
-	@DisplayName("云仓开关开启的门店：整店商品生成线下仓库开覆盖规则")
+	@DisplayName("仓库开关开启的门店：整店商品生成线下仓库开覆盖规则，名称为「店名-仓库」")
 	void migrate_warehouseOnDistributor_generatesOfflineWarehouseOverride() {
 		when(distributorMapper.selectList(any())).thenReturn(List.of(distributor(11L, true)));
 		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(di(11L, 1001L, true)));
@@ -175,6 +186,7 @@ class InventoryRuleMigrateServiceTest {
 		ArgumentCaptor<InventoryRuleOverride> oCap = ArgumentCaptor.forClass(InventoryRuleOverride.class);
 		verify(overrideMapper).insert(oCap.capture());
 		assertEquals(true, oCap.getValue().getOfflineWarehouseEnabled());
+		assertEquals("测试店11-仓库", oCap.getValue().getName());
 	}
 
 	@Test
@@ -198,13 +210,14 @@ class InventoryRuleMigrateServiceTest {
 	}
 
 	@Test
-	@DisplayName("重复执行幂等：已有成功留痕直接返回，不重复迁移")
+	@DisplayName("重复执行幂等：已有成功留痕直接返回，并补齐展示字段")
 	void migrate_idempotent() {
 		InventoryRuleMigrateLog existing = new InventoryRuleMigrateLog();
 		existing.setCompanyId(100L);
 		existing.setStatus("success");
 		existing.setGlobalRuleId(9L);
 		when(migrateLogMapper.selectOne(any())).thenReturn(existing);
+		when(overrideMapper.selectList(any())).thenReturn(List.of());
 
 		InventoryRuleMigrateLog out = service.migrateCompany(100L);
 
@@ -212,6 +225,7 @@ class InventoryRuleMigrateServiceTest {
 		assertEquals(9L, out.getGlobalRuleId());
 		verify(overrideMapper, never()).insert(any(InventoryRuleOverride.class));
 		verify(inventoryRuleGlobalMapper, never()).insert(any(InventoryRuleGlobal.class));
+		verify(overrideMapper).selectList(any());
 	}
 
 	@Test
@@ -236,5 +250,14 @@ class InventoryRuleMigrateServiceTest {
 		// 配对跳过是预期行为（AC-003 口径），不视为 partial；留痕 skipped 计数
 		assertEquals("success", out.getStatus());
 		assertEquals(1, out.getSkippedCount());
+	}
+
+	@Test
+	@DisplayName("规则名生成：门店库存 / 门店库存+仓库 / 仓库")
+	void buildRuleName_templates() {
+		assertEquals("户外-门店库存", InventoryRuleMigrateService.buildRuleName("户外", true, false));
+		assertEquals("户外-门店库存+仓库", InventoryRuleMigrateService.buildRuleName("户外", true, true));
+		assertEquals("户外-仓库", InventoryRuleMigrateService.buildRuleName("户外", false, true));
+		assertEquals("门店-门店库存", InventoryRuleMigrateService.buildRuleName("  ", true, false));
 	}
 }

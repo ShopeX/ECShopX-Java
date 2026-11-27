@@ -7,9 +7,11 @@ import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleGlobal;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleMigrateLog;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverride;
+import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideDistributor;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideItem;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleGlobalMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleMigrateLogMapper;
+import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideItemMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -35,9 +37,10 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>覆盖规则：遍历 {@code distribution_distributor_items}（排除撤店/无效门店），按
  *       （门店， 商品）对的历史语义生成覆盖规则——{@code is_total_store=false}（门店库存）→
  *       线上门店开/仓库关；{@code is_platform_store_buy=true} → 线下仓库开。按（门店， 签名）
- *       聚合成规则，同签名商品挂同一规则；
+ *       聚合成规则，同签名商品挂同一规则；规则名按「店名-门店库存/仓库」生成，并写入门店关联表；
  *   <li>留痕：{@code inventory_rule_migrate_log} 记录状态/计数/异常明细（AC-002/003）；
- *   <li>幂等：唯一键兜底 + 冲突按「设置重复」跳过不阻断（AC-003）。
+ *   <li>幂等：唯一键兜底 + 冲突按「设置重复」跳过不阻断（AC-003）；已成功公司重复触发时补齐
+ *       名称与门店关联（不重建商品对）。
  * </ol>
  *
  * <p>排除口径：撤店/无效门店（{@code distributor.is_valid != "true"}）；供应商商品不纳入（F-234）。
@@ -52,6 +55,8 @@ public class InventoryRuleMigrateService {
 
 	private final InventoryRuleOverrideItemMapper overrideItemMapper;
 
+	private final InventoryRuleOverrideDistributorMapper overrideDistributorMapper;
+
 	private final InventoryRuleMigrateLogMapper migrateLogMapper;
 
 	private final DistributorMapper distributorMapper;
@@ -62,12 +67,14 @@ public class InventoryRuleMigrateService {
 			InventoryRuleGlobalMapper inventoryRuleGlobalMapper,
 			InventoryRuleOverrideMapper overrideMapper,
 			InventoryRuleOverrideItemMapper overrideItemMapper,
+			InventoryRuleOverrideDistributorMapper overrideDistributorMapper,
 			InventoryRuleMigrateLogMapper migrateLogMapper,
 			DistributorMapper distributorMapper,
 			DistributorItemsMapper distributorItemsMapper) {
 		this.inventoryRuleGlobalMapper = inventoryRuleGlobalMapper;
 		this.overrideMapper = overrideMapper;
 		this.overrideItemMapper = overrideItemMapper;
+		this.overrideDistributorMapper = overrideDistributorMapper;
 		this.migrateLogMapper = migrateLogMapper;
 		this.distributorMapper = distributorMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
@@ -81,6 +88,8 @@ public class InventoryRuleMigrateService {
 				new LambdaQueryWrapper<InventoryRuleMigrateLog>()
 						.eq(InventoryRuleMigrateLog::getCompanyId, companyId));
 		if (existing != null && !"failed".equals(existing.getStatus())) {
+			// 已成功/部分：只补齐展示字段（name + 门店关联），不重建商品对
+			backfillDisplayMeta(companyId, now);
 			return existing;
 		}
 
@@ -173,9 +182,8 @@ public class InventoryRuleMigrateService {
 
 		for (Map.Entry<Long, List<DistributorItems>> entry : byDistributor.entrySet()) {
 			long distributorId = entry.getKey();
-			// 签名 → 商品集合：onlineStoreOverride(门店库存历史) / offlineWarehouseOverride(云仓开关历史)
+			// 签名 → 商品集合：onlineStoreOverride(门店库存历史) / offlineWarehouseOverride(仓库开关历史)
 			Map<String, Set<Long>> signatureItems = new LinkedHashMap<>();
-			Map<String, String> signatureNames = new LinkedHashMap<>();
 			boolean distributorWarehouseOn = false;
 			for (DistributorItems di : entry.getValue()) {
 				if (di.getIsTotalStore() == null) {
@@ -183,14 +191,13 @@ public class InventoryRuleMigrateService {
 				}
 				if (!Boolean.TRUE.equals(di.getIsTotalStore())) {
 					signatureItems.computeIfAbsent("online_store", k -> new LinkedHashSet<>()).add(di.getItemId());
-					signatureNames.putIfAbsent(
-							"online_store", "历史门店库存商品(线上门店开/仓库关)");
 				}
 			}
-			// 云仓开关是门店级：任一商品行所在门店开启即整店线下仓库开
+			// 仓库开关是门店级：门店开启即整店线下仓库开
 			Distributor distributorRow = distributorMapper.selectById(distributorId);
 			distributorWarehouseOn = distributorRow != null
 					&& Boolean.TRUE.equals(distributorRow.getIsPlatformStoreBuy());
+			String storeName = distributorRow == null ? null : distributorRow.getName();
 
 			for (Map.Entry<String, Set<Long>> sig : signatureItems.entrySet()) {
 				Set<Long> items = sig.getValue();
@@ -204,6 +211,7 @@ public class InventoryRuleMigrateService {
 							items,
 							"online_store".equals(sig.getKey()),
 							distributorWarehouseOn,
+							storeName,
 							now);
 					overrideCount++;
 					pairCount += items.size() - pairSkipped;
@@ -214,7 +222,7 @@ public class InventoryRuleMigrateService {
 							companyId, distributorId, ex);
 				}
 			}
-			// 云仓开关开启但无门店库存商品的门店：仍需为整店商品生成线下仓库开覆盖（所有 item 行）
+			// 仓库开关开启但无门店库存商品的门店：仍需为整店商品生成线下仓库开覆盖（所有 item 行）
 			if (distributorWarehouseOn) {
 				Set<Long> allItems = new LinkedHashSet<>();
 				for (DistributorItems di : entry.getValue()) {
@@ -224,7 +232,8 @@ public class InventoryRuleMigrateService {
 				}
 				if (!allItems.isEmpty()) {
 					try {
-						pairSkipped += createOverrideRule(companyId, distributorId, allItems, false, true, now);
+						pairSkipped += createOverrideRule(
+								companyId, distributorId, allItems, false, true, storeName, now);
 						overrideCount++;
 						pairCount += allItems.size();
 					} catch (Exception ex) {
@@ -242,9 +251,16 @@ public class InventoryRuleMigrateService {
 
 	/** 创建一条覆盖规则：指定门店 + 商品集合；返回因（门店， 商品）对冲突跳过的数量。 */
 	private int createOverrideRule(
-			long companyId, long distributorId, Set<Long> itemIds, boolean onlineStoreOnly, boolean offlineWarehouse, int now) {
+			long companyId,
+			long distributorId,
+			Set<Long> itemIds,
+			boolean onlineStoreOnly,
+			boolean offlineWarehouse,
+			String storeName,
+			int now) {
 		InventoryRuleOverride rule = new InventoryRuleOverride();
 		rule.setCompanyId(companyId);
+		rule.setName(buildRuleName(storeName, onlineStoreOnly, offlineWarehouse));
 		rule.setIsAllItems(false);
 		rule.setOnlineStoreEnabled(onlineStoreOnly);
 		rule.setOnlineWarehouseEnabled(!onlineStoreOnly);
@@ -255,6 +271,7 @@ public class InventoryRuleMigrateService {
 		rule.setCreated(now);
 		rule.setUpdated(now);
 		overrideMapper.insert(rule);
+		ensureDistributorRel(companyId, rule.getId(), distributorId, now);
 		int pairSkipped = 0;
 		for (Long itemId : itemIds) {
 			InventoryRuleOverrideItem rel = new InventoryRuleOverrideItem();
@@ -273,6 +290,86 @@ public class InventoryRuleMigrateService {
 			}
 		}
 		return pairSkipped;
+	}
+
+	/**
+	 * 已迁移公司补齐展示字段：空名称按开关语义生成；缺门店关联时从商品对回填
+	 * {@code inventory_rule_override_distributor}。
+	 */
+	void backfillDisplayMeta(long companyId, int now) {
+		List<InventoryRuleOverride> rules = overrideMapper.selectList(
+				new LambdaQueryWrapper<InventoryRuleOverride>()
+						.eq(InventoryRuleOverride::getCompanyId, companyId));
+		for (InventoryRuleOverride rule : rules) {
+			if (rule.getId() == null) {
+				continue;
+			}
+			List<InventoryRuleOverrideItem> items = overrideItemMapper.selectList(
+					new LambdaQueryWrapper<InventoryRuleOverrideItem>()
+							.eq(InventoryRuleOverrideItem::getCompanyId, companyId)
+							.eq(InventoryRuleOverrideItem::getRuleId, rule.getId()));
+			Set<Long> distIds = new LinkedHashSet<>();
+			for (InventoryRuleOverrideItem item : items) {
+				if (item.getDistributorId() != null) {
+					distIds.add(item.getDistributorId());
+				}
+			}
+			for (Long distId : distIds) {
+				ensureDistributorRel(companyId, rule.getId(), distId, now);
+			}
+			if (rule.getName() != null && !rule.getName().isBlank()) {
+				continue;
+			}
+			String storeName = null;
+			if (!distIds.isEmpty()) {
+				Distributor d = distributorMapper.selectById(distIds.iterator().next());
+				if (d != null) {
+					storeName = d.getName();
+				}
+			}
+			boolean onlineStoreOnly = Boolean.TRUE.equals(rule.getOnlineStoreEnabled())
+					&& !Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled());
+			rule.setName(
+					buildRuleName(
+							storeName,
+							onlineStoreOnly,
+							Boolean.TRUE.equals(rule.getOfflineWarehouseEnabled())));
+			rule.setUpdated(now);
+			overrideMapper.updateById(rule);
+		}
+	}
+
+	private void ensureDistributorRel(long companyId, long ruleId, long distributorId, int now) {
+		Long exists = overrideDistributorMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+						.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideDistributor::getRuleId, ruleId)
+						.eq(InventoryRuleOverrideDistributor::getDistributorId, distributorId));
+		if (exists != null && exists > 0L) {
+			return;
+		}
+		InventoryRuleOverrideDistributor rel = new InventoryRuleOverrideDistributor();
+		rel.setCompanyId(companyId);
+		rel.setRuleId(ruleId);
+		rel.setDistributorId(distributorId);
+		rel.setCreated(now);
+		try {
+			overrideDistributorMapper.insert(rel);
+		} catch (DuplicateKeyException e) {
+			// 并发/重复：忽略
+		}
+	}
+
+	/** 迁移规则名：{店名}-门店库存 / {店名}-门店库存+仓库 / {店名}-仓库 */
+	static String buildRuleName(String storeName, boolean onlineStoreOnly, boolean offlineWarehouse) {
+		String base = storeName == null || storeName.isBlank() ? "门店" : storeName.trim();
+		if (base.length() > 40) {
+			base = base.substring(0, 40);
+		}
+		if (onlineStoreOnly) {
+			return offlineWarehouse ? base + "-门店库存+仓库" : base + "-门店库存";
+		}
+		return base + "-仓库";
 	}
 
 	private static String truncate(String s) {

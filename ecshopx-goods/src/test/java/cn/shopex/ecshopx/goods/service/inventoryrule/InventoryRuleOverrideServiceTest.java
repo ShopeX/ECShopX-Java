@@ -126,6 +126,7 @@ class InventoryRuleOverrideServiceTest {
 
 	private static Map<String, Object> baseInput() {
 		Map<String, Object> input = new HashMap<>();
+		input.put("name", "测试规则");
 		input.put("online_store_enabled", true);
 		input.put("online_warehouse_enabled", true);
 		input.put("online_priority", "warehouse_first");
@@ -212,6 +213,7 @@ class InventoryRuleOverrideServiceTest {
 		ArgumentCaptor<InventoryRuleOverride> captor = ArgumentCaptor.forClass(InventoryRuleOverride.class);
 		verify(overrideMapper).insert(captor.capture());
 		assertEquals(false, captor.getValue().getIsAllItems());
+		assertEquals("测试规则", captor.getValue().getName());
 		verify(overrideDistributorMapper, atLeastOnce()).insert(any(InventoryRuleOverrideDistributor.class));
 		verify(overrideItemMapper, atLeastOnce()).insert(any(InventoryRuleOverrideItem.class));
 	}

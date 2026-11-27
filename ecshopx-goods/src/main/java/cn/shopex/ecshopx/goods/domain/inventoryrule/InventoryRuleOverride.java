@@ -32,6 +32,10 @@ public class InventoryRuleOverride {
 	@MpField(value = "company_id", columnType = "bigint", comment = "公司ID")
 	private Long companyId;
 
+	/** 规则名称（列表展示；迁移按「店名-门店库存/仓库」自动生成，手工保存必填） */
+	@MpField(value = "name", columnType = "string", length = 64, comment = "规则名称", defaultValue = "")
+	private String name = "";
+
 	/** 是否全部商品规则：与任何已有覆盖规则互斥（AC-004），同公司最多 1 条 */
 	@MpField(value = "is_all_items", columnType = "boolean", comment = "是否全部商品规则", defaultValue = "False")
 	private Boolean isAllItems = false;

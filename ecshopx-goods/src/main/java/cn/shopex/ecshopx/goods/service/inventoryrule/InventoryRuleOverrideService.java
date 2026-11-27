@@ -308,22 +308,34 @@ public class InventoryRuleOverrideService {
 								.orderByDesc(InventoryRuleOverride::getUpdated)
 								.orderByDesc(InventoryRuleOverride::getId));
 		List<Map<String, Object>> list = new ArrayList<>();
-		Map<Long, Long> itemCounts = countByRule(
-				overrideItemMapper.selectList(
+		List<InventoryRuleOverride> records = result.getRecords();
+		List<InventoryRuleOverrideItem> itemRels = records.isEmpty()
+				? List.of()
+				: overrideItemMapper.selectList(
 						new LambdaQueryWrapper<InventoryRuleOverrideItem>()
 								.eq(InventoryRuleOverrideItem::getCompanyId, companyId)
-								.in(InventoryRuleOverrideItem::getRuleId, ruleIds(result.getRecords()))));
+								.in(InventoryRuleOverrideItem::getRuleId, ruleIds(records)));
+		Map<Long, Long> itemCounts = countByRule(itemRels);
 		Map<Long, Long> distributorCounts = countByRule(
-				overrideDistributorMapper.selectList(
-						new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
-								.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
-								.in(InventoryRuleOverrideDistributor::getRuleId, ruleIds(result.getRecords()))));
+				records.isEmpty()
+						? List.of()
+						: overrideDistributorMapper.selectList(
+								new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+										.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+										.in(InventoryRuleOverrideDistributor::getRuleId, ruleIds(records))));
+		Map<Long, Long> itemDistributorCounts = countDistinctDistributorsByRule(itemRels);
 		for (InventoryRuleOverride rule : result.getRecords()) {
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("rule_id", rule.getId());
+			row.put("name", rule.getName() == null ? "" : rule.getName());
 			row.put("is_all_items", Boolean.TRUE.equals(rule.getIsAllItems()));
 			row.put("item_count", itemCounts.getOrDefault(rule.getId(), 0L));
-			row.put("distributor_count", distributorCounts.getOrDefault(rule.getId(), 0L));
+			long distCount = distributorCounts.getOrDefault(rule.getId(), 0L);
+			if (distCount == 0L) {
+				// 迁移早期只写了 item.distributor_id：回退用商品对上的门店去重计数
+				distCount = itemDistributorCounts.getOrDefault(rule.getId(), 0L);
+			}
+			row.put("distributor_count", distCount);
 			row.put("online_store_enabled", Boolean.TRUE.equals(rule.getOnlineStoreEnabled()));
 			row.put("online_warehouse_enabled", Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()));
 			row.put("online_priority", rule.getOnlinePriority());
@@ -357,20 +369,24 @@ public class InventoryRuleOverrideService {
 	/** 规则详情：规则头 + 商品 ID 列表 + 门店 ID 列表（admin 编辑弹窗回显）。 */
 	public Map<String, Object> getRuleDetail(long companyId, long ruleId) {
 		InventoryRuleOverride rule = requireRule(companyId, ruleId);
-		List<Long> itemIds = relIds(
-				overrideItemMapper.selectList(
-						new LambdaQueryWrapper<InventoryRuleOverrideItem>()
-								.eq(InventoryRuleOverrideItem::getCompanyId, companyId)
-								.eq(InventoryRuleOverrideItem::getRuleId, ruleId)),
-				InventoryRuleOverrideItem::getItemId);
+		List<InventoryRuleOverrideItem> itemRels = overrideItemMapper.selectList(
+				new LambdaQueryWrapper<InventoryRuleOverrideItem>()
+						.eq(InventoryRuleOverrideItem::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideItem::getRuleId, ruleId));
+		List<Long> itemIds = relIds(itemRels, InventoryRuleOverrideItem::getItemId);
 		List<Long> distributorIds = relIds(
 				overrideDistributorMapper.selectList(
 						new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
 								.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
 								.eq(InventoryRuleOverrideDistributor::getRuleId, ruleId)),
 				InventoryRuleOverrideDistributor::getDistributorId);
+		if (distributorIds.isEmpty()) {
+			// 迁移早期只写了 item.distributor_id：详情回退去重门店，便于编辑回显
+			distributorIds = relIds(itemRels, InventoryRuleOverrideItem::getDistributorId);
+		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("rule_id", rule.getId());
+		out.put("name", rule.getName() == null ? "" : rule.getName());
 		out.put("is_all_items", Boolean.TRUE.equals(rule.getIsAllItems()));
 		out.put("item_ids", itemIds);
 		out.put("distributor_ids", distributorIds);
@@ -401,6 +417,7 @@ public class InventoryRuleOverrideService {
 		if (distributorIds.isEmpty()) {
 			throw badRequest(locale, InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY);
 		}
+		String name = parseRuleName(input.get("name"), locale);
 		boolean isAllItems = InventoryRuleSaveRules.truthy(input.get("is_all_items"), false);
 
 		Long ruleId = parsePositiveId(input.get("rule_id"));
@@ -446,9 +463,9 @@ public class InventoryRuleOverrideService {
 		}
 
 		if (existing == null) {
-			return insertRule(companyId, source, isAllItems, distributorIds, itemIds, now, locale);
+			return insertRule(companyId, source, name, isAllItems, distributorIds, itemIds, now, locale);
 		}
-		return updateRule(companyId, existing, source, isAllItems, distributorIds, itemIds, now, locale);
+		return updateRule(companyId, existing, source, name, isAllItems, distributorIds, itemIds, now, locale);
 	}
 
 	/** 删除整条覆盖规则（含商品/门店关联）：该规则覆盖的所有（门店， 商品）对恢复读全局（AC-006）。 */
@@ -466,6 +483,7 @@ public class InventoryRuleOverrideService {
 	private Map<String, Object> insertRule(
 			long companyId,
 			InventoryRuleSaveRules.NormalizedRule source,
+			String name,
 			boolean isAllItems,
 			Set<Long> distributorIds,
 			Set<Long> itemIds,
@@ -473,6 +491,7 @@ public class InventoryRuleOverrideService {
 			Locale locale) {
 		InventoryRuleOverride rule = new InventoryRuleOverride();
 		rule.setCompanyId(companyId);
+		rule.setName(name);
 		rule.setIsAllItems(isAllItems);
 		rule.setOnlineStoreEnabled(source.onlineStoreEnabled());
 		rule.setOnlineWarehouseEnabled(source.onlineWarehouseEnabled());
@@ -495,6 +514,7 @@ public class InventoryRuleOverrideService {
 			long companyId,
 			InventoryRuleOverride existing,
 			InventoryRuleSaveRules.NormalizedRule source,
+			String name,
 			boolean isAllItems,
 			Set<Long> distributorIds,
 			Set<Long> itemIds,
@@ -506,6 +526,7 @@ public class InventoryRuleOverrideService {
 				.eq(InventoryRuleOverride::getId, existing.getId())
 				.eq(InventoryRuleOverride::getCompanyId, companyId)
 				.eq(InventoryRuleOverride::getConfigVersion, dbVersion)
+				.set(InventoryRuleOverride::getName, name)
 				.set(InventoryRuleOverride::getIsAllItems, isAllItems)
 				.set(InventoryRuleOverride::getOnlineStoreEnabled, source.onlineStoreEnabled())
 				.set(InventoryRuleOverride::getOnlineWarehouseEnabled, source.onlineWarehouseEnabled())
@@ -716,15 +737,42 @@ public class InventoryRuleOverrideService {
 		return counts;
 	}
 
+	/** 按规则统计商品关联上的去重门店数（迁移早期无 distributor 表时的列表回退）。 */
+	private static Map<Long, Long> countDistinctDistributorsByRule(List<InventoryRuleOverrideItem> rels) {
+		Map<Long, Set<Long>> byRule = new HashMap<>();
+		for (InventoryRuleOverrideItem rel : rels) {
+			if (rel.getRuleId() == null || rel.getDistributorId() == null) {
+				continue;
+			}
+			byRule.computeIfAbsent(rel.getRuleId(), k -> new LinkedHashSet<>()).add(rel.getDistributorId());
+		}
+		Map<Long, Long> counts = new HashMap<>();
+		for (Map.Entry<Long, Set<Long>> e : byRule.entrySet()) {
+			counts.put(e.getKey(), (long) e.getValue().size());
+		}
+		return counts;
+	}
+
+	private String parseRuleName(Object raw, Locale locale) {
+		if (raw == null) {
+			throw badRequest(locale, InventoryRuleErrorCodes.NAME_EMPTY);
+		}
+		String s = raw.toString().trim();
+		if (s.isEmpty()) {
+			throw badRequest(locale, InventoryRuleErrorCodes.NAME_EMPTY);
+		}
+		return s.length() > 64 ? s.substring(0, 64) : s;
+	}
+
 	private static <T> List<Long> relIds(List<T> rels, java.util.function.Function<T, Long> extractor) {
-		List<Long> ids = new ArrayList<>();
+		LinkedHashSet<Long> ids = new LinkedHashSet<>();
 		for (T rel : rels) {
 			Long id = extractor.apply(rel);
 			if (id != null) {
 				ids.add(id);
 			}
 		}
-		return ids;
+		return new ArrayList<>(ids);
 	}
 
 	private static Map<String, Object> savedResult(long ruleId, long configVersion, int updated, boolean deleted) {
