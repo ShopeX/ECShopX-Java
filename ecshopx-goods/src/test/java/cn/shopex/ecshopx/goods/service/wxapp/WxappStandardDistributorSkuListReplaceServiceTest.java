@@ -45,6 +45,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		row.put("item_id", 8254L);
 		row.put("price", 10000);
 		row.put("store", 3);
+		row.put("is_total_store", true);
 		List<Map<String, Object>> list = List.of(row);
 
 		// ECX-11188/F-235：规则感知合并可售（未命中覆盖规则 → 全局，池库存 3）
@@ -59,6 +60,7 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		verify(salespersonCartDistributorSkuReplaceService).apply(eq(38L), eq(3370L), listCaptor.capture());
 		assertThat(listCaptor.getValue()).isSameAs(list);
 		assertThat(row.get("v_store")).isEqualTo(1);
+		assertThat(row.containsKey("is_total_store")).isFalse();
 	}
 
 	@Test

@@ -27,7 +27,8 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * standard 云店列表在编排查询后，用 {@code distributor_items} 覆盖门店价（始终）与门店库存（仅独立库存）。
+ * standard 云店列表在编排查询后，用 {@code distributor_items} 覆盖门店价（始终）与门店库存（仅独立库存），
+ * 再按库存规则合并可售 {@code store}；列表响应不返回 {@code is_total_store}。
  */
 @Service
 public class WxappStandardDistributorSkuListReplaceService {
@@ -85,6 +86,10 @@ public class WxappStandardDistributorSkuListReplaceService {
 			}
 			row.put("store", m);
 			row.put("v_store", m != 0 ? 1 : 0);
+		}
+		// C 端可售库存已走库存规则；旧开关对前端无意义，不落列表响应
+		for (Map<String, Object> row : list) {
+			row.remove("is_total_store");
 		}
 	}
 
