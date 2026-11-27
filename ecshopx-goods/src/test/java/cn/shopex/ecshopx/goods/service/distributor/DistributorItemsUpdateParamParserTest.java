@@ -23,8 +23,8 @@ class DistributorItemsUpdateParamParserTest {
 		merged.put("is_total_store", true);
 
 		DistributorItemsUpdateParamParser.Parsed parsed = DistributorItemsUpdateParamParser.parse(merged);
-		assertTrue(parsed.isTotalStoreKeyPresent());
-		assertTrue(parsed.isTotalStoreNormalized());
+		// feature 已有 ECX-11192：parse 阶段即丢弃 is_total_store 键
+		assertFalse(parsed.isTotalStoreKeyPresent());
 
 		DistributorItemsUpdateColumnPatch patch = DistributorItemsUpdateParamParser.toColumnPatch(parsed);
 		assertTrue(patch.isTotalStore().isEmpty());
