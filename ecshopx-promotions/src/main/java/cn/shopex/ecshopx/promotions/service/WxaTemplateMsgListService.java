@@ -44,7 +44,10 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 		m.put("coupon", List.of("userGetCardSucc"));
 			m.put("goods", List.of("goodsArrivalNotice"));
 			m.put("member_signin", List.of("member_signin_reminder"));
-			m.put("presale", List.of("presaleStartNotice", "presaleTailPayNotice"));
+			// 商品详情：仅开售订阅（ECX-11314）
+			m.put("presale", List.of("presaleStartNotice"));
+			// 定金支付/预售订单侧：尾款支付通知（ECX-11315，不与商品详情混用）
+			m.put("presale_order", List.of("presaleTailPayNotice"));
 			SOURCE_TYPE_TO_SCENES = Collections.unmodifiableMap(m);
 	}
 
