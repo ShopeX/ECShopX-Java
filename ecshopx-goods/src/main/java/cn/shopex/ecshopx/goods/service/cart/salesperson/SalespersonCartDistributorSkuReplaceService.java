@@ -34,7 +34,7 @@ public class SalespersonCartDistributorSkuReplaceService {
 
 	/**
 	 * 与 {@code DistributorItemsRelListCoreService#applyDistributorSkuReplace} 在 {@code replaceApprove=false} 时
-	 * 对行字段的写入规则一致。
+	 * 对行字段的写入规则一致（门店价始终覆盖，库存仅独立库存时覆盖）。
 	 */
 	public void apply(long companyId, long distributorId, List<Map<String, Object>> rows) {
 		if (rows == null || rows.isEmpty()) {
@@ -51,12 +51,13 @@ public class SalespersonCartDistributorSkuReplaceService {
 			if (di != null) {
 				row.put("distributor_store", di.getStore() != null ? di.getStore().intValue() : -1);
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
+				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+				if (di.getPrice() != null) {
+					row.put("price", di.getPrice().intValue());
+				}
 				if (!totalStore) {
 					if (di.getStore() != null) {
 						row.put("store", di.getStore());
-					}
-					if (di.getPrice() != null) {
-						row.put("price", di.getPrice().intValue());
 					}
 				}
 				row.put("goods_can_sale", di.getGoodsCanSale());

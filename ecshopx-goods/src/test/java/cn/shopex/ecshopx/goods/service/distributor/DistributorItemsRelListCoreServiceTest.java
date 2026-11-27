@@ -140,11 +140,12 @@ class DistributorItemsRelListCoreServiceTest {
 	}
 
 	@Test
-	@DisplayName("is_total_store=true：保留总部 store，不写 logistics_store 覆盖")
-	void applyDistributorSkuReplace_totalStore_keepsPlatformStock() {
+	@DisplayName("is_total_store=true：保留总部 store，但仍覆盖门店销售价")
+	void applyDistributorSkuReplace_totalStore_keepsPlatformStock_overlaysShopPrice() {
 		DistributorItems di = new DistributorItems();
 		di.setItemId(7666L);
 		di.setStore(5L);
+		di.setPrice(19900L);
 		di.setIsTotalStore(true);
 		di.setIsCanSale(true);
 		di.setGoodsCanSale(true);
@@ -155,6 +156,7 @@ class DistributorItemsRelListCoreServiceTest {
 		Map<String, Object> row = new HashMap<>();
 		row.put("item_id", 7666L);
 		row.put("store", 94);
+		row.put("price", 8800);
 		row.put("approve_status", "onsale");
 		row.put("logistics_store", 0);
 		rows.add(row);
@@ -164,5 +166,6 @@ class DistributorItemsRelListCoreServiceTest {
 		assertEquals(true, rows.get(0).get("is_total_store"));
 		assertEquals(94, rows.get(0).get("store"));
 		assertEquals(0, rows.get(0).get("logistics_store"));
+		assertEquals(19900, rows.get(0).get("price"));
 	}
 }

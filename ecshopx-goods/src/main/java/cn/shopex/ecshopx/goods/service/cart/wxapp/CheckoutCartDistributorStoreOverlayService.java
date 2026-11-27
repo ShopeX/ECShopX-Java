@@ -24,7 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * 结算购物车行店铺库存覆盖，对齐 PHP {@code DistributorItemsService::replaceItemInfo}：
+ * 结算购物车行店铺库存/门店价覆盖：
+ * 门店销售价一律读 {@code distributor_items.price}；
  * {@code is_total_store=false} 时 {@code store} 为店铺库存，{@code logistics_store} 为总部可补货库存。
  */
 @Service
@@ -93,6 +94,9 @@ public class CheckoutCartDistributorStoreOverlayService {
 		}
 		boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
 		target.put("is_total_store", totalStore);
+		if (di.getPrice() != null && di.getPrice() > 0L) {
+			target.put("price", di.getPrice().intValue());
+		}
 		if (totalStore) {
 			return;
 		}
@@ -111,9 +115,6 @@ public class CheckoutCartDistributorStoreOverlayService {
 		}
 		if (di.getStore() != null) {
 			target.put("store", di.getStore().intValue());
-		}
-		if (di.getPrice() != null && di.getPrice() > 0L) {
-			target.put("price", di.getPrice().intValue());
 		}
 	}
 

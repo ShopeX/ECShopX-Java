@@ -55,15 +55,17 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
-	void applyForSkuMaps_totalStore_onlySetsFlag() {
+	void applyForSkuMaps_totalStore_keepsPlatformStock_overlaysShopPrice() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(true);
 		di.setStore(5L);
+		di.setPrice(19900L);
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
 
 		Map<String, Object> gift = new LinkedHashMap<>();
 		gift.put("item_id", 8116L);
 		gift.put("store", 12);
+		gift.put("price", 8800);
 		List<Map<String, Object>> maps = List.of(gift);
 
 		service.applyForSkuMaps(38L, 129L, maps);
@@ -71,6 +73,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		assertTrue(Boolean.TRUE.equals(gift.get("is_total_store")));
 		assertEquals(12, gift.get("store"));
 		assertNull(gift.get("logistics_store"));
+		assertEquals(19900, gift.get("price"));
 	}
 
 	@Test

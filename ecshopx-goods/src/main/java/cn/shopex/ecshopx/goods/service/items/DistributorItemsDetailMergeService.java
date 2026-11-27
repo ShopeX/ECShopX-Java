@@ -127,6 +127,10 @@ public class DistributorItemsDetailMergeService {
 
 	private void applyShopOverlay(Map<String, Object> target, DistributorItems di, long distributorId, boolean mainRow, boolean replaceApprove) {
 		boolean totalStore = truthy(di.getIsTotalStore());
+		// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+		if (di.getPrice() != null) {
+			target.put("price", di.getPrice().intValue());
+		}
 		if (!totalStore) {
 			// 对齐 PHP DistributorItemsService::replaceItemInfo：替换店存前保留总部/池子可补货量到 logistics_store
 			if ("onsale".equals(str(target.get("approve_status")))) {
@@ -134,9 +138,6 @@ public class DistributorItemsDetailMergeService {
 			}
 			if (di.getStore() != null) {
 				target.put("store", di.getStore().intValue());
-			}
-			if (di.getPrice() != null) {
-				target.put("price", di.getPrice().intValue());
 			}
 		}
 

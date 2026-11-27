@@ -176,12 +176,13 @@ public class WxappDistributorCartAddCoreService {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
 				boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
+				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+				if (row.getPrice() != null && row.getPrice() > 0L) {
+					price = row.getPrice().intValue();
+				}
 				if (!totalStore) {
 					long distStore = row.getStore() == null ? 0L : row.getStore();
 					effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
-					if (row.getPrice() != null && row.getPrice() > 0L) {
-						price = row.getPrice().intValue();
-					}
 				}
 				boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
 				if (!canSale) {

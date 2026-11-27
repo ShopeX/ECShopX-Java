@@ -495,6 +495,7 @@ public class DistributorItemsRelListCoreService {
 
 	/**
 	 * 对齐 PHP {@code DistributorItemsService::getDistributorSkuReplace}：
+	 * 门店销售价一律读 {@code distributor_items.price}；
 	 * {@code is_total_store=false} 时 {@code store} 换门店库存，并把原总部库存写入 {@code logistics_store}。
 	 */
 	public void applyDistributorSkuReplace(
@@ -514,6 +515,10 @@ public class DistributorItemsRelListCoreService {
 			if (di != null) {
 				row.put("distributor_store", di.getStore() != null ? di.getStore().intValue() : -1);
 				boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
+				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+				if (di.getPrice() != null) {
+					row.put("price", di.getPrice().intValue());
+				}
 				if (!totalStore) {
 					// PHP replaceItemInfo：替换店存前保留总部可补货量到 logistics_store（仅 onsale）
 					if ("onsale".equals(str(row.get("approve_status")))) {
@@ -521,9 +526,6 @@ public class DistributorItemsRelListCoreService {
 					}
 					if (di.getStore() != null) {
 						row.put("store", di.getStore().intValue());
-					}
-					if (di.getPrice() != null) {
-						row.put("price", di.getPrice().intValue());
 					}
 				}
 				if (replaceApprove) {

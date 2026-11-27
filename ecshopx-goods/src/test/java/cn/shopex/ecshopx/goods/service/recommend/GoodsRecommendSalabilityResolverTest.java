@@ -176,13 +176,13 @@ class GoodsRecommendSalabilityResolverTest {
 	}
 
 	@Test
-	void resolvePrice_totalStore_usesPlatformItemPrice() {
+	void resolvePrice_totalStore_usesDistributorPrice() {
 		Items item = item(6932L, 0, "onsale", 10, null);
 		item.setPrice(40);
 		DistributorItems di = distributorRow(6932L, true, 10);
 		di.setIsTotalStore(true);
 		di.setPrice(29900L);
-		assertEquals(40, resolver.resolvePrice(item, di));
+		assertEquals(29900, resolver.resolvePrice(item, di));
 	}
 
 	@Test

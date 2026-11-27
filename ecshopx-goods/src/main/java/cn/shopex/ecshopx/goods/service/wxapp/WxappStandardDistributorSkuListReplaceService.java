@@ -27,7 +27,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * standard 云店列表在编排查询后，用 {@code distributor_items} 覆盖门店库存/门店价（与 PHP 门店 replace 一致）。
+ * standard 云店列表在编排查询后，用 {@code distributor_items} 覆盖门店价（始终）与门店库存（仅独立库存）。
  */
 @Service
 public class WxappStandardDistributorSkuListReplaceService {

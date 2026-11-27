@@ -334,6 +334,11 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 		if (di != null) {
 			boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
 			dto.setIsTotalStore(totalStore);
+			// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+			if (di.getPrice() != null && di.getPrice() > 0) {
+				long p = di.getPrice();
+				dto.setUnitPriceFen(p > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) p);
+			}
 			if (!totalStore) {
 				if (di.getStore() != null) {
 					long s = di.getStore();
@@ -344,10 +349,6 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 					}
 				}
 				dto.setDistributorStore(localStore);
-				if (di.getPrice() != null && di.getPrice() > 0) {
-					long p = di.getPrice();
-					dto.setUnitPriceFen(p > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) p);
-				}
 			}
 			if (Boolean.FALSE.equals(di.getIsCanSale())) {
 				dto.setStore(0);

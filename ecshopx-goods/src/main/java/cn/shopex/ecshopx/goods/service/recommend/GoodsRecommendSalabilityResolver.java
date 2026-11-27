@@ -595,11 +595,10 @@ public class GoodsRecommendSalabilityResolver {
 
 	/**
 	 * 与 {@link cn.shopex.ecshopx.goods.service.items.DistributorItemsDetailMergeService} 一致：
-	 * {@code is_total_store=true} 时展示平台 {@code items.price}，不用门店行上的价。
+	 * 门店上下文有关联行时一律读门店销售价；无门店价时回落平台 {@code items.price}。
 	 */
 	public int resolvePrice(Items item, DistributorItems distributorRow) {
 		if (distributorRow != null
-				&& !Boolean.TRUE.equals(distributorRow.getIsTotalStore())
 				&& distributorRow.getPrice() != null
 				&& distributorRow.getPrice() > 0) {
 			return distributorRow.getPrice().intValue();
