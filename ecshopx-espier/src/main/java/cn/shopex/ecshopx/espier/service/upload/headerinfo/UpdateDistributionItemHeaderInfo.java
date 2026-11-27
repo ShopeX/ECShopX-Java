@@ -31,9 +31,9 @@ public final class UpdateDistributionItemHeaderInfo {
 		map.put("商品SPU", new UploadHeaderColumnInfo(32, "商品SPU货号，32位", true));
 		map.put("商品货号", new UploadHeaderColumnInfo(32, "商品SKU货号，32位", true));
 		map.put("是否上架", new UploadHeaderColumnInfo(32, "是否上架: 0否, 1是", false));
-		map.put("是否总部发货", new UploadHeaderColumnInfo(32, "是否总部发货: 0否, 1是\n（针对多规格商品，是否总部发货这列数据，只需填写第一行sku。SPU 内其余 SKU 行该字段留空，不需要重复填写。\n若SPU下的sku都填写，取该 SPU 内最后一行填写的 SKU 的值，覆盖生效到本 SPU 下全部 SKU，前面填写的值则无效）", false));
-		map.put("商品库存", new UploadHeaderColumnInfo(32, "库存为0-999999的整数 （若总部发货, 商品库存将不会更新）", false));
-		map.put("商品价格", new UploadHeaderColumnInfo(32, "价格需大于0元 （若总部发货, 商品库存将不会更新）", false));
+		// 库存规则：去掉「是否总部发货」；门店库存/价格不再受总部发货限制
+		map.put("商品库存", new UploadHeaderColumnInfo(32, "库存为0-999999的整数", false));
+		map.put("商品价格", new UploadHeaderColumnInfo(32, "价格需大于0元", false));
 		return Collections.unmodifiableMap(map);
 	}
 }

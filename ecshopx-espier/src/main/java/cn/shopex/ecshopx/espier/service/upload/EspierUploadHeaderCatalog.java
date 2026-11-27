@@ -641,7 +641,7 @@ public final class EspierUploadHeaderCatalog {
 		HDR_UPDATE_DISTRIBUTION_ITEM.put("商品SPU", "spu_bn");
 		HDR_UPDATE_DISTRIBUTION_ITEM.put("商品货号", "item_bn");
 		HDR_UPDATE_DISTRIBUTION_ITEM.put("是否上架", "is_onsale");
-		HDR_UPDATE_DISTRIBUTION_ITEM.put("是否总部发货", "is_total_store");
+		// 库存规则：模板不再包含「是否总部发货」；旧文件该列不在映射中会被静默跳过
 		HDR_UPDATE_DISTRIBUTION_ITEM.put("商品库存", "item_store");
 		HDR_UPDATE_DISTRIBUTION_ITEM.put("商品价格", "item_price");
 	}

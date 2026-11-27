@@ -70,7 +70,7 @@ public class UpdateDistributionItemImportRowService {
 		String spuBn = rd.get("spu_bn");
 		String itemBn = rd.get("item_bn");
 		String isOnsaleRaw = rd.get("is_onsale");
-		String isTotalRaw = rd.get("is_total_store");
+		// 库存规则：is_total_store / 是否总部发货 静默忽略，门店库存与价格始终可更新
 		String itemStoreRaw = rd.get("item_store");
 		String itemPriceRaw = rd.get("item_price");
 
@@ -88,12 +88,6 @@ public class UpdateDistributionItemImportRowService {
 		if (StringUtils.hasText(isOnsaleRaw)) {
 			Integer v = parseBoolChoice(isOnsaleRaw, "更新是否上架数据失败,请查看填写说明重新上传或联系客服处理");
 			updateIsCanSale = v == BOOL_TRUE;
-		}
-
-		Boolean updateIsTotalStore = null;
-		if (StringUtils.hasText(isTotalRaw)) {
-			Integer v = parseBoolChoice(isTotalRaw, "更新是否总部发货数据失败,请查看填写说明重新上传或联系客服处理");
-			updateIsTotalStore = v == BOOL_TRUE;
 		}
 
 		Long updateStore = null;
@@ -120,7 +114,7 @@ public class UpdateDistributionItemImportRowService {
 			updatePriceFen = yuan.multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.HALF_UP).longValue();
 		}
 
-		boolean anyUpdate = updateIsCanSale != null || updateIsTotalStore != null || updateStore != null || updatePriceFen != null;
+		boolean anyUpdate = updateIsCanSale != null || updateStore != null || updatePriceFen != null;
 		if (!anyUpdate) {
 			return;
 		}
@@ -149,25 +143,15 @@ public class UpdateDistributionItemImportRowService {
 		Optional<DistributorItems> existingOpt =
 				distributorItemsRepository.findByDistributorIdAndCompanyIdAndItemId(distributorId, companyId, itemId);
 
-		boolean issetData = existingOpt.isPresent();
-		boolean isTotalStoreEffective;
-
-		if (!issetData) {
+		if (existingOpt.isEmpty()) {
 			boolean isCanSaleEffective = updateIsCanSale != null ? updateIsCanSale : false;
-			if (updateIsTotalStore == null) {
-				Optional<DistributorItems> spuRow = defaultItemId > 0L
-						? distributorItemsRepository.findByDistributorIdAndCompanyIdAndItemId(distributorId, companyId, defaultItemId)
-						: Optional.empty();
-				if (spuRow.isEmpty()) {
-					isTotalStoreEffective = false;
-				} else {
-					isTotalStoreEffective = Boolean.TRUE.equals(spuRow.get().getIsTotalStore());
-				}
-			} else {
-				isTotalStoreEffective = updateIsTotalStore;
-			}
-			if (isTotalStoreEffective && (updateStore != null || updatePriceFen != null)) {
-				throw new ResourceException("商品总部发货无法更新库存和价格");
+			boolean isTotalStoreEffective = false;
+			Optional<DistributorItems> spuRow = defaultItemId > 0L
+					? distributorItemsRepository.findByDistributorIdAndCompanyIdAndItemId(
+							distributorId, companyId, defaultItemId)
+					: Optional.empty();
+			if (spuRow.isPresent()) {
+				isTotalStoreEffective = Boolean.TRUE.equals(spuRow.get().getIsTotalStore());
 			}
 			long storeVal = updateStore != null ? updateStore : intToLong(itemInfo.getStore());
 			long priceVal = updatePriceFen != null ? updatePriceFen : intToLong(itemInfo.getPrice());
@@ -189,17 +173,11 @@ public class UpdateDistributionItemImportRowService {
 			created.setStore(storeVal);
 			created.setPrice(priceVal);
 			distributorItemsRepository.insert(created);
-			if (updateIsTotalStore != null && defaultItemId > 0L) {
-				distributorItemsRepository.updateIsTotalStoreByDistributorAndGoodsGroup(distributorId, defaultItemId, isTotalStoreEffective);
+			if (updateStore != null) {
+				int st = updateStore > Integer.MAX_VALUE ? Integer.MAX_VALUE : updateStore.intValue();
+				itemStoreService.saveItemStore(itemId, st, distributorId);
 			}
 			return;
-		}
-
-		DistributorItems distributorItem = existingOpt.get();
-		boolean isTotalStoreFromPatch = updateIsTotalStore != null ? updateIsTotalStore : Boolean.TRUE.equals(distributorItem.getIsTotalStore());
-		isTotalStoreEffective = isTotalStoreFromPatch;
-		if (isTotalStoreEffective && (updateStore != null || updatePriceFen != null)) {
-			throw new ResourceException("商品总部发货无法更新库存和价格");
 		}
 
 		if (updatePriceFen != null) {
@@ -211,17 +189,13 @@ public class UpdateDistributionItemImportRowService {
 				companyId,
 				itemId,
 				updateIsCanSale,
-				updateIsTotalStore,
+				null,
 				updateStore,
 				updatePriceFen);
 
-		if (updateStore != null && updateIsTotalStore != null && Boolean.FALSE.equals(updateIsTotalStore)) {
+		if (updateStore != null) {
 			int st = updateStore > Integer.MAX_VALUE ? Integer.MAX_VALUE : updateStore.intValue();
 			itemStoreService.saveItemStore(itemId, st, distributorId);
-		}
-
-		if (updateIsTotalStore != null && defaultItemId > 0L) {
-			distributorItemsRepository.updateIsTotalStoreByDistributorAndGoodsGroup(distributorId, defaultItemId, isTotalStoreEffective);
 		}
 	}
 
