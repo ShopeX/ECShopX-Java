@@ -48,6 +48,7 @@ public final class WxaTemplateSceneDefinitions {
 		tmp.put("goodsArrivalNotice", WxaTemplateSceneDefinition.GOODS_ARRIVAL_NOTICE);
 		tmp.put("member_signin_reminder", WxaTemplateSceneDefinition.MEMBER_SIGNIN_REMINDER);
 		tmp.put("presaleStartNotice", WxaTemplateSceneDefinition.PRESALE_START_NOTICE);
+		tmp.put("presaleTailPayNotice", WxaTemplateSceneDefinition.PRESALE_TAIL_PAY_NOTICE);
 		BY_NAME = Map.copyOf(tmp);
 		List<Map.Entry<String, WxaTemplateSceneDefinition>> order = new ArrayList<>();
 		for (Map.Entry<String, WxaTemplateSceneDefinition> e : tmp.entrySet()) {
@@ -287,6 +288,20 @@ public final class WxaTemplateSceneDefinitions {
 									row("notice", "温馨提示", "thing2")),
 							"会员提醒",
 							desc("预售支付开始时间触发开售通知"));
+
+			/** ECX-11315：预售尾款支付通知（微信模板库编号 16435）。发送字段对齐开售通知两字段口径。 */
+			public static final WxaTemplateSceneDefinition PRESALE_TAIL_PAY_NOTICE =
+					new WxaTemplateSceneDefinition(
+							"16435",
+							List.of(1, 2),
+							List.of("yykweishop", "appleweishop"),
+							"预售尾款支付通知",
+							"预售尾款支付通知",
+							List.of(
+									row("item_name", "商品名称", "thing1"),
+									row("notice", "温馨提示", "thing2")),
+							"会员提醒",
+							desc("尾款支付开始时间触发尾款通知"));
 
 			private final String id;
 		private final List<Integer> keywordIdList;

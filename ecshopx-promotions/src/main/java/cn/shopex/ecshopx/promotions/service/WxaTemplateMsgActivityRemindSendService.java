@@ -295,6 +295,7 @@ public class WxaTemplateMsgActivityRemindSendService {
 				case "aftersalesSuccess" -> PAGE_AFTERSALES_DETAIL;
 				case "member_signin_reminder" -> PAGE_MEMBER_SIGNIN;
 				case "presaleStartNotice" -> "pages/item/espier-detail";
+				case "presaleTailPayNotice" -> "subpage/pages/trade/detail";
 				default -> "pages/index";
 			};
 		}

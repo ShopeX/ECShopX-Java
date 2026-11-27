@@ -1,13 +1,16 @@
 package cn.shopex.ecshopx.orders.service.normal.create;
 
+import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.time.Instant;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -30,10 +33,15 @@ public class OrderPresalePaymentStateService {
 
 	private final NormalOrdersMapper orderMapper;
 
+	private final ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
+
 	public OrderPresalePaymentStateService(
-			OrderPresalePaymentNodeMapper nodeMapper, NormalOrdersMapper orderMapper) {
+			OrderPresalePaymentNodeMapper nodeMapper,
+			NormalOrdersMapper orderMapper,
+			ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
+		this.tailPayNoticeSchedulePort = tailPayNoticeSchedulePort;
 	}
 
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
@@ -51,6 +59,29 @@ public class OrderPresalePaymentStateService {
 		// 0 元节点由 10824 分摊产生：不建渠道支付单（AC-003），直接流转
 		updateOrderPayStatus(orderId, "ADVANCE_PAY");
 		completeTailIfFullyCovered(companyId, orderId);
+		scheduleTailPayNoticeIfNeeded(companyId, orderId);
+	}
+
+	/** ECX-11315：定金完成且仍待付尾款时，按快照 tail_start 调度尾款支付通知。 */
+	private void scheduleTailPayNoticeIfNeeded(long companyId, long orderId) {
+		NormalOrders order =
+				orderMapper.selectOne(
+						new LambdaQueryWrapper<NormalOrders>()
+								.eq(NormalOrders::getCompanyId, companyId)
+								.eq(NormalOrders::getOrderId, orderId)
+								.last("LIMIT 1"));
+		if (order == null || !"ADVANCE_PAY".equals(order.getPayStatus())) {
+			return;
+		}
+		Integer tailStart = OrderPresaleSnapshotSupport.tailStartEpoch(order.getPresaleSnapshot());
+		if (tailStart == null || tailStart <= 0) {
+			return;
+		}
+		PresaleTailPayNoticeSchedulePort port = tailPayNoticeSchedulePort.getIfAvailable();
+		if (port == null) {
+			return;
+		}
+		port.scheduleAtTailStart(companyId, orderId, tailStart);
 	}
 
 	/** 全款节点支付完成：PAYED + 订单 PAYED。 */

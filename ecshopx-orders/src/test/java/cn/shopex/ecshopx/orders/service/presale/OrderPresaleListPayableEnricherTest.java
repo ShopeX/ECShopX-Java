@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 @ExtendWith(MockitoExtension.class)
 class OrderPresaleListPayableEnricherTest {
@@ -25,12 +27,16 @@ class OrderPresaleListPayableEnricherTest {
 	@Mock
 	OrderPresalePaymentNodeMapper nodeMapper;
 
+	@Mock
+	ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
+
 	OrderPresalePaymentStateService paymentStateService;
 	OrderPresaleListPayableEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		paymentStateService = new OrderPresalePaymentStateService(nodeMapper, null);
+		paymentStateService =
+				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort);
 		enricher = new OrderPresaleListPayableEnricher(nodeMapper, paymentStateService);
 	}
 

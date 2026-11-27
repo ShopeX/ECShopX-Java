@@ -8,6 +8,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
@@ -24,6 +25,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.beans.factory.ObjectProvider;
 
 /** ECX-10800 / F-104 预售支付节点状态机。 */
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +39,10 @@ class OrderPresalePaymentStateServiceTest {
 
 	@Mock NormalOrdersMapper orderMapper;
 
+	@Mock ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
+
+	@Mock PresaleTailPayNoticeSchedulePort schedulePort;
+
 	OrderPresalePaymentStateService service;
 
 	@BeforeEach
@@ -44,7 +50,9 @@ class OrderPresalePaymentStateServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
 		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
 		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
-		service = new OrderPresalePaymentStateService(nodeMapper, orderMapper);
+		when(tailPayNoticeSchedulePort.getIfAvailable()).thenReturn(null);
+		service =
+				new OrderPresalePaymentStateService(nodeMapper, orderMapper, tailPayNoticeSchedulePort);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 	}
@@ -74,6 +82,25 @@ class OrderPresalePaymentStateServiceTest {
 		assertThat(service.cashPayable(tail)).isGreaterThan(0);
 		verify(nodeMapper).update(any(), any(LambdaUpdateWrapper.class));
 		verify(orderMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	/** ECX-11315：定金完成仍 ADVANCE_PAY 时按快照 tail_start 调度尾款通知。 */
+	@Test
+	void completeDepositSchedulesTailPayNoticeWhenAdvancePay() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 0, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 14000, 0, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, tail);
+		when(tailPayNoticeSchedulePort.getIfAvailable()).thenReturn(schedulePort);
+		NormalOrders order = new NormalOrders();
+		order.setCompanyId(COMPANY_ID);
+		order.setOrderId(ORDER_ID);
+		order.setPayStatus("ADVANCE_PAY");
+		order.setPresaleSnapshot("{\"presale_type\":\"deposit\",\"tail_start\":1800000000,\"tail_end\":1800864000}");
+		when(orderMapper.selectOne(any())).thenReturn(order);
+
+		service.completeDeposit(COMPANY_ID, ORDER_ID, "tid-deposit");
+
+		verify(schedulePort).scheduleAtTailStart(COMPANY_ID, ORDER_ID, 1800000000);
 	}
 
 	/** C5 边界：尾款现金应付=0（积分全额覆盖）→ 定金完成时联动完成尾款 + 订单直接 PAYED。 */

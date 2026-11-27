@@ -25,6 +25,9 @@ public final class OrdersDispatchJobNames {
 	public static final String SEND_PAY_ORDERS_REMIND_JOB =
 			"job:115:OrdersBundle\\Jobs\\SendPayOrdersRemindJob";
 
+	/** ECX-11315：预售尾款支付通知（按订单快照 tail_start 延迟投递）。 */
+	public static final String PRESALE_TAIL_PAY_NOTICE_SEND = "job:presale-tail-pay-notice-send";
+
 	public static final String REFUND_BY_ORDER_UPDATE_ORDER_STATUS_JOB =
 			"job:116:OrdersBundle\\Jobs\\RefundByOrderUpdateOrderStatus";
 
