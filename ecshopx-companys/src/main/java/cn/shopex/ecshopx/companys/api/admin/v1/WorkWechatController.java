@@ -23,10 +23,14 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatAuthorizeurlSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatBindMobileBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatBindMobileSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatOauthLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatOauthLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatOauthLoginUnboundEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.BindWorkWechatMobileRequest;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.WorkWechatOauthLoginRequest;
@@ -109,9 +113,135 @@ public class WorkWechatController {
 		this.operatorLogsWriteService = operatorLogsWriteService;
 	}
 
+	@Operation(
+			summary = "企业微信oauth登录",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/workwechat/ 前缀；继承类级 @DingoResponse（unauthorized=true）；security 置空（[]）。"
+							+ " 请求体 DTO WorkWechatOauthLoginRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」）："
+							+ "code/company_id @NotBlank「缺少参数，登录失败」（status_code=400 + data.errors，顺序 code/companyId/token/yzm）；"
+							+ "token/yzm 可选，但 ADMIN_LOGIN_CHECK_LEVEL=img_code 时 checkImgCode 要求"
+							+ "（缺 token「请输入token」/ 缺 yzm「请输入vcode」/ 校验失败「图形验证码错误」，均 422）。"
+							+ " 服务侧：company_id trim 后须可解析 long 且 >0（否则「缺少参数，登录失败」422）；"
+							+ "读 Redis workwechat:config:{sha1(companyId)}（缺失「您还没有配置企业微信信息！」/ JSON 无效「企业微信配置无效」422），"
+							+ "validateDianwuForJsSdk（未设置企业微信corpid / 未设置店务助手自建应用 / 店务助手自建应用AgentID必填 /"
+							+ " 店务助手自建应用Secret必填，422）；第三方企业微信 oauth getuserinfo（corpid+dianwu.secret 直连，"
+							+ "code 空白/UserId 空/WxErrorException/网络异常均「该账号不在企业通讯录中」422）→ user/get"
+							+ "（access_token 不可用「企业微信 access_token 不可用，请检查配置」；userid 空「企业微信接口调用失败：userid 为空」；"
+							+ "errcode≠0/WxErrorException「该账号不在店务应用可见范围内」；其他异常「企业微信接口调用失败」，422）。"
+							+ " **已绑定**（distributor_work_wechat_rel.operatorId>0 且 operators 行存在）：getLoginToken"
+							+ "（失败「登录账号异常」/「请使用授权的账号登录」422；写 Redis select_distributor 会话键）→ issueToken"
+							+ "（checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」422）→ data 恒 5 键 status=success + token（HS256 JWT，"
+							+ "TTL 缺省 120 分钟）+ company_id/work_userid/check_token 空串。"
+							+ " **未绑定**：data 恒 5 键 status=unbound + token 空串 + company_id/work_userid/check_token"
+							+ "（md5(code+random5)，写 Redis bind:workwechat:{cid}:{workUserid} TTL 300s，供 bind_mobile 使用）。"
+							+ " issueToken 返回空白或兜底分支 → UnauthorizedException「登录失败」，类级 unauthorized=true 且不透传原文 →"
+							+ " **真实 HTTP 401** Dingo 信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ " 副作用：第三方企业微信 OAuth getuserinfo + user/get；Redis 写（unbound 重绑定键 / bound 会话键）；"
+							+ "DB 只读（rel、operators、公司菜单）；@AdminLog 两形态 data 均含 token 键（unbound 为空串）→ 均写登录审计"
+							+ "（operator_name=login，params=完整响应 JSON，失败吞掉）；无其他数据库写。",
+			operationId = "companys.operator.workwechat.oauth.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "企业微信oauth登录请求体（code/company_id 必填；token/yzm 条件必填；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWorkwechatOauthLoginBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "oauth-login",
+															summary = "企业微信网页授权 code 登录",
+															value =
+																	"{\"code\":\"abcdef1234567890\",\"company_id\":\"100\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。业务成功两形态（ApiResult code=200、msg=success，data 均恒 5 键）："
+								+ "未绑定 status=unbound/token 空串/company_id/work_userid/check_token；"
+								+ "已绑定 status=success/token=JWT/company_id/work_userid/check_token 空串。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=400"
+								+ "（请求体不能为空 / 缺少参数，登录失败[校验]）或 422"
+								+ "（缺少参数，登录失败[company_id 解析] / 请输入token / 请输入vcode / 图形验证码错误 /"
+								+ " 您还没有配置企业微信信息！ / 企业微信配置无效 / 未设置企业微信corpid / 未设置店务助手自建应用 /"
+								+ " 店务助手自建应用AgentID必填 / 店务助手自建应用Secret必填 / 该账号不在企业通讯录中 /"
+								+ " 企业微信 access_token 不可用，请检查配置 / 企业微信接口调用失败：userid 为空 /"
+								+ " 该账号不在店务应用可见范围内 / 企业微信接口调用失败 / 登录账号异常 / 请使用授权的账号登录 /"
+								+ " 用户信息错误，checkUserAuth / 登录验证错误）；Bean Validation 失败另附 data.errors（字段→消息列表）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWorkwechatOauthLoginSuccessEnvelopeDoc.class,
+													CompanysOperatorWorkwechatOauthLoginUnboundEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "已绑定登录成功（data 恒 5 键，token 为 JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"success\",\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\","
+															+ "\"company_id\":\"\",\"work_userid\":\"\",\"check_token\":\"\"}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "未绑定（data 恒 5 键，check_token 供 bind_mobile 使用）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"unbound\",\"token\":\"\","
+															+ "\"company_id\":\"100\",\"work_userid\":\"ZhangSan\","
+															+ "\"check_token\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\"}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "code/company_id 缺失（HTTP 仍 200，status_code=400 + errors）",
+											value =
+													"{\"data\":{\"message\":\"缺少参数，登录失败\",\"status_code\":400,"
+															+ "\"errors\":{\"code\":[\"缺少参数，登录失败\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-in-contact",
+											summary = "oauth code 换 userid 失败",
+											value = "{\"data\":{\"message\":\"该账号不在企业通讯录中\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-visible",
+											summary = "user/get 不在店务应用可见范围",
+											value = "{\"data\":{\"message\":\"该账号不在店务应用可见范围内\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（类级 unauthorized=true、unauthorizedPassMessage=false）：issueToken 返回空白或兜底分支"
+								+ " UnauthorizedException「登录失败」→ GlobalExceptionHandler.dingoStyleUnauthorized401 固定英文文案 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（如 JWT sub 空白 IllegalStateException）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@AdminLog
 	@PostMapping(value = "/oauth/login", name = "企业微信oauth登录")
-	public ResponseEntity<ApiResult<Map<String, String>>> login(@FlexibleBody WorkWechatOauthLoginRequest body) {
+	public ResponseEntity<ApiResult<Map<String, String>>> login(
+			@Parameter(hidden = true) @FlexibleBody WorkWechatOauthLoginRequest body) {
 		validateWorkWechatOauthLogin(body);
 		Map<String, Object> params = new HashMap<>();
 		params.put("code", body.getCode() == null ? "" : body.getCode());
