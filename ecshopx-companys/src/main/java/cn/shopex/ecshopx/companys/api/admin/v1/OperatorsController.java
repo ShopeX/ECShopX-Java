@@ -65,6 +65,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusA
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCredentialSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorGetInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -2052,6 +2053,151 @@ public class OperatorsController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "获取操作员信息",
+			description =
+					"鉴权面 admin（方法级 @AdminAuth，分组默认 AdminBearer）：仅 Operator JWT"
+							+ "（本路径不在 PosJwtPathWhitelist，POS 不可达；OperatorJwtAuthenticationFilter 与"
+							+ " AdminAuthInterceptor 均适用）。claims 缺失 → 401；company_id 缺失/≤0/非数值 →"
+							+ " 401（unauthorized=true 包装为固定英文句 + code=401001）。"
+							+ " 入参：operator_id 为兼容保留参数，服务端忽略（身份取自 JWT operator_id）；"
+							+ "is_app 弱真值（Boolean true / 非 0 数值 / 字符串 \"1\"・\"true\"；字符串 \"2\" 为假）；"
+							+ "country_code 语言标签（缺省 zh-CN；本接口不读 Accept-Language）。"
+							+ " data 按 JWT source 分两支：salesperson_workwechat → 导购信息"
+							+ "（端口缺省 NoOp 恒空，data 仅 {logintype}；http-enabled=true 时签名 POST 营销中心"
+							+ " basics.salesperson.info，mobile 脱敏 138******00，失败/未找到回落仅 logintype）；"
+							+ "其余 → 账号行原始列 + 8 键 null 占位（eid/passport_uid/shopex_bind_account/head_portrait/"
+							+ "contact/adapay_open_account_time/dealer_parent_id/distributor_ids）+ logintype（JWT claim，"
+							+ "缺省 admin）；password 非空即移除；supplier 追加 supplier_check_status；"
+							+ "country_code 命中翻译行时替换 username/contact/split_ledger_info 并追加 *_lang 映射；"
+							+ "is_app 真值追加 distributors（店铺行 + 平台自营变体）/work_userid/role_data，"
+							+ "否则仅本地解码 shop_ids/distributor_ids JSON。"
+							+ " 失败面：无业务 422 分支、无 @Activated；401（拦截器 Dingo + 控制器包装）、"
+							+ "403（拦截器会话/激活校验）、500 兜底。"
+							+ " 副作用：全读取（operators/roles/rel/distributor 库 + Redis 自配送配置）；"
+							+ "@ShopLog 对 GET 跳过，不写操作日志；salesperson HTTP 分支为第三方签名调用；无写库。",
+			operationId = "companys.operator.getinfo.get",
+			parameters = {
+				@Parameter(
+						name = "country_code",
+						description =
+								"语言标签（缺省 zh-CN；命中 outside_item_multi_lang_mod_lang_* 翻译行时替换"
+										+ " username/contact/split_ledger_info 并追加 *_lang 映射；本接口不读 Accept-Language）",
+						example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success；data 按 JWT source 分支："
+								+ "salesperson_workwechat → 导购信息（NoOp/失败时仅 logintype）；"
+								+ "其余 → 账号行 + 占位 + logintype（+ supplier_check_status / *_lang / is_app 富化条件键）。"
+								+ "本接口无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysOperatorGetInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-normal",
+											summary = "普通账号（非 is_app；password 已移除，8 占位键齐全）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"operator_id\":3,"
+															+ "\"company_id\":100,\"mobile\":\"13800000000\","
+															+ "\"login_name\":\"staff01\",\"operator_type\":\"staff\","
+															+ "\"is_disable\":false,\"merchant_id\":0,\"username\":\"店员甲\","
+															+ "\"head_portrait\":\"\",\"regionauth_id\":0,\"contact\":\"\","
+															+ "\"split_ledger_info\":\"\",\"adapay_open_account_time\":\"\","
+															+ "\"dealer_parent_id\":\"0\",\"is_dealer_main\":false,"
+															+ "\"is_merchant_main\":false,\"is_distributor_main\":false,"
+															+ "\"passport_uid\":\"\",\"shopex_bind_account\":\"\",\"eid\":\"\","
+															+ "\"created\":1764000000,\"updated\":1764500000,"
+															+ "\"distributor_ids\":[],\"shop_ids\":[],\"logintype\":\"staff\"}}"),
+									@ExampleObject(
+											name = "success-app",
+											summary = "is_app=1 admin（distributors 含平台自营行 + role_data，示例节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"operator_id\":3,"
+															+ "\"company_id\":100,\"operator_type\":\"admin\","
+															+ "\"logintype\":\"admin\",\"distributor_ids\":[{\"distributor_id\":0}],"
+															+ "\"work_userid\":\"\",\"role_data\":[{\"role_id\":12,"
+															+ "\"company_id\":100,\"distributor_id\":0,\"role_name\":\"普通员工\","
+															+ "\"role_source\":\"platform\","
+															+ "\"permission\":{\"shopmenu_alias_name\":[\"index\"]},"
+															+ "\"created\":1764000000,\"updated\":1764500000}],"
+															+ "\"distributors\":[{\"distributor_id\":0,\"company_id\":100,"
+															+ "\"name\":\"平台自营\",\"store_name\":\"平台自营\",\"is_center\":true},"
+															+ "{\"distributor_id\":129,\"company_id\":100,\"name\":\"示例门店\","
+															+ "\"store_name\":\"示例门店\",\"shop_code\":\"S129\",\"is_center\":false,"
+															+ "\"selfDeliveryRule\":{\"is_open\":false,\"min_amount\":0,"
+															+ "\"freight_fee\":0,\"rule\":[{\"selected\":false,\"full\":0,"
+															+ "\"freight_fee\":0},{\"selected\":false,\"full\":0,"
+															+ "\"freight_fee\":0}]}}]}}"),
+									@ExampleObject(
+											name = "success-salesperson-noop",
+											summary = "salesperson_workwechat（NoOp 缺省 / 远端失败：仅 logintype）",
+											value =
+													"{\"code\":200,\"msg\":\"success\","
+															+ "\"data\":{\"logintype\":\"salesperson_workwechat\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：过滤器/拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "claims 缺失或 company_id 缺失/≤0 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "claims 缺 company_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；含 DB/Redis 意外异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -2061,9 +2207,20 @@ public class OperatorsController {
 	@AdminAuth
 	@GetMapping(value = "/operator/getinfo", produces = MediaType.APPLICATION_JSON_VALUE, name = "获取操作员信息")
 	public ApiResult<Map<String, Object>> getUserData(
-			HttpServletRequest request,
-			@RequestParam(value = "operator_id", required = false) String ignoredOperatorId,
-			@RequestParam(value = "is_app", required = false) String isAppRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							name = "operator_id",
+							description = "兼容保留参数，服务端忽略（操作员身份取自 JWT operator_id）",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "operator_id", required = false) String ignoredOperatorId,
+			@Parameter(
+							name = "is_app",
+							description =
+									"App 详情富化开关（弱真值：Boolean true / 非 0 数值 / 字符串 \"1\"・\"true\"；"
+											+ "字符串 \"2\" 为假）。真值追加 distributors/work_userid/role_data",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "is_app", required = false) String isAppRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
