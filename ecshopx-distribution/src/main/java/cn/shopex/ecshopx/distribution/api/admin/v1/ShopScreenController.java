@@ -56,6 +56,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdAddBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdAddFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdAddSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -142,9 +145,121 @@ public class ShopScreenController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "添加广告",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → BadRequestException → 200 嵌入 422「company_id 无效」（类级 badRequest=DINGO_422）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：title/media_url/thumb_img 必填、media_type 必填（image/video）、distributor_id 可选（默认 0）、release_status 可选。"
+							+ "全空 → 422「广告参数出错」；title 缺 → 422「广告必填」；字段校验失败 → 422「参数错误.」+ errors（title/media_url/thumb_img/media_type）；distributor_id 非数字 → 422；保存冲突 → 422「保存失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 即新增广告行（11 键）。"
+							+ "副作用：插入 distribution_shopscreen_advertisement 行。本方法无 @Activated。",
+			operationId = "distribution.shopscreen.advertisement.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加广告入参（@FlexibleBody；title/media_url/thumb_img/media_type 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionShopScreenAdAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"title\":\"示例广告\",\"media_url\":\"https://cdn.example.com/media.jpg\","
+																			+ "\"thumb_img\":\"https://cdn.example.com/thumb.jpg\",\"media_type\":\"image\",\"release_status\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即新增广告行（11 键）。"
+								+ "失败也走 HTTP 200（plain Dingo {data:{message,status_code,errors?}}）：422（参数错误.+errors / 广告参数出错 / 广告必填 / distributor_id 格式错误 / company_id 无效 / 保存失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionShopScreenAdAddSuccessEnvelopeDoc.class,
+													DistributionShopScreenAdAddFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "添加成功（data 11 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"title\":\"示例广告\",\"company_id\":1,"
+															+ "\"media_type\":\"image\",\"release_status\":true,\"distributor_id\":0,\"created\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "字段校验失败（plain Dingo 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"参数错误.\",\"status_code\":422,"
+															+ "\"errors\":{\"title\":[\"请填写标题\"],\"media_type\":[\"必须是 image 或 video\"]}}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "广告必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"广告必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/advertisement", name = "添加广告")
 	public ResponseEntity<ApiResult<Map<String, Object>>> addAdvertisement(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeBasicConfig(request, body);
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
