@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryAddActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryAddBodyDoc;
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryListForbiddenEnvelopeDoc;
 import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryListSuccessEnvelopeDoc;
@@ -510,9 +512,131 @@ public class OriginCountryController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "产地国删除",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}"
+							+ "（类级 unauthorized 缺省 false，原文透出）。company_id 非数值 → 500。"
+							+ "公司不存在/禁用 → HTTP 200 + data.status_code=403「未激活或者被禁止登入」；"
+							+ "路由权限（crossborder.origincountry.isdel）失败 → 403 嵌入。"
+							+ "路径 origincountry_id：trim 空白/非整数/≤0 → 422「操作失败」。"
+							+ "副作用：商品引用计数 >0 → 422「有商品正在使用该国家，不可删除」；"
+							+ "按 id + company_id + state=1 软删除（state→-1，updated 当前秒）；"
+							+ "**更新 0 行（不存在/已删除/跨公司）→ 422「操作失败」**；操作日志写库失败吞掉，"
+							+ "merchant_id 非数值 → 500。成功 data 恒 1 键 status=true。"
+							+ "@Activated(crossborder.origincountry.isdel) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "crossborder.origincountry.isdel")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200：data.status_code=422（操作失败 / 有商品正在使用该国家，不可删除）/"
+								+ " 403（公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CrossborderOriginCountryDeleteSuccessEnvelopeDoc.class,
+													CrossborderOriginCountryDeleteActivatedFailEnvelopeDoc.class,
+													CrossborderOriginCountryListForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-in-use",
+											summary = "商品引用中（422）",
+											value =
+													"{\"data\":{\"message\":\"有商品正在使用该国家，不可删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "路径无效/不存在/已删除/跨公司（422）",
+											value = "{\"data\":{\"message\":\"操作失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "路由无权限（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【crossborder.origincountry.isdel】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CrossborderOriginCountryListUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "crossborder.origincountry.isdel")
 	@DeleteMapping(value = "/crossborder/origincountry/{origincountry_id}", name = "产地国删除")
-	public ResponseEntity<?> isDel(HttpServletRequest request, @PathVariable("origincountry_id") String origincountryId) {
+	public ResponseEntity<?> isDel(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"产地国 id（String；服务内 trim + Long.parseLong，须整数 >0；"
+									+ "空白/非整数/≤0 → 422 操作失败）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
+			@PathVariable("origincountry_id") String origincountryId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
