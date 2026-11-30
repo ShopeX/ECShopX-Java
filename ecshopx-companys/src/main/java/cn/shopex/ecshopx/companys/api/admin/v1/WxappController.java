@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindMob
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindMobileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfigBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatLiteLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatLiteLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -180,9 +182,97 @@ public class WxappController {
 		throw new UnauthorizedException("登录失败");
 	}
 
+	@Operation(
+			summary = "小程序登录",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/wechat/ 前缀；继承类级 @DingoResponse（unauthorized=true）；security 置空（[]）。"
+							+ " 请求体 DTO WxLiteLoginRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」）："
+							+ "5 键均 @NotBlank——company_id/app_id/app_type/openid/unionid；"
+							+ "Bean Validation 按 companyId/appId/appType/openid/unionid 顺序取首条违规"
+							+ "（company_id必填 / app_id不能为空 / app_type不能为空 / openid不能为空 / unionid不能为空），失败附 data.errors。"
+							+ " logintype 强制 wechatbinddistributorbylite：company_id 须可解析（否则「company_id必填」），"
+							+ "按 company+app_id+app_type+openid+unionid 查已绑定关系（无关系/operator_id≤0 报「请先绑定账号」），"
+							+ "再查 operators（platform 模式取 distributor 否则 staff，无匹配报「账号不存在」）；"
+							+ "getLoginToken/issueToken 失败报「登录账号异常」/「请使用授权的账号登录」/「用户信息错误，checkUserAuth」/「登录验证错误」。"
+							+ " 成功 data 恒 1 键 token（HS256 JWT，TTL 缺省 120 分钟）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用：只读（绑定关系 + operators lookup）+ Redis select_distributor 会话键；"
+							+ "@AdminLog 成功（data 含 token）写登录审计（失败吞掉）；无数据库写、无异步/第三方网络。",
+			operationId = "companys.operator.wechat.lite.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "小程序登录请求体（DTO 5 键均必填；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWechatLiteLoginBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "lite-login",
+															summary = "小程序按已绑定关系免密登录",
+															value =
+																	"{\"company_id\":\"100\",\"app_id\":\"wx123\",\"app_type\":\"wx\","
+																			+ "\"openid\":\"oABC123\",\"unionid\":\"uABC123\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 token（HS256 JWT）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / company_id必填 / app_id不能为空 / app_type不能为空 / openid不能为空 /"
+								+ " unionid不能为空 / 请先绑定账号 / 账号不存在 / 登录账号异常 / 请使用授权的账号登录 /"
+								+ " 用户信息错误，checkUserAuth / 登录验证错误）；Bean Validation 失败另附 data.errors（字段→消息列表）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWechatLiteLoginSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "登录成功（data.token 为 JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\"}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "Bean Validation 失败（HTTP 仍 200，附 data.errors）",
+											value =
+													"{\"data\":{\"message\":\"company_id必填\",\"status_code\":422,"
+															+ "\"errors\":{\"companyId\":[\"company_id必填\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-bound",
+											summary = "无已绑定关系",
+											value = "{\"data\":{\"message\":\"请先绑定账号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-operator",
+											summary = "绑定关系对应账号不存在",
+											value = "{\"data\":{\"message\":\"账号不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@AdminLog
 	@PostMapping(value = "/lite/login", name = "小程序登录")
-	public ResponseEntity<ApiResult<Map<String, String>>> wxLiteLogin(@FlexibleBody WxLiteLoginRequest body) {
+	public ResponseEntity<ApiResult<Map<String, String>>> wxLiteLogin(
+			@Parameter(hidden = true) @FlexibleBody WxLiteLoginRequest body) {
 		validateWxLiteLogin(body);
 		Map<String, Object> params = new HashMap<>();
 		params.put("company_id", body.getCompanyId().trim());
