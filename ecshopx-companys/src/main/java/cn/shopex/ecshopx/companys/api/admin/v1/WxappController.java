@@ -41,6 +41,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfi
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatLiteLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatLiteLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginUnauthorizedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginUnboundEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -134,6 +138,126 @@ public class WxappController {
 		this.operatorLogsWriteService = operatorLogsWriteService;
 	}
 
+	@Operation(
+			summary = "微信oauth登录",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/wechat/ 前缀；security 置空（[]）。"
+							+ " 方法级 @DingoResponse(resource=DINGO, badRequest=DINGO_400, unauthorized=false)；"
+							+ "BadRequest/Resource 实际由 CompanysAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）统一写"
+							+ " HTTP 200 + data{message,status_code=嵌入码??422}，校验失败另附 data.errors。"
+							+ " 请求体 DTO WxOauthLoginRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」）："
+							+ "code/company_id 必填（null/空串「缺少参数，登录失败」status_code=400）；"
+							+ "token/yzm 仅 ADMIN_LOGIN_CHECK_LEVEL=img_code 时必填"
+							+ "（类级 @RequiresImgCodeWhenLevel「请输入图形验证码参数」status_code=400 + data.errors{\"\":[]}）；"
+							+ "company_id 须可解析为 long 且非 0（否则 getWoaApp「缺少参数」400）。"
+							+ " logintype 强制 oauthwechat：getWoaApp（authorized/direct，否则「公众号信息有误！」422）→"
+							+ " getUserInfoByCode（第三方微信 sns/oauth2/access_token[+component] 与 sns/userinfo；"
+							+ "网络/非 2xx「微信接口调用失败」422；errcode≠0 时微信 errmsg 原样 422；"
+							+ "openid 缺失「该账号不在店务应用可见范围内」422）→ 按 company+appid+wx+openid+unionid 查绑定关系。"
+							+ " **未绑定**（无 rel/operatorId≤0/无 operators 行）：data 恒 6 键 status=unbound + company_id/app_id/app_type=wx/openid/unionid，"
+							+ "并写 Redis bind:wechat:{cid}:{appid}:{openid}:{unionid}=md5(code+random5)（TTL 300s，check_token 不返回）。"
+							+ " **已绑定**：getLoginToken（失败「登录账号异常」/「请使用授权的账号登录」422；写 Redis select_distributor 会话键）→"
+							+ " issueToken（checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」422）→"
+							+ " data 恒 7 键 status=success + token（HS256 JWT，TTL 缺省 120 分钟）+ company_id/app_id/openid/unionid 空串 + app_type=wx。"
+							+ " issueToken 返回空白或兜底分支 → UnauthorizedException「登录失败」，unauthorized=false →"
+							+ " **真实 HTTP 401** 标准信封 {code:401,msg:登录失败}（data 省略）。"
+							+ " 副作用：第三方微信 OAuth 两次 GET；Redis 写（unbound 绑定校验键 / bound 会话键）；"
+							+ "DB 只读（wechat_auth、trustlogin 配置、distributor_wechat_rel、operators、公司菜单）；"
+							+ "@AdminLog 仅 success（data 含 token）写登录审计（失败吞掉），unbound 不写；无数据库写。",
+			operationId = "companys.operator.wechat.oauth.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "微信oauth登录请求体（code/company_id 必填；token/yzm 条件必填；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWechatOauthLoginBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "oauth-login",
+															summary = "公众号网页授权 code 登录",
+															value =
+																	"{\"code\":\"071Abc000xyz123\",\"company_id\":\"100\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。业务成功两形态（ApiResult code=200、msg=success）："
+								+ "未绑定 data 恒 6 键（status=unbound/company_id/app_id/app_type/openid/unionid）；"
+								+ "已绑定 data 恒 7 键（status=success/token/company_id/app_id/app_type/openid/unionid，后四键空串或 wx）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=400"
+								+ "（缺少参数，登录失败 / 缺少参数 / 请输入图形验证码参数）或 422"
+								+ "（请求体不能为空 / 公众号信息有误！ / 该账号不在店务应用可见范围内 / 微信接口调用失败 /"
+								+ " 微信 errmsg 原样 / 图形验证码错误 / 登录账号异常 / 请使用授权的账号登录 /"
+								+ " 用户信息错误，checkUserAuth / 登录验证错误）；类级校验失败另附 data.errors（\"\"→消息列表）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWechatOauthLoginSuccessEnvelopeDoc.class,
+													CompanysOperatorWechatOauthLoginUnboundEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "已绑定登录成功（data 恒 7 键，token 为 JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"success\",\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\","
+															+ "\"company_id\":\"\",\"app_id\":\"\",\"app_type\":\"wx\",\"openid\":\"\",\"unionid\":\"\"}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "未绑定（data 恒 6 键，需走 bind_mobile/bind_account）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"unbound\",\"company_id\":\"100\","
+															+ "\"app_id\":\"wx123\",\"app_type\":\"wx\",\"openid\":\"oABC123\",\"unionid\":\"uABC123\"}}"),
+									@ExampleObject(
+											name = "fail-missing-param",
+											summary = "code/company_id 缺失（HTTP 仍 200，status_code=400）",
+											value = "{\"data\":{\"message\":\"缺少参数，登录失败\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-imgcode-validation",
+											summary = "img_code 级别缺 token/yzm（类级校验，status_code=400 + errors）",
+											value =
+													"{\"data\":{\"message\":\"请输入图形验证码参数\",\"status_code\":400,"
+															+ "\"errors\":{\"\":[\"请输入图形验证码参数\"]}}}"),
+									@ExampleObject(
+											name = "fail-wechat-oauth",
+											summary = "微信换票失败（errmsg 原样透传）",
+											value = "{\"data\":{\"message\":\"invalid code, rid: 6530a1b2-12345678\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（方法级 unauthorized=false，不走 Dingo 包装）：issueToken 返回空白或兜底分支"
+								+ " UnauthorizedException「登录失败」→ GlobalExceptionHandler 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysOperatorWechatOauthLoginUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"登录失败\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（如 JWT sub 空白 IllegalStateException）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@AdminLog
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -141,7 +265,8 @@ public class WxappController {
 			unauthorized = false,
 			notFound = false)
 	@PostMapping(value = "/oauth/login", name = "微信oauth登录")
-	public ResponseEntity<ApiResult<Map<String, Object>>> login(@FlexibleBody WxOauthLoginRequest body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> login(
+			@Parameter(hidden = true) @FlexibleBody WxOauthLoginRequest body) {
 		validateWxOauthLogin(body);
 		Map<String, Object> params = new HashMap<>();
 		params.put("code", body.getCode() == null ? "" : body.getCode());
