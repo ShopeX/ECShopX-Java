@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionBasicConfigGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionBasicConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionBasicConfigSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionBasicConfigSaveBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionBasicConfigSaveSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -95,11 +98,141 @@ public class BasicConfigController {
 		this.distributorMenuPermissionService = distributorMenuPermissionService;
 	}
 
+	@Operation(
+			summary = "保存分销基础配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 非数值 → 500。公司未激活/禁用 → 200 嵌入 403；路由权限（distribution.basic_config.save）失败 → 403 嵌入；"
+							+ "staff 未绑定角色 → 422 嵌入。"
+							+ "**Content-Type 依赖合并**：application/json → query 首个非空白值并入 + body 覆盖；其他 CT → 仅 body。"
+							+ "return_name/return_address/return_phone 必填（缺失 → 控制器捕获返回 200 {data:{message:请填写退换货收货人/地址/联系方式,status_code:422}}）；"
+							+ "limit_time 可选（数值字符串否则 \"0\"）；limit_rebate 可选（×100 存储，非数值 → 嵌入 422 limit_rebate 格式不正确）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为保存后回读配置对象（恒 11 键）。"
+							+ "副作用：存在则更新（0 行 → 422 未查询到更新数据）、不存在则插入；is_buy=TRUE/is_income_tax=\"0\" 强制；操作日志写库（失败 → 500）。"
+							+ "无真实 400（badRequest=DINGO_422，失败均嵌入）。"
+							+ "@Activated(distribution.basic_config.save) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.basic_config.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	DistributionBasicConfigSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save",
+															summary = "保存配置（return_name/address/phone 必填）",
+															value =
+																	"{\"return_name\":\"张三\",\"return_address\":\"上海市...\","
+																			+ "\"return_phone\":\"13800000000\",\"limit_time\":\"7\",\"limit_rebate\":10}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为配置对象（11 键）。"
+								+ "失败也走 HTTP 200：data.status_code=422（请填写退换货收货人/地址/联系方式 /"
+								+ " limit_rebate 格式不正确 / 未查询到更新数据 / 帐号没有绑定角色，请联系管理员添加）/"
+								+ " 403（未激活或者被禁止登入・您没有此操作的权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionBasicConfigSaveSuccessEnvelopeDoc.class,
+													DistributionBasicConfigSaveActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 配置对象 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"is_buy\":true,"
+															+ "\"limit_rebate\":\"1000\",\"limit_time\":\"7\",\"return_name\":\"张三\","
+															+ "\"return_address\":\"上海市...\",\"return_phone\":\"13800000000\","
+															+ "\"is_income_tax\":\"0\",\"income_tax_params\":null,"
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-return-name",
+											summary = "退换货收货人缺失（嵌入 422，控制器捕获）",
+											value = "{\"data\":{\"message\":\"请填写退换货收货人\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "路由无权限（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.basic_config.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/操作日志写库失败/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.basic_config.save")
 	@PostMapping(value = "/basic_config", name = "保存分销基础配置")
 	public ResponseEntity<?> saveBasicConfig(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
