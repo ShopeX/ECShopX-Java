@@ -82,6 +82,9 @@ import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityCancelActivat
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityEndActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityEndSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -1368,10 +1371,135 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "设置活动是否共享库存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id 缺失/≤0 → ForbiddenException → 200 嵌入 403「未激活」（类级 resource=DINGO）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（同名键 body 优先）："
+							+ "activity_id 必填（缺失/空白 → 422「活动ID必填」；**非数字不报错**，直接成功 data.status=0）；"
+							+ "if_share_store 必填（bool/0/1/\"true\"/\"false\"；缺失/非法 → 422「请选择是否共享库存」）。company_id 由 JWT 注入。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=受影响行数（int；1 翻转成功，0 非数字活动ID/已是目标值/无匹配，幂等，非 boolean）。"
+							+ "副作用：UPDATE employee_purchase_activities.if_share_store（仅当前为 null 或相反值时命中；lambdaUpdate.set）。"
+							+ "@Activated(employeepurchase.activity.if_share_store.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.activity.if_share_store.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置活动是否共享库存入参（@FlexibleBody；activity_id、if_share_store 均必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ActivityIfShareStoreBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"activity_id\":1,\"if_share_store\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=受影响行数（int；0 幂等/非数字活动ID）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（活动ID必填 / 请选择是否共享库存）/ 403（未激活，company_id 缺失/≤0）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ActivityIfShareStoreSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													ActivityIfShareStoreActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（data.status=受影响行数）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":1}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "非数字活动ID/已是目标值（幂等，data.status=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0}}"),
+									@ExampleObject(
+											name = "fail-activity-id",
+											summary = "活动ID必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-share",
+											summary = "请选择是否共享库存（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择是否共享库存\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.activity.if_share_store.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.activity.if_share_store.set")
 	@PostMapping(value = "/employeepurchase/activity/if_share_store", name = "设置活动是否共享库存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> seIfShareStore(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
