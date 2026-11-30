@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementInfoAc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementUpdateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.dto.CreateDataRoleRequest;
 import cn.shopex.ecshopx.companys.dto.UpdateDataRoleRequest;
@@ -799,14 +802,171 @@ public class RolesController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "更新企业员工角色",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 写店铺日志（非 GET）。"
+							+ " @Activated(routeAlias=roles.update)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " jwt 属性空防御分支 / 服务侧 company_id 缺失/≤0 → UnauthorizedException"
+							+ "（unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " path role_id（必填；trim 解析失败「role_id 格式错误」/≤0「role_id 无效」422）。"
+							+ " 请求体 DTO UpdateDataRoleRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」；忽略未知键）："
+							+ "permission（必填 Map，null/空「permission 不能为空」422；必含 shopmenu_alias_name，缺失/null「请选中角色菜单权限」422）、"
+							+ "role_id（可选 Object，body 非 null 优先于 query role_id；两者皆无「未查询到更新数据」422；"
+							+ "解析失败/≤0/与 path 不一致分别报「role_id 格式错误」/「role_id 无效」/「role_id 与路径不一致」422）、"
+							+ "role_name（可选，有效值才更新主表）、role_source（可选，body 非空白优先于 query，缺省 platform）。"
+							+ " 语种经 RequestLangTag：非默认语种主表不写 role_name，译文走 common_lang_mod updateLangData。"
+							+ " distributor 运营类型按 JWT distributor_id 过滤（缺省 0）。"
+							+ " @Transactional：selectList 无匹配「未查询到更新数据」422；逐行 updateById"
+							+ "（permission JSON 序列化失败「权限数据格式错误」422；影响行 0「角色更新失败」422）+ 条件译文更新。"
+							+ " 成功 data 为更新后角色行数组（通常 1 行），行恒 8 键：role_id/company_id/distributor_id/role_name/"
+							+ "role_source/permission[JSON 解码]/created/updated[本次刷新]。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器/服务）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：**DB 写 companys_roles UPDATE + 条件 common_lang_mod 译文更新**；无 Redis、无第三方网络。",
+			operationId = "companys.roles.management.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新企业员工角色请求体（permission 必填；role_id 可经等价 query 提供；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysRolesManagementUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update",
+															summary = "更新角色权限与名称",
+															value =
+																	"{\"role_id\":1,\"role_name\":\"运营专员\","
+																			+ "\"permission\":{\"shopmenu_alias_name\":[\"entity\",\"order.list\"]}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 为更新后角色行数组（行恒 8 键）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / permission 不能为空 / 请选中角色菜单权限 / 未查询到更新数据 /"
+								+ " role_id 格式错误 / role_id 无效 / role_id 与路径不一致 / 权限数据格式错误 / 角色更新失败）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysRolesManagementUpdateSuccessEnvelopeDoc.class,
+													CompanysRolesManagementUpdateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 行数组，行恒 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"role_id\":1,\"company_id\":100,"
+															+ "\"distributor_id\":0,\"role_name\":\"运营专员\",\"role_source\":\"platform\","
+															+ "\"permission\":{\"shopmenu_alias_name\":[\"entity\",\"order.list\"]},"
+															+ "\"created\":1700000000,\"updated\":1700000100}]}"),
+									@ExampleObject(
+											name = "fail-role-id-mismatch",
+											summary = "body/query role_id 与 path 不一致（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"role_id 与路径不一致\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "无匹配角色",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 jwt 属性空 / 服务 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器/服务 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "roles.update")
 	@PatchMapping(value = "/roles/management/{role_id}", name = "更新企业员工角色")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> updateDataRole(
 			HttpServletRequest request,
-			@PathVariable("role_id") String roleId,
-			@RequestParam(name = "role_id", required = false) String queryRoleId,
-			@FlexibleBody UpdateDataRoleRequest body,
-			@RequestParam(name = "role_source", required = false) String roleSourceParam) {
+			@Parameter(
+							name = "role_id",
+							in = ParameterIn.PATH,
+							required = true,
+							description = "角色 ID（path；trim 解析失败「role_id 格式错误」/≤0「role_id 无效」422；"
+									+ "须与 body/query role_id 解析值一致）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("role_id") String roleId,
+			@Parameter(
+							name = "role_id",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色 ID（query 等价通道，body role_id 非 null 优先；两者皆无「未查询到更新数据」422）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "role_id", required = false) String queryRoleId,
+			@Parameter(hidden = true) @FlexibleBody UpdateDataRoleRequest body,
+			@Parameter(
+							name = "role_source",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色平台来源（query 等价通道，body role_source 非空白优先；缺省 platform）",
+							example = "platform",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "role_source", required = false) String roleSourceParam) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
