@@ -32,12 +32,15 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigCreateBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -93,12 +96,142 @@ public class WxExternalConfigController {
 		this.wxExternalConfigDeleteService = wxExternalConfigDeleteService;
 	}
 
+	@Operation(
+			summary = "获取外部小程序配置列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。只读，无副作用。"
+							+ "按 company_id 过滤；app_name trim 非空时模糊匹配（\\ % _ 转义）；created_at 倒序。"
+							+ "page/page_size 缺省 1/20，<1 归 1/20；非数值 → 真实 HTTP 400"
+							+ "「参数类型错误: page/page_size」。data 恒 2 键 total_count + list"
+							+ "（total_count=0 → list=[]）；行恒 7 键，**时间为 yyyy-MM-dd HH:mm:ss 字符串**"
+							+ "（与创建/更新的 Carbon 嵌套不同），id/company_id 为字符串。无 422 业务分支。"
+							+ "@Activated(wxexternalconfig.list) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "wxexternalconfig.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 total_count + list"
+								+ "（行恒 7 键）。@Activated 失败也走 HTTP 200：data.status_code=500 + data.code"
+								+ "（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxExternalConfigListSuccessEnvelopeDoc.class,
+													CompanysWxExternalConfigListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行 7 键，时间字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"wx_external_config_id\":\"1\",\"company_id\":\"100\","
+															+ "\"app_id\":\"wx1234567890abcdef\",\"app_name\":\"示例小程序\","
+															+ "\"app_desc\":\"外部小程序描述\","
+															+ "\"created_at\":\"2026-01-01 12:00:00\","
+															+ "\"updated_at\":\"2026-01-01 12:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalconfig.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：page/page_size 非数值（Spring MethodArgumentTypeMismatchException →"
+								+ " GlobalExceptionHandler.handleTypeMismatch），ApiResult.fail(400, \"参数类型错误: 参数名\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxexternalconfig.list")
 	@GetMapping(value = "/wxexternalconfig/list", name = "获取外部小程序配置列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getWxExternalConfigList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "页码（可选；缺省 1，<1 归 1；非数值 → 真实 400 参数类型错误: page）",
+					example = "1",
+					schema = @Schema(type = "integer", defaultValue = "1"))
 			@RequestParam(name = "page", required = false, defaultValue = "1") int page,
+			@Parameter(
+					description = "每页条数（可选；缺省 20，<1 归 20；非数值 → 真实 400 参数类型错误: page_size）",
+					example = "20",
+					schema = @Schema(type = "integer", defaultValue = "20"))
 			@RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
+			@Parameter(
+					description = "小程序名称模糊过滤（可选；trim 非空时 like 匹配，\\ % _ 转义）",
+					example = "示例",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "app_name", required = false) String appName) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data =
