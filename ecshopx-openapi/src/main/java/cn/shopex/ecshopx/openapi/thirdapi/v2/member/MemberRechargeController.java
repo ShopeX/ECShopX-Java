@@ -42,6 +42,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -126,6 +127,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.rechargerule.get", name = "开放接口查询储值面额规则列表")
 	public Map<String, Object> getRechargeRuleList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyId(request);
@@ -148,6 +150,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 							+ " member_card_code/shop_id/shop_name/open_id/transaction_id/recharge_rule_id/bank_type"
 							+ "（后三键空白归 null）/authorizer_appid/detail/time_start/time_expire 格式化时间"
 							+ "（Unix 字符串非法按 epoch 0）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.recharge.trade.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -202,6 +205,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.recharge.trade.get", name = "开放接口查询储值交易记录")
 	public Map<String, Object> getRechargeTradeList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -238,16 +242,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 							example = "2026-12-31 23:59:59")
 					@RequestParam(name = "date_end", required = false)
 					String dateEndParam,
-			@RequestBody(
-							description = "可选 JSON body；7 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberRechargeTradeListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -286,7 +281,25 @@ public class MemberRechargeController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.rechargerule.add,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：INSERT deposit_recharge_rule 单行（无显式事务）；无异步、无第三方调用。",
-			operationId = "ecx.member.rechargerule.add.v2")
+			operationId = "ecx.member.rechargerule.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；3 键与 query 同名双通道（mergeString trim，body 含键优先）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxRechargeRuleAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge-rule-add",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"fixed_money\":\"80\",\"rule_type\":\"money\","
+																			+ "\"rule_data\":\"0\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -337,6 +350,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.rechargerule.add", name = "开放接口新增储值面额规则")
 	public Map<String, Object> createRechargeRule(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -358,16 +372,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 							example = "0")
 					@RequestParam(name = "rule_data", required = false)
 					String ruleDataParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（mergeString trim，body 含键优先）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxRechargeRuleAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -396,7 +401,25 @@ public class MemberRechargeController extends OpenapiBaseController {
 							+ "（method=ecx.member.rechargerule.update, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional UPDATE deposit_recharge_rule 三字段；无异步、无第三方调用。",
-			operationId = "ecx.member.rechargerule.update.v2")
+			operationId = "ecx.member.rechargerule.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；4 键与 query 同名双通道（mergeString trim，body 含键优先）；全量覆盖语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxRechargeRuleUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge-rule-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"rechargerule_id\":\"1\",\"fixed_money\":\"80\","
+																			+ "\"rule_type\":\"money\",\"rule_data\":\"0\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -447,6 +470,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.rechargerule.update", name = "开放接口修改储值面额规则")
 	public Map<String, Object> updateRechargeRule(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -474,16 +498,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 							example = "0")
 					@RequestParam(name = "rule_data", required = false)
 					String ruleDataParam,
-			@RequestBody(
-							description = "可选 JSON body；4 键与 query 同名双通道（mergeString trim，body 含键优先）；全量覆盖语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxRechargeRuleUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -510,7 +525,23 @@ public class MemberRechargeController extends OpenapiBaseController {
 							+ "（method=ecx.member.rechargerule.delete, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional DELETE deposit_recharge_rule 单行；无异步、无第三方调用。",
-			operationId = "ecx.member.rechargerule.delete.v2")
+			operationId = "ecx.member.rechargerule.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；rechargerule_id 与 query 同名双通道（mergeString trim，body 含键优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxRechargeRuleDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge-rule-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"rechargerule_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -553,6 +584,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.member.rechargerule.delete", name = "开放接口删除储值面额规则")
 	public Map<String, Object> deleteRechargeRule(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -562,16 +594,7 @@ public class MemberRechargeController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "rechargerule_id", required = false)
 					String rechargeruleIdParam,
-			@RequestBody(
-							description = "可选 JSON body；rechargerule_id 与 query 同名双通道（mergeString trim，body 含键优先）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxRechargeRuleDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

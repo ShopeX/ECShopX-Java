@@ -41,6 +41,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -86,7 +87,24 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.tagcategory.add,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：INSERT tags_category 单行（无显式事务、无多语言分表写）；无异步、无第三方调用。",
-			operationId = "ecx.member.tagcategory.add.v2")
+			operationId = "ecx.member.tagcategory.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先）；sort 存在性语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagCategoryAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tagcategory-add",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"category_name\":\"聚合测试类目\",\"sort\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -130,6 +148,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tagcategory.add", name = "开放接口新增会员标签分类")
 	public Map<String, Object> createTagCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -144,16 +163,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "sort", required = false)
 					String sortParam,
-			@RequestBody(
-							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先）；sort 存在性语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagCategoryAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -182,7 +192,25 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE tags_category（category_name/updated + 条件 sort；无显式事务）；"
 							+ " 无异步、无第三方调用。",
-			operationId = "ecx.member.tagcategory.update.v2")
+			operationId = "ecx.member.tagcategory.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；3 键与 query 同名双通道（body 含键优先）；sort 条件更新语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagCategoryUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tagcategory-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"category_id\":\"1\",\"category_name\":\"聚合测试类目\","
+																			+ "\"sort\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -227,6 +255,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tagcategory.update", name = "开放接口修改会员标签分类")
 	public Map<String, Object> updateTagCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -247,16 +276,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "sort", required = false)
 					String sortParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（body 含键优先）；sort 条件更新语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagCategoryUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -282,6 +302,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							+ " data 键序 total_count/is_last_page(0|1)/pager{page,page_size}/list；"
 							+ " 行 5 键同新增/修改分类格式（category_id/category_name/sort/created/updated 格式化时间）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.tagcategorys.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -332,6 +353,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.tagcategorys.get", name = "开放接口查询会员标签分类列表")
 	public Map<String, Object> getTagCategoryList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -348,16 +370,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							example = "聚合测试类目")
 					@RequestParam(name = "category_name", required = false)
 					String categoryNameParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagCategoryListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -385,7 +398,23 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional DELETE tags_category 单行（有标签时回滚）；"
 							+ " 不删除/迁移分类下标签；无异步、无第三方调用。",
-			operationId = "ecx.member.tagcategory.delete.v2")
+			operationId = "ecx.member.tagcategory.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；category_id 与 query 同名双通道（mergeString trim，body 含键优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagCategoryDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tagcategory-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"category_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -428,6 +457,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.member.tagcategory.delete", name = "开放接口删除会员标签分类")
 	public Map<String, Object> deleteTagCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -437,16 +467,7 @@ public class MemberTagCategoryController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "category_id", required = false)
 					String categoryIdParam,
-			@RequestBody(
-							description = "可选 JSON body；category_id 与 query 同名双通道（mergeString trim，body 含键优先）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagCategoryDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

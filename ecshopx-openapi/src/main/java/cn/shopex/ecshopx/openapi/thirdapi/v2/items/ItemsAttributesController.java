@@ -40,6 +40,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -83,6 +84,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							+ " 分页：page 缺省 1（<1 归一 1）；page_size 缺省 20、<20 归一 20；解析后 ≥500 报"
 							+ " E5002「每页的大小最大为500！」（500 本身也报错）。两参数双通道（body 含键取原始值）。"
 							+ " DB 访问异常报 E5000（底层异常信息透传）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.brand.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -134,6 +136,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.item.brand.get", name = "开放接口查询商品品牌列表")
 	public Map<String, Object> getItemBrandList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -145,16 +148,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemBrandGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -176,7 +170,24 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.brand.add, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional 内 INSERT items_attributes + zh-CN 分表写；无异步、无第三方调用。",
-			operationId = "ecx.item.brand.add.v2")
+			operationId = "ecx.item.brand.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemBrandAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-brand-add",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"brand_name\":\"FixtureBrand\",\"image_url\":\"/fixtures/logo.png\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -216,6 +227,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.item.brand.add", name = "开放接口新增商品品牌")
 	public Map<String, Object> createItemBrand(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -228,16 +240,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 			@Parameter(description = "品牌 Logo URL；可选（body 同名键优先）", example = "/fixtures/logo.png")
 					@RequestParam(name = "image_url", required = false)
 					String imageUrlParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemBrandAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -260,7 +263,23 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：DELETE items_attributes / items_attribute_values（按租户+attribute_id）；"
 							+ " 无异步、无第三方调用。",
-			operationId = "ecx.item.brand.delete.v2")
+			operationId = "ecx.item.brand.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；brand_id 与 query 同名双通道（取原始值）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemBrandDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-brand-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"brand_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -301,6 +320,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.item.brand.delete", name = "开放接口删除商品品牌")
 	public Map<String, Object> deleteItemBrand(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -310,16 +330,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "brand_id", required = false)
 					String brandIdParam,
-			@RequestBody(
-							description = "可选 JSON body；brand_id 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemBrandDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -341,7 +352,25 @@ public class ItemsAttributesController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.brand.update, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE items_attributes + zh-CN 分表写；无异步、无第三方调用。",
-			operationId = "ecx.item.brand.update.v2")
+			operationId = "ecx.item.brand.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；校验见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemBrandUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-brand-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"brand_id\":\"1\",\"brand_name\":\"FixtureBrand\","
+																			+ "\"image_url\":\"/fixtures/logo.png\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -387,6 +416,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.item.brand.update", name = "开放接口更新商品品牌")
 	public Map<String, Object> updateItemBrand(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -405,16 +435,7 @@ public class ItemsAttributesController extends OpenapiBaseController {
 			@Parameter(description = "品牌 Logo URL；可选，键不存在不改动（body 同名键优先）", example = "/fixtures/logo.png")
 					@RequestParam(name = "image_url", required = false)
 					String imageUrlParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；校验见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemBrandUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

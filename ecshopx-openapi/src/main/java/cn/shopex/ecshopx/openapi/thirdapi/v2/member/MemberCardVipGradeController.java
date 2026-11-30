@@ -47,6 +47,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -102,6 +103,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ " 行 15 键（同 create：vip_grade_id/type/grade_name/三档 fee 原样字符串或 null/discount/"
 							+ " guide_title/description/background_pic_url/is_default(0|1)/is_disabled(0|1)/external_id/"
 							+ " created/updated）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_card_vip_grade.list,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -156,6 +158,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_card_vip_grade.list", name = "开放接口查询付费会员卡等级列表")
 	public Map<String, Object> list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -174,16 +177,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							example = "2")
 					@RequestParam(name = "vip_grade_id", required = false)
 					String vipGradeIdParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -217,7 +211,27 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ "（method=ecx.member_card_vip_grade.create, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：INSERT kaquan_vip_grade 单行（无显式事务、无多语言分表写）；无异步、无第三方调用。",
-			operationId = "ecx.member_card_vip_grade.create.v2")
+			operationId = "ecx.member_card_vip_grade.create.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；10 键与 query 同名双通道（body 含键优先，值 null 视为未传）；"
+											+ "前五键不 trim、后五键 trim；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxVipGradeCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "vip-grade-create",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"grade_name\":\"Gold\",\"monthly_fee\":\"0\","
+																			+ "\"discount\":\"10\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -272,6 +286,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member_card_vip_grade.create", name = "开放接口创建付费会员卡等级")
 	public Map<String, Object> create(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -323,18 +338,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							deprecated = true)
 					@RequestParam(name = "external_id", required = false)
 					String externalIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；10 键与 query 同名双通道（body 含键优先，值 null 视为未传）；"
-											+ "前五键不 trim、后五键 trim；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeCreateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -374,7 +378,27 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE kaquan_vip_grade（present 列 + price_list 合并 + updated；"
 							+ " 无显式事务、无多语言分表写）；无异步、无第三方调用。",
-			operationId = "ecx.member_card_vip_grade.update.v2")
+			operationId = "ecx.member_card_vip_grade.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；11 键与 query 同名双通道（body 含键优先）；"
+											+ "10 个 PATCH 键按键存在性生效；null 值风险与空串语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxVipGradeUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "vip-grade-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"vip_grade_id\":\"2\",\"grade_name\":\"Gold\","
+																			+ "\"monthly_fee\":\"0\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -421,6 +445,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.member_card_vip_grade.update", name = "开放接口更新付费会员卡等级")
 	public Map<String, Object> update(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -477,18 +502,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							deprecated = true)
 					@RequestParam(name = "external_id", required = false)
 					String externalIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；11 键与 query 同名双通道（body 含键优先）；"
-											+ "10 个 PATCH 键按键存在性生效；null 值风险与空串语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -524,7 +538,23 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 DELETE kaquan_vip_grade 单行；不清理 vip_grade_rel_user 关联；"
 							+ " 无异步、无第三方调用。",
-			operationId = "ecx.member_card_vip_grade.delete.v2")
+			operationId = "ecx.member_card_vip_grade.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；vip_grade_id 与 query 同名双通道（body 含键优先，值 null 视为未传）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxVipGradeDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "vip-grade-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"vip_grade_id\":\"2\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -572,6 +602,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.member_card_vip_grade.delete", name = "开放接口删除付费会员卡等级")
 	public Void delete(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -583,16 +614,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							example = "2")
 					@RequestParam(name = "vip_grade_id", required = false)
 					String vipGradeIdParam,
-			@RequestBody(
-							description = "可选 JSON body；vip_grade_id 与 query 同名双通道（body 含键优先，值 null 视为未传）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -617,6 +639,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ " card_type 为天数整型（card_type JSON.day：monthly=30/quarter=90/year=365）、"
 							+ " discount 折 1 位小数字符串（(100-额度)/10，0 额度→\"10.0\"）、created/updated 格式化时间。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}"
 							+ "（method=ecx.member_card_vip_grade_order.list, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
@@ -670,6 +693,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_card_vip_grade_order.list", name = "开放接口查询付费会员卡等级购买记录列表")
 	public Map<String, Object> orderList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -683,16 +707,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；page/page_size 与 query 同名双通道（body 含键优先，值 null 视为未传）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeOrderListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -717,6 +732,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							+ " discount/guide_title/description/background_pic_url/is_disabled(0|1)/external_id/"
 							+ " created/updated；无 is_default 键（区别于 create/update 行格式）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}"
 							+ "（method=ecx.member_card_vip_grade.detail, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
@@ -776,6 +792,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_card_vip_grade.detail", name = "开放接口查询会员关联付费等级信息")
 	public Map<String, Object> detail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -785,16 +802,7 @@ public class MemberCardVipGradeController extends OpenapiBaseController {
 							example = "13800138000")
 					@RequestParam(name = "mobile", required = false)
 					String mobileParam,
-			@RequestBody(
-							description = "可选 JSON body；mobile 与 query 同名双通道（body 含键优先，值 null 视为未传）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxVipGradeDetailBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

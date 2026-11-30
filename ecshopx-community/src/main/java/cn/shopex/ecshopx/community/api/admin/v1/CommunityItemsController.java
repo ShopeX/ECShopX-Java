@@ -25,12 +25,30 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.ActivatedRequestAttributes;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityItemMinDeliveryNumBodyDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityItemSortBodyDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityItemsAddBodyDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityItemsWriteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.admin.v1.doc.CommunityServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.community.dto.CommunityItemsListQuery;
 import cn.shopex.ecshopx.community.service.CommunityItemsCreateService;
 import cn.shopex.ecshopx.community.service.CommunityItemsListService;
 import cn.shopex.ecshopx.common.core.domain.PageResult;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -47,6 +65,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Community 社区团购商品（管理端）", description = "社区团购商品池的列表、添加、起送量/排序修改与删除")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -69,23 +88,171 @@ public class CommunityItemsController {
 		this.communityItemsListService = communityItemsListService;
 	}
 
+	@Operation(
+			summary = "商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 缺失经 unauthorized=true"
+							+ " 包装为 401001）。**分页必填且先于 JWT 校验**：page/pageSize 缺失报「获取商品列表出错.」"
+							+ "+ errors.page/pageSize=[validation.required]、page<1 报 validation.min.numeric"
+							+ "（HTTP 200+422，控制器内 advice）；pageSize>2000 裁剪 2000、≤0 归 10；"
+							+ "Integer/Long 绑定失败 → HTTP 400「参数类型错误: {name}」。"
+							+ " 过滤：item_name 优先 keywords（trim 模糊 LIKE）；item_bn 模糊/barcode 精确预查默认商品 id"
+							+ "（查无直接空结果）；category 非\"0\"解析类目树 id 集（非法/查无空结果）；"
+							+ "approve_status=processing/rejected 转 audit_status 过滤，其余按上架状态精确；"
+							+ "brand_id 整数非 0 生效（非法静默忽略）；in_activity 键出现即启用活动时间窗"
+							+ "（start<now<end 且状态非 fail/success），值仅字面 \"true\" 为 true；"
+							+ "activity_id 优先 activit_id（>0 时限定活动）；distributor JWT distributor_id 三级兜底"
+							+ "（query→Activated 属性→JWT，缺省 0），非 distributor 恒 0。"
+							+ " 固定条件：items.item_type=normal、is_default=1、company 匹配。"
+							+ " data={total_count,list:[行 90 键]}：items 84 列 + min_delivery_num + 5 派生"
+							+ "（sort 覆盖社区排序/nospec 转布尔/pics 数组/store SKU 合计覆盖/item_main_cat_id/"
+							+ "item_cat_id/tagList(12 键元素)/itemMainCatName/itemCatName([名称] 数组)）；"
+							+ "item_id 倒序。只读无副作用。",
+			operationId = "community.items.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={total_count,list}（行 90 键见"
+								+ " CommunityItemsListRow）；分页校验失败也走 HTTP 200：data.status_code=422"
+								+ "（获取商品列表出错. + errors.page/pageSize）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityItemsListSuccessEnvelopeDoc.class,
+													CommunityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 个商品（行展示代表键，全量 90 键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,"
+															+ "\"list\":[{\"item_id\":1001,\"goods_id\":2001,\"company_id\":1,"
+															+ "\"item_name\":\"示例商品\",\"item_bn\":\"BN1001\","
+															+ "\"price\":100,\"market_price\":120,\"store\":10,"
+															+ "\"approve_status\":\"onsale\",\"audit_status\":\"approved\","
+															+ "\"distributor_id\":0,\"nospec\":true,\"sort\":0,"
+															+ "\"min_delivery_num\":10,\"item_main_cat_id\":\"5\","
+															+ "\"item_cat_id\":[5],\"tagList\":[],\"itemMainCatName\":\"生鲜\","
+															+ "\"itemCatName\":[\"[生鲜]\"]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（含预查空结果）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page/pageSize 缺失（HTTP 仍 200，data.status_code=422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"page\":[\"validation.required\"],"
+															+ "\"pageSize\":[\"validation.required\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"分页/活动/店铺参数类型绑定失败（MethodArgumentTypeMismatchException）：HTTP 400"
+								+ " ApiResult.fail(400, \"参数类型错误: {name}\")（NON_NULL，data 省略；schema 同 plain code/msg 形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-page",
+												summary = "page 非整数（code 为 400）",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityAuthFailDingoEnvelopeDoc.class,
+													CommunityAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【community.items.list.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "community.items.list.get")
 	@GetMapping(value = "/items", name = "商品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) Integer page,
-			@RequestParam(value = "pageSize", required = false) Integer pageSize,
-			@RequestParam(value = "keywords", required = false) String keywords,
-			@RequestParam(value = "item_name", required = false) String itemName,
-			@RequestParam(value = "item_bn", required = false) String itemBn,
-			@RequestParam(value = "barcode", required = false) String barcode,
-			@RequestParam(value = "approve_status", required = false) String approveStatus,
-			@RequestParam(value = "brand_id", required = false) String brandId,
-			@RequestParam(value = "category", required = false) String category,
-			@RequestParam(value = "distributor_id", required = false) Integer distributorId,
-			@RequestParam(value = "in_activity", required = false) String inActivityRaw,
-			@RequestParam(value = "activit_id", required = false) Long activitId,
-			@RequestParam(value = "activity_id", required = false) Long activityId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（必填 ≥1；缺失/＜1 报「获取商品列表出错.」+ errors.page，HTTP 200+422；非整数 HTTP 400）",
+					required = true, example = "1")
+					@RequestParam(value = "page", required = false) Integer page,
+			@Parameter(description = "每页条数（必填；缺失报 errors.pageSize；>2000 裁剪 2000、≤0 归 10；非整数 HTTP 400）",
+					required = true, example = "20")
+					@RequestParam(value = "pageSize", required = false) Integer pageSize,
+			@Parameter(description = "关键词（trim 模糊匹配商品名；item_name 优先）", example = "苹果")
+					@RequestParam(value = "keywords", required = false) String keywords,
+			@Parameter(description = "商品名称（trim 模糊 LIKE；优先于 keywords）", example = "红富士苹果")
+					@RequestParam(value = "item_name", required = false) String itemName,
+			@Parameter(description = "商品编号（模糊预查默认商品 id；查无直接空结果）", example = "BN1001")
+					@RequestParam(value = "item_bn", required = false) String itemBn,
+			@Parameter(description = "条形码（精确预查默认商品 id；查无/交集为空直接空结果）", example = "6900000000001")
+					@RequestParam(value = "barcode", required = false) String barcode,
+			@Parameter(description = "商品状态（processing/rejected 转审核状态过滤；onsale/offline_sale/instock/only_show 按上架状态精确）",
+					example = "onsale")
+					@RequestParam(value = "approve_status", required = false) String approveStatus,
+			@Parameter(description = "品牌 id（整数非 0 生效；0/非整数静默忽略）", example = "3")
+					@RequestParam(value = "brand_id", required = false) String brandId,
+			@Parameter(description = "类目 id（非\"0\"解析类目树商品集；非法/查无空结果）", example = "5")
+					@RequestParam(value = "category", required = false) String category,
+			@Parameter(description = "店铺 id（仅 distributor JWT：query→Activated 属性→JWT 三级兜底缺省 0；非 distributor 恒 0；非整数 HTTP 400）",
+					example = "12")
+					@RequestParam(value = "distributor_id", required = false) Integer distributorId,
+			@Parameter(description = "是否活动中（键出现即启用活动时间窗过滤；值仅字面 \"true\" 为 true）", example = "true")
+					@RequestParam(value = "in_activity", required = false) String inActivityRaw,
+			@Parameter(description = "活动 id 别名（仅 activity_id 未传/≤0 时生效；>0 限定活动；非整数 HTTP 400）", example = "1")
+					@RequestParam(value = "activit_id", required = false) Long activitId,
+			@Parameter(description = "活动 id（>0 时限定该活动并启用活动联表；非整数 HTTP 400）", example = "1")
+					@RequestParam(value = "activity_id", required = false) Long activityId) {
 		Map<String, List<String>> paginationErrors = new LinkedHashMap<>();
 		if (page == null) {
 			paginationErrors.put("page", List.of("validation.required"));
@@ -153,10 +320,138 @@ public class CommunityItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "添加商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 缺失或非整数经 unauthorized=true"
+							+ " 包装为 401001）。双通道：@FlexibleBody(required=false)，JSON 时 query 与 body 合并"
+							+ "（body 同名键优先）；distributor_id 仅 distributor JWT（query→Activated 属性→JWT 三级兜底，"
+							+ "宽松解析缺省 0；非 distributor 恒 0）。"
+							+ " goods_id 必填（单值/数组/逗号字符串，仅保留 >0 整数；空 → errors.goods_id=validation.required，"
+							+ "The given data was invalid.，HTTP 200+422 控制器内 advice）。"
+							+ " 逐 goods 校验（事务前）：company+distributor 维度无 SKU 报「ID为{id}的商品不存在」；"
+							+ "任一 SKU audit_status≠approved 报「商品{名称}还未审核通过」；无 approve_status=onsale SKU 报"
+							+ "「商品{名称}还未上架」（均 200+422）。"
+							+ " 副作用（事务）：community_items 幂等插入（已存在跳过；DB 冲突转「validation.conflict」422）。"
+							+ "成功 data={status:true}。",
+			operationId = "community.items.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description =
+									"添加商品字段（goods_id 必填；JSON 时同名 query 与 body 等价、body 优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityItemsAddBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch-array",
+														summary = "数组批量添加",
+														value = "{\"goods_id\":[2001,2002]}"),
+												@ExampleObject(
+														name = "single-csv",
+														summary = "逗号字符串（店铺商品，distributor JWT）",
+														value = "{\"goods_id\":\"2001,2002\",\"distributor_id\":\"12\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "校验/业务失败也走 HTTP 200：data.status_code=422（The given data was invalid.+errors.goods_id /"
+								+ " ID为{id}的商品不存在 / 商品{名称}还未审核通过 / 商品{名称}还未上架 / validation.conflict）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityItemsWriteSuccessEnvelopeDoc.class,
+													CommunityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量添加成功（已存在幂等跳过）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-goods",
+											summary = "goods_id 缺失/全非法（HTTP 仍 200，data.status_code=422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"The given data was invalid.\",\"status_code\":422,"
+															+ "\"errors\":{\"goods_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-approved",
+											summary = "SKU 未审核通过",
+											value = "{\"data\":{\"message\":\"商品示例商品还未审核通过\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-onsale",
+											summary = "无上架 SKU",
+											value = "{\"data\":{\"message\":\"商品示例商品还未上架\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityAuthFailDingoEnvelopeDoc.class,
+													CommunityAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【community.items.add】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")；"
+								+ "含 JSON body 解析失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "community.items.add")
 	@PostMapping(value = "/items", name = "添加商品")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createItems(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+					@FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawUd = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawUd instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -444,10 +739,136 @@ public class CommunityItemsController {
 		return null;
 	}
 
+	@Operation(
+			summary = "修改商品起送量",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 缺失或非整数经 unauthorized=true"
+							+ " 包装为 401001）。双通道：@FlexibleBody(required=false)，JSON 时 query 与 body 合并"
+							+ "（body 同名键优先）；distributor_id 仅 distributor JWT（query→Activated 属性→JWT 三级兜底，"
+							+ "宽松解析缺省 0；非 distributor 恒 0）。"
+							+ " goods_id 必填（单值/数组/逗号字符串，仅保留 >0 整数；空 → errors.goods_id=validation.required）；"
+							+ "min_delivery_num 键必须出现（非 null/空白/空数组；宽松数值：非数字按 0、>0 向下取整、≤0 归 0、"
+							+ "超 int 报 validation.numeric）；校验失败均 The given data was invalid. + errors，"
+							+ "HTTP 200+422（控制器内 advice）。"
+							+ " 副作用：按 company+distributor+goods_id 集合批量更新 community_items.min_delivery_num"
+							+ "（查无幂等成功，不校验商品存在）。成功 data={status:true}。",
+			operationId = "community.item.minDeliveryNum.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description =
+									"起送量字段（goods_id/min_delivery_num 必填；JSON 时同名 query 与 body 等价、body 优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityItemMinDeliveryNumBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch-array",
+														summary = "数组批量设置起送量 10",
+														value = "{\"goods_id\":[1001,1002],\"min_delivery_num\":10}"),
+												@ExampleObject(
+														name = "single-csv",
+														summary = "逗号字符串 + 字符串数值（向下取整）",
+														value = "{\"goods_id\":\"1001,1002\",\"min_delivery_num\":\"5.9\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "校验失败也走 HTTP 200：data.status_code=422（The given data was invalid. + "
+								+ "errors.goods_id / errors.min_delivery_num）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityItemsWriteSuccessEnvelopeDoc.class,
+													CommunityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量更新成功（或查无幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-goods",
+											summary = "goods_id 缺失/全非法（HTTP 仍 200，data.status_code=422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"The given data was invalid.\",\"status_code\":422,"
+															+ "\"errors\":{\"goods_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "fail-numeric",
+											summary = "起送量超 int 范围",
+											value =
+													"{\"data\":{\"message\":\"The given data was invalid.\",\"status_code\":422,"
+															+ "\"errors\":{\"min_delivery_num\":[\"validation.numeric\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityAuthFailDingoEnvelopeDoc.class,
+													CommunityAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value =
+														"{\"code\":403,\"msg\":\"您没有操作权限【community.item.minDeliveryNum.update】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")；"
+								+ "含 JSON body 解析失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "community.item.minDeliveryNum.update")
 	@PostMapping(value = "/itemMinDeliveryNum", name = "修改商品起送量")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemMinDeliveryNum(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+					@FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawUd = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawUd instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -482,10 +903,135 @@ public class CommunityItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "修改商品排序编号",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 缺失或非整数经 unauthorized=true"
+							+ " 包装为 401001）。双通道：@FlexibleBody(required=false)，JSON 时 query 与 body 合并"
+							+ "（body 同名键优先）；distributor_id 仅 distributor JWT（query→Activated 属性→JWT 三级兜底，"
+							+ "宽松解析缺省 0；非 distributor 恒 0）。"
+							+ " goods_id 必填（单值/数组/逗号字符串，仅保留 >0 整数；空 → errors.goods_id=validation.required）；"
+							+ "sort 键必须出现（非 null/空白/空数组；宽松数值：非数字按 0、>0 向下取整、≤0 归 0、"
+							+ "超 int 报 validation.numeric）；校验失败均 The given data was invalid. + errors，"
+							+ "HTTP 200+422（控制器内 advice）。"
+							+ " 副作用：按 company+distributor+goods_id 集合批量更新 community_items.sort"
+							+ "（社区排序，列表接口 sort 键即此值；查无幂等成功）。成功 data={status:true}。",
+			operationId = "community.item.sort.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description =
+									"排序字段（goods_id/sort 必填；JSON 时同名 query 与 body 等价、body 优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityItemSortBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch-array",
+														summary = "数组批量设置排序 5",
+														value = "{\"goods_id\":[1001,1002],\"sort\":5}"),
+												@ExampleObject(
+														name = "single-csv",
+														summary = "逗号字符串 + 字符串数值（向下取整）",
+														value = "{\"goods_id\":\"1001,1002\",\"sort\":\"3.7\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "校验失败也走 HTTP 200：data.status_code=422（The given data was invalid. + "
+								+ "errors.goods_id / errors.sort）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityItemsWriteSuccessEnvelopeDoc.class,
+													CommunityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量更新成功（或查无幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-goods",
+											summary = "goods_id 缺失/全非法（HTTP 仍 200，data.status_code=422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"The given data was invalid.\",\"status_code\":422,"
+															+ "\"errors\":{\"goods_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "fail-numeric",
+											summary = "排序超 int 范围",
+											value =
+													"{\"data\":{\"message\":\"The given data was invalid.\",\"status_code\":422,"
+															+ "\"errors\":{\"sort\":[\"validation.numeric\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityAuthFailDingoEnvelopeDoc.class,
+													CommunityAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【community.item.sort.update】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")；"
+								+ "含 JSON body 解析失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "community.item.sort.update")
 	@PostMapping(value = "/itemSort", name = "修改商品排序编号")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemSort(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+					@FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawUd = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawUd instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -520,12 +1066,120 @@ public class CommunityItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "删除商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 缺失或非整数经 unauthorized=true"
+							+ " 包装为 401001）。路径 goods_id 宽松解析（**非数字/≤0 按 0 处理**，不报参数错误）。"
+							+ " distributor_id：distributor JWT 依次取 query 参数 → Activated 请求属性 → JWT distributor_id"
+							+ "（宽松整数解析缺省 0）；非 distributor 恒 0 平台商品池。"
+							+ " 守卫：商品处于**进行中的活动**（活动时间窗联表命中）报「活动中的商品不能删除」"
+							+ "（HTTP 200+422）；否则按 company+distributor+goods_id 删除 community_items 行"
+							+ "（**查无幂等成功**）。成功 data={status:true}。",
+			operationId = "community.item.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}（含查无幂等）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（活动中的商品不能删除）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityItemsWriteSuccessEnvelopeDoc.class,
+													CommunityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（或查无幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-in-activity",
+											summary = "活动中商品（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"活动中的商品不能删除\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"distributor_id 参数类型绑定失败（Integer @RequestParam，MethodArgumentTypeMismatchException）："
+								+ "HTTP 400 ApiResult.fail(400, \"参数类型错误: distributor_id\")（NON_NULL，data 省略；"
+								+ "schema 同 plain code/msg 形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-distributor",
+												summary = "distributor_id 非整数（code 为 400）",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityAuthFailDingoEnvelopeDoc.class,
+													CommunityAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【community.item.delete】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "community.item.delete")
 	@DeleteMapping(value = "/item/{goods_id}", name = "删除商品")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteItem(
-			HttpServletRequest request,
-			@PathVariable("goods_id") String goodsId,
-			@RequestParam(value = "distributor_id", required = false) Integer distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "商品 id（宽松解析；非数字/≤0 按 0 处理，查无幂等成功）", required = true, example = "1001")
+					@PathVariable("goods_id") String goodsId,
+			@Parameter(description = "店铺 id（仅 distributor JWT 生效：query → Activated 属性 → JWT distributor_id 依次兜底，宽松解析缺省 0；非 distributor 恒 0；非整数 HTTP 400）",
+					example = "12")
+					@RequestParam(value = "distributor_id", required = false) Integer distributorIdParam) {
 		Object rawUd = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawUd instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");

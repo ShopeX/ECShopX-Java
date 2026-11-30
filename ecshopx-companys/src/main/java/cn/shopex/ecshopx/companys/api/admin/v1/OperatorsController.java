@@ -49,6 +49,29 @@ import cn.shopex.ecshopx.companys.service.datapass.OperatorDataPassListService;
 import cn.shopex.ecshopx.companys.service.datapass.OperatorDataPassLogQueryService;
 import cn.shopex.ecshopx.companys.config.CommonApiTokenProperties;
 import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDataPassApplyBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDataPassApplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDataPassDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDataPassListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDataPassLogListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorAppImageVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorAuthorizeUrlSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorBasicSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -72,6 +95,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Companys 运营账号（管理端）", description = "运营账号登录/凭证、验证码、密码、DataPass 与操作日志")
 @RestController("companysAdminV1Operators")
 @RequestMapping("/api/v1")
 public class OperatorsController {
@@ -177,6 +201,88 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取账号基本信息",
+			parameters = {
+				@Parameter(
+						name = "id",
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "账号 ID（必填：缺失/空白/非数字/查无账号/company_id 缺失均「帐号不存在」HTTP 200+422）",
+						example = "3"),
+				@Parameter(
+						name = "token",
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "内部 API 签名令牌（必填：须与配置 ecshopx.common.api-token 精确相等；"
+								+ "未配置/缺失/不等 →「无权访问该API,签名错误」HTTP 200 + data.status_code=403）",
+						example = "internal-api-token")
+			},
+			description =
+					"鉴权面：**内部 API token 签名**（非 JWT、无 @AdminAuth）：query token 与 ecshopx.common.api-token"
+							+ " 精确比对，失败 ForbiddenException 经方法级 Dingo 注解写 HTTP 200 + data.status_code=403。"
+							+ "按 operator_id 查账号（getInfo），data 恒 17 键：id/operator_id/company_id/distributor_id 长整型；"
+							+ "distributor_ids/shop_ids 恒 long 数组（Collection/JSON 字符串解析，非法元素 →"
+							+ "「分销商列表格式错误」/「店铺列表格式错误」200+422；**staff 且 regionauth_id>0 时"
+							+ " distributor_ids 按区域权限查询替换**）；distributor_id 仅 distributor 类型读选择记录否则 0；"
+							+ "mobile/head_portrait null 归空串；username 空白归「超级管理员」；"
+							+ "authorizer_appid 微信绑定命中才返回否则 null；updated epoch 秒（毫秒自动除 1000，null 透出）；"
+							+ "operator_type/regionauth_id/merchant_id/is_merchant_main/is_distributor_main 存储原值透传；"
+							+ "is_disable 恒 int（非法归 0）。副作用：无（只读账号/分销/微信授权）。",
+			operationId = "companys.operator.basic.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=账号信息恒 17 键；"
+								+ "业务失败也走 HTTP 200：data.status_code=403（无权访问该API,签名错误）"
+								+ "或 422（帐号不存在/分销商列表格式错误/店铺列表格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorBasicSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "账号信息（17 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":3,\"operator_id\":3,"
+															+ "\"distributor_ids\":[12,15],\"distributor_id\":0,"
+															+ "\"shop_ids\":[1,2],\"mobile\":\"13800138000\",\"company_id\":1,"
+															+ "\"authorizer_appid\":\"wx1234567890abcdef\","
+															+ "\"operator_type\":\"staff\",\"username\":\"张三\","
+															+ "\"head_portrait\":\"https://cdn.example.com/head/3.png\","
+															+ "\"regionauth_id\":0,\"updated\":1700086400,\"merchant_id\":0,"
+															+ "\"is_merchant_main\":0,\"is_distributor_main\":0,"
+															+ "\"is_disable\":0}}"),
+									@ExampleObject(
+											name = "fail-signature",
+											summary = "token 缺失/不等（HTTP 仍 200，data.status_code=403）",
+											value =
+													"{\"data\":{\"message\":\"无权访问该API,签名错误\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-account",
+											summary = "id 缺失/查无账号（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"帐号不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（company_id 非数值 NumberFormatException 未捕获；DB 访问异常等）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -184,8 +290,8 @@ public class OperatorsController {
 			notFound = true)
 	@GetMapping(value = "/operator/basic", name = "获取账号基本信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getBasicUserById(
-			@RequestParam(value = "id", required = false) String id,
-			@RequestParam(value = "token", required = false) String token) {
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String id,
+			@Parameter(hidden = true) @RequestParam(value = "token", required = false) String token) {
 		return ResponseEntity.ok(ApiResult.ok(operatorBasicUserService.getBasicUserById(id, token)));
 	}
 
@@ -233,6 +339,66 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("message", "密码修改成功，请重新登录")));
 	}
 
+	@Operation(
+			summary = "App图片验证码",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，不读 Operator JWT（登录前获取验证码；"
+							+ "admin 分组 security 由配置层统一附加，但本方法不做鉴权校验）。"
+							+ "query type 可选：null/空白归 \"login\"；非空白 trim 后原样作为 Redis 键段"
+							+ "（App 通道不做 SAFE_TYPE 拒绝，任意非空白值均接受）。"
+							+ "生成 4 字符验证码（字母表 ABCDEFGHJKLMNPQRSTUVWXYZ23456789）与 32 位 hex token"
+							+ "（32 字节随机熵 MD5），渲染 150x48 干扰线 PNG。"
+							+ "副作用：SET Redis admin-{type}:{token} = 验证码短语，TTL 300 秒；"
+							+ "校验侧 checkImageVcode 忽略大小写、命中即删（一次性）。"
+							+ "成功 data 恒 2 键 {imageToken,imageData}（PNG data URL）。无业务失败分支。",
+			operationId = "companys.operator.app.image.vcode.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={imageToken,imageData}"
+								+ "（imageData 为 data:image/png;base64,... 完整 data URL）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysOperatorAppImageVcodeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-login",
+											summary = "缺省 type（login 通道）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"imageToken\":\"098f6bcd4621d373cade4e832627b4f6\","
+															+ "\"imageData\":\"data:image/png;base64,"
+															+ "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\"}}"),
+									@ExampleObject(
+											name = "success-custom-type",
+											summary = "自定义 type（trim 后原样作键段）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"imageToken\":\"5d41402abc4b2a76b9719d911017c592\","
+															+ "\"imageData\":\"data:image/png;base64,"
+															+ "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 写入异常未捕获；PNG 渲染失败 IllegalStateException/UncheckedIOException 同样未捕获）。"
+								+ "本接口公开且无业务校验，无 401/403/422 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -240,11 +406,124 @@ public class OperatorsController {
 			notFound = true)
 	@GetMapping(value = "/operator/app/image/code", name = "App图片验证码")
 	public ResponseEntity<ApiResult<Map<String, String>>> getAppImageVcode(
-			@RequestParam(value = "type", required = false) String type) {
+			@Parameter(
+							description = "验证码通道键段（可选：null/空白归 login；非空白 trim 后原样用作 Redis 键段，不拒绝）",
+							example = "login")
+					@RequestParam(value = "type", required = false) String type) {
 		Map<String, String> data = operatorsImageVcodeService.generateAppImageVcode(type);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "操作日志",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失「未登录」/company_id 缺失、≤0、"
+							+ "非数字「无权访问该API,非法访问！」均 UnauthorizedException，经 unauthorized=true 包装为"
+							+ " HTTP 401 + code=401001，原文案不透出）。"
+							+ " 过滤：company_id 取自 JWT；**operator_type=merchant 时按 JWT merchant_id 过滤**"
+							+ "（merchant_id 缺失/0/非法 → 仅 merchant_id IS NULL 的行）；其他类型不过滤商户。"
+							+ " page/pageSize Integer：null 或 <1 归 1/20（无上限）；非整数 HTTP 400 平铺「参数类型错误」。"
+							+ " 排序 created 倒序；total_count 为分页 COUNT。"
+							+ " 行 8 固定键 + 条件 username（按 operator_id 查账号命中才写：admin→「超级管理员」；"
+							+ "staff→员工 username；merchant→JWT 带 merchant_id 时「超级管理员」否则商户名；其他→账号 username）。"
+							+ " 副作用：无写库（只读日志/账号/员工/商户）；@ShopLog 记录本次访问日志。",
+			operationId = "company.get.operatorlogs")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={total_count,list}；"
+								+ "行 8 固定键 + 条件 username。本方法无业务失败分支（失败仅鉴权/参数类型/服务器错误形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysOperatorLogsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "日志列表（行 9 键：8 固定 + username）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":42,\"list\":[{"
+															+ "\"log_id\":100,\"company_id\":1,\"operator_id\":3,"
+															+ "\"ip\":\"192.168.1.10\",\"operator_name\":\"更新文章\","
+															+ "\"created\":1700086400,\"log_type\":\"operator\",\"merchant_id\":0,"
+															+ "\"username\":\"张三\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"page/pageSize 非整数（含空串）：MethodArgumentTypeMismatchException →"
+								+ " HTTP 400 平铺 {code:400,msg:\"参数类型错误: {name}\"}（不受 DINGO 注解影响）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												summary = "page 非整数",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【company.get.operatorlogs】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库不可用）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -255,8 +534,10 @@ public class OperatorsController {
 	@Activated(routeAlias = "company.get.operatorlogs")
 	@GetMapping(value = "/company/operatorlogs", name = "操作日志")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanysLogs(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（Integer，从 1 起；null/<1 归 1；非整数 HTTP 400 参数类型错误）", example = "1")
 			@RequestParam(value = "page", required = false) Integer page,
+			@Parameter(description = "每页条数（Integer；null/<1 归 20，无上限；非整数 HTTP 400 参数类型错误）", example = "20")
 			@RequestParam(value = "pageSize", required = false) Integer pageSize) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
@@ -532,6 +813,128 @@ public class OperatorsController {
 	}
 
 	@ShopLog
+	@Operation(
+			summary = "申请查看敏感数据",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失「未登录」/company_id、operator_id"
+							+ " 异常经 unauthorized=true 包装为 401001；operator_id 超 int → HTTP 500）。"
+							+ " **operator_type=admin 报「账号错误」（HTTP 200+422），管理员不可申请**。"
+							+ " @FlexibleBody required=true：仅 body 无 query 合并；空体「请求体不能为空」。"
+							+ " 校验（控制器内，均 200+422）：start_time/end_time yyyy-MM-dd（「请输入日期」）→"
+							+ " date_type 0/1（「日期类型必填」）→ range 正则/段内范围（「时间范围错误/格式错误」）。"
+							+ " 服务（@Transactional）：date_type=1 周末边界报「日期存在错误」；同人非驳回申请重叠检测"
+							+ "（时间段交集、周末重叠豁免）→ **冲突走成功信封 data={status:false,message:HTML 文案} 并回滚**；"
+							+ "账号查无报「账号不存在」；否则 INSERT operator_data_pass（status=0 待审批、merchant_id 取账号值、"
+							+ "rule=range+' '+（date_type=1?1-5:*））。成功 data={status:true,message:\"\"}。",
+			operationId = "companys.datapass.apply",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "敏感数据申请请求体（5 键；start_time/end_time/date_type 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysDataPassApplyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "apply-weekday",
+															summary = "申请工作日 8:00-18:00 时段",
+															value =
+																	"{\"start_time\":\"2023-11-15\",\"end_time\":\"2023-11-22\",\"date_type\":1,\"range\":\"8:00-18:00\",\"reason\":\"客服需要联系会员\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：data={status:true,message:\"\"}；**时间冲突同为成功信封** data={status:false,message:HTML}；"
+								+ "业务失败走 data.status_code=422（请求体不能为空 / 请输入日期 / 日期类型必填 / 时间范围错误 /"
+								+ " 时间范围格式错误 / 账号错误 / 日期存在错误 / 账号不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysDataPassApplySuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "申请受理（待审批）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"message\":\"\"}}"),
+									@ExampleObject(
+											name = "success-conflict",
+											summary = "时间冲突（成功信封，status=false + HTML 文案，未插入）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,"
+															+ "\"message\":\"申请权限开通时间重复，请核实后再试。<br />重复时间：<br />"
+															+ "2023-11-15 至 2023-11-22<br />08:00至18:00\"}}"),
+									@ExampleObject(
+											name = "fail-date",
+											summary = "日期缺失/格式非法（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"请输入日期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-admin",
+											summary = "admin 类型账号不可申请",
+											value = "{\"data\":{\"message\":\"账号错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【companys.datapass.apply】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如 JSON body 语法错误、operator_id 超 int、数据库不可用）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -541,7 +944,9 @@ public class OperatorsController {
 	@Activated(routeAlias = "companys.datapass.apply")
 	@PostMapping(value = "/datapass", name = "申请查看敏感数据")
 	public ResponseEntity<ApiResult<Map<String, Object>>> applyDataPass(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+			@FlexibleBody Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Map.of() : body;
 		String startRaw = stringVal(b.get("start_time"));
 		String endRaw = stringVal(b.get("end_time"));
@@ -751,6 +1156,122 @@ public class OperatorsController {
 	}
 
 	@ShopLog
+	@Operation(
+			summary = "敏感数据申请列表",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失「未登录」/company_id、operator_id"
+							+ " 缺失、≤0、非数字「无权访问该API,非法访问！」均经 unauthorized=true 包装为 401001）。"
+							+ " 过滤：company_id + **merchant_id 恒等匹配 JWT merchant_id（缺失/非法归 0=总部行）**；"
+							+ "operator_type 非 admin/merchant 时**仅本人申请**（operator_id 限定）；"
+							+ "login_name trim 非空精确匹配（JOIN operators）；status parseInt 失败静默忽略；"
+							+ "start_time/end_time **两者均传且均非 0** 才按 create_time 区间过滤。"
+							+ " 分页：page/pageSize null/≤0 归 1/10；**params 为 JSON 对象字符串时其 page/page_size 覆盖分页**"
+							+ "（解析失败保留 query 值；JSON 内非法/缺失归 1/10；负数原样透传）。"
+							+ " 排序 create_time 倒序；行 19 键（14 基础 + ExPass 派生 range/date_type/start_time/end_time/ex，"
+							+ "日期为 yyyy-MM-dd 字符串）。副作用：无（只读）。",
+			operationId = "companys.datapass.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={total_count,list:[19 键行]}。"
+								+ "本方法无业务失败分支（失败仅鉴权/参数类型/服务器错误形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysDataPassListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "申请列表（行 19 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":5,\"list\":[{"
+															+ "\"pass_id\":10,\"company_id\":1,\"operator_id\":3,\"status\":1,"
+															+ "\"is_closed\":0,\"reason\":\"客服需要联系会员\","
+															+ "\"remarks\":\"同意，限本周\",\"create_time\":1700000000,"
+															+ "\"approve_time\":1700003600,\"merchant_id\":0,"
+															+ "\"rule\":\"8:00-18:00 1-5\",\"range\":\"8:00-18:00\",\"date_type\":1,"
+															+ "\"start_time\":\"2023-11-15\",\"end_time\":\"2023-11-22\","
+															+ "\"ex\":\"每周一到周五 8:00 到 18:00 有权限，生效时间：2023-11-15，结束时间：2023-11-22\","
+															+ "\"login_name\":\"staff01\","
+															+ "\"head_portrait\":\"https://cdn.example.com/images/avatar.jpg\","
+															+ "\"operator_type\":\"staff\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"page/pageSize/start_time/end_time 非整数（含空串）：MethodArgumentTypeMismatchException →"
+								+ " HTTP 400 平铺 {code:400,msg:\"参数类型错误: {name}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												summary = "start_time 非整数",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: start_time\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【companys.datapass.list】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库不可用；params JSON 解析失败已静默忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -760,13 +1281,23 @@ public class OperatorsController {
 	@Activated(routeAlias = "companys.datapass.list")
 	@GetMapping(value = "/datapass", name = "敏感数据申请列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> listDataPass(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（Integer；null/≤0 归 1；params JSON 的 page 覆盖；非整数 HTTP 400）", example = "1")
 			@RequestParam(value = "page", required = false) Integer page,
+			@Parameter(description = "每页条数（Integer；null/≤0 归 10；params JSON 的 page_size 覆盖；非整数 HTTP 400）", example = "10")
 			@RequestParam(value = "pageSize", required = false) Integer pageSize,
+			@Parameter(
+					description = "分页 JSON 对象字符串（如 {\"page\":2,\"page_size\":20}；解析成功即覆盖 page/pageSize"
+							+ "（内部非法/缺失归 1/10，负数原样）；解析失败保留 query 值）",
+					example = "{\"page\":1,\"page_size\":10}")
 			@RequestParam(value = "params", required = false) String params,
+			@Parameter(description = "申请者登录名（trim 非空精确匹配 operators.login_name）", example = "staff01")
 			@RequestParam(value = "login_name", required = false) String loginName,
+			@Parameter(description = "审批状态（parseInt：0 未审批 / 1 同意 / 2 驳回；非数字静默忽略）", example = "1")
 			@RequestParam(value = "status", required = false) String status,
+			@Parameter(description = "创建时间下限（Unix 秒 Integer；与 end_time 均传且均非 0 才生效；非整数 HTTP 400）", example = "1700000000")
 			@RequestParam(value = "start_time", required = false) Integer startTime,
+			@Parameter(description = "创建时间上限（Unix 秒 Integer；同 start_time 规则）", example = "1700086400")
 			@RequestParam(value = "end_time", required = false) Integer endTime) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
@@ -794,6 +1325,127 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "敏感数据申请详情",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失经 unauthorized=true 包装 401001）。"
+							+ " 路径 id trim 解析 Long，非数字报「数据不存在」（HTTP 200+422）；"
+							+ "**按 pass_id 全局查询，不校验公司归属**；查无同文案。"
+							+ " data=申请 16 固定键 + ExPass 派生 5 键（range/date_type/start_time/end_time/ex，日期 yyyy-MM-dd）"
+							+ "+ operator_info：申请者账号 27 键（selectInfo 25 列剔 password + distributors/work_userid/role_data；"
+							+ "shop_ids/distributor_ids JSON 解码；**账号查无时 operator_info=[]**）。"
+							+ " distributors：按 distributor_ids 查店 created 倒序（formatStoreRow 80 键含 selfDeliveryRule/is_center=false）；"
+							+ "caller=admin 且无 id 时取本公司前 100 店；含 id 0 或 caller=admin 时首插平台自营占位行"
+							+ "（77 键变体，is_center=true，region/达达/闪送字段 null、无 source_from/merchant_name）。"
+							+ " role_data=角色 8 键（permission JSON 解码）；work_userid=企微绑定首行。"
+							+ " 副作用：无写库（@ShopLog 记录访问）。",
+			operationId = "companys.datapass.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=详情 22 键（含 operator_info 嵌套）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（数据不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysDataPassDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（22 键；operator_info 含平台自营占位 + 门店行 + 角色）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pass_id\":10,\"company_id\":1,"
+															+ "\"operator_id\":3,\"status\":1,\"is_closed\":0,"
+															+ "\"reason\":\"客服需要联系会员\",\"remarks\":\"同意，限本周\","
+															+ "\"create_time\":1700000000,\"approve_time\":1700003600,"
+															+ "\"merchant_id\":0,\"rule\":\"8:00-18:00 1-5\",\"range\":\"8:00-18:00\","
+															+ "\"date_type\":1,\"start_time\":\"2023-11-15\",\"end_time\":\"2023-11-22\","
+															+ "\"ex\":\"每周一到周五 8:00 到 18:00 有权限，生效时间：2023-11-15，结束时间：2023-11-22\","
+															+ "\"operator_info\":{\"operator_id\":3,\"mobile\":\"13800138000\","
+															+ "\"login_name\":\"staff01\",\"operator_type\":\"staff\",\"company_id\":1,"
+															+ "\"is_disable\":false,\"merchant_id\":0,"
+															+ "\"distributor_ids\":[{\"distributor_id\":5}],\"shop_ids\":[],"
+															+ "\"username\":\"张三\",\"head_portrait\":\"\","
+															+ "\"regionauth_id\":0,\"contact\":\"\",\"split_ledger_info\":\"\","
+															+ "\"adapay_open_account_time\":0,\"dealer_parent_id\":0,"
+															+ "\"is_dealer_main\":false,\"is_merchant_main\":false,"
+															+ "\"is_distributor_main\":false,\"passport_uid\":\"\","
+															+ "\"shopex_bind_account\":\"\",\"eid\":\"\",\"created\":1700000000,"
+															+ "\"updated\":1700086400,\"distributors\":[{\"distributor_id\":5,"
+															+ "\"name\":\"示例门店\",\"is_center\":false,\"selfDeliveryRule\":{"
+															+ "\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,"
+															+ "\"rule\":[{\"selected\":false,\"full\":0,\"freight_fee\":0}]}}],"
+															+ "\"work_userid\":\"\",\"role_data\":[{\"role_id\":2,\"company_id\":1,"
+															+ "\"distributor_id\":5,\"role_name\":\"客服\",\"role_source\":\"custom\","
+															+ "\"permission\":null,\"created\":1700000000,\"updated\":1700086400}]}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "id 非数字/查无（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"数据不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【companys.datapass.detail】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库/Redis 不可用）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@ShopLog
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -804,7 +1456,12 @@ public class OperatorsController {
 	@Activated(routeAlias = "companys.datapass.detail")
 	@GetMapping(value = "/datapass/{id}", name = "敏感数据申请详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> fetchDataPassDetail(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "审核 id（trim 解析 Long；非数字/查无报「数据不存在」HTTP 200+422；不校验公司归属）",
+					required = true,
+					example = "10")
+			@PathVariable("id") String id) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
@@ -823,6 +1480,128 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "敏感数据日志",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失「未登录」/company_id 异常经"
+							+ " unauthorized=true 包装 401001）。operator_id **必填**：trim parseInt 且 >0，"
+							+ "缺失/空白/非数字/≤0 报「操作员id必填」（HTTP 200+422）。"
+							+ " page/pageSize null/≤0 归 1/**1000**（无上限）。"
+							+ " 过滤 company_id+operator_id；create_time 倒序；total_count 分页 COUNT。"
+							+ " **有记录但操作员查无/login_name 空白报「操作员不存在」（200+422）；无记录直接返回空 list 不校验**。"
+							+ " 行 7 键：content=登录名+查看了+会员标识（URL query user_id 经 Kaquan Port）+页面名"
+							+ "（path 中文映射，order.list.get 按 is_distribution/order_type 分店铺/实物/服务订单，未映射原样）。"
+							+ " 副作用：无写库（@ShopLog 记录本次访问）。",
+			operationId = "companys.datapass.log.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={total_count,list:[7 键行]}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（操作员id必填 / 操作员不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysDataPassLogListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "日志列表（行 7 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":8,\"list\":[{"
+															+ "\"log_id\":20,\"company_id\":1,\"operator_id\":3,"
+															+ "\"create_time\":1700086400,\"path\":\"order.info.get\","
+															+ "\"url\":\"https://shop.example.com/api/v1/order/123?user_id=5\","
+															+ "\"content\":\"staff01查看了订单详情\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（total_count=0，list=[]，不校验操作员）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-operator-required",
+											summary = "operator_id 缺失/非法（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"操作员id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-operator-not-found",
+											summary = "有记录但操作员查无/登录名空白",
+											value = "{\"data\":{\"message\":\"操作员不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"page/pageSize 非整数（含空串）：MethodArgumentTypeMismatchException →"
+								+ " HTTP 400 平铺 {code:400,msg:\"参数类型错误: {name}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												summary = "page 非整数",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【companys.datapass.log.list】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库不可用）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -833,9 +1612,15 @@ public class OperatorsController {
 	@Activated(routeAlias = "companys.datapass.log.list")
 	@GetMapping(value = "/datapasslog", produces = MediaType.APPLICATION_JSON_VALUE, name = "敏感数据日志")
 	public ApiResult<Map<String, Object>> listDataPassLog(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "操作员 id（**必填**：trim parseInt 且 >0；缺失/空白/非数字/≤0 报「操作员id必填」HTTP 200+422）",
+					required = true,
+					example = "3")
 			@RequestParam(value = "operator_id", required = false) String operatorIdRaw,
+			@Parameter(description = "页码（Integer；null/≤0 归 1；非整数 HTTP 400 参数类型错误）", example = "1")
 			@RequestParam(value = "page", required = false) Integer page,
+			@Parameter(description = "每页条数（Integer；null/≤0 归 1000，无上限；非整数 HTTP 400）", example = "1000")
 			@RequestParam(value = "pageSize", required = false) Integer pageSize) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
@@ -886,6 +1671,56 @@ public class OperatorsController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "获取oauth登录链接",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，不读 Operator JWT（登录前获取 OAuth 授权链接）。"
+							+ "无显式入参。纯配置拼接 URL（OperatorShopexOAuthAuthorizeUrlService.buildAuthorizeUrl）："
+							+ "基址 common.openapi-shopex-url（缺省 https://openapi.shopex.cn，去尾部斜杠）+ /oauth/authorize，"
+							+ "query 固定键（值 URL 编码）：response_type=code、client_id（仅"
+							+ " ecshopx.thirdparty.prism-core.app-key 非空白时出现）、"
+							+ "redirect_uri={common.shop-admin-url}iframeLogin、view=ydsaas_iframe_login、"
+							+ "reg=ydsaas_login、direct_reg_uri={common.shop-admin-url}。"
+							+ "成功 data 恒 {url}。副作用：无。无业务失败分支。",
+			operationId = "companys.operator.authorizeurl.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={url}（完整 OAuth 授权链接）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysOperatorAuthorizeUrlSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "授权链接（含 client_id）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":"
+																+ "\"https://openapi.shopex.cn/oauth/authorize?response_type=code"
+																+ "&client_id=prism-app-key"
+																+ "&redirect_uri=https%3A%2F%2Fshopadmin.example.com%2FiframeLogin"
+																+ "&view=ydsaas_iframe_login&reg=ydsaas_login"
+																+ "&direct_reg_uri=https%3A%2F%2Fshopadmin.example.com%2F\"}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（纯字符串拼接无 IO，本分支仅兜底意外异常）。本接口公开且无业务校验，无 401/403/422 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,

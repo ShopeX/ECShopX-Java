@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -66,7 +67,24 @@ public class DeliveryController extends OpenapiBaseController {
 							+ " 四参数双通道（body 含键优先）且业务必填。"
 							+ " 副作用：写库发货单/订单行/主单/关联表；发布订单流程日志与微信发货信息异步事件；"
 							+ " 无第三方同步调用。",
-			operationId = "ecx.order.deliver.v1")
+			operationId = "ecx.order.deliver.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderDeliverBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-deliver",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"order_id\":\"10001\",\"item_info\":[{\"sku_id\":\"A1\",\"qty\":1}],"
+																			+ "\"lc_code\":\"SF\",\"l_code\":\"SFTRACK001\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -118,6 +136,7 @@ public class DeliveryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.deliver", name = "开放接口订单发货")
 	public OpenapiEnvelope createDelivery(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -141,15 +160,7 @@ public class DeliveryController extends OpenapiBaseController {
 			@Parameter(description = "快递单号；必填（body 同名键优先）", required = true, example = "SFTRACK001")
 					@RequestParam(name = "l_code", required = false)
 					String lCodeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxOrderDeliverBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

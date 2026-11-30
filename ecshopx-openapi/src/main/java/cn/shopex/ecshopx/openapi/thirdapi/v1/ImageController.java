@@ -43,6 +43,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -88,7 +89,24 @@ public class ImageController extends OpenapiBaseController {
 							+ " 筛选：storage 空/\"0\" 按 image；disabled PHP-truthy 查已删除否则未删除；"
 							+ " image_name 模糊；image_cat_id 整数精确；distributor_id 缺省 0（平台）。"
 							+ " 只读，无写库/异步/第三方副作用；无业务校验失败分支。",
-			operationId = "ecx.image.list")
+			operationId = "ecx.image.list",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先；分页键为 pageSize（驼峰）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxImageListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "image-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"storage\":\"image\",\"disabled\":\"0\","
+																			+ "\"image_cat_id\":\"10\",\"distributor_id\":\"0\","
+																			+ "\"page\":\"1\",\"pageSize\":\"20\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -127,6 +145,7 @@ public class ImageController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.image.list", name = "开放接口获取图片列表")
 	public OpenapiEnvelope getImageList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -157,14 +176,7 @@ public class ImageController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "pageSize", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先；分页键为 pageSize（驼峰）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxImageListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -200,7 +212,22 @@ public class ImageController extends OpenapiBaseController {
 							+ " 逗号分隔多个，单次最多 100 个（超出返回 E0002）；空/\"0\" 报 E0001；"
 							+ " 更新影响 0 行返回 status=fail 且 code=E0000（未查询到更新数据，PHP 旧契约）。"
 							+ " 副作用：写库批量更新 upload_images.disabled；无异步/第三方调用。",
-			operationId = "ecx.image.del")
+			operationId = "ecx.image.del",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；image_id 与 query 同名双通道，body 含键时取原始值"
+											+ "（null 视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxImageDelBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "image-del",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"image_id\":\"99\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -242,6 +269,7 @@ public class ImageController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.image.del", name = "开放接口删除图片")
 	public OpenapiEnvelope deleteImage(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -253,15 +281,7 @@ public class ImageController extends OpenapiBaseController {
 							example = "99")
 					@RequestParam(name = "image_id", required = false)
 					String imageIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；image_id 与 query 同名双通道，body 含键时取原始值"
-											+ "（null 视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxImageDelBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -288,7 +308,24 @@ public class ImageController extends OpenapiBaseController {
 							+ " 全部参数双通道（body 含键优先）。校验：image_name 必填≤100（文案写 50）、storage 必填、"
 							+ " image_url 必填、image_type 提供时≤20；多条错误以「，」拼接一次性返回 E0001。"
 							+ " 副作用：写库插入 upload_images；无异步/第三方调用。",
-			operationId = "ecx.image.save")
+			operationId = "ecx.image.save",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxImageSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "image-save",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"image_name\":\"示例图片\",\"storage\":\"image\","
+																			+ "\"image_url\":\"path/key.jpg\",\"image_cat_id\":\"10\","
+																			+ "\"image_type\":\"item\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -324,6 +361,7 @@ public class ImageController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.image.save", name = "开放接口保存图片元数据")
 	public OpenapiEnvelope saveImage(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -354,14 +392,7 @@ public class ImageController extends OpenapiBaseController {
 			@Parameter(description = "图片完整访问 URL；可选，仅存档（body 同名键优先）")
 					@RequestParam(name = "image_full_url", required = false)
 					String imageFullUrlParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxImageSaveBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -389,7 +420,24 @@ public class ImageController extends OpenapiBaseController {
 							+ " 全部参数双通道（body 含键优先，mergeString trim 语义）。filetype 必填：image/videos/file；"
 							+ " filename 缺省用 32 位 UUID；group 缺省空串。"
 							+ " 只读（生成凭证不上传文件；oss/cosv5 凭证 1 小时有效）；无写库/异步副作用。",
-			operationId = "ecx.image.upload_token")
+			operationId = "ecx.image.upload_token",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxImageUploadTokenBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "upload-token",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"filetype\":\"image\",\"group\":\"item\","
+																			+ "\"filename\":\"test.png\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -438,6 +486,7 @@ public class ImageController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.image.upload_token", name = "开放接口获取云存储上传Token")
 	public OpenapiEnvelope getUploadToken(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -454,15 +503,7 @@ public class ImageController extends OpenapiBaseController {
 			@Parameter(description = "文件名（参与对象键拼接；缺省用 32 位 UUID）；可选（body 同名键优先）", example = "test.png")
 					@RequestParam(name = "filename", required = false)
 					String filenameParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxImageUploadTokenBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -490,7 +531,26 @@ public class ImageController extends OpenapiBaseController {
 							+ " 与 videos（mp4），file 类型拒绝；单文件上限 50MB；Content-Type 须与类型匹配。"
 							+ " filetype/group 双通道（body 含键优先）。"
 							+ " 副作用：写存储盘一个对象；无写库/异步/第三方 API 调用（对象存储 put 即本接口目的）。",
-			operationId = "ecx.image.upload_localimage")
+			operationId = "ecx.image.upload_localimage",
+			requestBody =
+					@RequestBody(
+							description =
+									"multipart/form-data 全量请求体：文件 part images（必填）+ 表单字段 filetype/group；"
+											+ "同名表单字段也可经 query 或 JSON body 提供",
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema =
+													@Schema(
+															implementation =
+																	EcxImageUploadLocalFormDoc.class),
+											examples =
+													@ExampleObject(
+															name = "upload-localimage",
+															summary = "multipart 示例（images 为二进制文件）",
+															value =
+																	"{\"filetype\":\"image\",\"images\":\"(binary)\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -532,20 +592,11 @@ public class ImageController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.image.upload_localimage", name = "开放接口本地存储上传图片")
 	public OpenapiEnvelope uploadeImage(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@Parameter(
-							description = "图片/视频文件（multipart part，名 images）；必填非空，单文件≤50MB",
-							required = true,
-							content =
-									@Content(
-											mediaType = "multipart/form-data",
-											schema =
-													@Schema(
-															type = "string",
-															format = "binary",
-															description = "文件本体")))
+			@Parameter(hidden = true)
 					@RequestParam(name = "images", required = false)
 					MultipartFile images,
 			@Parameter(
@@ -558,18 +609,7 @@ public class ImageController extends OpenapiBaseController {
 			@Parameter(description = "存储分组（对象键可选路径段）；可选（body 同名键优先）")
 					@RequestParam(name = "group", required = false)
 					String groupParam,
-			@RequestBody(
-							description =
-									"multipart 表单字段说明（filetype/group）；文件本体为独立 part images。"
-											+ " 同名字段也可经 query 或 JSON body 提供",
-							required = false,
-							content =
-									@Content(
-											mediaType = "multipart/form-data",
-											schema =
-													@Schema(
-															implementation =
-																	EcxImageUploadLocalFormDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

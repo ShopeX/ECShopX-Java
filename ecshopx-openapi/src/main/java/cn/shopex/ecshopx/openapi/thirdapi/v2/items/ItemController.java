@@ -40,6 +40,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -80,7 +81,22 @@ public class ItemController extends OpenapiBaseController {
 							+ " 信封显式构造：message 固定空字符串 \"\"。副作用：无（只读）。"
 							+ " 失败 HTTP 仍 200：E0001（page参数必填/page_size参数必填）/"
 							+ " E5320「开始时间不能大于结束时间」，data=null。",
-			operationId = "ecx.product.sku_list.v2")
+			operationId = "ecx.product.sku_list.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 优先；page/page_size 契约必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxProductSkuListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-sku-list-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"page\":\"1\",\"page_size\":\"100\","
+																			+ "\"country_code\":\"zh-CN\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -141,10 +157,7 @@ public class ItemController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 优先；page/page_size 契约必填）",
-			content = @Content(schema = @Schema(implementation = EcxProductSkuListBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.sku_list", name = "开放接口商品SKU列表V2")
 	public OpenapiEnvelope list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -204,7 +217,20 @@ public class ItemController extends OpenapiBaseController {
 							+ " page_size 默认 100（≤0 → 全量返回）。"
 							+ " 信封显式构造：message 固定 \"ok\"。副作用：无（只读）。"
 							+ " 失败 HTTP 仍 200：E5320「开始时间不能大于结束时间」（两时间均生效且起点>终点），data=null。",
-			operationId = "ecx.product.goods_list.v2")
+			operationId = "ecx.product.goods_list.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxProductGoodsListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-goods-list-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"page\":\"1\",\"page_size\":\"100\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -258,10 +284,7 @@ public class ItemController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 优先）",
-			content = @Content(schema = @Schema(implementation = EcxProductGoodsListBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.goods_list", name = "开放接口导购云店商品列表V2")
 	public OpenapiEnvelope goodsList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -312,7 +335,21 @@ public class ItemController extends OpenapiBaseController {
 							+ " 逐行失败不影响整体 success（明细在 data 三数组）；全部货号查不到 → E5101。"
 							+ " 信封显式构造：message 固定「成功」。"
 							+ " 失败 HTTP 仍 200：E5002 格式错误 / E5001 货号或库存非法 / E5101 商品找不到，data=null。",
-			operationId = "ecx.product.stock_update.v2")
+			operationId = "ecx.product.stock_update.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（sku_list 与 query 同名键双通道，body 含键优先；可直接传数组）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxProductStockUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-stock-update-v2",
+															summary = "body 通道示例（值取自 query 参数 example）",
+															value =
+																	"{\"sku_list\":[{\"sku_id\":\"SKU200\",\"stock\":10}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -376,10 +413,7 @@ public class ItemController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（sku_list 与 query 同名键双通道，body 含键优先；可直接传数组）",
-			content = @Content(schema = @Schema(implementation = EcxProductStockUpdateBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.stock_update", name = "开放接口库存同步V2")
 	public OpenapiEnvelope updateItemStore(
 			@Parameter(hidden = true) HttpServletRequest request,

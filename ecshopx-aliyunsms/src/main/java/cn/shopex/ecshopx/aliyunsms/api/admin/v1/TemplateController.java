@@ -16,6 +16,17 @@
 
 package cn.shopex.ecshopx.aliyunsms.api.admin.v1;
 
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsTemplateAddBodyDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsTemplateInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsTemplateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsTemplateModifyBodyDoc;
+import cn.shopex.ecshopx.aliyunsms.api.admin.v1.doc.AliyunsmsTemplateWriteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.aliyunsms.service.AliyunsmsShopRoutePermissionService;
 import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.AdminAuth;
@@ -39,6 +50,14 @@ import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +73,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Aliyunsms 短信模板（管理端）", description = "短信模板的列表/详情/新增/修改/删除")
 @AdminAuth
 @ShopLog
 @DingoResponse(
@@ -96,16 +116,140 @@ public class TemplateController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "aliyunsms.tmpl.getList",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT 属性（POS-only 会话按「未登录」plain 401）。"
+							+ "company_id 缺失/≤0「未激活」、公司查无/禁用「未激活或者被禁止登入」、菜单权限"
+							+ " aliyunsms.tmpl.getList（同 config 直通规则），均 HTTP 200 + data.status_code=403。"
+							+ " 分页：page 缺省/非法按 1，≤0 时全量不分页；pageSize 键出现即生效（非法/≤0 按 10，无上限；"
+							+ "本接口无 page_size 别名）。"
+							+ " 过滤：template_name 键出现且非空非\"0\"才模糊（% _ \\ 转义）；status 键出现即精确"
+							+ "（0 审核中/1 审核通过/2 审核失败）；template_type 键出现且非空非\"0\"才精确"
+							+ "（**\"0\" 被忽略，无法显式筛验证码类**，按代码原样）；scene_id 键出现且为正整数才生效"
+							+ "（非法/≤0 忽略）——会员营销场景（member_anniversary/birthday/day/upgrade/vip_upgrade）"
+							+ "自动并入本公司首个推广场景 id 一起 IN 查询，其他场景精确匹配。"
+							+ " 行 11 键（created 倒序；scene_name 派生：scene_id=0「未分配场景」、查无空串）。只读无副作用。"
+							+ " page/pageSize Integer 绑定，非数字触发类型不匹配 → HTTP 400 plain {code:400,msg:参数类型错误: {参数名}}。",
+			operationId = "aliyunsms.tmpl.getList")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={total_count,list}；"
+								+ "未激活/权限失败也走 HTTP 200：Dingo 信封 data.status_code=403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsTemplateListSuccessEnvelopeDoc.class,
+													AliyunsmsForbiddenDingoEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（1 条已通过模板）",
+											value =
+																											"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"compan"
+																+ "y_id\":1,\"template_name\":\"注册验证码模板\",\"template_code\":\"SMS_123456\",\"template_content"
+																+ "\":\"验证码：${code}，30分钟内有效，如非本人操作请忽略！\",\"scene_id\":1,\"template_type\":\"0\",\"status\":\""
+																+ "1\",\"reason\":\"\",\"created\":1700000000,\"scene_name\":\"短信验证码\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"分页参数类型不匹配（page/pageSize 绑定 Integer，非数字由 Spring 抛出）："
+								+ "GlobalExceptionHandler.handleTypeMismatch → HTTP 400 plain ApiResult {code:400,msg:参数类型错误: {参数名}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								examples =
+										@ExampleObject(
+												name = "bad-page-type",
+												summary = "page 非数字",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封（缺失/非法 Bearer 固定英文句、过期/校验失败「登录验证错误」）；"
+								+ "控制器 Operator JWT 属性缺失（含 POS-only 会话）走 plain ApiResult：{\"code\":401,\"msg\":\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsAuthFailDingoEnvelopeDoc.class,
+													AliyunsmsAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（plain ApiResult）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。控制器/服务层 ForbiddenException 不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【aliyunsms.tmpl.getList】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "aliyunsms.tmpl.getList")
 	@GetMapping(value = "/template/list", name = "aliyunsms.tmpl.getList")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) Integer pageIgnored,
-			@RequestParam(value = "pageSize", required = false) Integer pageSizeIgnored,
-			@RequestParam(value = "template_name", required = false) String templateNameIgnored,
-			@RequestParam(value = "status", required = false) String statusIgnored,
-			@RequestParam(value = "template_type", required = false) String templateTypeIgnored,
-			@RequestParam(value = "scene_id", required = false) String sceneIdIgnored) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（缺省/非法按 1；≤0 全量不分页；非数字触发类型不匹配 HTTP 400）", example = "1")
+					@RequestParam(value = "page", required = false) Integer pageIgnored,
+			@Parameter(description = "每页条数（键出现即生效；容错缺省/非法/≤0 按 10，无上限；无 page_size 别名）", example = "10")
+					@RequestParam(value = "pageSize", required = false) Integer pageSizeIgnored,
+			@Parameter(description = "模板名模糊过滤（键出现且非空非\"0\"才生效；% _ \\ 转义）", example = "验证码")
+					@RequestParam(value = "template_name", required = false) String templateNameIgnored,
+			@Parameter(description = "审核状态（键出现即精确过滤）：0 审核中 / 1 审核通过 / 2 审核失败", example = "1")
+					@RequestParam(value = "status", required = false) String statusIgnored,
+			@Parameter(
+							description = "模板类型精确过滤（键出现且非空非\"0\"才生效：1 短信通知 / 2 推广短信；\"0\" 被忽略无法显式筛验证码类）",
+							example = "2")
+					@RequestParam(value = "template_type", required = false) String templateTypeIgnored,
+			@Parameter(
+							description = "场景 id（正整数才生效；会员营销场景自动并入首个推广场景 IN 查询，其他精确匹配）",
+							example = "1")
+					@RequestParam(value = "scene_id", required = false) String sceneIdIgnored) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -141,9 +285,113 @@ public class TemplateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "aliyunsms.tmpl.getInfo",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT 属性（POS-only 会话按「未登录」plain 401）。"
+							+ "company_id 缺失/≤0「未激活」、公司查无/禁用「未激活或者被禁止登入」、菜单权限"
+							+ " aliyunsms.tmpl.getInfo（同 config 直通规则），均 HTTP 200 + data.status_code=403。"
+							+ " 入参 query id（取最后非空 trim 值）：缺失/空/非整数 → data=[]（成功空数组，不报错）；"
+							+ "查无/跨公司同样 data=[]。命中为 13 键（reason 空串归 null；template_code 云端申请返回；"
+							+ "无多语言覆盖，与签名详情不同）。只读无副作用。",
+			operationId = "aliyunsms.tmpl.getInfo",
+			parameters =
+					@Parameter(
+							name = "id",
+							in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+							description = "模板 id（取最后一个非空 trim 值；缺失/空/非整数返回 data=[]）",
+							required = true,
+							example = "1"))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=模板详情 13 键或空数组 []；"
+								+ "未激活/权限失败也走 HTTP 200：Dingo 信封 data.status_code=403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsTemplateInfoSuccessEnvelopeDoc.class,
+													AliyunsmsForbiddenDingoEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中本公司模板",
+											value =
+																											"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"template_name\":\""
+																+ "注册验证码模板\",\"template_type\":\"0\",\"template_content\":\"验证码：${code}，30分钟内有效，如非本人操作请忽略！\","
+																+ "\"template_code\":\"SMS_123456\",\"remark\":\"用于会员注册验证码短信\",\"scene_id\":1,\"status\":\"1"
+																+ "\",\"reason\":null,\"related_sign_name\":\"示例签名\",\"created\":1700000000,\"updated\":null}"
+																+ "}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "id 缺失/非法/查无/跨公司（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封（缺失/非法 Bearer 固定英文句、过期/校验失败「登录验证错误」）；"
+								+ "控制器 Operator JWT 属性缺失（含 POS-only 会话）走 plain ApiResult：{\"code\":401,\"msg\":\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsAuthFailDingoEnvelopeDoc.class,
+													AliyunsmsAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（plain ApiResult）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。控制器/服务层 ForbiddenException 不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【aliyunsms.tmpl.getInfo】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "aliyunsms.tmpl.getInfo")
 	@GetMapping(value = "/template/info", name = "aliyunsms.tmpl.getInfo")
-	public ResponseEntity<ApiResult<Object>> getInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -174,10 +422,147 @@ public class TemplateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "新增模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT 属性（POS-only 会话按「未登录」plain 401）。"
+							+ "company_id 缺失/≤0「未激活」、公司查无/禁用「未激活或者被禁止登入」、菜单权限"
+							+ " aliyunsms.tmpl.add（同 config 直通规则），均 HTTP 200 + data.status_code=403。"
+							+ " 入参 6 键全必填（见 body schema）：Content-Type 含 application/json 时 query/form 与 body"
+							+ " 合并（body 优先），否则仅取 body。长度：名称 1~30、内容 1~500、说明 1~100（码点）；"
+							+ "template_type 整数 0~2；scene_id ≥1。"
+							+ " 变量校验：内容 ${占位} 须匹配场景 variables 定义——推广场景（template_type=2）禁变量、"
+							+ "占位重复报「变量不能重复」、未定义报「${xx} 无效变量」；场景查无/无变量定义跳过。"
+							+ " 副作用：**同步** dispatch ADD_SMS_TEMPLATE_JOB 向阿里云申请模板并取回 template_code"
+							+ "（第三方调用，失败即整体报错）；插入 template 行（status=0 审核中、reason 空、"
+							+ "template_code/related_sign_name 写入）；写操作员日志（失败静默忽略）。"
+							+ " 成功 data 固定 {status:true}。参数/业务失败 HTTP 200 + data.status_code=422。",
+			operationId = "aliyunsms.tmpl.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description = "模板申请字段（JSON 时 query/form 合并 body 优先，否则仅 body；6 键全必填）",
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AliyunsmsTemplateAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "add-template",
+															summary = "验证码模板申请",
+															value =
+																	"{\"template_name\":\"注册验证码模板\",\"template_type\":0,"
+																			+ "\"template_content\":\"验证码：${code}，30分钟内有效，如非本人操作请忽略！\","
+																			+ "\"remark\":\"用于会员注册验证码短信\",\"scene_id\":1,"
+																			+ "\"related_sign_name\":\"示例签名\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "失败也走 HTTP 200：Dingo 信封 data.status_code=403（未激活/权限）或 422（参数/变量/云端申请失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsTemplateWriteSuccessEnvelopeDoc.class,
+													AliyunsmsForbiddenDingoEnvelopeDoc.class,
+													AliyunsmsBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（云端申请已同步提交，本地审核中）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "模板名称缺失（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"模板名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-content-length",
+											summary = "内容长度非法",
+											value = "{\"data\":{\"message\":\"模板内容有效长度1-500个字符\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "模板类型非法",
+											value = "{\"data\":{\"message\":\"模板类型有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-promotion-var",
+											summary = "推广场景含变量",
+											value = "{\"data\":{\"message\":\"推广类模板不能包含变量\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-var-dup",
+											summary = "变量重复",
+											value = "{\"data\":{\"message\":\"变量不能重复\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-var-invalid",
+											summary = "未定义变量",
+											value = "{\"data\":{\"message\":\"${foo} 无效变量\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封（缺失/非法 Bearer 固定英文句、过期/校验失败「登录验证错误」）；"
+								+ "控制器 Operator JWT 属性缺失（含 POS-only 会话）走 plain ApiResult：{\"code\":401,\"msg\":\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsAuthFailDingoEnvelopeDoc.class,
+													AliyunsmsAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（plain ApiResult）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。控制器/服务层 ForbiddenException 不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【aliyunsms.tmpl.add】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "aliyunsms.tmpl.add")
 	@PostMapping(value = "/template/add", name = "新增模板")
 	public ResponseEntity<ApiResult<Map<String, Object>>> addTemplate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+					@FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -257,10 +642,142 @@ public class TemplateController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "修改模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT 属性（POS-only 会话按「未登录」plain 401）。"
+							+ "company_id 缺失/≤0「未激活」、公司查无/禁用「未激活或者被禁止登入」、菜单权限"
+							+ " aliyunsms.tmpl.modify（同 config 直通规则），均 HTTP 200 + data.status_code=403。"
+							+ " 入参 7 键（见 body schema）：Content-Type 含 application/json 时 query/form 与 body 合并"
+							+ "（body 优先），否则仅取 body。校验同新增（长度/类型/场景/变量三规则）。"
+							+ " 门槛：本公司查无「未查询到模板」；status=0「审核中的模板不可修改」"
+							+ "（通过与失败均可改，与签名仅失败可改不同）；template_code 空「当前模板code未同步」。"
+							+ " 副作用：更新名称/类型/说明/内容/场景/关联签名并重置 status=0 重新审核"
+							+ "（0 行「未查询到更新数据」）；**异步** dispatch MODIFY_SMS_TEMPLATE_JOB（Redis 默认队列）"
+							+ "按原 template_code 向阿里云重新申请；写操作员日志（失败静默忽略）。"
+							+ " 成功 data 固定 {status:true}。参数/业务失败 HTTP 200 + data.status_code=422。",
+			operationId = "aliyunsms.tmpl.modify",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description = "模板修改字段（JSON 时 query/form 合并 body 优先，否则仅 body）",
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AliyunsmsTemplateModifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "modify-template",
+															summary = "重新提交模板审核",
+															value =
+																	"{\"id\":1,\"template_name\":\"注册验证码模板\",\"template_type\":0,"
+																			+ "\"template_content\":\"验证码：${code}，30分钟内有效，如非本人操作请忽略！\","
+																			+ "\"remark\":\"用于会员注册验证码短信\",\"scene_id\":1,"
+																			+ "\"related_sign_name\":\"示例签名\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "失败也走 HTTP 200：Dingo 信封 data.status_code=403（未激活/权限）或 422（参数/门槛）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsTemplateWriteSuccessEnvelopeDoc.class,
+													AliyunsmsForbiddenDingoEnvelopeDoc.class,
+													AliyunsmsBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（重置审核中，云端任务已异步投递）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失/非法（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无模板",
+											value = "{\"data\":{\"message\":\"未查询到模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-auditing",
+											summary = "审核中不可修改",
+											value = "{\"data\":{\"message\":\"审核中的模板不可修改\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "template_code 未同步",
+											value = "{\"data\":{\"message\":\"当前模板code未同步\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-var",
+											summary = "未定义变量",
+											value = "{\"data\":{\"message\":\"${foo} 无效变量\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封（缺失/非法 Bearer 固定英文句、过期/校验失败「登录验证错误」）；"
+								+ "控制器 Operator JWT 属性缺失（含 POS-only 会话）走 plain ApiResult：{\"code\":401,\"msg\":\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsAuthFailDingoEnvelopeDoc.class,
+													AliyunsmsAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（plain ApiResult）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。控制器/服务层 ForbiddenException 不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【aliyunsms.tmpl.modify】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "aliyunsms.tmpl.modify")
 	@PostMapping(value = "/template/modify", name = "修改模板")
 	public ResponseEntity<ApiResult<Map<String, Object>>> modifyTemplate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+					@FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
@@ -342,10 +859,119 @@ public class TemplateController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "aliyunsms.tmpl.delete",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT 属性（POS-only 会话按「未登录」plain 401）。"
+							+ "company_id 缺失/≤0「未激活」、公司查无/禁用「未激活或者被禁止登入」、菜单权限"
+							+ " aliyunsms.tmpl.delete（同 config 直通规则），均 HTTP 200 + data.status_code=403。"
+							+ " 路径 id：空/空白/非数字均按哨兵值查无 → **幂等成功**（不报 id必填，与签名删除不同）。"
+							+ " 门槛：本公司查无直接成功；status=0 审核中报「不支持删除正在审核中的模板」；"
+							+ "被场景实例引用报「不能删除已关联短信场景的模板」；被等待中（status=1）群发任务引用报"
+							+ "「不能删除关联群发任务的模板」。"
+							+ " 副作用：删除本地 template 行；**异步** dispatch DELETE_SMS_TEMPLATE_JOB（Redis 默认队列）"
+							+ "按 template_code 向阿里云删除；写操作员日志（URI 含 id，失败静默忽略）。"
+							+ " 成功 data 固定 {status:true}。业务失败 HTTP 200 + data.status_code=422。",
+			operationId = "aliyunsms.tmpl.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}（含查无/非法 id 的幂等成功）；"
+								+ "失败也走 HTTP 200：Dingo 信封 data.status_code=403（未激活/权限）或 422（删除门槛）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsTemplateWriteSuccessEnvelopeDoc.class,
+													AliyunsmsForbiddenDingoEnvelopeDoc.class,
+													AliyunsmsBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（云端删除任务已异步投递）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-auditing",
+											summary = "审核中不可删（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"不支持删除正在审核中的模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scene-ref",
+											summary = "被场景实例引用",
+											value = "{\"data\":{\"message\":\"不能删除已关联短信场景的模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-task-ref",
+											summary = "被等待中群发任务引用",
+											value = "{\"data\":{\"message\":\"不能删除关联群发任务的模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封（缺失/非法 Bearer 固定英文句、过期/校验失败「登录验证错误」）；"
+								+ "控制器 Operator JWT 属性缺失（含 POS-only 会话）走 plain ApiResult：{\"code\":401,\"msg\":\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AliyunsmsAuthFailDingoEnvelopeDoc.class,
+													AliyunsmsAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（plain ApiResult）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。控制器/服务层 ForbiddenException 不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【aliyunsms.tmpl.delete】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AliyunsmsServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "aliyunsms.tmpl.delete")
 	@DeleteMapping(value = "/template/delete/{id}", name = "aliyunsms.tmpl.delete")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTemplate(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							description = "模板 id（路径参数；空/空白/非数字按哨兵查无幂等成功，不报错）",
+							required = true,
+							example = "1")
+					@PathVariable("id") String id) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");

@@ -35,6 +35,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -76,6 +77,7 @@ public class MemberOrderController extends OpenapiBaseController {
 							+ " order_class/order_type/type(0 普通 1 跨境)/order_status/ziti_status/cancel_status/"
 							+ " pay_status/audit_status（枚举见行 schema）、distributor_id(整型)/distributor_name 回查。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_order.list,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -134,6 +136,7 @@ public class MemberOrderController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_order.list", name = "开放接口查询会员订单列表")
 	public Map<String, Object> list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -162,16 +165,7 @@ public class MemberOrderController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；5 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberOrderListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -217,6 +211,7 @@ public class MemberOrderController extends OpenapiBaseController {
 							+ " get_points/bonus_points/extra_points/point_use 整型、point_fee 元 2 位小数字符串"
 							+ "（null 为空串）、total_points 三项获取合计、username 回查解密（user_id 不透出）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_point_order.list,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -268,6 +263,7 @@ public class MemberOrderController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_point_order.list", name = "开放接口查询会员订单积分列表")
 	public Map<String, Object> pointList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -291,16 +287,7 @@ public class MemberOrderController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；4 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberPointOrderListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

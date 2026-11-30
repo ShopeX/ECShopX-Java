@@ -27,6 +27,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.dto.EmployeeAccountManagementListQuery;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysEmployeeDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysEmployeeDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysEmployeeUpdateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysEmployeeUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.dto.EmployeeCreateRequest;
 import cn.shopex.ecshopx.companys.dto.EmployeeUpdateRequest;
 import cn.shopex.ecshopx.companys.service.employee.EmployeeCreateOrchestrationService;
@@ -35,6 +44,14 @@ import cn.shopex.ecshopx.companys.service.employee.EmployeeManagementDetailServi
 import cn.shopex.ecshopx.companys.service.employee.EmployeeManagementListService;
 import cn.shopex.ecshopx.companys.service.employee.EmployeeUpdateOrchestrationService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +67,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.util.StringUtils;
 
+@Tag(name = "Companys 企业员工账号（管理端）", description = "企业员工账号的创建、列表、详情、修改与删除")
 @AdminAuth
 @ShopLog
 @DingoResponse(
@@ -163,10 +181,133 @@ public class EmployeeController {
 		return 1;
 	}
 
+	@Operation(
+			summary = "获取企业员工信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + **双 JWT**（Operator 或 POS 会话；POS 无 operator_id 时以"
+							+ " pos_store_account_id/id 填占位，均无 → 401 包装 401001）。"
+							+ " 路径 operator_id：空白报「id必填」、非数字报「无效的 operator_id」（HTTP 200+422）；"
+							+ "JWT company_id（snake/camel）缺失报「参数 company_id 错误」（200+422）。"
+							+ " country_code 缺省 zh-CN（多语言切片：username/contact/split_ledger_info 从"
+							+ " outside_item_multi_lang_mod_lang_{lang} 覆盖）。"
+							+ " 查询 company_id+operator_id；**查无返回 data=[]**（成功空数组）。"
+							+ " data=员工行 32 键上限：toRow 24 键（shop_ids/distributor_ids JSON 数组解析、非法 null）"
+							+ "+ role_data（角色 8 键数组，role_id 升序，permission JSON 解析；distributor 非主账号"
+							+ "仅匹配首店铺角色）+ self_delivery_staff 条件 7 键（distributor_id/shop_id/staff_attribute/"
+							+ "staff_no/staff_type/payment_method/payment_fee；created/updated 被自配行覆盖）。"
+							+ "只读无副作用。",
+			operationId = "account.info",
+			parameters = {
+				@Parameter(name = "country_code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "语言标签（缺省 zh-CN；决定多语言覆盖表后缀）", example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=员工行（32 键上限见"
+								+ " CompanysEmployeeDetailRow）或查无空数组 []；参数失败也走 HTTP 200："
+								+ "data.status_code=422（id必填 / 无效的 operator_id / 参数 company_id 错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysEmployeeDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（基础 25 键全量 + role_data；自配条件键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"operator_id\":2,"
+															+ "\"mobile\":\"13800138000\",\"login_name\":\"staff01\","
+															+ "\"password\":null,\"eid\":null,\"passport_uid\":null,"
+															+ "\"operator_type\":\"staff\",\"shop_ids\":[],"
+															+ "\"distributor_ids\":[],\"company_id\":1,\"username\":\"张三\","
+															+ "\"head_portrait\":null,\"regionauth_id\":0,"
+															+ "\"split_ledger_info\":null,\"contact\":null,"
+															+ "\"is_disable\":false,\"adapay_open_account_time\":null,"
+															+ "\"dealer_parent_id\":null,\"is_dealer_main\":true,"
+															+ "\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"merchant_id\":0,\"is_merchant_main\":false,"
+															+ "\"is_distributor_main\":false,"
+															+ "\"role_data\":[{\"role_id\":3,\"company_id\":1,"
+															+ "\"distributor_id\":0,\"role_name\":\"运营\","
+															+ "\"role_source\":\"platform\",\"permission\":null,"
+															+ "\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "operator_id 非数字（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"无效的 operator_id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；双 JWT 均无/POS 占位 id 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【account.info】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "account.info")
 	@GetMapping(value = "/{operator_id}", name = "获取企业员工信息")
 	public ResponseEntity<ApiResult<Object>> getInfoData(
-			HttpServletRequest request, @PathVariable("operator_id") String operatorIdStr) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "员工账号 id（trim 解析 Long；空白报「id必填」、非数字报「无效的 operator_id」，均 HTTP 200+422；查无 data=[]）",
+					required = true, example = "2")
+					@PathVariable("operator_id") String operatorIdStr) {
 		if (!StringUtils.hasText(operatorIdStr)) {
 			throw new BadRequestException("id必填");
 		}
@@ -213,12 +354,160 @@ public class EmployeeController {
 		return jwt;
 	}
 
+	@Operation(
+			summary = "更改企业员工信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/空经 unauthorized=true 包装为 401001）。"
+							+ " 路径 operator_id 非数字报「无效的 operator_id」（HTTP 200+422）；"
+							+ "JWT company_id/operator_id 缺失报「缺少企业或账号信息」。"
+							+ " 双通道：@FlexibleBody DTO（EmployeeUpdateRequest，未知键忽略；**body 缺省按空 DTO**，"
+							+ "仍会重置 regionauth_id=0 并刷新 updated）。"
+							+ " 校验：password 复杂度（≥8 位两类组合）；operator_type=distributor 分支——平台 JWT 逐店"
+							+ "主账号冲突「店铺【{name}】已经有超级管理员！」并置 is_distributor_main=1，distributor JWT "
+							+ "非主账号须恰 1 店铺+至少 1 角色（「必须关联一个店铺！」「至少关联一个角色！」）、"
+							+ "当前账号查无「没有账号信息」、merchant_id 取当前账号值；**distributor JWT 恒忽略 distributor_ids**。"
+							+ " operator_type=self_delivery_staff 分支——5 键必填（配送员类型/编号/属性/结算方式/费用必填）、"
+							+ "编号公司内查重「配送员编号已存在！」、platform 类型追加自营店、非 distributor JWT 须关联店铺；"
+							+ "费用 ×100 存分。**operator_type 入参仅编排分支不改库值**。"
+							+ " 落库：查无「请选择要修改的账号」、跨公司「无权操作该账号」（200+403）；"
+							+ "手机号/账号名按类型查重（该手机号已被使用/该账号名已被使用；库中已有登录名忽略入参）；"
+							+ "密码 bcrypt；regionauth_id 缺省写 0；role_id 非 null 删除重建绑定；"
+							+ "self_delivery_staff 更新自配行。查无更新行「未查询到更新数据」。"
+							+ " 副作用（事务）：更新 operators/角色/自配行 + 多语言同步；**afterCommit** 置黑名单 token 缓存"
+							+ "+ 员工用户同步（synctype=update）。成功 data=更新后账号 25 键（is_* 转 0/1）。",
+			operationId = "account.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							description =
+									"更新字段（15 键均可选；self_delivery_staff 分支 5 键必填；未知键忽略；"
+											+ "JSON 与表单/同名 query 等价）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysEmployeeUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "update-basic",
+														summary = "改姓名/手机号/角色",
+														value =
+																"{\"username\":\"张三\",\"mobile\":\"13800138000\",\"role_id\":[\"3\"]}"),
+												@ExampleObject(
+														name = "update-delivery-staff",
+														summary = "自配员工（5 键必填 + 店铺关联）",
+														value =
+																"{\"operator_type\":\"self_delivery_staff\",\"staff_type\":\"distributor\",\"staff_no\":\"SD001\",\"staff_attribute\":\"full_time\",\"payment_method\":\"monthly\",\"payment_fee\":100,\"distributor_ids\":[{\"distributor_id\":12,\"name\":\"示例店铺\"}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=账号 25 键；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（无效的 operator_id / 缺少企业或账号信息 /"
+								+ " 密码至少8位以上… / 店铺【…】已经有超级管理员！/ 必须关联一个店铺！/ 至少关联一个角色！/"
+								+ " 没有账号信息 / 配送员类型必填 等 5 键 / 配送员编号已存在！/ 请选择要修改的账号 /"
+								+ " 该手机号已被使用 / 该账号名已被使用 / 未查询到更新数据）或 403（无权操作该账号）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysEmployeeUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 25 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"operator_id\":2,"
+															+ "\"company_id\":1,\"mobile\":\"13800138000\","
+															+ "\"login_name\":\"staff01\",\"username\":\"张三\","
+															+ "\"head_portrait\":null,\"password\":null,"
+															+ "\"operator_type\":\"staff\",\"eid\":null,\"passport_uid\":null,"
+															+ "\"shopex_bind_account\":null,\"distributor_ids\":[],"
+															+ "\"shop_ids\":[],\"regionauth_id\":0,\"contact\":null,"
+															+ "\"split_ledger_info\":null,\"adapay_open_account_time\":null,"
+															+ "\"merchant_id\":0,\"dealer_parent_id\":null,"
+															+ "\"is_dealer_main\":1,\"is_distributor_main\":0,"
+															+ "\"is_merchant_main\":0,\"is_disable\":0,"
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-password",
+											summary = "密码复杂度不足（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "跨公司越权（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"无权操作该账号\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。业务越权不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【account.update】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")；"
+								+ "含 DTO 绑定失败（类型不匹配）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "account.update")
 	@PatchMapping(value = "/{operator_id}", name = "更改企业员工信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateData(
-			HttpServletRequest request,
-			@PathVariable("operator_id") String operatorIdStr,
-			@FlexibleBody EmployeeUpdateRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "员工账号 id（trim 解析 Long；非数字报「无效的 operator_id」HTTP 200+422）",
+					required = true, example = "2")
+					@PathVariable("operator_id") String operatorIdStr,
+			@Parameter(hidden = true)
+					@FlexibleBody EmployeeUpdateRequest body) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
@@ -238,10 +527,111 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删除企业员工信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/空经 unauthorized=true 包装为 401001，"
+							+ "控制器抛固定英文文案亦被替换为 Unable to authenticate user.）。"
+							+ " 路径 operator_id：空白报「id必填」、非数字报「无效的 operator_id」（HTTP 200+422）；"
+							+ "JWT company_id/operator_id（snake 或 camel）缺失报「缺少企业或账号信息」（200+422）。"
+							+ " 业务：按 operator_id+company_id 查账号，查无报「请选择要删除的账号」（200+422）；"
+							+ "行 company_id 与 JWT 不符报「无权操作该账号」（**HTTP 200 + data.status_code=403**）。"
+							+ " 副作用（事务）：self_delivery_staff 类型先删自配员工行；删 employee_rel_roles 绑定"
+							+ "（**删除数 <1 报「删除账号失败」回滚**）；删 operators 行；**事务提交后**发布员工用户同步"
+							+ "（synctype=delete，含 mobile）；dealer 类型另记 adapay 操作日志（merchant+dealer 双条，"
+							+ "子账号用 dealer_parent_id）。成功 data 恒为空数组 []。",
+			operationId = "account.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=[]（恒空数组）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（id必填 / 无效的 operator_id /"
+								+ " 缺少企业或账号信息 / 请选择要删除的账号 / 删除账号失败）或 403（无权操作该账号）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysEmployeeDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "账号不存在（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"请选择要删除的账号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "跨公司越权（HTTP 仍 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"无权操作该账号\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 缺失经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。业务越权不走本形态（HTTP 200 + 403，见 200）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【account.delete】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常：GlobalExceptionHandler.handleException → ApiResult.fail(500, \"服务器内部错误\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "account.delete")
 	@DeleteMapping(value = "/{operator_id}", name = "删除企业员工信息")
 	public ResponseEntity<ApiResult<Object>> deleteData(
-			HttpServletRequest request, @PathVariable("operator_id") String operatorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "员工账号 id（trim 解析 Long；空白报「id必填」、非数字报「无效的 operator_id」，均 HTTP 200+422）",
+					required = true, example = "2")
+					@PathVariable("operator_id") String operatorId) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);

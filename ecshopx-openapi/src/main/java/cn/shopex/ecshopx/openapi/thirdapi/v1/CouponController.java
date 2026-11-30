@@ -41,6 +41,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -84,7 +85,24 @@ public class CouponController extends OpenapiBaseController {
 							+ " 均缺省时券归属 user_id=0。校验：券模板存在、end_time 未过期、库存充足、code 未被领取；"
 							+ " 重复领取返回 status=fail 且 code=E0000（PHP 旧契约）。"
 							+ " 副作用：写库 user_discount 一条；无异步/第三方调用。",
-			operationId = "ecx.coupon.create")
+			operationId = "ecx.coupon.create",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxCouponCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "coupon-create",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"code\":\"CODE-1\",\"start_time\":\"1764115200\","
+																			+ "\"end_time\":\"1766707200\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -126,6 +144,7 @@ public class CouponController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.coupon.create", name = "开放接口云店优惠券发放")
 	public OpenapiEnvelope userGetCard(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -166,15 +185,7 @@ public class CouponController extends OpenapiBaseController {
 											+ "outer_crm_userid 未提供时生效，两者均缺省时券归属 user_id=0")
 					@RequestParam(name = "user_id", required = false)
 					String userIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxCouponCreateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -219,7 +230,24 @@ public class CouponController extends OpenapiBaseController {
 							+ " body 无该键时读 query。start_time/end_time 必填非空白，但非整数不报错、按 0 写入"
 							+ "（parseIntFlexible）；本接口不校验时间是否已过期。"
 							+ " 副作用：写库更新 user_discount 的 begin_date/end_date；无异步/第三方调用。",
-			operationId = "ecx.coupon.update")
+			operationId = "ecx.coupon.update",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxCouponUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "coupon-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"code\":\"CODE-1\",\"start_time\":\"1764115200\","
+																			+ "\"end_time\":\"1766707200\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -260,6 +288,7 @@ public class CouponController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.coupon.update", name = "开放接口优惠券有效期更新")
 	public OpenapiEnvelope updateUserCard(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -291,15 +320,7 @@ public class CouponController extends OpenapiBaseController {
 							example = "1766707200")
 					@RequestParam(name = "end_time", required = false)
 					String endTimeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxCouponUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -331,7 +352,24 @@ public class CouponController extends OpenapiBaseController {
 							+ "（含全部店铺的券）；page_no 与 page_size 键成对存在才分页，否则返回全部；"
 							+ " 分页参数非整数返回 status=fail 且 code=E0000（PHP 旧契约）。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.coupon.list")
+			operationId = "ecx.coupon.list",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxCouponListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "coupon-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"distributor_id\":\"5\",\"page_no\":\"1\","
+																			+ "\"page_size\":\"20\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -377,6 +415,7 @@ public class CouponController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.coupon.list", name = "开放接口优惠券列表")
 	public OpenapiEnvelope getCouponList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -395,15 +434,7 @@ public class CouponController extends OpenapiBaseController {
 			@Parameter(description = "每页条数；与 page_no 键成对存在才分页；非整数报错（body 同名键优先）", example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxCouponListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -437,7 +468,22 @@ public class CouponController extends OpenapiBaseController {
 							+ " 副作用：更新 user_discount（status/consume_source/consume_outer_str=第三方核销）；"
 							+ " 更新成功后写 user_discount_logs 核销日志（used_status=consume，shop_name=微商城）；"
 							+ " 券绑定导购时递增导购券统计 pay_num；尽力发送微信小程序订阅消息 cardUsedSucc（失败忽略，不影响结果）。",
-			operationId = "ecx.coupon.verify")
+			operationId = "ecx.coupon.verify",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxCouponVerifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "coupon-verify",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"coupon_code\":\"CODE-1\",\"coupon_status\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -480,6 +526,7 @@ public class CouponController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.coupon.verify", name = "开放接口优惠券状态更新")
 	public OpenapiEnvelope userConsumeCard(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -498,15 +545,7 @@ public class CouponController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "coupon_status", required = false)
 					String couponStatusParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxCouponVerifyBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

@@ -139,4 +139,18 @@ public class AdapayCorpMemberModifyBodyDoc {
 			requiredMode = Schema.RequiredMode.REQUIRED,
 			example = "示例科技有限公司")
 	public String card_name;
+
+	@Schema(
+			description =
+					"开户附件（multipart 文件 part）；可选；上传时仅 .zip 扩展名（否则「文件类型不符合要求」）、"
+							+ "大小 <8.5MiB（≥ 报「附件不能超过8M」）；上传成功后替换 attach_file 路径",
+			type = "string",
+			format = "binary")
+	public String attach_file;
+
+	@Schema(
+			description = "确认函附件（multipart 文件 part）；可选；仅校验大小 <8.5MiB；本流程不落库该文件",
+			type = "string",
+			format = "binary")
+	public String confirm_letter_file;
 }

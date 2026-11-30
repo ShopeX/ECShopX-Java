@@ -41,6 +41,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -92,7 +93,31 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 INSERT/UPDATE shop_salesperson（name/mobile 加密存储）+ 重建"
 							+ " shop_rel_salesperson 店铺关联（store_type=distributor）；无异步、无第三方调用。",
-			operationId = "ecx.salesperson.push.v1")
+			operationId = "ecx.salesperson.push.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道（mobile/salesperson_avatar/NewUserID 取原始值），"
+											+ "校验与 upsert 语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxSalespersonPushBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "salesperson-push",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"salesperson_name\":\"导购员甲\",\"employee_status\":\"1\","
+																			+ "\"mobile\":\"13800000000\",\"work_userid\":\"work-u\","
+																			+ "\"salesperson_status\":\"1\",\"store_bn\":\"S01\","
+																			+ "\"salesperson_job\":\"店长\","
+																			+ "\"salesperson_avatar\":\"https://example.test/avatar.jpg\","
+																			+ "\"NewUserID\":\"work-z\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -154,6 +179,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.salesperson.push", name = "新增编辑导购员同步")
 	public OpenapiEnvelope pushSalesperson(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -215,18 +241,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							example = "work-z")
 					@RequestParam(name = "NewUserID", required = false)
 					String newUserIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道（mobile/salesperson_avatar/NewUserID 取原始值），"
-											+ "校验与 upsert 语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxSalespersonPushBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -261,7 +276,24 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.salesperson.bathStatusUpdate, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：批量 UPDATE shop_salesperson.is_valid；无异步、无第三方调用、无事务注解。",
-			operationId = "ecx.salesperson.bathStatusUpdate.v1")
+			operationId = "ecx.salesperson.bathStatusUpdate.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxSalespersonBathStatusUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "salesperson-bath-status",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"employee_number\":\"work-u\",\"salesperson_status\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -295,6 +327,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.salesperson.bathStatusUpdate", name = "批量更新导购状态")
 	public OpenapiEnvelope bathUpdateSalespersonStatus(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -311,16 +344,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "salesperson_status", required = false)
 					String salespersonStatusParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxSalespersonBathStatusUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -344,7 +368,23 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 DELETE 两表（AdminSalespersonDeleteService，rollbackFor=Exception）；"
 							+ " 无异步、无第三方调用。",
-			operationId = "ecx.salesperson.destroy.v1")
+			operationId = "ecx.salesperson.destroy.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；employee_number 与 query 同名双通道，body 含键时优先",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxSalespersonDestroyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "salesperson-destroy",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"employee_number\":\"work-u\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -378,6 +418,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.salesperson.destroy", name = "删除导购")
 	public OpenapiEnvelope destroySalesperson(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -389,16 +430,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							example = "work-u")
 					@RequestParam(name = "employee_number", required = false)
 					String employeeNumberParam,
-			@RequestBody(
-							description = "可选 JSON body；employee_number 与 query 同名双通道，body 含键时优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxSalespersonDestroyBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -423,7 +455,24 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：DELETE/INSERT shop_rel_salesperson（重绑走 TransactionTemplate；0 清空分支单条 DELETE 无显式事务）；"
 							+ " 不写 shop_salesperson；无异步、无第三方调用。",
-			operationId = "ecx.salesperson.updateStores.v1")
+			operationId = "ecx.salesperson.updateStores.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先；store_bn 分支语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxSalespersonUpdateStoresBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "salesperson-update-stores",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"employee_number\":\"work-u\",\"store_bn\":\"S01\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -462,6 +511,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.salesperson.updateStores", name = "更新导购绑定店铺")
 	public OpenapiEnvelope updateSalespersonStores(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -480,16 +530,7 @@ public class ShopSalespersonController extends OpenapiBaseController {
 							example = "S01")
 					@RequestParam(name = "store_bn", required = false)
 					String storeBnParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先；store_bn 分支语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxSalespersonUpdateStoresBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

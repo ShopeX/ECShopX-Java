@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -67,7 +68,23 @@ public class OrderController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.order.list, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 参数双通道（body 含键优先）；body unionid 须为字符串。只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.order.list.v1")
+			operationId = "ecx.order.list.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先；unionid 须为字符串类型",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"unionid\":\"union-test\",\"mobile\":\"13800000000\","
+																			+ "\"page\":\"1\",\"page_size\":\"10\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -115,6 +132,7 @@ public class OrderController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.list", name = "开放接口会员订单列表")
 	public OpenapiEnvelope list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -138,14 +156,7 @@ public class OrderController extends OpenapiBaseController {
 							example = "10")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先；unionid 须为字符串类型",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxOrderListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

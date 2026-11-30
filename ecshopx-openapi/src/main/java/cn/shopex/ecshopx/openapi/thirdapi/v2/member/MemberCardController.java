@@ -32,6 +32,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -112,6 +113,7 @@ public class MemberCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_card.detail", name = "开放接口查询会员卡基础设置")
 	public Map<String, Object> detail(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyId(request);
@@ -131,7 +133,27 @@ public class MemberCardController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_card.update,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：INSERT 或 UPDATE membercard 单行（无显式事务）；无异步、无第三方调用。",
-			operationId = "ecx.member_card.update.v2")
+			operationId = "ecx.member_card.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；5 键与 query 同名双通道（body 含键优先，键存在性 PATCH，"
+											+ "null 转空串可清空）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberCardUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-card-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"brand_name\":\"FixtureBrand\",\"title\":\"Gold\","
+																			+ "\"color\":\"Color010\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -159,6 +181,7 @@ public class MemberCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member_card.update", name = "开放接口修改会员卡基础设置")
 	public Void update(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -187,18 +210,7 @@ public class MemberCardController extends OpenapiBaseController {
 							example = "https://example.test/key.jpg")
 					@RequestParam(name = "background_pic_url", required = false)
 					String backgroundPicUrlParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；5 键与 query 同名双通道（body 含键优先，键存在性 PATCH，"
-											+ "null 转空串可清空）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberCardUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

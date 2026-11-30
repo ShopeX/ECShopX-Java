@@ -41,6 +41,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -99,6 +100,7 @@ public class JurisdictionController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4007\",\"message\":\"找不到方法\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.jurisdiction.role")
 	public OpenapiEnvelope role() {
 		return OpenapiEnvelope.fail("E4007", "找不到方法", null);
@@ -116,7 +118,26 @@ public class JurisdictionController extends OpenapiBaseController {
 							+ " type 仅 \"staff\" 查库；非 staff 或查无记录返回 status=fail, code=E0001「操作失败」，"
 							+ " 且 data 为空数组 []（非 null）。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.jurisdiction.getuser")
+			operationId = "ecx.jurisdiction.getuser",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxJurisdictionGetuserBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "jurisdiction-getuser",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800000000\",\"type\":\"staff\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -161,6 +182,7 @@ public class JurisdictionController extends OpenapiBaseController {
 															+ "\"data\":{\"method\":\"ecx.jurisdiction.getuser\"}}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.jurisdiction.getuser")
 	public OpenapiEnvelope getuser(
 			@Parameter(description = "员工手机号（operators.mobile 精确匹配）（body 同名键优先）", example = "13800000000")
@@ -173,18 +195,7 @@ public class JurisdictionController extends OpenapiBaseController {
 							example = "staff")
 					@RequestParam(name = "type", required = false)
 					String typeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxJurisdictionGetuserBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		String mobile = OpenapiRequestParams.mergeString(mobileParam, body, "mobile");
@@ -211,7 +222,27 @@ public class JurisdictionController extends OpenapiBaseController {
 							+ " 失败两形态：E0001「操作失败」+ data={status:false,message:原因}；"
 							+ " 或 status=fail 且 code=E0000（账号已开通/未查询到更新数据等，PHP 旧契约）+ data=null。"
 							+ " 副作用：写库 operators（admin 开通另写 companys 与 demo license）；admin 开通有异步事件；无第三方调用。",
-			operationId = "ecx.jurisdiction.sysuser")
+			operationId = "ecx.jurisdiction.sysuser",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxJurisdictionSysuserBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "jurisdiction-sysuser",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"shopexid\":\"13800000000\",\"mobile\":\"13900000000\","
+																			+ "\"operator_type\":\"staff\",\"username\":\"张三\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -253,6 +284,7 @@ public class JurisdictionController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.jurisdiction.sysuser")
 	public OpenapiEnvelope sysuser(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -285,18 +317,7 @@ public class JurisdictionController extends OpenapiBaseController {
 			@Parameter(description = "Passport UID（admin 开通流程写入）（body 同名键优先）")
 					@RequestParam(name = "passport_uid", required = false)
 					String passportUidParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxJurisdictionSysuserBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

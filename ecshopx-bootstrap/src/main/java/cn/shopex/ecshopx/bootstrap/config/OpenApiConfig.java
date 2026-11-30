@@ -18,10 +18,13 @@ package cn.shopex.ecshopx.bootstrap.config;
 
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -91,10 +94,7 @@ public class OpenApiConfig {
 				.group(GROUP_ADMIN)
 				.displayName("Admin")
 				.addOpenApiMethodFilter(OpenApiConfig::isAdminController)
-				.addOperationCustomizer((operation, handlerMethod) -> {
-					operation.addSecurityItem(new SecurityRequirement().addList(SCHEME_ADMIN_BEARER));
-					return operation;
-				})
+				.addOperationCustomizer((operation, handlerMethod) -> addSecurity(operation, SCHEME_ADMIN_BEARER))
 				.build();
 	}
 
@@ -104,10 +104,7 @@ public class OpenApiConfig {
 				.group(GROUP_FRONT)
 				.displayName("Front")
 				.addOpenApiMethodFilter(OpenApiConfig::isFrontController)
-				.addOperationCustomizer((operation, handlerMethod) -> {
-					operation.addSecurityItem(new SecurityRequirement().addList(SCHEME_FRONT_TOKEN));
-					return operation;
-				})
+				.addOperationCustomizer((operation, handlerMethod) -> addSecurity(operation, SCHEME_FRONT_TOKEN))
 				.build();
 	}
 
@@ -118,11 +115,27 @@ public class OpenApiConfig {
 				.displayName("OpenAPI")
 				.pathsToMatch("/api/openapi/**")
 				.addOpenApiMethodFilter(OpenApiConfig::isOpenapiController)
-				.addOperationCustomizer((operation, handlerMethod) -> {
-					operation.addSecurityItem(new SecurityRequirement().addList(SCHEME_OPENAPI_SIGN));
-					return operation;
-				})
+				.addOperationCustomizer((operation, handlerMethod) -> addSecurity(operation, SCHEME_OPENAPI_SIGN))
 				.build();
+	}
+
+	/**
+	 * 为 operation 追加鉴权面。
+	 *
+	 * <p>空 {@code @SecurityRequirements} 会让 springdoc 把 security 设为不可变的
+	 * {@code Collections.emptyList()}（表示公开端点）：此时保持 security: [] 原样，
+	 * 不追加鉴权面；其余情况复制到可变列表后再追加，避免对不可变列表调用 add 抛出
+	 * {@code UnsupportedOperationException}。
+	 */
+	private static Operation addSecurity(Operation operation, String scheme) {
+		List<SecurityRequirement> existing = operation.getSecurity();
+		if (existing != null && existing.isEmpty()) {
+			return operation;
+		}
+		List<SecurityRequirement> security = existing == null ? new ArrayList<>() : new ArrayList<>(existing);
+		security.add(new SecurityRequirement().addList(scheme));
+		operation.setSecurity(security);
+		return operation;
 	}
 
 	private static boolean isAdminController(Method method) {

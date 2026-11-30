@@ -43,6 +43,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -136,10 +137,11 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.item.category.get", name = "开放接口查询商品分类列表")
 	public List<Map<String, Object>> getItemCategoryList(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
 		return itemCategoryListPort.getItemCategoryList(companyId);
 	}
@@ -201,10 +203,11 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.item.maincategory.get", name = "开放接口查询商品主类目列表")
 	public List<Map<String, Object>> getItemMainCategoryList(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
 		return itemCategoryListPort.getItemMainCategoryList(companyId);
 	}
@@ -220,6 +223,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							+ " 条件键 goods_params（attribute_type=item_params）/goods_spec（其余类型，attribute_id 倒序），"
 							+ " 属性行 8 键 + attribute_values 嵌套（total_count 字符串 + list 7 键/值，sort 升序 LIMIT 100）。"
 							+ " DB 异常 E5000 透传。category originalString 双通道。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.maincategory.detail.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -283,6 +287,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.item.maincategory.detail.get", name = "开放接口获取商品主类目详情")
 	public Object getItemMainCategoryDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -292,16 +297,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							example = "HP->上衣->HP")
 					@RequestParam(name = "category", required = false)
 					String categoryParam,
-			@RequestBody(
-							description = "可选 JSON body；category 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemMaincategoryDetailGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -323,7 +319,25 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.category.add, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional 内 INSERT items_category + path 回填 + zh-CN 分表写；无异步、无第三方。",
-			operationId = "ecx.item.category.add.v2")
+			operationId = "ecx.item.category.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；层级语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemCategoryAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-category-add",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"category_name\":\"聚合测试类目\",\"sort\":\"1\","
+																			+ "\"image_url\":\"/fixtures/logo.png\",\"parent_id\":\"0\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -369,6 +383,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.item.category.add", name = "开放接口新增商品分类")
 	public Map<String, Object> createItemCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -392,16 +407,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							example = "0")
 					@RequestParam(name = "parent_id", required = false)
 					String parentIdParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；层级语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemCategoryAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -428,7 +434,25 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.category.update, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE items_category（部分字段）+ zh-CN 分表 upsert + 条件性开放平台类目同步事件。",
-			operationId = "ecx.item.category.update.v2")
+			operationId = "ecx.item.category.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；校验见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemCategoryUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-category-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"category_id\":\"1\",\"category_name\":\"聚合测试类目\","
+																			+ "\"sort\":\"1\",\"image_url\":\"/fixtures/logo.png\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -474,6 +498,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.item.category.update", name = "开放接口更新商品分类")
 	public Map<String, Object> updateItemCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -495,16 +520,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 			@Parameter(description = "分类图片 URL；可选，键不存在不改动（body 同名键优先）", example = "/fixtures/logo.png")
 					@RequestParam(name = "image_url", required = false)
 					String imageUrlParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；校验见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemCategoryUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -530,7 +546,23 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.category.delete, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：DELETE items_rel_cats 关联行 + items_category（自身/子/孙）；无异步、无第三方调用。",
-			operationId = "ecx.item.category.delete.v2")
+			operationId = "ecx.item.category.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；category_id 与 query 同名双通道（取原始值）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemCategoryDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-category-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"category_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -570,6 +602,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.item.category.delete", name = "开放接口删除商品分类")
 	public Map<String, Object> deleteItemCategory(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -579,16 +612,7 @@ public class ItemsCategoryController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "category_id", required = false)
 					String categoryIdParam,
-			@RequestBody(
-							description = "可选 JSON body；category_id 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemCategoryDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

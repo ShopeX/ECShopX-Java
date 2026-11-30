@@ -33,6 +33,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -65,7 +66,8 @@ public class DeliveryController extends OpenapiBaseController {
 							+ "（status=0「未发货」，delivery_id 等 5 键为空字符串；其 items[].num 为订单行总 num，"
 							+ " items_num 为余量合计）。delivery_num 只计真实发货单。"
 							+ " order_id 非整数或无此单不报错——返回成功空结果（delivery_num=0、list=[]）。"
-							+ " 副作用：无（只读）。失败 HTTP 仍 200：仅 E5001「请填写订单编号」，data=null。",
+							+ " 副作用：无（只读）。失败 HTTP 仍 200：仅 E5001「请填写订单编号」，data=null。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。",
 			operationId = "ecx.order.deliver.get.v2")
 	@ApiResponses({
 		@ApiResponse(
@@ -127,10 +129,7 @@ public class DeliveryController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "GET 可选 JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderDeliverGetBodyDoc.class)))
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.order.deliver.get", name = "开放接口订单发货单列表")
 	public Map<String, Object> getOrderDeliveryList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -163,7 +162,23 @@ public class DeliveryController extends OpenapiBaseController {
 							+ " SaasErp 订单同步与第三方交易更新。"
 							+ " 失败 HTTP 仍 200：E5002 item_info 格式错误 / E5001 参数缺失 / E5301 订单不存在 /"
 							+ " E5312 重复发货 / E5310 处理失败（文案见 EcxOrderDeliverFailEnvelopeDoc），data=null。",
-			operationId = "ecx.order.deliver.v2")
+			operationId = "ecx.order.deliver.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先；item_info 可直接传 JSON 数组）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderDeliverBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-deliver-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"order_id\":\"100\",\"item_info\":[{\"name\":\"Item-A\","
+																			+ "\"sku_id\":\"SKU-A\",\"qty\":1}],\"lc_code\":\"SF\","
+																			+ "\"l_code\":\"SFTRACK001\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -238,10 +253,7 @@ public class DeliveryController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先；item_info 可直接传 JSON 数组）",
-			content = @Content(schema = @Schema(implementation = EcxOrderDeliverBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.deliver", name = "开放接口订单发货")
 	public Map<String, Object> createDelivery(
 			@Parameter(hidden = true) HttpServletRequest request,

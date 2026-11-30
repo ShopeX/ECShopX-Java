@@ -1,0 +1,43 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.bspay.api.admin.v1.doc;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * 仅 OpenAPI 文档；导出交易单列表成功信封，对应运行时 {@code ApiResult.ok(Map.of("status", true))}
+ * （受理即返回，文件由异步导出任务生成）。提现导出共用同形态。
+ */
+@Schema(name = "BsPayExportSuccessEnvelope")
+public class BsPayExportSuccessEnvelopeDoc {
+
+	@Schema(description = "业务码，成功固定 200", example = "200")
+	public Integer code;
+
+	@Schema(description = "提示文案，成功固定 success", example = "success")
+	public String msg;
+
+	@Schema(description = "受理结果")
+	public BsPayExportDataDoc data;
+
+	@Schema(name = "BsPayExportData")
+	public static class BsPayExportDataDoc {
+
+		@Schema(description = "受理状态，成功固定 true（导出任务已投递）", example = "true")
+		public Boolean status;
+	}
+}

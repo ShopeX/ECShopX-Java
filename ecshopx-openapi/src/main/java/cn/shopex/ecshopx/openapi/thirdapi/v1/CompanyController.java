@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -61,7 +62,22 @@ public class CompanyController extends OpenapiBaseController {
 							+ " country_code 双通道：body 含该键时以 body 为准（null/空白不回退 query），"
 							+ " body 无该键时读 query；均缺省 zh-CN。"
 							+ " 只读（仅读 Redis wxShopsSetting），无写库/异步/第三方副作用。",
-			operationId = "ecx.company.info")
+			operationId = "ecx.company.info",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；仅读取 country_code。含该键时优先于 query"
+											+ "（值为 null/空白视为未提供且不回退 query，最终默认 zh-CN）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxCompanyInfoBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "company-info",
+															summary = "指定语言切片",
+															value = "{\"country_code\":\"zh-CN\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -100,6 +116,7 @@ public class CompanyController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.company.info", name = "开放接口获取云店基本信息")
 	public OpenapiEnvelope getInfo(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -110,15 +127,7 @@ public class CompanyController extends OpenapiBaseController {
 							example = "zh-CN")
 					@RequestParam(name = "country_code", required = false)
 					String countryCodeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；仅读取 country_code。含该键时优先于 query"
-											+ "（值为 null/空白视为未提供且不回退 query，最终默认 zh-CN）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxCompanyInfoBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

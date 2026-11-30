@@ -38,6 +38,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -83,7 +84,25 @@ public class WxappController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.wxapp.qrcode, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：写 Redis 分享参数 + 调用微信第三方接口；无写库、无异步。",
-			operationId = "ecx.wxapp.qrcode.v1")
+			operationId = "ecx.wxapp.qrcode.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值不 trim）；校验规则见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxWxappQrcodeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "wxapp-qrcode",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"path_type\":\"goods_detail\",\"scene\":{\"id\":1001},"
+																			+ "\"width\":\"430\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -132,6 +151,7 @@ public class WxappController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(
 			value = "/ecx.wxapp.qrcode",
 			name = "开放接口获取导购任务小程序码",
@@ -165,16 +185,7 @@ public class WxappController extends OpenapiBaseController {
 							example = "430")
 					@RequestParam(name = "width", required = false)
 					String widthParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值不 trim）；校验规则见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxWxappQrcodeBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -204,7 +215,25 @@ public class WxappController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.wxapp.shoplist, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.wxapp.shoplist.v1")
+			operationId = "ecx.wxapp.shoplist.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值不 trim）；校验与时间语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxWxappShopListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "wxapp-shoplist",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"page\":\"1\",\"pageSize\":\"50\","
+																			+ "\"start_time\":\"2020-09-13\",\"end_time\":\"2023-11-15\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -250,6 +279,7 @@ public class WxappController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.wxapp.shoplist", name = "开放接口获取微信店铺数据")
 	public OpenapiEnvelope getWxShopLists(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -278,16 +308,7 @@ public class WxappController extends OpenapiBaseController {
 							example = "2023-11-15")
 					@RequestParam(name = "end_time", required = false)
 					String endTimeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值不 trim）；校验与时间语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxWxappShopListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -352,6 +373,7 @@ public class WxappController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.weappid.get", name = "开放接口获取yykweishop模板appid")
 	public OpenapiEnvelope getWeappId(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyId(request);

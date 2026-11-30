@@ -38,6 +38,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -83,6 +84,7 @@ public class MemberPointController extends OpenapiBaseController {
 							+ " description 拼接（**支出分支源码缺陷拼 -income，纯支出显示 -0**）/"
 							+ " increase_point/decrease_point/record（type=13 取 operater_remark 否则 point_desc）/"
 							+ " order_id/external_id/created 格式化时间。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_point_log.list,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -141,6 +143,7 @@ public class MemberPointController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_point_log.list", name = "开放接口查询会员积分历史记录")
 	public Map<String, Object> list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -169,16 +172,7 @@ public class MemberPointController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；5 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberPointLogListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -217,6 +211,7 @@ public class MemberPointController extends OpenapiBaseController {
 							+ " point_member 按 (company_id, user_id) LIMIT 1 读 point，"
 							+ " 会员查无/无积分账户/point null 均返回 point=0（仍 success）。"
 							+ " data 单键 {point: 整型}。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member_point.detail,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -267,6 +262,7 @@ public class MemberPointController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_point.detail", name = "开放接口查询会员可用积分")
 	public Map<String, Object> detail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -276,16 +272,7 @@ public class MemberPointController extends OpenapiBaseController {
 							example = "13800138000")
 					@RequestParam(name = "mobile", required = false)
 					String mobileParam,
-			@RequestBody(
-							description = "可选 JSON body；mobile 与 query 同名双通道（body 含键优先，值 null 视为未传）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberPointDetailBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -313,7 +300,27 @@ public class MemberPointController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional UPDATE point_member.point + INSERT point_member_log +"
 							+ " 条件性第三方调用（达摩 CRM 积分变更 / 数云积分同步与推送）。",
-			operationId = "ecx.member_point.update.v2")
+			operationId = "ecx.member_point.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；5 键与 query 同名双通道（body 含键取原值）；"
+											+ "互斥/必填/第三方分支语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberPointUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-point-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"increase_point\":\"3\","
+																			+ "\"record\":\"开放接口调整\",\"external_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -365,6 +372,7 @@ public class MemberPointController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.member_point.update", name = "开放接口修改会员积分")
 	public Void update(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -395,18 +403,7 @@ public class MemberPointController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "external_id", required = false)
 					String externalIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；5 键与 query 同名双通道（body 含键取原值）；"
-											+ "互斥/必填/第三方分支语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberPointUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

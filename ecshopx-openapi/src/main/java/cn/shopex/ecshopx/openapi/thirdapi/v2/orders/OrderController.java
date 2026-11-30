@@ -66,6 +66,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -133,7 +134,22 @@ public class OrderController extends OpenapiBaseController {
 							+ " page_size>0 才 LIMIT/OFFSET，无上下限校验（page≤0 → 负 OFFSET SQL 错误 → HTTP 500）。"
 							+ " 信封显式构造：message 按 count 判定（≤0「成功」，>0「操作成功」）。副作用：无（只读）。"
 							+ " 失败 HTTP 仍 200：E0001（请填写unionid/请填写正确的手机号/unionid或者手机号必填/会员信息获取失败），data=null。",
-			operationId = "ecx.order.list.v2")
+			operationId = "ecx.order.list.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-list-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"unionid\":\"oX1vU0abcDEF123456\",\"mobile\":\"13800138000\","
+																			+ "\"page\":\"1\",\"page_size\":\"10\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -195,10 +211,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderListBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.list", name = "开放接口会员订单列表")
 	public OpenapiEnvelope list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -269,7 +282,21 @@ public class OrderController extends OpenapiBaseController {
 							+ " 事务提交后异步上报微信小程序发货（ziti/batch/全部发货），有成功交易时同步分发第三方交易更新。"
 							+ " 失败 HTTP 仍 200：E5001 参数缺失 / E5301 订单或自提单不存在 / E5310 处理失败"
 							+ "（文案见 EcxOrderWriteoffFailEnvelopeDoc），data=null。",
-			operationId = "ecx.order.writeoff.v2")
+			operationId = "ecx.order.writeoff.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderWriteoffBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-writeoff",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"order_id\":\"501\",\"pickupcode\":\"760773986531\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -326,10 +353,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderWriteoffBodyDoc.class)))
+	@SecurityRequirements
 	@Activated(routeAlias = "order.writeoff.set")
 	@PostMapping(value = "/ecx.order.writeoff", name = "开放接口自提订单核销")
 	public Map<String, Object> orderWriteoff(
@@ -369,7 +393,8 @@ public class OrderController extends OpenapiBaseController {
 							+ " 非法格式静默为 0。mobile 查无会员 → 成功空数组 data=[]（非分页结构）。"
 							+ " shop_code 查询无 company_id 条件（按现状记录）。"
 							+ " 分页：page≥1、page_size∈[20,499]，原始解析值 ≥500 报 E0001。"
-							+ " 副作用：无（只读）。失败 HTTP 仍 200：E0001 分页参数错误，data=null。",
+							+ " 副作用：无（只读）。失败 HTTP 仍 200：E0001 分页参数错误，data=null。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。",
 			operationId = "ecx.orders.incr.get.v2")
 	@ApiResponses({
 		@ApiResponse(
@@ -436,10 +461,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "GET 可选 JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrdersIncrGetBodyDoc.class)))
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.orders.incr.get", name = "开放接口增量订单搜索")
 	public Object getIncrOrderList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -573,6 +595,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.order.cancel.reasons.get", name = "开放接口订单取消原因列表")
 	public Map<String, String> getCancelReasons(@Parameter(hidden = true) HttpServletRequest request) {
 		return cancelReasonsPort.listAllAsStringKeyMap();
@@ -590,6 +613,7 @@ public class OrderController extends OpenapiBaseController {
 							+ "系统时区格式化 yyyy-MM-dd HH:mm:ss），空/非纯数字/解析失败按 epoch 0 格式化；"
 							+ "order_id/mch_id 可空 null 透传。"
 							+ " 返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.trades.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读（count + 分页 SELECT），无写库/异步/第三方副作用。",
@@ -653,6 +677,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.trades.get", name = "开放接口交易单列表")
 	public Map<String, Object> getTradeList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -664,16 +689,7 @@ public class OrderController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxTradesGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -695,6 +711,7 @@ public class OrderController extends OpenapiBaseController {
 							+ "update_time 空/≤0 为空串。name 经 zh-CN 语言分片覆盖（locale 固定 zh-CN），"
 							+ "有非空覆盖时另携条件键 name_lang={\"zh-CN\":覆盖名}。"
 							+ " 返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.shipping.templates.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -768,6 +785,7 @@ public class OrderController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.shipping.templates.get", name = "开放接口运费模板列表")
 	public Map<String, Object> getShippingtemplates(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -779,16 +797,7 @@ public class OrderController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxShippingTemplatesGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -807,6 +816,7 @@ public class OrderController extends OpenapiBaseController {
 							+ " data 恒为数组，首项固定 {corp_code:OTHER, corp_name:其他}；后续项仅 2 键"
 							+ " corp_code/corp_name（字典 null 值转空串），按物流字典行序。"
 							+ " 无已开启公司时仅返回 OTHER 一项。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 错误面：直连 internal 无鉴权上下文 HTTP 200 E4004 未授权；"
 							+ " company_id 超 Integer.MAX → HTTP 400 ApiResult{code:400,msg:参数错误}（非信封，"
 							+ " GlobalExceptionHandler 兜底）；其他未处理异常（如 DB 故障）→ HTTP 500"
@@ -881,6 +891,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.logistics.enabled.get", name = "开放接口开启物流公司列表")
 	public List<Map<String, Object>> getEnabledLogisticsList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -894,16 +905,7 @@ public class OrderController extends OpenapiBaseController {
 							example = "0")
 					@RequestParam(name = "supplier_id", required = false)
 					String supplierIdParam,
-			@RequestBody(
-							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先）；宽松解析语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxLogisticsEnabledGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -927,7 +929,25 @@ public class OrderController extends OpenapiBaseController {
 							+ " 落 shop_reject_reason，主单取消状态置 FAILS、写流程日志；达达单（dada_status=5）重新下发达达并置 1；"
 							+ " 事务提交后异步分发 SaasErp 退款取消与旺店通取消事件。"
 							+ " 失败 HTTP 仍 200：E5001 参数缺失 / E5310 处理失败（下游文案经映射表转换，见 EcxOrderCancelConfirmFailEnvelopeDoc），data=null。",
-			operationId = "ecx.order.cancel.confirm.v2")
+			operationId = "ecx.order.cancel.confirm.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxOrderCancelConfirmBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-cancel-confirm",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"order_id\":\"100\",\"cancel_handle\":\"1\","
+																			+ "\"reject_reason\":\"档期已满\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -988,10 +1008,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderCancelConfirmBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.cancel.confirm", name = "开放接口确认订单取消审核")
 	public Map<String, Object> confirmCancel(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1040,7 +1057,22 @@ public class OrderController extends OpenapiBaseController {
 							+ " 发票状态置 cancel、写订单流程日志（operator_type=openapi、cancel_from=shop）；"
 							+ " PAYED 时同步发布 SaasErp 退款事件与聚水潭/旺店通 ERP 取消分发，事务提交后异步分发退款与订单取消事件。"
 							+ " 失败 HTTP 仍 200：E5001 参数缺失 / E5301 订单不存在 / E5310 处理失败（下游异常 message 透传），data=null。",
-			operationId = "ecx.order.cancel.v2")
+			operationId = "ecx.order.cancel.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxOrderCancelBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "order-cancel",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"order_id\":\"100\",\"cancel_reason_id\":\"1\","
+																			+ "\"cancel_reason\":\"客户电话要求取消\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -1096,10 +1128,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderCancelBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.order.cancel", name = "开放接口取消订单")
 	public Map<String, Object> orderCancel(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1148,7 +1177,8 @@ public class OrderController extends OpenapiBaseController {
 							+ " 副作用：无（只读，含 Redis 读）。"
 							+ " 失败：HTTP 200 信封 E0001（请填写订单编号/订单相应的明细不存在）、"
 							+ " E0000+status=fail（订单号为{id}的订单不存在，PHP 零码契约）；"
-							+ " order_id 非整数 → HTTP 400 ApiResult{code:400,msg:参数错误}（非信封）。",
+							+ " order_id 非整数 → HTTP 400 ApiResult{code:400,msg:参数错误}（非信封）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。",
 			operationId = "ecx.order.get.v2")
 	@ApiResponses({
 		@ApiResponse(
@@ -1229,10 +1259,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "GET 可选 JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrderGetBodyDoc.class)))
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.order.get", name = "开放接口订单详情")
 	public Map<String, Object> getDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1272,7 +1299,8 @@ public class OrderController extends OpenapiBaseController {
 							+ " 非法格式静默为 0。mobile 查无会员 → 成功空数组 data=[]（非分页结构）。"
 							+ " shop_code 查询无 company_id 条件（按现状记录）。"
 							+ " 分页：page≥1、page_size∈[20,499]，原始解析值 ≥500 报 E0001；非整数文本静默回退默认（不报错）。"
-							+ " 副作用：无（只读）。失败 HTTP 仍 200：仅 E0001「每页的大小最大为500！」，data=null。",
+							+ " 副作用：无（只读）。失败 HTTP 仍 200：仅 E0001「每页的大小最大为500！」，data=null。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。",
 			operationId = "ecx.orders.sold.get.v2")
 	@ApiResponses({
 		@ApiResponse(
@@ -1339,10 +1367,7 @@ public class OrderController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "GET 可选 JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxOrdersSoldGetBodyDoc.class)))
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.orders.sold.get", name = "开放接口订单搜索")
 	public Object getList(
 			@Parameter(hidden = true) HttpServletRequest request,

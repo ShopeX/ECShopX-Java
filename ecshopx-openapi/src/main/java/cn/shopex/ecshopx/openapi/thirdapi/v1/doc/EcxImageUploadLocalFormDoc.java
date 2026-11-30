@@ -19,15 +19,26 @@ package cn.shopex.ecshopx.openapi.thirdapi.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；multipart 表单字段部分（文件本体 images 为独立 multipart part，不在本 JSON schema 中）。
- * 字段来源 {@code ImageController#uploadeImage} / {@code resolveFileTypeForUploade}。
+ * 仅 OpenAPI 文档；ecx.image.upload_localimage 的 multipart/form-data 全量 schema
+ * （表单字段 filetype/group + 文件 part images）。字段来源 {@code ImageController#uploadeImage} /
+ * {@code resolveFileTypeForUploade}。
  */
 @Schema(
 		name = "EcxImageUploadLocalForm",
 		description =
-				"multipart/form-data 表单字段（与文件 part images 一起提交；同名字段也可经 query 或 JSON body 提供，"
-						+ "filetype 走 originalString（body 含键优先），group 走 mergeString）")
+				"multipart/form-data 全量请求体：表单字段 filetype/group + 文件 part images；"
+						+ "同名表单字段也可经 query 或 JSON body 提供，"
+						+ "filetype 走 originalString（body 含键优先），group 走 mergeString")
 public class EcxImageUploadLocalFormDoc {
+
+	@Schema(
+			description =
+					"图片/视频文件本体（multipart part，名 images）；必填非空，单文件≤50MB；"
+							+ "image 仅 jpeg/jpg/png/gif，videos 仅 mp4，Content-Type 须与类型匹配",
+			requiredMode = Schema.RequiredMode.REQUIRED,
+			type = "string",
+			format = "binary")
+	public String images;
 
 	@Schema(
 			description =

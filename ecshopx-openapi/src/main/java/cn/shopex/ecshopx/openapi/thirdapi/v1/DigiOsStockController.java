@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -63,7 +64,24 @@ public class DigiOsStockController extends OpenapiBaseController {
 							+ "（须为 JSON 数组文本）。整体入参校验失败返回 E0001；行级失败不中断，"
 							+ " 明细在成功 data.not_find_sku / update_error 中返回（信封恒 success）。"
 							+ " 副作用：逐行写库更新库存（事务内 per-row）；写入站 API 日志 digios_api_log；无异步/第三方调用。",
-			operationId = "ecx.digios.product.stock_push")
+			operationId = "ecx.digios.product.stock_push",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；含 sku_list 键时取原始值（推荐数组，也接受 JSON 数组字符串），"
+											+ "行字段与校验见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxDigiosStockPushBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "stock-push",
+															summary = "body 通道示例（值取自 query 参数 example）",
+															value =
+																	"{\"sku_list\":[{\"sku_id\":\"A1\",\"stock\":10,"
+																			+ "\"shop_code\":\"S01\"}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -109,6 +127,7 @@ public class DigiOsStockController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.digios.product.stock_push", name = "DigiOS门店库存推送")
 	public OpenapiEnvelope stockPush(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -119,15 +138,7 @@ public class DigiOsStockController extends OpenapiBaseController {
 							example = "[{\"sku_id\":\"A1\",\"stock\":10,\"shop_code\":\"S01\"}]")
 					@RequestParam(name = "sku_list", required = false)
 					String skuListParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；含 sku_list 键时取原始值（推荐数组，也接受 JSON 数组字符串），"
-											+ "行字段与校验见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxDigiosStockPushBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

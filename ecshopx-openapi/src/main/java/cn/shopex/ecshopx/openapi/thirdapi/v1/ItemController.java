@@ -37,6 +37,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -76,7 +77,26 @@ public class ItemController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.product.sku_list, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 成功 message 恒为空串。只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.product.sku_list.v1")
+			operationId = "ecx.product.sku_list.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxProductSkuListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-sku-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"page\":\"1\",\"page_size\":\"100\","
+																			+ "\"country_code\":\"zh-CN\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -120,6 +140,7 @@ public class ItemController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.sku_list", name = "开放接口商品SKU列表")
 	public OpenapiEnvelope list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -140,17 +161,7 @@ public class ItemController extends OpenapiBaseController {
 							example = "zh-CN")
 					@RequestParam(name = "country_code", required = false)
 					String countryCodeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxProductSkuListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -174,7 +185,24 @@ public class ItemController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 参数双通道（body 含键取原始值，null 回退 query）。"
 							+ " 只读，无写库/异步/第三方副作用；无业务校验失败分支。",
-			operationId = "ecx.product.goods_list.v1")
+			operationId = "ecx.product.goods_list.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时取原始值（null 回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxProductGoodsListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-goods-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"page\":\"1\",\"page_size\":\"100\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -216,6 +244,7 @@ public class ItemController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.goods_list", name = "开放接口导购云店商品列表")
 	public OpenapiEnvelope goodsList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -227,17 +256,7 @@ public class ItemController extends OpenapiBaseController {
 							example = "100")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时取原始值（null 回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxProductGoodsListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -260,7 +279,26 @@ public class ItemController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " sku_list 双通道（body 含键优先）且必填。"
 							+ " 副作用：总部分支写 Redis 库存 + 发布库存变更事件 + 更新 items.store；无第三方调用。",
-			operationId = "ecx.product.stock_update.v1")
+			operationId = "ecx.product.stock_update.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；sku_list 与 query 同名双通道，body 含键时优先；行字段与分支语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxProductStockUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "product-stock-update",
+															summary = "body 通道示例（值取自 query 参数 example）",
+															value =
+																	"{\"sku_list\":[{\"sku_id\":\"A1\",\"stock\":10,"
+																			+ "\"shop_code\":\"S01\"}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -305,6 +343,7 @@ public class ItemController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.product.stock_update", name = "开放接口库存同步")
 	public OpenapiEnvelope updateItemStore(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -316,17 +355,7 @@ public class ItemController extends OpenapiBaseController {
 							example = "[{\"sku_id\":\"A1\",\"stock\":10,\"shop_code\":\"S01\"}]")
 					@RequestParam(name = "sku_list", required = false)
 					String skuListParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；sku_list 与 query 同名双通道，body 含键时优先；行字段与分支语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxProductStockUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

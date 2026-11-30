@@ -57,6 +57,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -128,7 +129,28 @@ public class MemberController extends OpenapiBaseController {
 							+ " 副作用：@Transactional INSERT members/members_info/members_rel_tags（计数更新）/"
 							+ " work_wechat_rel（导购绑定）/members_associations + 新客系统标签对账 +"
 							+ " 空卡号 Redis zset 写 + 导购拉新完成/会员数增加端口调用；无异步。",
-			operationId = "ecx.member.create.v2")
+			operationId = "ecx.member.create.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；20 键与 query 同名双通道（body 含键取原值）+ habbit 仅 body；"
+											+ "同步创建链与忽略键语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-create-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"username\":\"张三\","
+																			+ "\"grade_id\":\"1\",\"card_code\":\"card\","
+																			+ "\"source_from\":\"openapi\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -189,6 +211,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@Activated(routeAlias = "adapay.member.create")
 	@PostMapping(value = "/ecx.member.create", name = "开放接口创建会员单个")
 	public Map<String, Object> create(
@@ -286,18 +309,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "openapi")
 					@RequestParam(name = "source_from", required = false)
 					String sourceFromParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；20 键与 query 同名双通道（body 含键取原值）+ habbit 仅 body；"
-											+ "同步创建链与忽略键语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberCreateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -350,7 +362,25 @@ public class MemberController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：同步阶段无写库；逐条发布 CREATE_MEMBER_JOB 异步任务"
 							+ "（job 内 INSERT members/members_info/标签关联/导购绑定/unionid 关联 + 新客标签对账）。",
-			operationId = "ecx.member.batch_create.v2")
+			operationId = "ecx.member.batch_create.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；data 与 query 同名双通道（body 含键优先，可直接传数组）；"
+											+ "元素 20 键与同步/异步校验分界见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberBatchCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-batch-create",
+															summary = "body 通道示例（值取自 query 参数 example）",
+															value = "{\"data\":[{\"mobile\":\"13800138000\"}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -406,6 +436,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.batch_create", name = "开放接口批量创建会员异步")
 	public Map<String, Object> batchCreate(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -416,18 +447,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "[{\"mobile\":\"13800138000\"}]")
 					@RequestParam(name = "data", required = false)
 					String dataParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；data 与 query 同名双通道（body 含键优先，可直接传数组）；"
-											+ "元素 20 键与同步/异步校验分界见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberBatchCreateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -462,7 +482,25 @@ public class MemberController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional UPDATE members.grade_id/updated +"
 							+ " 条件性 afterCommit 发布升级活动异步任务；无第三方同步调用。",
-			operationId = "ecx.member.card_grade.update.v2")
+			operationId = "ecx.member.card_grade.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；3 键与 query 同名双通道（body 含键取原值）；external_id 语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberGradeChangeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-card-grade-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"plat_account\":\"50\",\"grade_id\":\"1\","
+																			+ "\"grade_level\":\"0\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -508,6 +546,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.card_grade.update", name = "开放接口修改会员等级")
 	public Void updateGrade(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -529,16 +568,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "0")
 					@RequestParam(name = "grade_level", required = false)
 					String gradeLevelParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（body 含键取原值）；external_id 语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberGradeChangeBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -568,7 +598,27 @@ public class MemberController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional UPDATE members.user_card_code/grade_id/updated；"
 							+ " 空卡号时 Redis zset usercardcode 写入随机码；无第三方调用。",
-			operationId = "ecx.member_card_code_grade.update.v2")
+			operationId = "ecx.member_card_code_grade.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；3 键与 query 同名双通道（body 含键优先，PATCH 键原值保留）；"
+											+ "card_code 键不被读取；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberCardCodeGradeUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-card-code-grade-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"user_card_code\":\"card\","
+																			+ "\"grade_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -621,6 +671,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.member_card_code_grade.update", name = "开放接口修改会员卡号等级")
 	public Void updateCardCodeAndGrade(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -645,18 +696,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "grade_id", required = false)
 					String gradeIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；3 键与 query 同名双通道（body 含键优先，PATCH 键原值保留）；"
-											+ "card_code 键不被读取；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberCardCodeGradeUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -684,7 +724,24 @@ public class MemberController extends OpenapiBaseController {
 							+ " 副作用：@Transactional UPDATE members.mobile（固定加密存储）/updated +"
 							+ " 新旧号不同时 INSERT member_operate_log（operate_type=mobile，明文新旧号，"
 							+ " operater=外部开发者）；无异步、无第三方调用。",
-			operationId = "ecx.member_mobile.update.v2")
+			operationId = "ecx.member_mobile.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；3 键与 query 同名双通道（body 含键取原值）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberMobileUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-mobile-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"new_mobile\":\"13800000000\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -737,6 +794,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.member_mobile.update", name = "开放接口修改会员手机号")
 	public Void updateMobile(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -757,16 +815,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "13800000000")
 					@RequestParam(name = "new_mobile", required = false)
 					String newMobileParam,
-			@RequestBody(
-							description = "可选 JSON body；3 键与 query 同名双通道（body 含键取原值）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberMobileUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -797,7 +846,27 @@ public class MemberController extends OpenapiBaseController {
 							+ " UPDATE members_info（username 加密/avatar/sex/email/address/edu/income/industry/habbit/"
 							+ " birthday+year/month/day/updated）+ 新客系统标签对账（禁用摘除/启用按有效已付单判定）"
 							+ " 变更差异写 member_operate_log（operater=外部开发者）；无第三方调用。",
-			operationId = "ecx.member_info.update.v2")
+			operationId = "ecx.member_info.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；14 键与 query 同名双通道（body 含键取原值）+ habbit 仅 body；"
+											+ "全量覆盖语义与忽略键/校验缺口见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberInfoUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-info-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"username\":\"张三\","
+																			+ "\"birthday\":\"1990-01-01\",\"sex\":\"0\",\"status\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -855,6 +924,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.member_info.update", name = "开放接口修改会员信息")
 	public Void updateDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -929,18 +999,7 @@ public class MemberController extends OpenapiBaseController {
 							description = "地址；恒写，未传写空串清空；非字符串 E5001")
 					@RequestParam(name = "address", required = false)
 					String addressParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；14 键与 query 同名双通道（body 含键取原值）+ habbit 仅 body；"
-											+ "全量覆盖语义与忽略键/校验缺口见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberInfoUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -985,6 +1044,7 @@ public class MemberController extends OpenapiBaseController {
 							+ " **detail 路径不执行列表的 handleDataToList**：created/updated 保持 Unix 秒整型、"
 							+ " disabled 原样（无 status 反演）、habbit 保持 JSON 字符串（不解析数组）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.detail,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -1046,6 +1106,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.detail", name = "开放接口查询会员详情")
 	public Map<String, Object> detail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1055,16 +1116,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "13800138000")
 					@RequestParam(name = "mobile", required = false)
 					String mobileParam,
-			@RequestBody(
-							description = "可选 JSON body；mobile 与 query 同名双通道（body 含键优先，值 null 视为未传）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberDetailBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -1093,6 +1145,7 @@ public class MemberController extends OpenapiBaseController {
 							+ " created/updated 格式化时间、status 反演（disabled 移除）、habbit 数组、"
 							+ " sex/edu/income/industry 整数枚举归一、inviter/salesperson/tags/vip_grades；"
 							+ " 无 point/deposit，区别于 detail）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.list,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -1158,6 +1211,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.list", name = "开放接口查询会员批量")
 	public Map<String, Object> list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1243,18 +1297,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "2026-12-31 23:59:59")
 					@RequestParam(name = "end_date", required = false)
 					String endDateParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；18 键与 query 同名双通道（按键存在性合并，body 含键取原值）；"
-											+ "过滤优先级/查无语义/源码缺陷见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -1300,6 +1343,7 @@ public class MemberController extends OpenapiBaseController {
 							+ " data 键序 total_count/list/is_last_page(0|1)/pager{page,page_size}；"
 							+ " 行仅 mobile/username 两键（密文解密明文，查无空串；user_id 不透出）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}"
 							+ "（method=ecx.member_card_grade_rel.list, version=2.0）签名校验后转发；"
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
@@ -1363,6 +1407,7 @@ public class MemberController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member_card_grade_rel.list", name = "开放接口会员等级关联会员列表")
 	public Map<String, Object> listByGradeOrVipGrade(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1386,16 +1431,7 @@ public class MemberController extends OpenapiBaseController {
 							example = "2")
 					@RequestParam(name = "vip_grade_id", required = false)
 					String vipGradeIdParam,
-			@RequestBody(
-							description = "可选 JSON body；4 键与 query 同名双通道（body 含键优先，值 null 视为未传）；互斥语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberCardGradeRelListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

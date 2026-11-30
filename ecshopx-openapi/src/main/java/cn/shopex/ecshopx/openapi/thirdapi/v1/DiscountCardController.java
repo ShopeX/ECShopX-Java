@@ -34,6 +34,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -70,7 +71,22 @@ public class DiscountCardController extends OpenapiBaseController {
 							+ " begin_time/end_time 整型化、days 取 fixed_term（null 默认 30）；time_limit 转为"
 							+ " time_limit_type/time_limit_date；user_tag_ids 不返回。"
 							+ " 业务失败均为 status=fail 且 code=E0000（PHP 旧契约）。只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.discountcard.info")
+			operationId = "ecx.discountcard.info",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；card_id 与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxDiscountcardInfoBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "discountcard-info",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"card_id\":\"3\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -123,6 +139,7 @@ public class DiscountCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.discountcard.info", name = "开放接口获取卡券详情")
 	public OpenapiEnvelope getDiscountCardDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -132,15 +149,7 @@ public class DiscountCardController extends OpenapiBaseController {
 							example = "3")
 					@RequestParam(name = "card_id", required = false)
 					String cardIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；card_id 与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxDiscountcardInfoBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -162,7 +171,25 @@ public class DiscountCardController extends OpenapiBaseController {
 							+ " 精简展示卡（card_type_val/card_num/takeEffect 等 15 键），否则返回完整原始行"
 							+ "（含 get_num/use_num/date_status，FIX_TERM/LONG 时 begin_date/end_date 被改写为相对当前时间）。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.discountcard.list.v1")
+			operationId = "ecx.discountcard.list.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
+											+ "（null/空白视为未提供且不回退 query）；分页键为 pageSize（驼峰）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxDiscountcardListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "discountcard-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"page\":\"1\",\"pageSize\":\"20\",\"title\":\"满减券\","
+																			+ "\"card_type\":\"cash\",\"card_ids\":\"3,4\","
+																			+ "\"is_valid\":\"true\",\"status\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -215,6 +242,7 @@ public class DiscountCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.discountcard.list", name = "开放接口获取卡券列表")
 	public OpenapiEnvelope getDiscountCardList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -241,15 +269,7 @@ public class DiscountCardController extends OpenapiBaseController {
 			@Parameter(description = "卡券状态精确匹配：1 暂停；2 关闭；\"0\" 不生效（body 同名键优先）", example = "1")
 					@RequestParam(name = "status", required = false)
 					String statusParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；字段与 query 同名双通道，body 含键时优先"
-											+ "（null/空白视为未提供且不回退 query）；分页键为 pageSize（驼峰）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxDiscountcardListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

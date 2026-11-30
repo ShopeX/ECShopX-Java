@@ -30,6 +30,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -64,7 +65,23 @@ public class OperatorController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=exc.operator.resetpwd, version=1.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：写 Redis 黑名单 + UPDATE operators.updated；无异步、无第三方调用、无事务注解。",
-			operationId = "exc.operator.resetpwd.v1")
+			operationId = "exc.operator.resetpwd.v1",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；shopexid 与 query 同名双通道，body 含键时优先",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	ExcOperatorResetpwdBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "operator-resetpwd",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"shopexid\":\"13800000000\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -104,6 +121,7 @@ public class OperatorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/exc.operator.resetpwd", name = "管理员重置密码通知Token失效")
 	public Map<String, Object> resetPassword(
 			@Parameter(
@@ -114,16 +132,7 @@ public class OperatorController extends OpenapiBaseController {
 							example = "13800000000")
 					@RequestParam(name = "shopexid", required = false)
 					String shopexIdParam,
-			@RequestBody(
-							description = "可选 JSON body；shopexid 与 query 同名双通道，body 含键时优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	ExcOperatorResetpwdBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		String shopexId =

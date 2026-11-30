@@ -56,6 +56,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -120,7 +121,26 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：INSERT members_tags 单行（无显式事务）+ zh-CN 多语言分表 INSERT"
 							+ "（失败降级 upsert）；无异步、无第三方调用。",
-			operationId = "ecx.member.tag.add.v2")
+			operationId = "ecx.member.tag.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；5 键与 query 同名双通道（mergeString trim，body 含键优先）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-tag-add",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"tag_name\":\"聚合测试类目\",\"category_id\":\"0\","
+																			+ "\"tag_color\":\"rgba(255, 25, 57, 1)\","
+																			+ "\"font_color\":\"rgba(255, 255, 255, 1)\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -167,6 +187,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tag.add", name = "开放接口新增会员标签")
 	public Map<String, Object> createTag(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -194,16 +215,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "rgba(255, 255, 255, 1)")
 					@RequestParam(name = "font_color", required = false)
 					String fontColorParam,
-			@RequestBody(
-							description = "可选 JSON body；5 键与 query 同名双通道（mergeString trim，body 含键优先）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -234,7 +246,27 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional UPDATE members_tags（tag_name/description/tag_color/"
 							+ " font_color/updated + 条件 category_id）+ zh-CN 分表 upsert；无异步、无第三方调用。",
-			operationId = "ecx.member.tag.update.v2")
+			operationId = "ecx.member.tag.update.v2",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；6 键与 query 同名双通道（body 含键优先）；"
+											+ "description 恒写清空语义与 category_id 条件更新见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-tag-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"tag_id\":\"1\",\"tag_name\":\"聚合测试类目\","
+																			+ "\"category_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -288,6 +320,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tag.update", name = "开放接口修改会员标签")
 	public OpenapiEnvelope updateTag(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -324,18 +357,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "category_id", required = false)
 					String categoryIdParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；6 键与 query 同名双通道（body 含键优先）；"
-											+ "description 恒写清空语义与 category_id 条件更新见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -371,6 +393,7 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " 行 9 键：tag_id/tag_name/category_id/description/tag_color/font_color/"
 							+ " self_tag_count（已打会员数）/created/updated 格式化时间（null 透传）。"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.tags.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -424,6 +447,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.tags.get", name = "开放接口查询会员标签列表")
 	public Map<String, Object> getTagsList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -445,16 +469,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "zh-CN")
 					@RequestParam(name = "country_code", required = false)
 					String countryCodeParam,
-			@RequestBody(
-							description = "可选 JSON body；4 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagsListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -488,7 +503,24 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " 副作用：逐会员 @Transactional DELETE/INSERT members_rel_tags +"
 							+ " UPDATE members_tags.self_tag_count；不推送导购平台（NoPush 路径外重建，"
 							+ " createRelTagsByUserId 本身无推送）；无异步。",
-			operationId = "ecx.member.tagging.batch.cover.v2")
+			operationId = "ecx.member.tagging.batch.cover.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，可直接传数组）；覆盖语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagBatchCoverBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tagging-batch-cover",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobiles\":[\"13800138000\"],\"tag_ids\":[1]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -537,6 +569,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tagging.batch.cover", name = "开放接口批量覆盖会员标签")
 	public Map<String, Object> batchCoverMemberTags(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -552,16 +585,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "[1]")
 					@RequestParam(name = "tag_ids", required = false)
 					String tagIdsParam,
-			@RequestBody(
-							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，可直接传数组）；覆盖语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagBatchCoverBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -590,7 +614,24 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " 直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional INSERT members_rel_tags + UPDATE members_tags"
 							+ ".self_tag_count + afterCommit 导购平台标签推送（条件性第三方调用）。",
-			operationId = "ecx.member.tagging.batch.update.v2")
+			operationId = "ecx.member.tagging.batch.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，可直接传数组）；增量语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagBatchUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tagging-batch-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobiles\":[\"13800138000\"],\"tag_ids\":[1]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -640,6 +681,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.member.tagging.batch.update", name = "开放接口批量增量打标")
 	public Map<String, Object> batchUpdateMemberTags(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -655,16 +697,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "[1]")
 					@RequestParam(name = "tag_ids", required = false)
 					String tagIdsParam,
-			@RequestBody(
-							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，可直接传数组）；增量语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagBatchUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -687,6 +720,7 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " tag_list 为该会员**全部**关联标签（非仅查询标签，2 键 tag_id/tag_name，无语言覆盖）。"
 							+ " total_count 为 JOIN 行 count(*)（会员多标签关联时可能大于去重会员数，PHP 旧契约）。"
 							+ " 返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.tag.members.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -748,6 +782,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.tag.members.get", name = "开放接口查询标签关联会员列表")
 	public Map<String, Object> getTagMembers(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -765,16 +800,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "tag_id", required = false)
 					String tagIdParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（page/page_size 取原始值，tag_id 经 trim）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagMembersGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -798,6 +824,7 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " data 为行数组（8 键/行）：mobile（**库内原样，加密启用时为密文未解密**）、"
 							+ " username（解密，无 info/空白为 null）、tag_id/tag_name/category_id/description/"
 							+ " tag_color/font_color。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.member.tagged.get,"
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -851,6 +878,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.member.tagged.get", name = "开放接口查询会员已打标签")
 	public Object getMemberTagged(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -860,16 +888,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "13800138000")
 					@RequestParam(name = "mobile", required = false)
 					String mobileParam,
-			@RequestBody(
-							description = "可选 JSON body；mobile 与 query 同名双通道（mergeString trim，body 含键优先）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTaggedGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -894,7 +913,24 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional DELETE members_rel_tags 关联行 + UPDATE members_tags"
 							+ ".self_tag_count 递减；无异步、无第三方推送。",
-			operationId = "ecx.member.tagged.delete.v2")
+			operationId = "ecx.member.tagged.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，tag_ids 可直接传数组）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTaggedDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-tagged-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"mobile\":\"13800138000\",\"tag_ids\":[1]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -943,6 +979,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.member.tagged.delete", name = "开放接口删除会员已打标签")
 	public Map<String, Object> deleteMemberTagged(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -958,16 +995,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "[1]")
 					@RequestParam(name = "tag_ids", required = false)
 					String tagIdsParam,
-			@RequestBody(
-							description = "可选 JSON body；2 键与 query 同名双通道（body 含键优先，tag_ids 可直接传数组）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTaggedDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -991,7 +1019,23 @@ public class MemberTagController extends OpenapiBaseController {
 							+ " version=2.0）签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional DELETE members_tags 单行 + 6 语言分表 DELETE；"
 							+ " 无异步、无第三方调用。",
-			operationId = "ecx.member.tag.delete.v2")
+			operationId = "ecx.member.tag.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；tag_id 与 query 同名双通道（mergeString trim，body 含键优先）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxMemberTagDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "member-tag-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"tag_id\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -1034,6 +1078,7 @@ public class MemberTagController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping(value = "/ecx.member.tag.delete", name = "开放接口删除会员标签")
 	public Map<String, Object> deleteTag(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -1043,16 +1088,7 @@ public class MemberTagController extends OpenapiBaseController {
 							example = "1")
 					@RequestParam(name = "tag_id", required = false)
 					String tagIdParam,
-			@RequestBody(
-							description = "可选 JSON body；tag_id 与 query 同名双通道（mergeString trim，body 含键优先）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxMemberTagDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

@@ -27,12 +27,14 @@ import cn.shopex.ecshopx.openapi.thirdapi.v2.items.doc.EcxItemPriceSyncBodyDoc;
 import cn.shopex.ecshopx.openapi.thirdapi.v2.items.doc.EcxItemPriceSyncSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -70,10 +72,26 @@ public class PriceController extends OpenapiBaseController {
 							+ " 命中追加 distributor_code/distributor_name，且存在 distributor_id IS NULL 的"
 							+ " 店铺商品行时用其 price 覆盖；platform 模式忽略。"
 							+ " 其他异常 E5000（message 透传，空则「未知错误」）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.price.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.item.price.get.v2")
+			operationId = "ecx.item.price.get.v2",
+			parameters = {
+				@Parameter(
+						name = "item_code",
+						in = ParameterIn.QUERY,
+						description =
+								"商品货号（item_bn 定位，item_id 升序 LIMIT 1）；缺省取租户第一条商品（PHP 旧契约）；"
+										+ "查无 E5101；空串忽略；body 同名键优先",
+						example = "SKU200"),
+				@Parameter(
+						name = "distributor_code",
+						in = ParameterIn.QUERY,
+						description =
+								"店铺号；仅 productModel=standard 生效，查无 E5401；platform 模式忽略；空串忽略；body 同名键优先",
+						example = "S001")
+			})
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -122,19 +140,11 @@ public class PriceController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping("/ecx.item.price.get")
 	public Map<String, Object> getPriceDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；item_code/distributor_code 与 query 同名双通道（body 含键优先，空串忽略）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemPriceGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -158,7 +168,51 @@ public class PriceController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：总部分支 UPDATE items 三价；店铺分支 @Transactional UPDATE/INSERT"
 							+ " distribution_distributor_items.price；无异步、无第三方调用。",
-			operationId = "ecx.item.price.sync.v2")
+			operationId = "ecx.item.price.sync.v2",
+			parameters = {
+				@Parameter(
+						name = "item_code",
+						in = ParameterIn.QUERY,
+						description = "商品货号；必填非空白（E5001）；body 同名键优先",
+						required = true,
+						example = "SKU200"),
+				@Parameter(
+						name = "price",
+						in = ParameterIn.QUERY,
+						description = "销售价（元）；键存在须数值且 ×100 截断后 >0 分；body 同名键优先",
+						example = "0.10"),
+				@Parameter(
+						name = "market_price",
+						in = ParameterIn.QUERY,
+						description = "市场价（元）；语义同 price；body 同名键优先",
+						example = "99.00"),
+				@Parameter(
+						name = "cost_price",
+						in = ParameterIn.QUERY,
+						description = "成本价（元）；语义同 price；body 同名键优先",
+						example = "50.00"),
+				@Parameter(
+						name = "distributor_code",
+						in = ParameterIn.QUERY,
+						description = "店铺号；键存在须标量（E5001）；提供时走 standard 店铺分支；body 同名键优先",
+						example = "S001")
+			},
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；5 键白名单与 query 同名双通道（body 含键优先）；双分支语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemPriceSyncBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-price-sync",
+															summary = "body 通道示例（总部分支，值取自字段 example）",
+															value = "{\"item_code\":\"SKU200\",\"price\":\"0.10\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -205,19 +259,11 @@ public class PriceController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PutMapping("/ecx.item.price.sync")
 	public Void sync(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；5 键白名单与 query 同名双通道（body 含键优先）；双分支语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemPriceSyncBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

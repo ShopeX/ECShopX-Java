@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.adapay.service.callback.AdapayCallbackOrchestratorServi
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -78,7 +79,46 @@ public class CallBackController {
 							+ "（adapay.callback.settle-outbound-base-url 为空时本地 no-op 成功）。"
 							+ " 成功响应为 Dingo 数组信封 {message:成功,status_code:200,data:[\"success\"]}；"
 							+ "失败为标准 ApiResult（PLAIN/NONE，无 Dingo 包装）。",
-			operationId = "adapay.callback")
+			operationId = "adapay.callback",
+			requestBody =
+					@RequestBody(
+							description =
+									"回调报文（JSON 或 form 双通道）；顶层 type/data/sign 三键，data 内键集合随 type，"
+											+ "语义与真实样例见 schema",
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AdapayCallbackBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "payment-succeeded",
+														summary = "支付成功（membercard；sign 为占位 Base64）",
+														value =
+																"{\"type\":\"payment.succeeded\",\"data\":\"{\\\"order_no\\\":"
+																		+ "\\\"3651023000015\\\",\\\"status\\\":\\\"succeeded\\\","
+																		+ "\\\"pay_channel\\\":\\\"wx_lite\\\",\\\"description\\\":"
+																		+ "\\\"membercard\\\",\\\"expend\\\":{\\\"bank_type\\\":"
+																		+ "\\\"ALIPAY\\\"},\\\"id\\\":\\\"tx1\\\"}\","
+																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}"),
+												@ExampleObject(
+														name = "corp-member-succeeded",
+														summary = "企业开户审核通过（audit_state=E 回写结算账户）",
+														value =
+																"{\"type\":\"corp_member.succeeded\",\"data\":\"{\\\"member_id\\\":"
+																		+ "\\\"1\\\",\\\"app_id\\\":\\\"app-x\\\",\\\"audit_state\\\":"
+																		+ "\\\"E\\\",\\\"audit_desc\\\":\\\"审核通过\\\","
+																		+ "\\\"settle_account_id\\\":\\\"local_settle_account\\\"}\","
+																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}"),
+												@ExampleObject(
+														name = "payment-reverse-succeeded",
+														summary = "支付撤销成功",
+														value =
+																"{\"type\":\"payment_reverse.succeeded\",\"data\":\"{\\\"order_no\\\":"
+																		+ "\\\"20231127001_rev_543211700000000000\\\",\\\"status\\\":"
+																		+ "\\\"succeeded\\\"}\","
+																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}")
+											})))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -165,44 +205,7 @@ public class CallBackController {
 	@SecurityRequirements
 	@PostMapping(value = "/callback")
 	public ResponseEntity<Map<String, Object>> handle(
-			@RequestBody(
-							description =
-									"回调报文（JSON 或 form 双通道）；顶层 type/data/sign 三键，data 内键集合随 type，"
-											+ "语义与真实样例见 schema",
-							required = true,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = AdapayCallbackBodyDoc.class),
-											examples = {
-												@ExampleObject(
-														name = "payment-succeeded",
-														summary = "支付成功（membercard；sign 为占位 Base64）",
-														value =
-																"{\"type\":\"payment.succeeded\",\"data\":\"{\\\"order_no\\\":"
-																		+ "\\\"3651023000015\\\",\\\"status\\\":\\\"succeeded\\\","
-																		+ "\\\"pay_channel\\\":\\\"wx_lite\\\",\\\"description\\\":"
-																		+ "\\\"membercard\\\",\\\"expend\\\":{\\\"bank_type\\\":"
-																		+ "\\\"ALIPAY\\\"},\\\"id\\\":\\\"tx1\\\"}\","
-																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}"),
-												@ExampleObject(
-														name = "corp-member-succeeded",
-														summary = "企业开户审核通过（audit_state=E 回写结算账户）",
-														value =
-																"{\"type\":\"corp_member.succeeded\",\"data\":\"{\\\"member_id\\\":"
-																		+ "\\\"1\\\",\\\"app_id\\\":\\\"app-x\\\",\\\"audit_state\\\":"
-																		+ "\\\"E\\\",\\\"audit_desc\\\":\\\"审核通过\\\","
-																		+ "\\\"settle_account_id\\\":\\\"local_settle_account\\\"}\","
-																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}"),
-												@ExampleObject(
-														name = "payment-reverse-succeeded",
-														summary = "支付撤销成功",
-														value =
-																"{\"type\":\"payment_reverse.succeeded\",\"data\":\"{\\\"order_no\\\":"
-																		+ "\\\"20231127001_rev_543211700000000000\\\",\\\"status\\\":"
-																		+ "\\\"succeeded\\\"}\","
-																		+ "\"sign\":\"K0x1eS5wq8Zm3nQ1rT7vYb2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6aB8cD0eF==\"}")
-											}))
+			@Parameter(hidden = true)
 					@FlexibleBody Map<String, Object> body) {
 		return ResponseEntity.ok(adapayCallbackOrchestratorService.handle(body));
 	}

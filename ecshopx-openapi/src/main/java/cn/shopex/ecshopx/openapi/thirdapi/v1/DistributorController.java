@@ -32,6 +32,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -63,7 +64,22 @@ public class DistributorController extends OpenapiBaseController {
 							+ " contact/mobile 解密返回；name/contact/logo/省市区地址按默认语言分表覆盖；"
 							+ " created/updated 格式化为 yyyy-MM-dd HH:mm:ss。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.distributor.detail.v1")
+			operationId = "ecx.distributor.detail.v1",
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；shop_code 与 query 同名双通道，body 含键时取原始值"
+											+ "（null 视为未提供且不回退 query）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EcxDistributorDetailV1BodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "distributor-detail",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"shop_code\":\"S001\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -111,6 +127,7 @@ public class DistributorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.distributor.detail", name = "开放接口获取店铺详情")
 	public OpenapiEnvelope detail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -120,15 +137,7 @@ public class DistributorController extends OpenapiBaseController {
 							example = "S001")
 					@RequestParam(name = "shop_code", required = false)
 					String shopCodeParam,
-			@RequestBody(
-							description =
-									"可选 JSON body；shop_code 与 query 同名双通道，body 含键时取原始值"
-											+ "（null 视为未提供且不回退 query）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxDistributorDetailV1BodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

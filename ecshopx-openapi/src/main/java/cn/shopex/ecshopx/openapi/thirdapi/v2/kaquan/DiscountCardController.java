@@ -37,6 +37,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -80,7 +81,23 @@ public class DiscountCardController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.discountcard.list, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.discountcard.list.v2")
+			operationId = "ecx.discountcard.list.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxDiscountcardV2ListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "discountcard-list-v2",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"page\":\"1\",\"page_size\":\"20\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -129,6 +146,7 @@ public class DiscountCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.discountcard.list", name = "开放接口获取优惠券列表")
 	public OpenapiEnvelope getDiscountCardList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -140,16 +158,7 @@ public class DiscountCardController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDiscountcardV2ListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -177,7 +186,25 @@ public class DiscountCardController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：@Transactional 内 INSERT kaquan_user_discount + 导购任务领券完成记录 +"
 							+ " 微信小程序领券成功模板消息；条件性达摩 CRM 第三方发券调用。",
-			operationId = "ecx.discountcard.send.v2")
+			operationId = "ecx.discountcard.send.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先；来源语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxDiscountcardSendBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "discountcard-send",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"plat_account\":\"5\",\"card_id\":\"3\","
+																			+ "\"source_type\":\"商城本地领取\",\"activity_name\":\"\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -228,6 +255,7 @@ public class DiscountCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.discountcard.send", name = "开放接口单张优惠券发放")
 	public Map<String, Object> userGetCard(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -254,16 +282,7 @@ public class DiscountCardController extends OpenapiBaseController {
 			@Parameter(description = "活动名称；可选缺省空串（body 同名键优先）", example = "")
 					@RequestParam(name = "activity_name", required = false)
 					String activityNameParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道，body 含键时优先；来源语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDiscountcardSendBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -299,7 +318,25 @@ public class DiscountCardController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.userdiscount.list, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.userdiscount.list.v2")
+			operationId = "ecx.userdiscount.list.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（body 含键取原始值）；语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxUserdiscountListBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "userdiscount-list",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"plat_account\":\"5\",\"code\":\"000000000000\","
+																			+ "\"page\":\"1\",\"page_size\":\"20\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -360,6 +397,7 @@ public class DiscountCardController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.userdiscount.list", name = "开放接口会员优惠券列表")
 	public Map<String, Object> getUserDiscountList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -385,16 +423,7 @@ public class DiscountCardController extends OpenapiBaseController {
 							example = "20")
 					@RequestParam(name = "page_size", required = false)
 					String pageSizeParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（body 含键取原始值）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxUserdiscountListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

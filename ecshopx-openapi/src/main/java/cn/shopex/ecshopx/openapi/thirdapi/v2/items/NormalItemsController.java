@@ -47,6 +47,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -101,6 +102,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " data：total_count/is_last_page(0|1)/pager{page,page_size}/list（item_id 降序，10 键/行，"
 							+ " item_name zh-CN 分表覆盖，category_name 为 \"[分类名]\" 数组）。"
 							+ " DB 异常 E5000 message 透传。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.items.entity.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。summary 为语义命名（注册表未提供中文接口名）。",
@@ -160,6 +162,7 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping("/ecx.items.entity.get")
 	public Map<String, Object> getList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -203,16 +206,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							example = "true")
 					@RequestParam(name = "is_self", required = false)
 					String isSelfParam,
-			@RequestBody(
-							description = "可选 JSON body；8 键与 query 同名双通道（body 含键优先，值 null 视为未传）；语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemsEntityListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -245,6 +239,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " item_spec_desc（4 键含 spec_values 4 键）、spec_images（4 键），"
 							+ " 且 approve_status 为 SKU 聚合、store 为 SKU 合计。"
 							+ " item_bn originalString 双通道。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.entity.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -307,6 +302,7 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping("/ecx.item.entity.get")
 	public Map<String, Object> getItemSpuDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -316,16 +312,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							example = "SKU200")
 					@RequestParam(name = "item_bn", required = false)
 					String itemBnParam,
-			@RequestBody(
-							description = "可选 JSON body；item_bn 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemEntityGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -349,7 +336,24 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：逐 goods_id UPDATE items.approve_status（整组 SKU）+ 批量编辑状态事件任务入队；"
 							+ " 无第三方调用。",
-			operationId = "ecx.item.entity.status.update.v2")
+			operationId = "ecx.item.entity.status.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；守卫语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemEntityStatusUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-entity-status-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"item_bn\":[\"SKU200\",\"SKU201\"],\"status\":\"onsale\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -398,6 +402,7 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.item.entity.status.update")
 	public Map<String, Object> batchUpdateItemsStatus(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -414,16 +419,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							example = "onsale")
 					@RequestParam(name = "status", required = false)
 					String statusParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；守卫语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemEntityStatusUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -447,7 +443,23 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.entity.delete, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：多表 DELETE + Redis 库存键删除 + 搜索索引删除调度 + 商品删除事件；无第三方调用。",
-			operationId = "ecx.item.entity.delete.v2")
+			operationId = "ecx.item.entity.delete.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；item_bn 与 query 同名双通道（取原始值）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemEntityDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-entity-delete",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"item_bn\":\"SKU200\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -494,6 +506,7 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@DeleteMapping("/ecx.item.entity.delete")
 	public Map<String, Object> deleteItems(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -503,16 +516,7 @@ public class NormalItemsController extends OpenapiBaseController {
 							example = "SKU200")
 					@RequestParam(name = "item_bn", required = false)
 					String itemBnParam,
-			@RequestBody(
-							description = "可选 JSON body；item_bn 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemEntityDeleteBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -538,7 +542,26 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 INSERT items（单/多 SKU）+ 关联表 + 默认标记回填；afterCommit 商品新增事件 +"
 							+ " 店铺商品同步 + 搜索索引 upsert 调度；intro 内联 data:image 上传存储。",
-			operationId = "ecx.item.entity.add.v2")
+			operationId = "ecx.item.entity.add.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；24 键白名单与 query 同名双通道（body 含键优先）；校验与规格语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemEntityAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-entity-add",
+															summary = "body 通道示例（必填键，值取自字段 example）",
+															value =
+																	"{\"item_main_cat_id\":\"77\",\"item_name\":\"Wire test goods\","
+																			+ "\"pics\":[\"https://example.test/key.jpg\"],\"templates_id\":\"1\","
+																			+ "\"brand_id\":\"3\",\"item_category\":[\"1\"],\"item_bn\":\"SKU200\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -585,19 +608,11 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.item.entity.add")
 	public Map<String, Object> createItems(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；24 键白名单与 query 同名双通道（body 含键优先）；校验与规格语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemEntityAddBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -622,7 +637,26 @@ public class NormalItemsController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 upsert items（单/多 SKU）+ 关联表 + 默认标记；afterCommit 商品事件 +"
 							+ " 店铺商品同步 + 搜索索引 upsert 调度；intro 内联图上传。",
-			operationId = "ecx.item.entity.update.v2")
+			operationId = "ecx.item.entity.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；25 键白名单（24 新增键 + old_item_bn）与 query 同名双通道；校验与 nospec 约束见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemEntityUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-entity-update",
+															summary = "body 通道示例（必填键，值取自字段 example）",
+															value =
+																	"{\"old_item_bn\":\"SKU200\",\"item_main_cat_id\":\"77\","
+																			+ "\"item_name\":\"Wire test goods\",\"pics\":[\"https://example.test/key.jpg\"],"
+																			+ "\"templates_id\":\"1\",\"brand_id\":\"3\",\"item_category\":[\"1\"]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -670,19 +704,11 @@ public class NormalItemsController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping("/ecx.item.entity.update")
 	public Map<String, Object> updateItems(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；25 键白名单（24 新增键 + old_item_bn）与 query 同名双通道；校验与 nospec 约束见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemEntityUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

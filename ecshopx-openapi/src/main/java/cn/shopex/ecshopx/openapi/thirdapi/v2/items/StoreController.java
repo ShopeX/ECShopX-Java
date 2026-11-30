@@ -30,12 +30,14 @@ import cn.shopex.ecshopx.openapi.thirdapi.v2.items.doc.EcxItemStoreUpdateBodyDoc
 import cn.shopex.ecshopx.openapi.thirdapi.v2.items.doc.EcxItemStoreUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -80,7 +82,42 @@ public class StoreController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE items.store 或 @Transactional UPDATE/INSERT"
 							+ " distribution_distributor_items.store + Redis item_store 守卫写 + 库存变更事件；无第三方调用。",
-			operationId = "ecx.item.store.sync.v2")
+			operationId = "ecx.item.store.sync.v2",
+			parameters = {
+				@Parameter(
+						name = "item_code",
+						in = ParameterIn.QUERY,
+						description = "商品货号；必填非空白（E5001）；body 同名键优先",
+						required = true,
+						example = "SKU200"),
+				@Parameter(
+						name = "store",
+						in = ParameterIn.QUERY,
+						description = "同步库存数；必填非负整数（^[0-9]+$ 且 ≤Integer.MAX，否则 E5001）；body 同名键优先",
+						required = true,
+						example = "10"),
+				@Parameter(
+						name = "distributor_code",
+						in = ParameterIn.QUERY,
+						description = "店铺号；键存在须标量（E5001）；提供时走 standard 店铺分支；body 同名键优先",
+						example = "S001")
+			},
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；3 键白名单与 query 同名双通道（body 含键优先）；双分支语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemStoreSyncBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-store-sync",
+															summary = "body 通道示例（总部分支，值取自字段 example）",
+															value = "{\"item_code\":\"SKU200\",\"store\":\"10\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -127,19 +164,11 @@ public class StoreController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PutMapping("/ecx.item.store.sync")
 	public Void sync(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；3 键白名单与 query 同名双通道（body 含键优先）；双分支语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemStoreSyncBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -166,7 +195,48 @@ public class StoreController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：UPDATE items.store/updated + Redis item_store 权威覆盖写 + 库存变更事件；无第三方调用。"
 							+ " summary 为语义命名（注册表未提供中文接口名）。",
-			operationId = "ecx.item.store.update.v2")
+			operationId = "ecx.item.store.update.v2",
+			parameters = {
+				@Parameter(
+						name = "item_code",
+						in = ParameterIn.QUERY,
+						description = "商品货号；必填非空白（E5001）；body 同名键优先",
+						required = true,
+						example = "SKU200"),
+				@Parameter(
+						name = "increase_store",
+						in = ParameterIn.QUERY,
+						description = "增加库存数；与 decrease_store 恰一必填；非负整数（否则 E5001）；body 同名键优先",
+						example = "3"),
+				@Parameter(
+						name = "decrease_store",
+						in = ParameterIn.QUERY,
+						description = "减去库存数；与 increase_store 恰一必填；非负整数（否则 E5001）；body 同名键优先",
+						example = "3"),
+				@Parameter(
+						name = "distributor_code",
+						in = ParameterIn.QUERY,
+						description = "店铺号；键存在须标量（E5001）；standard 且非空白时直接无操作成功；body 同名键优先",
+						example = "S001")
+			},
+			requestBody =
+					@RequestBody(
+							description =
+									"可选 JSON body；4 键白名单与 query 同名双通道（body 含键优先）；"
+											+ "increase_store/decrease_store 恰一必填，standard 店铺无操作语义见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxItemStoreUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "item-store-update",
+															summary = "body 通道示例（增量分支，值取自字段 example）",
+															value = "{\"item_code\":\"SKU200\",\"increase_store\":\"3\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -220,21 +290,11 @@ public class StoreController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PutMapping("/ecx.item.store.update")
 	public Void update(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description =
-									"可选 JSON body；4 键白名单与 query 同名双通道（body 含键优先）；"
-											+ "increase_store/decrease_store 恰一必填，standard 店铺无操作语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemStoreUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -254,10 +314,26 @@ public class StoreController extends OpenapiBaseController {
 							+ " 命中追加 distributor_code/distributor_name，且存在 distributor_id IS NULL 的"
 							+ " 店铺商品行时用其 store 覆盖；platform 模式忽略。"
 							+ " 其他异常 E5000（message 透传，空则「未知错误」）。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.item.store.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.item.store.get.v2")
+			operationId = "ecx.item.store.get.v2",
+			parameters = {
+				@Parameter(
+						name = "item_code",
+						in = ParameterIn.QUERY,
+						description =
+								"商品货号（item_bn 定位，item_id 升序 LIMIT 1）；缺省取租户第一条商品（PHP 旧契约）；"
+										+ "查无 E5101；空串忽略；body 同名键优先",
+						example = "SKU200"),
+				@Parameter(
+						name = "distributor_code",
+						in = ParameterIn.QUERY,
+						description =
+								"店铺号；仅 productModel=standard 生效，查无 E5401；platform 模式忽略；空串忽略；body 同名键优先",
+						example = "S001")
+			})
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -305,19 +381,11 @@ public class StoreController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping("/ecx.item.store.get")
 	public Map<String, Object> getStoreDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description = "可选 JSON body；item_code/distributor_code 与 query 同名双通道（body 含键优先，空串忽略）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxItemStoreGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

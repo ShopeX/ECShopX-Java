@@ -19,16 +19,18 @@ package cn.shopex.ecshopx.adapay.api.admin.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；创建企业用户请求字段（{@code @FlexibleBody Map}，不改运行时签名）。
+ * 仅 OpenAPI 文档；创建企业用户 multipart 请求体（{@code @FlexibleBody Map} 18 键 + 2 个文件 part，不改运行时签名）。
  * 证据：{@code CorpMemberController.create} 读取的 18 个 body 键 +
- * {@code AdapayCorpMemberCreateService.validateActionRules / checkParams} 校验。
- * 附件走 multipart 独立 part（attach_file / confirm_letter_file），不在本 schema。
+ * {@code AdapayCorpMemberCreateService.validateActionRules / checkParams} 校验 +
+ * {@code @RequestPart attach_file / confirm_letter_file}。
+ * springdoc 完整管线中 {@code @RequestPart} 会把 body schema 覆盖成 part 对象，故文件 part 用 {@code @Hidden}
+ * 从参数面隐藏，统一并入本 multipart schema。
  */
 @Schema(
 		name = "AdapayCorpMemberCreateBody",
 		description =
-			"创建企业用户字段（JSON 或 form 双通道；multipart 时字段放 form part，附件放文件 part）。"
-					+ "所有值 toString 后 trim；空值按空串参与校验")
+			"创建企业用户 multipart/form-data 请求体：18 个字段 part（toString 后 trim，空值按空串参与校验）"
+					+ " + 2 个文件 part（attach_file 必填、confirm_letter_file 可选）")
 public class AdapayCorpMemberCreateBodyDoc {
 
 	@Schema(
@@ -136,4 +138,21 @@ public class AdapayCorpMemberCreateBodyDoc {
 			description = "Controller 读取并 trim 后传入服务，但创建服务未消费该键（无校验/落库效果）",
 			example = "")
 	public String submit_review;
+
+	@Schema(
+			description =
+					"开户附件（multipart 文件 part）；必填；仅 .zip 扩展名（否则「文件类型不符合要求」），"
+							+ "大小 <8.5MiB（≥ 报「附件不能超过8M」）；缺失报「附件必须上传」",
+			requiredMode = Schema.RequiredMode.REQUIRED,
+			type = "string",
+			format = "binary")
+	public String attach_file;
+
+	@Schema(
+			description =
+					"确认函附件（multipart 文件 part）；可选；仅校验大小 <8.5MiB；"
+							+ "创建流程不落库该文件（confirm_letter_file 落库恒空串）",
+			type = "string",
+			format = "binary")
+	public String confirm_letter_file;
 }

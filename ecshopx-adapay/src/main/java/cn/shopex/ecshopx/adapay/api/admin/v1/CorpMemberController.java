@@ -248,7 +248,37 @@ public class CorpMemberController {
 							+ " 鉴权面 admin：Operator JWT；JWT 无 company_id 或 ≤0 报 401「未登录」（Dingo 401 信封）。"
 							+ " 失败信封：BadRequest/Resource 均 HTTP 200 + data.message/data.status_code=422"
 							+ "（DINGO/DINGO_422 风格）。成功 data 固定 {status:true}。",
-			operationId = "adapay.corp_member.create")
+			operationId = "adapay.corp_member.create",
+			requestBody =
+			@RequestBody(
+							description =
+									"企业用户 multipart/form-data 请求体：18 个字段 part + 2 个文件 part"
+											+ "（attach_file 必填、confirm_letter_file 可选）；字段语义与校验见 schema",
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema =
+													@Schema(
+															implementation =
+																	AdapayCorpMemberCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "corp-create",
+															summary = "对公开户（字段值为按校验规则/种子数据构造的样例）",
+															value =
+																	"{\"name\":\"示例科技有限公司\",\"area\":\"0011,1100\","
+																			+ "\"email\":\"a@b.com\",\"bank_acct_type\":\"1\","
+																			+ "\"social_credit_code\":\"91110000123456789X\","
+																			+ "\"social_credit_code_expires\":\"20991231\","
+																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
+																			+ "\"legal_cert_id\":\"110101199001011234\","
+																			+ "\"legal_cert_id_expires\":\"20991231\","
+																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
+																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
+																			+ "\"bank_code\":\"01020000\",\"card_no\":\"622200\","
+																			+ "\"card_name\":\"示例科技有限公司\",\"submit_review\":\"\","
+															+ "\"attach_file\":\"(binary .zip)\",\"confirm_letter_file\":\"\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -345,47 +375,11 @@ public class CorpMemberController {
 	@PostMapping(value = "/corp_member/create", name = "创建企业用户对象")
 	public ResponseEntity<ApiResult<Map<String, Object>>> create(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description =
-									"企业用户字段（JSON 或 form 双通道；multipart 时字段放 form part）。"
-											+ "18 键语义与校验见 schema；附件走独立文件 part",
-							required = true,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	AdapayCorpMemberCreateBodyDoc.class),
-											examples =
-													@ExampleObject(
-															name = "corp-create",
-															summary = "对公开户（字段值为按校验规则/种子数据构造的样例）",
-															value =
-																	"{\"name\":\"示例科技有限公司\",\"area\":\"0011,1100\","
-																			+ "\"email\":\"a@b.com\",\"bank_acct_type\":\"1\","
-																			+ "\"social_credit_code\":\"91110000123456789X\","
-																			+ "\"social_credit_code_expires\":\"20991231\","
-																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
-																			+ "\"legal_cert_id\":\"110101199001011234\","
-																			+ "\"legal_cert_id_expires\":\"20991231\","
-																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
-																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
-																			+ "\"bank_code\":\"01020000\",\"card_no\":\"622200\","
-																			+ "\"card_name\":\"示例科技有限公司\",\"submit_review\":\"\"}")))
+			@Parameter(hidden = true)
 					@FlexibleBody Map<String, Object> body,
-			@Parameter(
-							description =
-									"开户附件（multipart 文件 part）；必填；仅 .zip 扩展名（否则「文件类型不符合要求」），"
-											+ "大小 <8.5MiB（≥ 报「附件不能超过8M」）；缺失报「附件必须上传」",
-							required = true,
-							schema = @Schema(type = "string", format = "binary"))
+			@Parameter(hidden = true)
 					@RequestPart(value = "attach_file", required = false) MultipartFile attachFile,
-			@Parameter(
-							description =
-									"确认函附件（multipart 文件 part）；可选；仅校验大小 <8.5MiB；"
-											+ "创建流程不落库该文件（confirm_letter_file 落库恒空串）",
-							schema = @Schema(type = "string", format = "binary"))
+			@Parameter(hidden = true)
 					@RequestPart(value = "confirm_letter_file", required = false) MultipartFile confirmLetterFile) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMapRaw) || jwtMapRaw.isEmpty()) {
@@ -447,7 +441,36 @@ public class CorpMemberController {
 							+ " 失败信封：全部 ResourceException（DINGO 风格）→ HTTP 200 + data.status_code=422；"
 							+ "特例「开户信息不存在」embedded 400 → data.status_code=400（HTTP 仍 200）。"
 							+ "成功 data 固定 {status:true}。",
-			operationId = "adapay.corp_member.modify")
+			operationId = "adapay.corp_member.modify",
+			requestBody =
+					@RequestBody(
+							description =
+									"企业用户 multipart/form-data 请求体：18 个字段 part + 2 个可选文件 part"
+											+ "（attach_file/confirm_letter_file）；字段也支持 JSON/form 双通道，语义与校验见 schema",
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema =
+													@Schema(
+															implementation =
+																	AdapayCorpMemberModifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "corp-modify",
+															summary = "对公资料修改（字段值为按校验规则/种子数据构造的样例）",
+															value =
+																	"{\"member_id\":\"1\",\"name\":\"示例科技有限公司\","
+																			+ "\"area\":\"0011,1100\",\"bank_acct_type\":\"1\","
+																			+ "\"social_credit_code\":\"91110000123456789X\","
+																			+ "\"social_credit_code_expires\":\"20991231\","
+																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
+																			+ "\"legal_cert_id\":\"110101199001011234\","
+																			+ "\"legal_cert_id_expires\":\"20991231\","
+																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
+																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
+																			+ "\"email\":\"a@b.com\",\"bank_code\":\"01020000\","
+																			+ "\"card_no\":\"622200\",\"card_name\":\"示例科技有限公司\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -542,44 +565,11 @@ public class CorpMemberController {
 	@PostMapping(value = "/corp_member/modify", name = "修改企业用户对象(未开户)")
 	public ResponseEntity<ApiResult<Map<String, Object>>> modify(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description =
-									"企业用户修改字段（JSON 或 form 双通道；multipart 时字段放 form part）。"
-											+ "18 键语义与校验见 schema；附件走独立文件 part",
-							required = true,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	AdapayCorpMemberModifyBodyDoc.class),
-											examples =
-													@ExampleObject(
-															name = "corp-modify",
-															summary = "对公资料修改（字段值为按校验规则/种子数据构造的样例）",
-															value =
-																	"{\"member_id\":\"1\",\"name\":\"示例科技有限公司\","
-																			+ "\"area\":\"0011,1100\",\"bank_acct_type\":\"1\","
-																			+ "\"social_credit_code\":\"91110000123456789X\","
-																			+ "\"social_credit_code_expires\":\"20991231\","
-																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
-																			+ "\"legal_cert_id\":\"110101199001011234\","
-																			+ "\"legal_cert_id_expires\":\"20991231\","
-																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
-																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
-																			+ "\"email\":\"a@b.com\",\"bank_code\":\"01020000\","
-																			+ "\"card_no\":\"622200\",\"card_name\":\"示例科技有限公司\"}")))
+			@Parameter(hidden = true)
 					@FlexibleBody Map<String, Object> body,
-			@Parameter(
-							description =
-									"开户附件（multipart 文件 part）；可选；上传时仅 .zip 扩展名（否则「文件类型不符合要求」）、"
-											+ "大小 <8.5MiB（≥ 报「附件不能超过8M」）；上传成功后替换 attach_file 路径",
-							schema = @Schema(type = "string", format = "binary"))
+			@Parameter(hidden = true)
 					@RequestPart(value = "attach_file", required = false) MultipartFile attachFile,
-			@Parameter(
-							description = "确认函附件（multipart 文件 part）；可选；仅校验大小 <8.5MiB；本流程不落库该文件",
-							schema = @Schema(type = "string", format = "binary"))
+			@Parameter(hidden = true)
 					@RequestPart(value = "confirm_letter_file", required = false) MultipartFile confirmLetterFile) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMapRaw) || jwtMapRaw.isEmpty()) {
@@ -643,7 +633,36 @@ public class CorpMemberController {
 							+ " 失败信封：Resource/BadRequest（DINGO/DINGO_422）→ HTTP 200 + data.status_code=422；"
 							+ "特例「开户信息不存在」embedded 400 → data.status_code=400（HTTP 仍 200）。"
 							+ "成功 data 固定 {status:true}（审核中 A 同样返回成功）。",
-			operationId = "adapay.corp_member.update")
+			operationId = "adapay.corp_member.update",
+			requestBody =
+					@RequestBody(
+							description =
+									"企业用户 multipart/form-data 请求体：18 个字段 part + 1 个可选文件 part"
+											+ "（attach_file）；字段也支持 JSON/form 双通道，语义与校验见 schema",
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema =
+													@Schema(
+															implementation =
+																	AdapayCorpMemberUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "corp-update",
+															summary = "对公资料更新（字段值为按校验规则/种子数据构造的样例）",
+															value =
+																	"{\"member_id\":\"1\",\"name\":\"示例科技有限公司\","
+																			+ "\"area\":\"0011,1100\",\"bank_acct_type\":\"1\","
+																			+ "\"social_credit_code\":\"91110000123456789X\","
+																			+ "\"social_credit_code_expires\":\"20991231\","
+																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
+																			+ "\"legal_cert_id\":\"110101199001011234\","
+																			+ "\"legal_cert_id_expires\":\"20991231\","
+																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
+																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
+																			+ "\"email\":\"a@b.com\",\"bank_code\":\"01020000\","
+																			+ "\"card_no\":\"622200\",\"card_name\":\"示例科技有限公司\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -740,40 +759,9 @@ public class CorpMemberController {
 	@PostMapping(value = "/corp_member/update", name = "更新企业用户对象")
 	public ResponseEntity<ApiResult<Map<String, Object>>> update(
 			@Parameter(hidden = true) HttpServletRequest request,
-			@RequestBody(
-							description =
-									"企业用户更新字段（JSON 或 form 双通道；multipart 时字段放 form part）。"
-											+ "18 键语义与校验见 schema；附件走独立文件 part",
-							required = true,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	AdapayCorpMemberUpdateBodyDoc.class),
-											examples =
-													@ExampleObject(
-															name = "corp-update",
-															summary = "对公资料更新（字段值为按校验规则/种子数据构造的样例）",
-															value =
-																	"{\"member_id\":\"1\",\"name\":\"示例科技有限公司\","
-																			+ "\"area\":\"0011,1100\",\"bank_acct_type\":\"1\","
-																			+ "\"social_credit_code\":\"91110000123456789X\","
-																			+ "\"social_credit_code_expires\":\"20991231\","
-																			+ "\"business_scope\":\"软件开发与销售\",\"legal_person\":\"李四\","
-																			+ "\"legal_cert_id\":\"110101199001011234\","
-																			+ "\"legal_cert_id_expires\":\"20991231\","
-																			+ "\"legal_mp\":\"13800138000\",\"address\":\"北京市东城区示例路1号\","
-																			+ "\"zip_code\":\"100000\",\"telphone\":\"010-12345678\","
-																			+ "\"email\":\"a@b.com\",\"bank_code\":\"01020000\","
-																			+ "\"card_no\":\"622200\",\"card_name\":\"示例科技有限公司\"}")))
+			@Parameter(hidden = true)
 					@FlexibleBody Map<String, Object> body,
-			@Parameter(
-							description =
-									"开户附件（multipart 文件 part）；可选；上传时仅 .zip 扩展名（否则「文件类型不符合要求」）、"
-											+ "大小 <8.5MiB（≥ 报「附件不能超过8M」）；随出站报文传公网 URL 与 Base64 内容",
-							schema = @Schema(type = "string", format = "binary"))
+			@Parameter(hidden = true)
 					@RequestPart(value = "attach_file", required = false) MultipartFile attachFile) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMapRaw) || jwtMapRaw.isEmpty()) {

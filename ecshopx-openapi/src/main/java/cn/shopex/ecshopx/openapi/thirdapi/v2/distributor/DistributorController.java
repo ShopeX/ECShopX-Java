@@ -46,6 +46,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -89,6 +90,9 @@ public class DistributorController extends OpenapiBaseController {
 			description =
 					"按租户 company_id 查询店铺（分销商）列表，支持多条件筛选。"
 							+ " query 与 JSON body 同名参数等价，body 中 key 存在时优先（OpenapiRequestParams.originalString）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
+							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.distributor.list, version=2.0）"
+							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库副作用。",
 			operationId = "ecx.distributor.list")
 	@ApiResponses({
@@ -106,6 +110,7 @@ public class DistributorController extends OpenapiBaseController {
 												implementation =
 														EcxDistributorListSuccessEnvelopeDoc.class)))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.distributor.list", name = "开放接口查询店铺列表")
 	public Map<String, Object> list(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -140,13 +145,7 @@ public class DistributorController extends OpenapiBaseController {
 			@Parameter(description = "店铺 ID，精确匹配")
 					@RequestParam(name = "distributor_id", required = false)
 					String distributorIdParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名等价，body 优先",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema = @Schema(implementation = EcxDistributorListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -184,7 +183,28 @@ public class DistributorController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 INSERT distribution_distributor + 默认语言分表写；afterCommit 发布"
 							+ " 创建店铺慢队列任务 + distribution.add / distributor.create 事件；is_dada=1 时第三方同城配建店 HTTP。",
-			operationId = "ecx.distributor.create.v2")
+			operationId = "ecx.distributor.create.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；字段与 query 同名双通道；校验与默认值见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxDistributorCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "distributor-create",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"shop_code\":\"S001\",\"distributor_name\":\"新门店名\","
+																			+ "\"contact_username\":\"王五\",\"contact_mobile\":\"13912345678\","
+																			+ "\"hour\":\"08:30 - 21:30\",\"is_ziti\":\"0\","
+																			+ "\"is_delivery\":\"1\",\"is_auto_sync_goods\":\"0\","
+																			+ "\"is_dada\":\"0\",\"is_default\":\"0\",\"logo\":\"/x/logo.jpg\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -238,6 +258,7 @@ public class DistributorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.distributor.create", name = "开放接口创建店铺")
 	public Map<String, Object> create(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -295,16 +316,7 @@ public class DistributorController extends OpenapiBaseController {
 			@Parameter(description = "店铺 Logo URL；可选缺省空串（body 同名键优先，mergeString）", example = "/x/logo.jpg")
 					@RequestParam(name = "logo", required = false)
 					String logoParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道；校验与默认值见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDistributorCreateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -335,6 +347,7 @@ public class DistributorController extends OpenapiBaseController {
 							+ "（scene=dtid={distributorId}，页面 pages/index）并上传存储（group=distributor_qr_code，jpg），"
 							+ " 上传失败吞掉写空串缓存。成功 data 仅 url 一键（domain + / + key；uri 空退化为 domain）；"
 							+ " Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 参数双通道：shop_code/distributor_name/status originalString（原始值），template_name mergeString。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.distributor.download, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
@@ -381,6 +394,7 @@ public class DistributorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.distributor.download", name = "开放接口生成店铺码")
 	public Map<String, Object> download(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -401,16 +415,7 @@ public class DistributorController extends OpenapiBaseController {
 							example = "yykweishop")
 					@RequestParam(name = "template_name", required = false)
 					String templateNameParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道；筛选与模板语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDistributorDownloadBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -432,6 +437,7 @@ public class DistributorController extends OpenapiBaseController {
 							+ " contact_username/contact_mobile 解密明文、region_codes/region_names 字符串数组、"
 							+ " 五个 0/1 开关、created/updated yyyy-MM-dd HH:mm:ss；"
 							+ " name/logo/省市区/address 等按默认语言分表非空覆盖。Advice 包装 message 固定「成功」。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.distributor.detail, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -483,6 +489,7 @@ public class DistributorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.distributor.detail", name = "开放接口查询店铺详情")
 	public Map<String, Object> detail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -492,16 +499,7 @@ public class DistributorController extends OpenapiBaseController {
 							example = "S001")
 					@RequestParam(name = "shop_code", required = false)
 					String shopCodeParam,
-			@RequestBody(
-							description = "可选 JSON body；shop_code 与 query 同名双通道（取原始值）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDistributorDetailBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -531,7 +529,25 @@ public class DistributorController extends OpenapiBaseController {
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 副作用：事务内 UPDATE distribution_distributor；afterCommit 发布 distribution.edit /"
 							+ " distributor.update 事件；更新不触发同城配远程建店、无第三方调用。",
-			operationId = "ecx.distributor.update.v2")
+			operationId = "ecx.distributor.update.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；部分更新键存在语义与校验见 schema",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxDistributorUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "distributor-update",
+															summary = "body 通道示例（值取自字段 example）",
+															value =
+																	"{\"shop_code\":\"S001\",\"distributor_name\":\"新门店名\","
+																			+ "\"status\":\"1\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -585,6 +601,7 @@ public class DistributorController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PatchMapping(value = "/ecx.distributor.update", name = "开放接口更新店铺")
 	public Map<String, Object> update(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -665,16 +682,7 @@ public class DistributorController extends OpenapiBaseController {
 			@Parameter(description = "纬度；非空须数值（body 同名键优先）", example = "39.992806")
 					@RequestParam(name = "lat", required = false)
 					String latParam,
-			@RequestBody(
-							description = "可选 JSON body；部分更新键存在语义与校验见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxDistributorUpdateBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);

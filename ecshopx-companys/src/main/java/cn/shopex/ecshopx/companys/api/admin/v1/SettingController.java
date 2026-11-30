@@ -70,7 +70,61 @@ import org.springframework.web.bind.annotation.RestController;
 
 import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCategoryPageSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCategoryPageSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCategoryPageSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCompanyBaseSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCompanyBaseSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysCompanyBaseSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDianwuSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDianwuSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysDianwuSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysGiftSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysGiftSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysGiftSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysInvoiceSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysInvoiceSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysInvoiceSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemPriceSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemPriceSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemSalesSettingBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemSalesSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemShareSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemShareSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemShareSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemStartNumSettingBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemStartNumSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemStoreSettingBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysItemStoreSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysKujialeConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysKujialeConfigSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysKujialeConfigSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysMailSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysMailSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysMailSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysNostoresSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysNostoresSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysNostoresSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingReadSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingSaveBodyDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
+@Tag(name = "Companys 企业设置（管理端）", description = "企业基础/分享/分类页/发票/邮件等各类设置的读取与保存")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -192,10 +246,131 @@ public class SettingController {
 		this.allSettingsAggregateService = allSettingsAggregateService;
 	}
 
+	@Operation(
+			summary = "设置当前企业的基础设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖后取 4 键白名单"
+							+ "（community_config/withdraw_bank/consumer_hotline/customer_switch）。"
+							+ " upsert（@Transactional）：存在行逐键 patch + 刷新 updated（0 行/重查空报「未查询到更新数据」"
+							+ "HTTP 200+422）；无行 INSERT（created/updated=当前秒）。"
+							+ " community_config/withdraw_bank：truthy 才写（Map/List JSON 序列化；字符串须 JSON 对象/数组文本，"
+							+ "否则「{key} 格式错误」；非 truthy 静默忽略）；consumer_hotline：truthy 才写（trim，无法清空）；"
+							+ "customer_switch：键出现即处理（Number/数字字符串转 int；null/Boolean/非法报「customer_switch 格式错误」）。"
+							+ " fapiao_config/fapiao_switch 本接口不可改。成功 data=重查行 9 键（withdraw_bank 剔除 groupskf/pintuan）。",
+			operationId = "company.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "基础设置请求体（4 键白名单；键出现才处理；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysCompanyBaseSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-setting",
+															summary = "保存社区/银行/客服设置",
+															value =
+																	"{\"community_config\":{\"community_switch\":1},\"withdraw_bank\":{\"bank_list\":[\"ICBC\",\"CCB\"]},\"consumer_hotline\":\"400-000-0000\",\"customer_switch\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=保存后 9 键；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（未查询到更新数据 / community_config 格式错误 /"
+								+ " withdraw_bank 格式错误 / customer_switch 格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysCompanyBaseSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 9 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,"
+															+ "\"community_config\":{\"community_switch\":1},"
+															+ "\"withdraw_bank\":{\"bank_list\":[\"ICBC\",\"CCB\"]},"
+															+ "\"consumer_hotline\":\"400-000-0000\",\"customer_switch\":1,"
+															+ "\"fapiao_config\":{\"fapiao_type\":\"normal\"},\"fapiao_switch\":0,"
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-json",
+											summary = "community_config 非 JSON 对象/数组文本（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"community_config 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-switch",
+											summary = "customer_switch null/布尔/非数字",
+											value = "{\"data\":{\"message\":\"customer_switch 格式错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【company.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库不可用，事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.setting.set")
 	@PostMapping(value = "/company/setting", name = "设置当前企业的基础设置")
 	public ApiResult<Map<String, Object>> setSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -210,13 +385,132 @@ public class SettingController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "获取当前企业的基础设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。读 companys_setting 表（主键 company_id）。"
+							+ " **双模式**：4 个 query 均为存在性探测开关（trim 非空且非 \"0\" 即 truthy，值本身不参与业务）——"
+							+ "全部非 truthy → 全量 toApiMap 9 键（community_config/withdraw_bank/fapiao_config JSON 解析，"
+							+ "空/失败 null；withdraw_bank 剔除 groupskf/pintuan；customer_switch/fapiao_switch null 归 0；"
+							+ "查无行 data={}）；任一 truthy → **仅返回 truthy 探测键子集**"
+							+ "（community_config/withdraw_bank：已设置 true 否则 []；consumer_hotline：true 否则 \"\"；"
+							+ "customer_switch：int，查无行 0）。"
+							+ " 副作用：无（只读 DB）。无业务失败分支。",
+			operationId = "company.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data=全量 9 键 / 探测键子集 / 查无行 {}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysCompanyBaseSettingGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-full",
+											summary = "无探测参数（全量 9 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,"
+															+ "\"community_config\":{\"community_switch\":1},"
+															+ "\"withdraw_bank\":{\"bank_list\":[\"ICBC\",\"CCB\"]},"
+															+ "\"consumer_hotline\":\"400-000-0000\",\"customer_switch\":1,"
+															+ "\"fapiao_config\":{\"fapiao_type\":\"normal\"},\"fapiao_switch\":0,"
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "success-probe",
+											summary = "探测 community_config=1&consumer_hotline=1（仅 2 键，值为存在性标记）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"community_config\":true,"
+															+ "\"consumer_hotline\":true}}"),
+									@ExampleObject(
+											name = "success-probe-unset",
+											summary = "探测未设置项（community_config=[]，consumer_hotline=\"\"）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"community_config\":[],"
+															+ "\"consumer_hotline\":\"\"}}"),
+									@ExampleObject(
+											name = "success-no-row",
+											summary = "查无设置行且无探测（data={}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【company.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（如数据库不可用；JSON 列解析失败已静默归 null）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.setting.get")
 	@GetMapping(value = "/company/setting", name = "获取当前企业的基础设置")
 	public ApiResult<Map<String, Object>> getSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "社区设置存在性探测（trim 非空且非 \"0\" 生效；生效后 data 仅含 truthy 探测键，本键值=已设置 true / 未设置 []）",
+					example = "1")
 			@RequestParam(name = "community_config", required = false) String communityConfig,
+			@Parameter(
+					description = "提现银行设置存在性探测（同 community_config 规则：true / []）",
+					example = "1")
 			@RequestParam(name = "withdraw_bank", required = false) String withdrawBank,
+			@Parameter(
+					description = "客服电话存在性探测（truthy 生效；本键值=已设置 true / 未设置 \"\"）",
+					example = "1")
 			@RequestParam(name = "consumer_hotline", required = false) String consumerHotline,
+			@Parameter(
+					description = "客服开关探测（truthy 生效；本键值=开关 int，查无行 0）",
+					example = "1")
 			@RequestParam(name = "customer_switch", required = false) String customerSwitch) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data =
@@ -313,16 +607,264 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "获取白名单设置状态",
+			parameters = {
+				@Parameter(
+						name = "whitelist_status",
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "白名单开关（可选；**键出现且非 null 即触发条件写入**——含显式空串（overlay 补入）；"
+								+ "仅 Boolean true 或字面量 \"true\"（区分大小写）存 true，其余存 false）",
+						example = "true"),
+				@Parameter(
+						name = "whitelist_tips",
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "白名单拦截提示语（可选；键出现且非 null 即触发条件写入；String.valueOf 后 trim，"
+								+ "空串归默认「登录失败，手机号不在白名单内！」）",
+						example = "登录失败，手机号不在白名单内！")
+			},
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无 body；query 首个非空白值并入，whitelist_status/whitelist_tips"
+							+ " 显式空串也经 overlay 补入。**无参 GET 为纯读**：读 Redis WhitelistSetting:{companyId}，"
+							+ "status 仅 Boolean true 或字面量 \"true\"（区分大小写）→true，其余→false；"
+							+ "tips 缺失/null/trim 空→默认「登录失败，手机号不在白名单内！」；"
+							+ "无值/解析或 Redis 读取异常静默归 {false,默认文案}。data 恒 2 键。"
+							+ "**带 whitelist_status/whitelist_tips query 键（非 null）时触发条件写入**："
+							+ "归一后覆盖 SET 两键配置（序列化/Redis 写入异常「保存白名单设置失败」HTTP 200+422）。"
+							+ "副作用：无参时无；带上述 query 键时覆盖写 Redis。",
+			operationId = "companys.member.whitelist.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={whitelist_status:布尔,whitelist_tips:字符串}"
+								+ "（未设置/读取异常归 {false,默认文案}）；带 query 写键时业务失败也走 HTTP 200："
+								+ "data.status_code=422（保存白名单设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWhitelistSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/读取异常（false + 默认文案）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"whitelist_status\":false,"
+															+ "\"whitelist_tips\":\"登录失败，手机号不在白名单内！\"}}"),
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已开启白名单（自定义提示语）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"whitelist_status\":true,"
+															+ "\"whitelist_tips\":\"仅限内部会员登录\"}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "带 query 写键时序列化/Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"保存白名单设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value =
+														"{\"code\":403,\"msg\":\"您没有操作权限【member.whitelist.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读取/解析异常已静默归默认；写入异常已捕获为 200+422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.whitelist.setting.get")
 	@GetMapping(value = "/member/whitelist/setting", name = "获取白名单设置状态")
-	public ApiResult<Map<String, Object>> getWhitelistSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getWhitelistSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		return handleWhitelistSetting(request, null);
 	}
 
+	@Operation(
+			summary = "设置白名单状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖；"
+							+ "whitelist_status/whitelist_tips 显式空串也经 overlay 补入。仅读此两键（其余键忽略）："
+							+ "**两键均缺失/null 时纯读回显不写入**；任一键非 null 触发条件写入——"
+							+ "status 仅 Boolean true 或字面量 \"true\"（区分大小写）存 true，其余存 false；"
+							+ "tips String.valueOf 后 trim，空串归默认「登录失败，手机号不在白名单内！」；"
+							+ "缺失键沿用已存归一值。先读 Redis WhitelistSetting:{companyId}（异常静默归默认），"
+							+ "写入时覆盖 SET 两键配置（序列化/Redis 写入异常「保存白名单设置失败」HTTP 200+422）。"
+							+ "成功 data 恒 {whitelist_status:布尔,whitelist_tips:字符串}（与 GET 同形）。",
+			operationId = "companys.member.whitelist.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "白名单设置（whitelist_status/whitelist_tips 两键；均缺失/null 等价读回显）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysWhitelistSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-on",
+														summary = "开启白名单（自定义提示语）",
+														value =
+																"{\"whitelist_status\":true,\"whitelist_tips\":\"仅限内部会员登录\"}"),
+												@ExampleObject(
+														name = "write-off",
+														summary = "关闭白名单（tips 空串归默认）",
+														value = "{\"whitelist_status\":false,\"whitelist_tips\":\"\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={whitelist_status:布尔,whitelist_tips:字符串}"
+								+ "（写入后回显；两键均缺失时为当前配置读回显）；业务失败也走 HTTP 200："
+								+ "data.status_code=422（保存白名单设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWhitelistSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-write-on",
+											summary = "开启白名单（自定义提示语）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"whitelist_status\":true,"
+															+ "\"whitelist_tips\":\"仅限内部会员登录\"}}"),
+									@ExampleObject(
+											name = "success-write-off",
+											summary = "关闭白名单（tips 空串归默认文案）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"whitelist_status\":false,"
+															+ "\"whitelist_tips\":\"登录失败，手机号不在白名单内！\"}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "序列化/Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"保存白名单设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value =
+														"{\"code\":403,\"msg\":\"您没有操作权限【member.whitelist.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读取/解析异常已静默归默认；写入异常已捕获为 200+422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.whitelist.setting.set")
 	@PostMapping(value = "/member/whitelist/setting", name = "设置白名单状态")
 	public ApiResult<Map<String, Object>> saveWhitelistSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+			@FlexibleBody(required = false) Map<String, Object> body) {
 		return handleWhitelistSetting(request, body);
 	}
 
@@ -412,17 +954,212 @@ public class SettingController {
 		return ApiResult.ok(pickupcodeSettingRedisService.handle(companyId, merged));
 	}
 
+	@Operation(
+			summary = "赠品相关设置查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis giftSetting:{companyId}：Map 透传，"
+							+ "minus_shop_gift_store/check_gift_store 缺失/JSON null 补 false（保存接口仅写此两键布尔）；"
+							+ "**无值/解析失败/Redis 异常一律静默返回 {两键:false}，不报错**。"
+							+ " 副作用：无（只读 Redis）。无业务失败分支。",
+			operationId = "trade.gift.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={minus_shop_gift_store,check_gift_store}（异常也归缺省 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysGiftSettingGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/读取异常（两键 false）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"minus_shop_gift_store\":false,\"check_gift_store\":false}}"),
+									@ExampleObject(
+											name = "success-enabled",
+											summary = "已开启扣减与校验",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"minus_shop_gift_store\":true,\"check_gift_store\":true}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【trade.gift.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（本方法读取异常已全量静默归缺省，正常不可达）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.gift.setting.get")
 	@GetMapping(value = "/gift/setting", name = "赠品相关设置查询")
-	public ApiResult<Map<String, Object>> getGiftSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getGiftSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		return ApiResult.ok(giftSettingRedisService.getGiftSetting(companyId));
 	}
 
+	@Operation(
+			summary = "赠品相关设置保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ " 仅读 minus_shop_gift_store/check_gift_store：**布尔 true 或字符串 \"true\"（区分大小写）判 true**"
+							+ "（query 字符串形态可生效）；缺失/null/1/\"1\"/\"TRUE\" 一律存 false——**未传键会被重置为 false**。"
+							+ " 副作用：整键覆盖 SET Redis giftSetting:{companyId}（两键布尔 JSON，无 TTL）；"
+							+ "序列化/Redis 异常报「保存赠品设置失败」（HTTP 200+422）。成功 data={status:true}（不回显保存值）。",
+			operationId = "trade.gift.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "赠品设置保存请求体（2 键；true/\"true\" 开启，未传键重置 false）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysGiftSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-gift",
+															summary = "开启扣减与校验",
+															value = "{\"minus_shop_gift_store\":true,\"check_gift_store\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（保存赠品设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysGiftSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 恒 {status:true}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "Redis 写入/序列化失败（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"保存赠品设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【trade.gift.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis/序列化异常已捕获为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.gift.setting.set")
 	@PostMapping(value = "/gift/setting", name = "赠品相关设置保存")
 	public ApiResult<Map<String, Object>> setGiftSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -447,17 +1184,236 @@ public class SettingController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "获取前端店铺展示开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis NostoresSetting:{companyId}："
+							+ "**Map 透传**——nostores_status 恒有且归一为布尔（**仅存储值为字符串 \"true\" 才 true**；"
+							+ "Boolean true/数值/其他字符串/缺失/null 均 false），其余存储键原样返回"
+							+ "（POST 保存接口整 merged map 写入，键名运行时决定）。"
+							+ "无值/空白/解析 null → 仅 {nostores_status:false}；"
+							+ "**Redis 读取异常/JSON 解析失败 →「无店铺展示设置读写失败」HTTP 200+422（非静默）**。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "companys.nostores.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=nostores_status 恒有（布尔）+ 存储其余键透传；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（无店铺展示设置读写失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysNostoresSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/无值（false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"nostores_status\":false}}"),
+									@ExampleObject(
+											name = "success-on",
+											summary = "已开启（存储字符串 \"true\"）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"nostores_status\":true}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 读取/JSON 解析失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"无店铺展示设置读写失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【nostores.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 读取/解析异常已捕获为 200+422，本分支仅兜底意外异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "nostores.setting.get")
 	@GetMapping(value = "/nostores/setting", name = "获取前端店铺展示开关")
-	public ApiResult<Map<String, Object>> getNostoresSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getNostoresSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		return ApiResult.ok(nostoresSettingRedisService.readSetting(companyId));
 	}
 
+	@Operation(
+			summary = "设置前端店铺展示开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ "nostores_status 必填（缺失/null/字符串 trim 空 →「设置状态不能为空」"
+							+ "BadRequestException，badRequest=DINGO_422 → HTTP 200+422）；其余取值不校验。"
+							+ "副作用：**整 merged map 原样 JSON 序列化覆盖 SET Redis NostoresSetting:{companyId}**"
+							+ "（无白名单/无值归一，其余键透传存储并在 GET 读回；**读侧仅字符串 \"true\" 判开启**，"
+							+ "JSON 布尔 true 写入后读回归一为 false）。序列化/Redis 写入异常「无店铺展示设置读写失败」200+422。"
+							+ "成功 data 恒 {status:true}。",
+			operationId = "companys.nostores.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "前端店铺展示开关（nostores_status 必填；整 merged map 原样存储，其余键透传）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysNostoresSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-on",
+														summary = "开启（字符串 \"true\"，读侧判 true）",
+														value = "{\"nostores_status\":\"true\"}"),
+												@ExampleObject(
+														name = "write-off",
+														summary = "关闭（字符串 \"false\"）",
+														value = "{\"nostores_status\":\"false\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（设置状态不能为空/无店铺展示设置读写失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysNostoresSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-save",
+											summary = "保存成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "nostores_status 缺失（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"设置状态不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "序列化/Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"无店铺展示设置读写失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【nostores.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（序列化/Redis 写入异常已捕获为 200+422，本分支仅兜底意外异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "nostores.setting.set")
 	@PostMapping(value = "/nostores/setting", name = "设置前端店铺展示开关")
 	public ApiResult<Map<String, Object>> setNostoresSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		validateNostoresStatusRequired(merged);
@@ -536,13 +1492,117 @@ public class SettingController {
 		return ApiResult.ok(rechargeSettingRedisService.handle(companyId, merged));
 	}
 
+	@Operation(
+			summary = "商品库存显示状态读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**GET/POST 同方法读写双分支**：query 首个非空白值并入、body 覆盖；"
+							+ "item_store_status 存在且非 null → 写分支：**严格 Boolean.TRUE.equals**（仅 JSON true 开启，"
+							+ "query 字符串/数值形态均存 false），仅写此一键覆盖 SET Redis ItemStoreSetting:{companyId}"
+							+ "（序列化失败**静默转读回显**；Redis 异常未捕获 → 500）。否则读分支：存储归一为布尔"
+							+ "（布尔原样/整数非 0→true、整数 0→false/字符串 trim 后 \"1\"/\"true\" 忽略大小写→true、"
+							+ "其余字符串含 \"0\"/\"false\"→false/null/缺键/其他节点类型→true；"
+							+ "无值/空白/非对象/解析异常→true）。data 恒 {item_store_status} 布尔。"
+							+ " 路由别名 item.store.setting.get。",
+			operationId = "companys.itemstore.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "库存显示开关（item_store_status 非 null 触发写分支；仅 JSON true 开启）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysItemStoreSettingBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "write-on",
+															summary = "开启库存显示（JSON true）",
+															value = "{\"item_store_status\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={item_store_status:布尔}（写/读分支同形）。"
+								+ "本方法无业务失败分支（序列化失败静默转读）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysItemStoreSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读分支缺省（true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_store_status\":true}}"),
+									@ExampleObject(
+											name = "success-write-off",
+											summary = "写分支关闭（JSON false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_store_status\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.store.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读/写分支 Redis 访问异常未捕获；解析异常已静默归 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.store.setting.get")
 	@RequestMapping(
 			value = "/itemStore/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "商品库存显示状态读写")
 	public ApiResult<Map<String, Object>> itemStoreSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -556,13 +1616,116 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "商品销量显示状态读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**GET/POST 同方法读写双分支**：query 首个非空白值并入、body 覆盖；"
+							+ "item_sales_status 存在且非 null → 写分支：**严格 Boolean.TRUE.equals**（仅 JSON true 开启，"
+							+ "query 字符串/数值形态均存 false），覆盖 SET Redis ItemSalesSetting:{companyId}"
+							+ "（序列化失败**静默转读回显**；Redis 异常未捕获 → 500）。否则读分支：存储归一为布尔"
+							+ "（布尔原样/整数非 0/字符串 \"1\"/\"true\" 忽略大小写→true；\"0\"/\"false\"/整数 0→false；"
+							+ "null/缺键/无值/非对象/异常→true）。data 恒 {item_sales_status} 布尔。"
+							+ " 路由别名复用 item.store.setting.get。",
+			operationId = "companys.itemsales.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "销量显示开关（item_sales_status 非 null 触发写分支；仅 JSON true 开启）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysItemSalesSettingBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "write-on",
+															summary = "开启销量显示（JSON true）",
+															value = "{\"item_sales_status\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={item_sales_status:布尔}（写/读分支同形）。"
+								+ "本方法无业务失败分支（序列化失败静默转读）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysItemSalesSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读分支缺省（true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_sales_status\":true}}"),
+									@ExampleObject(
+											name = "success-write-off",
+											summary = "写分支关闭（JSON false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_sales_status\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）；路由别名复用 item.store.setting.get。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.store.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读/写分支 Redis 访问异常未捕获；解析异常已静默归 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.store.setting.get")
 	@RequestMapping(
 			value = "/itemSales/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "商品销量显示状态读写")
 	public ApiResult<Map<String, Object>> itemSalesSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -576,17 +1739,231 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "发票选项显示状态查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis InvoiceSetting:{companyId}："
+							+ "非空 JSON 对象透传（固定键归纳自写入方：本控制器 POST 整 map 透传 + orders 开票配置 11 键白名单）；"
+							+ "**无值/非对象/空对象/读取或解析异常一律 data=[]（静默，不报错）**。"
+							+ " 副作用：无（只读 Redis）。无业务失败分支。路由别名复用 item.store.setting.get。",
+			operationId = "companys.invoice.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data=发票选项对象（11 键上限）；未设置/异常 data=[]。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysInvoiceSettingGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置开票选项（11 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"invoice_status\":\"1\","
+															+ "\"invoice_limit\":\"order\",\"invoice_method\":\"online\","
+															+ "\"freight_invoice\":\"1\",\"freight_name\":\"运费\","
+															+ "\"apply_type\":\"1\",\"invoice_open_term\":30,"
+															+ "\"special_invoice\":\"1\",\"apply_node\":\"1\","
+															+ "\"invoice_seller_type\":\"1\",\"freight_tax_rate\":6}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置/读取异常（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）；路由别名复用 item.store.setting.get。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.store.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读取/解析异常已静默归 []，正常不可达）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.store.setting.get")
 	@GetMapping(value = "/invoice/setting", name = "发票选项显示状态查询")
-	public ApiResult<Object> getInvoiceSetting(HttpServletRequest request) {
+	public ApiResult<Object> getInvoiceSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		return ApiResult.ok(invoiceSettingRedisService.getInvoiceSetting(companyId));
 	}
 
+	@Operation(
+			summary = "发票选项显示状态设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ " **读写双分支**：merged 中 invoice_status 存在且非 null → 写分支——"
+							+ "**整 merged map 原样 JSON 序列化覆盖 SET Redis InvoiceSetting:{companyId}（无白名单/无取值校验，"
+							+ "任意键透传）**，成功 data={status:true}；序列化失败报「companys 发票选项设置 JSON 序列化失败」、"
+							+ "Redis 写入失败报「companys 发票选项设置 Redis 写入失败」（均 HTTP 200+422）。"
+							+ " invoice_status 缺失/null → 读分支：等价 GET（对象透传或异常/未设置 []，静默）。"
+							+ " 规范 11 键与校验在 orders 开票配置端点（本端点不强制）。路由别名复用 item.store.setting.set。",
+			operationId = "companys.invoice.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "发票选项设置请求体（invoice_status 非 null 触发整 map 写入；否则读回显）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysInvoiceSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-invoice",
+															summary = "写入开票选项（规范 11 键）",
+															value =
+																	"{\"invoice_status\":\"1\",\"invoice_limit\":\"order\",\"invoice_method\":\"online\",\"freight_invoice\":\"1\",\"freight_name\":\"运费\",\"apply_type\":\"1\",\"invoice_open_term\":30,\"special_invoice\":\"1\",\"apply_node\":\"1\",\"invoice_seller_type\":\"1\",\"freight_tax_rate\":6}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。写分支成功：data={status:true}；读分支：data=发票选项对象或 []；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（companys 发票选项设置 JSON 序列化失败 /"
+								+ " companys 发票选项设置 Redis 写入失败 / companys 发票选项设置 inputdata 不能为空）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysInvoiceSettingSaveSuccessEnvelopeDoc.class,
+													CompanysInvoiceSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-write",
+											summary = "写分支成功（invoice_status 非 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-read",
+											summary = "读分支（invoice_status 缺失/null，回显存储对象）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"invoice_status\":\"1\","
+															+ "\"invoice_limit\":\"order\",\"invoice_method\":\"online\"}}"),
+									@ExampleObject(
+											name = "success-read-empty",
+											summary = "读分支且未设置（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"companys 发票选项设置 Redis 写入失败\","
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）；路由别名复用 item.store.setting.set。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.store.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（序列化/Redis 异常已捕获为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.store.setting.set")
 	@PostMapping(value = "/invoice/setting", name = "发票选项显示状态设置")
 	public ApiResult<Object> postInvoiceSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -604,12 +1981,154 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "商品分享设置读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**无 @Activated**（无路由别名权限门）。**GET/POST 同方法读写双分支**："
+							+ "双通道 query 首个非空白值并入、body 覆盖（CompanysAdminRequestMerge）。"
+							+ " GET → 读分支：Redis ItemShareSetting:{companyId} 对象逐键覆盖默认"
+							+ "（is_open=\"false\"/valid_grade=[]/msg=\"\"/page=[]），解析失败保留默认；"
+							+ "is_open **反向判定**（文本化值非 \"false\" 即 true）；valid_grade 数组元素字符串化；"
+							+ "page JSON 结构透传。data 恒 4 键（ItemShareSettingView）。读分支副作用：无。"
+							+ " POST → 恒走写分支：校验 is_open 必填（布尔或 trim 后 \"true\"/\"false\" 字符串，其余取值无效）；"
+							+ "is_open=\"true\" 时 valid_grade 须非空数组、msg 须非空且 trim 后 ≤20 字符、"
+							+ "page 须为非空白字符串/数值/非空数组（Map/布尔/空值无效）；is_open 非 \"true\" 时跳过其余校验。"
+							+ "校验通过后**整 merged map 原样 JSON 序列化覆盖 SET Redis ItemShareSetting:{companyId}**"
+							+ "（其余键透传存储）；校验/序列化/Redis 异常均 ResourceException → HTTP 200 + data.status_code=422"
+							+ "（7 条文案见失败示例）。成功 data 恒 {status:true}。",
+			operationId = "companys.itemshare.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "商品分享设置请求体（POST 恒写入；query 首个非空白值并入、body 覆盖；整 merged map 原样存 Redis）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysItemShareSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-on",
+														summary = "开启分享限制（4 键齐全）",
+														value =
+																"{\"is_open\":\"true\",\"valid_grade\":[\"1\",\"2\"],\"msg\":\"升级会员后可分享\",\"page\":[\"index\",\"itemlist\"]}"),
+												@ExampleObject(
+														name = "write-off",
+														summary = "关闭分享限制（is_open=false 时其余键不校验）",
+														value = "{\"is_open\":\"false\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。GET 读分支：ApiResult code=200、msg=success、data=分享设置 4 键"
+								+ "（缺省 is_open=false/两数组 []/msg 空串；解析失败静默保留默认，无业务失败）。"
+								+ "POST 写分支成功：data 恒 {status:true}；业务失败也走 HTTP 200：data.status_code=422"
+								+ "（商品分享是否限制不能为空/商品分享是否限制取值无效/可分享会员等级至少选择一个/"
+								+ "分享限制提示语不能为空/分享限制提示语不能超过20个字/分享跳转页面不能为空/保存商品分享设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysItemShareSettingGetSuccessEnvelopeDoc.class,
+													CompanysItemShareSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "GET 未设置（默认 4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":false,"
+															+ "\"valid_grade\":[],\"msg\":\"\",\"page\":[]}}"),
+									@ExampleObject(
+											name = "success-read-configured",
+											summary = "GET 已开启分享限制（等级/提示语/页面）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":true,"
+															+ "\"valid_grade\":[\"1\",\"2\"],\"msg\":\"升级会员后可分享\","
+															+ "\"page\":[\"index\",\"itemlist\"]}}"),
+									@ExampleObject(
+											name = "success-write",
+											summary = "POST 写入成功（恒 {status:true}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "POST 校验失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"商品分享是否限制不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "POST 序列化/Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"保存商品分享设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）；本方法无 @Activated，无路由别名权限门。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-inactive",
+												summary = "企业未激活（拦截器）",
+												value = "{\"code\":403,\"msg\":\"未激活\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（GET 读分支 Redis 访问异常未捕获、解析异常已静默保留默认；POST 校验/保存异常已捕获为 200+422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@RequestMapping(
 			value = "/itemshare/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "商品分享设置读写")
 	public ApiResult<Object> itemShareSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		if ("GET".equalsIgnoreCase(request.getMethod())) {
@@ -911,18 +2430,224 @@ public class SettingController {
 		return ApiResult.ok(shareParametersSettingRedisService.save(companyId, merged));
 	}
 
+	@Operation(
+			summary = "获取店务端设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis DianwuSetting:{companyId}："
+							+ "无值/空白/JSON 损坏/解析 null → {dianwu_show_status:false}；命中 Map 透传且"
+							+ " dianwu_show_status 恒有（**仅布尔 true 才 true**，字符串/数值一律 false；保存接口仅写此一键）。"
+							+ " Redis 读取异常 → ResourceException「获取店务端设置失败」（HTTP 200+422）。"
+							+ " 副作用：无（只读 Redis）。",
+			operationId = "item.dianwu.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={dianwu_show_status}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（获取店务端设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysDianwuSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/缓存损坏（缺省 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"dianwu_show_status\":false}}"),
+									@ExampleObject(
+											name = "success-open",
+											summary = "已开启店务端展示",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"dianwu_show_status\":true}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 读取异常（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"获取店务端设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.dianwu.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 读取异常已捕获为 422；JSON 损坏静默归缺省）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.dianwu.setting.get")
 	@GetMapping(value = "/dianwu/setting", name = "获取店务端设置")
-	public ApiResult<Map<String, Object>> getDianwuSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getDianwuSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = dianwuSettingRedisService.getDianwuSetting(companyId);
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "保存店务端设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ " 仅读 dianwu_show_status：**严格 Boolean.TRUE.equals 判定**——仅 JSON 布尔 true 开启；"
+							+ "query 字符串形态（\"true\"/\"1\"）、数值 1、缺失/null 均存 false（其余键忽略）。"
+							+ " 副作用：覆盖式 SET Redis DianwuSetting:{companyId} = {\"dianwu_show_status\":布尔}"
+							+ "（序列化/Redis 异常报「保存店务端设置失败」HTTP 200+422）。成功 data={dianwu_show_status}。",
+			operationId = "item.dianwu.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存店务端设置请求体（仅 dianwu_show_status；须 JSON 布尔 true 才开启）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysDianwuSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-open",
+															summary = "开启店务端展示",
+															value = "{\"dianwu_show_status\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={dianwu_show_status}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（保存店务端设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysDianwuSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-open",
+											summary = "开启店务端展示（JSON true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"dianwu_show_status\":true}}"),
+									@ExampleObject(
+											name = "success-close",
+											summary = "关闭（false/缺失/字符串形态均存 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"dianwu_show_status\":false}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "Redis 写入/序列化失败（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"保存店务端设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.dianwu.setting.save】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis/序列化异常已捕获为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.dianwu.setting.save")
 	@PostMapping(value = "/dianwu/setting", name = "保存店务端设置")
 	public ApiResult<Map<String, Object>> saveDianwuSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -930,18 +2655,240 @@ public class SettingController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "获取商品价格显示配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis ItemPriceSetting:{companyId}："
+							+ "无值 → 默认三页结构（cart_page/order_page 各 market_price=true；item_page market=true、"
+							+ "member/svip=false）；命中 → ensureFullThreePageStructure（**恒三页固定顺序、各页仅保留固定布尔键**，"
+							+ "存储布尔原样、其余仅字符串 \"true\"（区分大小写）判 true，多余键丢弃）。"
+							+ " Redis 读取异常报「读取商品价格显示配置失败」、JSON 损坏报「商品价格显示配置数据格式无效」"
+							+ "（均 HTTP 200+422）。副作用：无（只读 Redis）。",
+			operationId = "item.price.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=三页结构；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（读取商品价格显示配置失败 / 商品价格显示配置数据格式无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysItemPriceSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置（默认三页结构）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"cart_page\":{\"market_price\":true},"
+															+ "\"order_page\":{\"market_price\":true},"
+															+ "\"item_page\":{\"market_price\":true,\"member_price\":false,"
+															+ "\"svip_price\":false}}}"),
+									@ExampleObject(
+											name = "success-custom",
+											summary = "已配置（隐藏市场价、显示会员/SVIP 价）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"cart_page\":{\"market_price\":false},"
+															+ "\"order_page\":{\"market_price\":false},"
+															+ "\"item_page\":{\"market_price\":false,\"member_price\":true,"
+															+ "\"svip_price\":true}}}"),
+									@ExampleObject(
+											name = "fail-corrupt",
+											summary = "存储 JSON 损坏（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"商品价格显示配置数据格式无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.price.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis/解析异常已捕获为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.price.setting.get")
 	@GetMapping(value = "/itemPrice/setting", name = "获取商品价格显示配置")
-	public ApiResult<Map<String, Object>> getItemPriceSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getItemPriceSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = itemPriceSettingRedisService.getItemPriceSetting(companyId);
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "保存商品价格显示配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ " 3 页键均可选：页值须为 JSON 对象（否则忽略）；cart/order 仅 market_price 非 null 才 patch，"
+							+ "item 3 键非 null 才 patch（布尔原样，其余仅字符串 \"true\"（区分大小写）判 true）；"
+							+ "未传键保留现值；全部缺失等价现值回写。"
+							+ " 副作用：先读现值（读取异常/JSON 损坏同 GET 的 422 文案），浅合并后整键覆盖 SET Redis"
+							+ " ItemPriceSetting:{companyId}（序列化失败「保存商品价格显示配置失败」/Redis 失败"
+							+ "「写入商品价格显示配置失败」，均 HTTP 200+422）。成功 data=合并后三页结构（同 GET）。",
+			operationId = "item.price.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "价格显示配置保存请求体（3 页 patch；非 null 键才覆盖，未传保留现值）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysItemPriceSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-price",
+															summary = "隐藏市场价、开启会员价",
+															value =
+																	"{\"cart_page\":{\"market_price\":false},\"order_page\":{\"market_price\":false},\"item_page\":{\"market_price\":false,\"member_price\":true,\"svip_price\":false}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data=合并后三页结构；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（读取商品价格显示配置失败 /"
+								+ " 商品价格显示配置数据格式无效 / 保存商品价格显示配置失败 / 写入商品价格显示配置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysItemPriceSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data=合并后三页结构）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"cart_page\":{\"market_price\":false},"
+															+ "\"order_page\":{\"market_price\":true},"
+															+ "\"item_page\":{\"market_price\":false,\"member_price\":true,"
+															+ "\"svip_price\":false}}}"),
+									@ExampleObject(
+											name = "fail-write",
+											summary = "Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"写入商品价格显示配置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.price.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（读取/序列化/Redis 异常已捕获为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.price.setting.set")
 	@PostMapping(value = "/itemPrice/setting", name = "保存商品价格显示配置")
 	public ApiResult<Map<String, Object>> saveItemPriceSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -949,18 +2896,232 @@ public class SettingController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "获取分类页页面风格设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（company_id 取自 JWT，缺失/异常经"
+							+ " unauthorized=true 包装为 401001）。无显式入参。"
+							+ " 读 Redis CategoryPageSetting:{companyId}：无值/空白 → data={style:\"category\"}（缺省）；"
+							+ "正常存储（保存接口仅写 {style}，枚举 category/items）→ data={style}；"
+							+ "**存储 JSON 解析失败/非容器（标量/null）→ data=null（NON_NULL 序列化时省略）**；"
+							+ "对象/数组原样透传（防御分支，正常写入不可达）。"
+							+ " Redis 读取异常 → ResourceException「获取分类页设置失败」（HTTP 200+422）。"
+							+ " 副作用：无（只读 Redis）。",
+			operationId = "category.page.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={style}（缺省 category）；"
+								+ "存储损坏时 data=null；业务失败也走 HTTP 200：data.status_code=422（获取分类页设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysCategoryPageSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置过（Redis 无值，缺省 category）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"style\":\"category\"}}"),
+									@ExampleObject(
+											name = "success-items",
+											summary = "已保存为商品风格",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"style\":\"items\"}}"),
+									@ExampleObject(
+											name = "success-corrupt-null",
+											summary = "存储 JSON 损坏/非容器（data=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":null}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 读取异常（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"获取分类页设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【category.page.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 读取异常已被捕获为 422，不会 500）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "category.page.setting.get")
 	@GetMapping(value = "/categoryPage/setting", name = "获取分类页页面风格设置")
-	public ApiResult<Object> getCategoryPageSetting(HttpServletRequest request) {
+	public ApiResult<Object> getCategoryPageSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Object data = categoryPageSettingRedisService.getCategoryPageSetting(companyId);
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "保存分类页页面风格设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（company_id 取自 JWT，缺失/异常经"
+							+ " unauthorized=true 包装为 401001）。双通道：query 参数取**首个非空白值**并入，body 同名键覆盖"
+							+ "（CompanysAdminRequestMerge；JSON / form / multipart 均可，@FlexibleBody required=false）。"
+							+ " 仅读 style：toString 后 trim，仅 category/items（区分大小写）；缺失/null/空白/其他值均报"
+							+ "「页面风格必填」（HTTP 200+422）。"
+							+ " 副作用：写 Redis CategoryPageSetting:{companyId} = {\"style\":值}（覆盖式 SET），"
+							+ "随后**回读校验**（空/非对象/缺 style/非文本/值不一致均报「保存分类页设置失败」HTTP 200+422，"
+							+ "此时 Redis 可能已写入）；序列化/Redis 异常同文案。成功 data={style:入参值}。",
+			operationId = "category.page.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存分类页风格请求体（仅 style 一键，枚举 category/items；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysCategoryPageSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-items",
+															summary = "保存为商品风格",
+															value = "{\"style\":\"items\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={style}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（页面风格必填 / 保存分类页设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysCategoryPageSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data={style:入参值}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"style\":\"items\"}}"),
+									@ExampleObject(
+											name = "fail-style-required",
+											summary = "style 缺失/空白/非枚举（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"页面风格必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "Redis 写入/回读校验失败",
+											value = "{\"data\":{\"message\":\"保存分类页设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【category.page.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis/序列化异常已被捕获为 422；JSON body 语法错误 required=false 时按空体处理）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "category.page.setting.set")
 	@PostMapping(value = "/categoryPage/setting", name = "保存分类页页面风格设置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveCategoryPageSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -1003,10 +3164,131 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "保存店铺隔离白名单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ "open_distributor_divided 存在且非 null → 写分支：**仅该键被存储**——原值包进"
+							+ " {open_distributor_divided:值} 覆盖 SET Redis OpenDistributorDivided:{companyId}"
+							+ "（其余 merged 键忽略；值不校验不归一；序列化/Redis 异常「店铺隔离白名单设置读写失败」"
+							+ "HTTP 200+422），data 回显提交原值。否则读回显分支：读同 key，"
+							+ "无值/空白/非对象根/内层缺失或非对象 → 默认 {status:false,template_id:0}；"
+							+ "命中对象时内层键透传 + status 恒有归一布尔（仅非空字符串 \"true\" 忽略大小写→true）；"
+							+ "Redis 读取/解析异常同样「店铺隔离白名单设置读写失败」200+422。"
+							+ "副作用：写分支覆盖 SET Redis；读回显分支无。",
+			operationId = "companys.opendivided.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "店铺隔离白名单（open_distributor_divided 非 null 触发写入；缺失/null 等价读回显）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOpenDividedSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "write-on",
+															summary = "开启店铺隔离（内层 status 字符串 \"true\"）",
+															value =
+																	"{\"open_distributor_divided\":{\"status\":\"true\",\"template_id\":123}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。写分支成功：data={open_distributor_divided:提交原值}；"
+								+ "读回显：data={status:布尔,template_id,...内层透传键}（缺省 {status:false,template_id:0}）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（店铺隔离白名单设置读写失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOpenDividedSettingSaveSuccessEnvelopeDoc.class,
+													CompanysOpenDividedSettingReadSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-write",
+											summary = "写分支（提交对象原样回显）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"open_distributor_divided\":"
+															+ "{\"status\":\"true\",\"template_id\":123}}}"),
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读回显缺省（open_distributor_divided 缺失/null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"template_id\":0}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "读写 Redis/序列化失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"店铺隔离白名单设置读写失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【distributor.white.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 读写/序列化异常已捕获为 200+422，本分支仅兜底意外异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.white.set")
 	@PostMapping(value = "/openDivided/setting", name = "保存店铺隔离白名单")
 	public ApiResult<Map<String, Object>> openDistributorDividedSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -1020,13 +3302,126 @@ public class SettingController {
 		return ApiResult.ok(openDistributorDividedSettingRedisService.getOpenDistributorDivided(companyId));
 	}
 
+	@Operation(
+			summary = "自营商品起订量读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**GET/POST 同方法读写双分支**：query 首个非空白值并入、body 覆盖；"
+							+ "query 显式 item_start_num（含空串）补入。merged 中 item_start_num 存在且非 null → 写分支："
+							+ "存布尔 = !looselyEqualsFalseString（**布尔 true、字符串 \"false\"、LEGACY 模式下数值 0 判等**"
+							+ "→ 存 false；其余含字符串 \"0\"/\"true\"/数值 → 存 true；模式配置"
+							+ " ecshopx.companys.item-start-num.weak-string-equals-mode 缺省 MODERN）；"
+							+ "覆盖 SET Redis ItemStartNum:{companyId}（序列化失败「保存自营商品起订量设置失败」200+422；"
+							+ "**Redis 写入异常未捕获 → 500**）。否则读分支：Redis 值类型原样透传（布尔/数值/字符串），"
+							+ "无值/非对象/缺键/null/异常均 {item_start_num:true}。data 恒 1 键。",
+			operationId = "item.startnum.setting.get",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "起订量开关（item_start_num 非 null 触发写分支；query 同名键含空串也并入）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysItemStartNumSettingBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "write-off",
+															summary = "关闭起订量（\"false\" 字符串）",
+															value = "{\"item_start_num\":\"false\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={item_start_num}（写分支布尔/读分支存储类型）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（保存自营商品起订量设置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysItemStartNumSettingSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读分支缺省（true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_start_num\":true}}"),
+									@ExampleObject(
+											name = "success-write",
+											summary = "写分支（item_start_num=\"false\" → 存 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_start_num\":false}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "序列化失败（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"保存自营商品起订量设置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【item.startnum.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（写分支 Redis 写入异常未捕获；读分支异常已静默归 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "item.startnum.setting.get")
 	@RequestMapping(
 			value = "/items/startNum/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "自营商品起订量读写")
 	public ApiResult<Map<String, Object>> itemStartNumSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -1069,18 +3464,236 @@ public class SettingController {
 		return ApiResult.ok(supplierItemStartNumSettingRedisService.getSupplierItemStartNumSetting(companyId));
 	}
 
+	@Operation(
+			summary = "获取邮件配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参。读 Redis mailSetting:{companyId}："
+							+ "data 恒 7 键大写 Redis key 字符串（toString 后 trim；缺失/null 归空串）；"
+							+ "无值/空白/JSON 解析失败/Redis 访问异常均静默归 7 空串（无业务失败分支）。"
+							+ "EMAIL_PASSWORD 空则空串，非空经 MailSettingPasswordCodec 加密返回"
+							+ "（Laravel 兼容 Base64(JSON{iv,value,mac})，AES-CBC 固定 IV + HMAC-SHA256；"
+							+ "**密钥缺失（ecshopx.mail.password.app-key）或加密失败降级返回明文**）。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "companys.mail.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data=邮件配置恒 7 键"
+								+ "（EMAIL_SMTP_PORT/EMAIL_RELAY_HOST/EMAIL_SENDER/EMAIL_USER/EMAIL_PASSWORD/"
+								+ "EMAIL_ACTIVATION_H5_DOMAIN/EMAIL_ACTIVATION_PC_DOMAIN；未设置/异常归 7 空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysMailSettingGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/缓存损坏/Redis 异常（7 空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"EMAIL_SMTP_PORT\":\"\","
+															+ "\"EMAIL_RELAY_HOST\":\"\",\"EMAIL_SENDER\":\"\",\"EMAIL_USER\":\"\","
+															+ "\"EMAIL_PASSWORD\":\"\",\"EMAIL_ACTIVATION_H5_DOMAIN\":\"\","
+															+ "\"EMAIL_ACTIVATION_PC_DOMAIN\":\"\"}}"),
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已配置（EMAIL_PASSWORD 为加密载荷）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"EMAIL_SMTP_PORT\":\"465\","
+															+ "\"EMAIL_RELAY_HOST\":\"smtp.example.com\","
+															+ "\"EMAIL_SENDER\":\"noreply@example.com\","
+															+ "\"EMAIL_USER\":\"noreply@example.com\","
+															+ "\"EMAIL_PASSWORD\":"
+															+ "\"eyJpdiI6IldETjRUWGd6Wkc1dlEzUlRjSEprWVE9PSIsInZhbHVlIjoiYTlRY004TWxIQlB4MjVpRkxrM1ZwUT09IiwibWFjIjoiMjVjM2U4YzhiNmMzNGZmNTk1Y2JjZjM1NTU1MjFiYTc1NWVkMWUyOGUxNTIxNWE1MzExNWZiYTZkMmYzNDM2ZSJ9\","
+															+ "\"EMAIL_ACTIVATION_H5_DOMAIN\":\"https://m.example.com\","
+															+ "\"EMAIL_ACTIVATION_PC_DOMAIN\":\"https://www.example.com\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【mail.setting.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（readMailSetting 已捕获解析/Redis 异常归默认，本分支仅兜底意外异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "mail.setting.get")
 	@GetMapping(value = "/mail/setting", name = "获取邮件配置")
-	public ApiResult<MailSettingResponse> getMailSetting(HttpServletRequest request) {
+	public ApiResult<MailSettingResponse> getMailSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = mailSettingRedisService.readMailSetting(companyId);
 		return ApiResult.ok(buildMailSettingResponse(data));
 	}
 
+	@Operation(
+			summary = "保存邮件配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。7 键大写 Redis key 白名单"
+							+ "（其余键忽略，值 toString 后 trim）：EMAIL_SMTP_PORT/EMAIL_RELAY_HOST/EMAIL_USER 必填非空；"
+							+ "EMAIL_SENDER 必填非空且经 InternetAddress.validate；EMAIL_PASSWORD 空沿用已存明文、"
+							+ "非空先尝试 Laravel 兼容解密（GET 加密载荷可原样回传）失败视为新明文，最终为空报错；"
+							+ "两激活域名可选（键存在取 String.valueOf、null 归空串，缺省沿用已存值；trim 去 \\r\\n 截断 512）。"
+							+ "校验失败 BadRequestException（badRequest=DINGO_422 → HTTP 200 + data.status_code=422）。"
+							+ "副作用：先读后覆盖 SET Redis mailSetting:{companyId} = 7 键配置（**密码明文存储**；"
+							+ "序列化/Redis 异常「保存邮件配置失败」200+422）。成功 data 恒 {status:true}。",
+			operationId = "companys.mail.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "邮件配置（7 键大写 Redis key 白名单；port/relay/sender/user 必填，password 空沿用已存值）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysMailSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-config",
+															summary = "保存完整配置（新明文密码）",
+															value =
+																	"{\"EMAIL_SMTP_PORT\":\"465\",\"EMAIL_RELAY_HOST\":\"smtp.example.com\",\"EMAIL_SENDER\":\"noreply@example.com\",\"EMAIL_USER\":\"noreply@example.com\",\"EMAIL_PASSWORD\":\"smtp-pass-123\",\"EMAIL_ACTIVATION_H5_DOMAIN\":\"https://m.example.com\",\"EMAIL_ACTIVATION_PC_DOMAIN\":\"https://www.example.com\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={status:true}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（SMTP端口不能为空/SMTP服务器地址不能为空/"
+								+ "发件人邮箱不能为空且格式正确/SMTP用户名不能为空/SMTP密码不能为空/保存邮件配置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysMailSettingSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-save",
+											summary = "保存成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "SMTP 端口缺失（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"SMTP端口不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "序列化/Redis 写入失败（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"保存邮件配置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT/company_id 异常经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【mail.setting.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（saveMailSetting 已捕获序列化/Redis 异常为 200+422；读取已有配置异常已静默归默认）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "mail.setting.set")
 	@PostMapping(value = "/mail/setting", name = "保存邮件配置")
 	public ApiResult<Map<String, Object>> saveMailSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
 			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
@@ -1090,9 +3703,110 @@ public class SettingController {
 		return ApiResult.ok(Map.of("status", Boolean.TRUE));
 	}
 
+	@Operation(
+			summary = "酷家乐路由配置查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（readCompanyIdForKujiale："
+							+ "JWT 缺失/空 → UnauthorizedException「未登录」经 unauthorized=true 包装为 401001；"
+							+ "company_id null/≤0/非数值 → ResourceException「无法获取公司ID」HTTP 200+422）。"
+							+ "无显式入参。读共享 Redis kujiale:config:{companyId}（sharedStringRedisTemplate）："
+							+ "data 恒 2 键 {appKey,appSecret}，存储文本节点原样（**appSecret 明文返回不脱敏**），"
+							+ "非文本/null/缺键归空串；无值/空白/解析或 Redis 异常均静默归两空串"
+							+ "（存储中的 updated 时间戳不透出）。**成功响应为裸 {success:true,data} 体，"
+							+ "非 ApiResult code/msg 信封**。副作用：无（只读 Redis）。",
+			operationId = "companys.kujiale.config.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸体 {success:true,data:{appKey,appSecret}}（未设置/异常归两空串）；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（无法获取公司ID）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysKujialeConfigGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已配置（appSecret 明文原样）",
+											value =
+													"{\"success\":true,\"data\":{\"appKey\":\"3001234567\","
+															+ "\"appSecret\":\"9f8e7d6c5b4a3210\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置/缓存损坏/Redis 异常（两空串）",
+											value = "{\"success\":true,\"data\":{\"appKey\":\"\",\"appSecret\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-company-id",
+											summary = "company_id 缺失/非法（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 缺失/空经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【kujiale.config.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（readConfig 已捕获全部读取/解析异常归默认，本分支仅兜底意外异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "kujiale.config.get")
 	@GetMapping(value = "/kujiale/config", name = "酷家乐路由配置查询")
-	public ResponseEntity<Map<String, Object>> getKujialeConfig(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getKujialeConfig(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdForKujiale(request);
 		Map<String, Object> data = kujialeConfigRedisService.readConfig(companyId);
 		LinkedHashMap<String, Object> body = new LinkedHashMap<>();
@@ -1101,10 +3815,131 @@ public class SettingController {
 		return ResponseEntity.ok(body);
 	}
 
+	@Operation(
+			summary = "酷家乐路由配置保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（readCompanyIdForKujiale："
+							+ "JWT 缺失/空 → UnauthorizedException「未登录」经 unauthorized=true 包装为 401001；"
+							+ "company_id null/≤0/非数值 → ResourceException「无法获取公司ID」HTTP 200+422）。"
+							+ "双通道：query 首个非空白值并入、body 覆盖。仅读 appKey/appSecret 两键（其余键忽略）："
+							+ "均必填、须为字符串（CharSequence）、trim 后非空，违反 → BadRequestException"
+							+ "（badRequest=DINGO_422 → HTTP 200 + data.status_code=422）。"
+							+ "副作用：trim 后覆盖 SET 共享 Redis kujiale:config:{companyId} = "
+							+ "{appKey,appSecret,updated:当前 epoch 秒}（序列化失败「酷家乐配置序列化失败」200+422；"
+							+ "Redis 写入异常未捕获 → 500）。成功 data 恒 {success:true,message:\"保存成功\"}。",
+			operationId = "companys.kujiale.config.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "酷家乐应用凭据（appKey/appSecret 均必填、须为字符串、trim 后非空；query 同名键并入）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysKujialeConfigSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-config",
+															summary = "保存凭据（两键齐全）",
+															value =
+																	"{\"appKey\":\"3001234567\",\"appSecret\":\"9f8e7d6c5b4a3210\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success、data={success:true,message:\"保存成功\"}；"
+								+ "业务失败也走 HTTP 200：data.status_code=422（无法获取公司ID/酷家乐 appKey 不能为空/"
+								+ "酷家乐 appKey 须为字符串/酷家乐 appSecret 不能为空/酷家乐 appSecret 须为字符串/"
+								+ "酷家乐配置序列化失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysKujialeConfigSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-save",
+											summary = "保存成功",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true,"
+															+ "\"message\":\"保存成功\"}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "appKey 缺失（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"酷家乐 appKey 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-serialize",
+											summary = "序列化失败（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"酷家乐配置序列化失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败双形态：拦截器 401 Dingo 信封；控制器 JWT 缺失/空经 unauthorized=true"
+								+ " 包装为「Unable to authenticate user.」+ code=401001（原文案「未登录」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "auth-missing",
+											summary = "缺失/非法 Authorization（拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials"
+															+ " or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "auth-no-jwt",
+											summary = "控制器未登录（GlobalExceptionHandler 包装）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,"
+															+ "\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"激活/权限校验失败（拦截器阶段）：AdminAuthInterceptor.writeForbidden 写出 ApiResult.fail(403, msg)"
+								+ "（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden-route",
+												summary = "路由权限不足（拦截器）",
+												value = "{\"code\":403,\"msg\":\"您没有操作权限【kujiale.config.set】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常：GlobalExceptionHandler.handleException → HTTP 500 ApiResult.fail(500, \"服务器内部错误\")"
+								+ "（Redis 写入异常未捕获；序列化异常已捕获为 200+422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "kujiale.config.set")
 	@PostMapping(value = "/kujiale/config", name = "酷家乐路由配置保存")
 	public ApiResult<Map<String, Object>> saveKujialeConfig(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true)
+			@FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdForKujiale(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		validateKujialeSaveBody(input);

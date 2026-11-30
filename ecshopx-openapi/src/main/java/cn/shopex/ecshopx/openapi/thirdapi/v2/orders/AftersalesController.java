@@ -48,6 +48,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -101,6 +102,7 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " 行 update_time 实取 create_time（PHP 旧契约）。sendconfirm_data 为库内 JSON 透传，"
 							+ " 当前 Java 无写入路径（换货重发未迁入），内部键集不虚构。无 refund_bn（详情接口才有）。"
 							+ " 五参数双通道（body 含键取原始值，否则用 query）。返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.aftersales.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -170,6 +172,7 @@ public class AftersalesController extends OpenapiBaseController {
 								}))
 	})
 	@Activated(routeAlias = "aftersales.list")
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.aftersales.get", name = "开放接口售后单列表")
 	public Map<String, Object> getAftersalesList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -196,16 +199,7 @@ public class AftersalesController extends OpenapiBaseController {
 							example = "2023-11-16")
 					@RequestParam(name = "time_end", required = false)
 					String timeEndParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页/过滤语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxAftersalesListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -240,6 +234,7 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " 分页与 mobile 校验同全量：page_size 解析后 ≥500 报 E0001（含 500）、<20 归一 20；"
 							+ " mobile 须匹配 ^1[345789][0-9]{9}$（E5320），查无会员 E5331。"
 							+ " 八参数双通道（body 含键取原始值，否则用 query）。返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.aftersales.incr.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -309,6 +304,7 @@ public class AftersalesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.aftersales.incr.get", name = "开放接口增量售后单列表")
 	public Map<String, Object> getIncrAftersalesList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -351,16 +347,7 @@ public class AftersalesController extends OpenapiBaseController {
 							example = "2")
 					@RequestParam(name = "progress", required = false)
 					String progressParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页/过滤语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxAftersalesIncrListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -410,6 +397,7 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " 时间 yyyy-MM-dd HH:mm:ss（null/≤0 按 epoch 0）；refund_success_time 空值按 epoch 0"
 							+ "（区别于详情接口的当前时间）；无 return_freight、无 cancel_reason（详情接口才有）。"
 							+ " 五参数双通道（body 含键取原始值，否则用 query）。返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.refund.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -497,6 +485,7 @@ public class AftersalesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.refund.get", name = "开放接口退款单列表")
 	public Map<String, Object> getRefundList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -523,16 +512,7 @@ public class AftersalesController extends OpenapiBaseController {
 							example = "2023-11-16")
 					@RequestParam(name = "time_end", required = false)
 					String timeEndParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页/过滤语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxRefundListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -570,6 +550,7 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " mobile PHP-truthy 才生效，须匹配 ^1[345789][0-9]{9}$（E5340），查无会员 E5331，"
 							+ " 命中按 user_id 过滤。"
 							+ " 五参数双通道（body 含键取原始值，否则用 query）。返回 Map 由 Advice 包装（message 固定「成功」）。"
+							+ " GET 不输出 requestBody：body 键与同名 query 等价，文档以 query 参数表达。"
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.refund.incr.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
@@ -637,6 +618,7 @@ public class AftersalesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@GetMapping(value = "/ecx.refund.incr.get", name = "开放接口增量退款单列表")
 	public Map<String, Object> getIncrRefundList(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -663,16 +645,7 @@ public class AftersalesController extends OpenapiBaseController {
 							example = "2023-11-16")
 					@RequestParam(name = "end_modified", required = false)
 					String endModifiedParam,
-			@RequestBody(
-							description = "可选 JSON body；字段与 query 同名双通道（取原始值）；分页/过滤语义见 schema",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxRefundIncrListBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -712,7 +685,23 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " 鉴权面 openapi sign：公网经 /api/openapi/{method}（method=ecx.aftersales.detail.get, version=2.0）"
 							+ " 签名校验后转发；直连 internal 无鉴权上下文返回 E4004 未授权。"
 							+ " 只读，无写库/异步/第三方副作用。",
-			operationId = "ecx.aftersales.detail.get.v2")
+			operationId = "ecx.aftersales.detail.get.v2",
+			requestBody =
+					@RequestBody(
+							description = "可选 JSON body；aftersales_bn 与 query 同名双通道（取原始值不 trim）",
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxAftersalesDetailGetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "aftersales-detail",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"aftersales_bn\":\"202605101200001\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -779,6 +768,7 @@ public class AftersalesController extends OpenapiBaseController {
 													"{\"status\":\"fail\",\"code\":\"E4004\",\"message\":\"未授权\",\"data\":null}")
 								}))
 	})
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.aftersales.detail.get", name = "开放接口售后详情")
 	public Map<String, Object> getAftersalesDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
@@ -788,16 +778,7 @@ public class AftersalesController extends OpenapiBaseController {
 							example = "202605101200001")
 					@RequestParam(name = "aftersales_bn", required = false)
 					String aftersalesBnParam,
-			@RequestBody(
-							description = "可选 JSON body；aftersales_bn 与 query 同名双通道（取原始值不 trim）",
-							required = false,
-							content =
-									@Content(
-											mediaType = "application/json",
-											schema =
-													@Schema(
-															implementation =
-																	EcxAftersalesDetailGetBodyDoc.class)))
+			@Parameter(hidden = true)
 					@FlexibleBody(required = false)
 					Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
@@ -818,7 +799,23 @@ public class AftersalesController extends OpenapiBaseController {
 							+ " 副作用：无（只读）。"
 							+ " 失败 HTTP 仍 200：E5001「请填写退款单号」/ E5340（查无 → PHP 文案"
 							+ " 「Undefined array key \\\"refund_channel\\\"」；其他异常 message 透传），data=null。",
-			operationId = "ecx.refund.detail.get.v2")
+			operationId = "ecx.refund.detail.get.v2",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "JSON body（与 query 同名键双通道，body 含键优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	EcxRefundDetailGetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "refund-detail",
+															summary = "body 通道示例（值取自字段 example）",
+															value = "{\"refund_bn\":\"2202608258337278667\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -887,10 +884,7 @@ public class AftersalesController extends OpenapiBaseController {
 												name = "internal-error",
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
-	@RequestBody(
-			required = false,
-			description = "JSON body（与 query 同名键双通道，body 含键优先）",
-			content = @Content(schema = @Schema(implementation = EcxRefundDetailGetBodyDoc.class)))
+	@SecurityRequirements
 	@PostMapping(value = "/ecx.refund.detail.get", name = "开放接口退款单详情")
 	public Map<String, Object> getRefundDetail(
 			@Parameter(hidden = true) HttpServletRequest request,
