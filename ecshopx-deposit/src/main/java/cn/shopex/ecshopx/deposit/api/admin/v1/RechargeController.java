@@ -65,6 +65,8 @@ import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeMultipleSetSucc
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleCreateBodyDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateBodyDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateSuccessEnvelopeDoc;
@@ -380,10 +382,116 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "deposit.rule.delete",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（deposit.rule.delete）失败 → 403 嵌入。"
+							+ "路径 id（String，原样参与 company_id+id 删除条件，无校验）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：按 company_id+id 物理删除（无行数校验，0 行亦成功）；操作日志写库失败吞掉，merchant_id 非数值 → 500。"
+							+ "无 422/400 业务分支。@Activated(deposit.rule.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "deposit.rule.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200：data.status_code=403（未激活・公司未激活/禁用・路由无权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeRuleDeleteSuccessEnvelopeDoc.class,
+													DepositRechargeRuleDeleteActivatedFailEnvelopeDoc.class,
+													DepositRechargeForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【deposit.rule.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DepositRechargeUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "deposit.rule.delete")
 	@DeleteMapping(value = "/deposit/rechargerule/{id}", name = "deposit.rule.delete")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteRechargeRuleById(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "规则 id（String；原样参与 company_id+id 删除条件，无校验）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
+			@PathVariable("id") String id) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
