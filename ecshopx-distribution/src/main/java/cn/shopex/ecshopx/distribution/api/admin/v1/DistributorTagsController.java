@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagGetActivat
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagUpdateBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.service.DistributorMenuPermissionService;
 import cn.shopex.ecshopx.distribution.service.DistributorTagsCreateParamValidator;
 import cn.shopex.ecshopx.distribution.service.DistributorTagsCreateService;
@@ -533,12 +536,142 @@ public class DistributorTagsController {
 		}
 	}
 
+	@Operation(
+			summary = "更新店铺标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 公司不存在/禁用 → 200 嵌入 403；路由（distributor.tag.update）/越权 → 403/422。"
+							+ "路径 tagId（String，tryParseTagId）：无效 → ResourceException「未查询到更新数据」→ 200 嵌入 422。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：tag_name/tag_color/font_color 必填 trim 非空、front_show 可选（存在时 0/1）、description 可选；"
+							+ "校验失败 → 200 {data:{message:标签名称不能为空/标签颜色/标签字体颜色/前台显示类型错误,status_code:422}}。"
+							+ "标签不存在 → 「未查询到更新数据」422；DataIntegrityViolationException → 「数据保存失败」422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后标签行（恒 10 键）。"
+							+ "副作用：条件更新 tag_name/tag_color/font_color/description/front_show、updated=当前 Unix 秒 + 多语言写入；写操作日志（log_type=operator）。"
+							+ "@Activated(distributor.tag.update) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.tag.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新标签入参（@FlexibleBody；tag_name/tag_color/font_color 必填，front_show/description 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionTagUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"tag_name\":\"优质\",\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\","
+																			+ "\"front_show\":0,\"description\":\"优质店铺\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后标签行（10 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（标签名称不能为空 / 标签颜色 / 标签字体颜色 / 前台显示类型错误 / 未查询到更新数据 / 数据保存失败）/"
+								+ " 403（未激活或者被禁止登入・您没有此操作的权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionTagUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionTagUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新后标签行（10 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"tag_id\":3,"
+															+ "\"tag_name\":\"优质\",\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\","
+															+ "\"description\":\"优质店铺\",\"tag_icon\":null,\"front_show\":0,"
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "tag_name 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"标签名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "tagId 无效/标签不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.tag.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.tag.update")
 	@PutMapping(value = "/tag/{tagId}", name = "更新店铺标签")
 	public ResponseEntity<?> updateTags(
-			HttpServletRequest request,
-			@PathVariable("tagId") String tagId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "tagId",
+							required = true,
+							description = "标签 ID（数字字符串；无效/标签不存在 → 200 嵌入 422「未查询到更新数据」）",
+							example = "3",
+							schema = @Schema(type = "string"))
+					@PathVariable("tagId") String tagId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
