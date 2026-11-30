@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleSaveBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigSetBodyDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -446,9 +448,141 @@ public class DistributionConfigController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "保存店铺进店规格",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。"
+							+ "company_id 缺失/空白/非数值/≤0 → BadRequestException → badRequest=DINGO_422 → 200 嵌入 422「company_id 无效」。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：4 嵌套块 distributor_code/shop_assistant/shop_white/shop_assistant_pro **必填**"
+							+ "（requireNestedMap：缺失 → 200 嵌入 422「缺少 X」；非对象 →「X 格式错误，应为对象」）；块内 status/sort/express_time 宽松强制"
+							+ "（status 接受 Boolean/「true」字符串，sort/express_time 接受数字/数字字符串，缺省 sort 1/2/3/4、express_time 0）；"
+							+ "shop_lbs/radio_type/default_shop/intro_page 可选（缺省 false/0/0/\"\"）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键（归一化 payload，含 shop_lbs）。"
+							+ "副作用：写 Redis distribution:config:inRule:{sha1(companyId)}；DataAccessException → ResourceException「服务暂不可用」"
+							+ "→ resource=DINGO → 200 嵌入 422。本方法无 @Activated。",
+			operationId = "distribution.config.inrule.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存进店规格（@FlexibleBody；4 嵌套块必填，4 标量可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionConfigInRuleSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "保存进店规格（8 键）",
+															value =
+																	"{\"distributor_code\":{\"status\":true,\"sort\":1},"
+																			+ "\"shop_assistant\":{\"status\":false,\"express_time\":0,\"sort\":2},"
+																			+ "\"shop_white\":{\"status\":false,\"sort\":3},"
+																			+ "\"shop_assistant_pro\":{\"status\":true,\"sort\":4},"
+																			+ "\"shop_lbs\":false,\"radio_type\":1,\"default_shop\":0,\"intro_page\":\"\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键（归一化进店规格，含 shop_lbs）。"
+								+ "失败也走 HTTP 200：data.status_code=422（company_id 无效 / 缺少 X / X 格式错误，应为对象 / 服务暂不可用）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionConfigInRuleSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存后回读（data 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"distributor_code\":{\"status\":true,\"sort\":1},"
+															+ "\"shop_assistant\":{\"status\":false,\"express_time\":0,\"sort\":2},"
+															+ "\"shop_white\":{\"status\":false,\"sort\":3},"
+															+ "\"shop_assistant_pro\":{\"status\":true,\"sort\":4},"
+															+ "\"shop_lbs\":false,\"radio_type\":1,\"default_shop\":0,\"intro_page\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-company-id",
+											summary = "company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-missing-block",
+											summary = "缺少必填块（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少 distributor_code\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-block-format",
+											summary = "块非对象（嵌入 422）",
+											value = "{\"data\":{\"message\":\"distributor_code 格式错误，应为对象\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 不可用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"服务暂不可用\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "本端点不做激活/路由校验，无嵌入 403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "JSON 序列化 IllegalStateException/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/distributor/config/inRule", name = "保存店铺进店规格")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveInRule(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = parsePositiveLongClaim(jwt, "company_id", "company_id 无效");
 		Map<String, Object> data = distributionStoreEntryRuleRedisService.saveInRule(companyId, body);
