@@ -101,6 +101,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAreaByAddressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDefaultSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDefaultSetBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDefaultSetSuccessEnvelopeDoc;
@@ -668,10 +669,131 @@ public class DistributorController {
 		}
 	}
 
+	@Operation(
+			summary = "根据地址获取地区信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → 200 嵌入 403；company_id 非数值 → 500。"
+							+ "address query（@RequestParam required=false 但**业务必填**）：null/空串/「0」→ BadRequestException「详细地址必填」→ badRequest=DINGO_422 → 200 嵌入 422。"
+							+ "企业地图配置缺失/类型无效 → ResourceException「地图配置无效，无法完成地理编码」→ 200 嵌入 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为**第三方原始透传**（按企业默认地图配置）："
+							+ "腾讯整段 JSON 对象 {status,message,result{location{lat,lng}}}（空 body/非零 status → {status:0,message:\"\",result:[]}）；"
+							+ "高德 geocodes 数组（元素 location=\"lng,lat\" 等）；地址 trim 空白/解析失败/异常 → []（空数组）。"
+							+ "副作用：调用第三方地图地理编码 HTTP（高德/腾讯）；本地只读无写库（ShopLogInterceptor 跳过 GET）。本方法无 @Activated。",
+			operationId = "distribution.area.by_address")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为第三方地理编码原始结果（腾讯对象 / 高德 geocodes 数组 / []）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（详细地址必填 / 地图配置无效，无法完成地理编码）/ 403（未激活或者被禁止登入）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionAreaByAddressSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-tencent",
+											summary = "腾讯地图（data 为整段对象）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0,\"message\":\"query ok\","
+															+ "\"result\":{\"location\":{\"lat\":31.23,\"lng\":121.47}}}}"),
+									@ExampleObject(
+											name = "success-amap",
+											summary = "高德地图（data 为 geocodes 数组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"formatted_address\":\"上海市浦东新区\","
+															+ "\"country\":\"中国\",\"province\":\"上海市\",\"city\":\"上海市\","
+															+ "\"district\":\"浦东新区\",\"adcode\":\"310115\",\"location\":\"121.47,31.23\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "地址空白/解析失败（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-address",
+											summary = "address 缺失/空/0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"详细地址必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mapconfig",
+											summary = "地图配置无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"地图配置无效，无法完成地理编码\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/禁用走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/腾讯地理编码 HTTP 异常再抛也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/distributor/getAreaByAddress", name = "根据地址获取地区信息")
 	public ResponseEntity<ApiResult<Object>> getAreaByAddress(
-			HttpServletRequest request,
-			@RequestParam(value = "address", required = false) String address) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "address",
+							required = true,
+							description = "详细地址（业务必填；null/空串/「0」→ 200 嵌入 422「详细地址必填」；trim 后空白 → data=[]）",
+							example = "上海市浦东新区世纪大道100号",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "address", required = false) String address) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
