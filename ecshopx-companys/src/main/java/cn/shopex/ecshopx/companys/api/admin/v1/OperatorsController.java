@@ -64,6 +64,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorBasicSuccessE
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCredentialSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -74,6 +75,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
@@ -180,6 +182,235 @@ public class OperatorsController {
 		this.operatorTokenRefreshService = operatorTokenRefreshService;
 	}
 
+	@Operation(
+			summary = "登陆获取证书",
+			description =
+					"鉴权面：内部共享密钥（非 admin JWT 默认）。无 @AdminAuth/@Activated，"
+							+ "OperatorJwtAuthenticationFilter 显式排除本路径（GET /api/v1/operator/credential），"
+							+ "POS 亦不可达；security 置空（[]），实际鉴权为必填 query 参数 token，"
+							+ "须与配置 ecshopx.common.api-token 完全一致（trim 后比较；未配置/缺失/不一致 →"
+							+ " HTTP 200 + data.status_code=422「无权访问该API,签名错误」）。"
+							+ " GET 双通道：query 与 JSON body 等价合并（同名键 body 覆盖 query）；"
+							+ "OAS 3.0 不输出 GET requestBody，body 键按等价 query 表达。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效。"
+							+ " logintype 分发 13 种登录分支（缺省 localadmin）：localadmin/admin 走用户名+密码"
+							+ "（手机号格式按 mobile 查，否则 login_name；失败计数 >5 次锁 30 分钟）；"
+							+ "dealer/staff/distributor/supplier 走员工登录（禁用账号拦截）；merchant 走商户账号；"
+							+ "oauthadmin 走 ShopEx OAuth code（Prism 换票，SaaS 允许自动开通）；shuyunadmin 走数云 code"
+							+ "（网关换票，role=1 无账号时自动创建员工）；oauthwechat 走公众号 OAuth code；"
+							+ "workwechatbind/wechatbinddistributor 走短信验证码+check_token 绑定；"
+							+ "wechatbinddistributorbyusername 按姓名绑定；wechatbinddistributorbylite 按已绑定关系免密登录；"
+							+ "oauthworkwechat 恒报「企业微信 OAuth 登录请走 workWeChatOauthLogin」。"
+							+ " ADMIN_LOGIN_CHECK_LEVEL=img_code 时额外校验 token+yzm 图形验证码（token 与 API 密钥共用同一键）。"
+							+ " 成功：data 为 getLoginToken 全新组装的证书摘要（恒 7 键 + 条件键 distributor_ids "
+							+ "原始 JSON 字符串；不含密码哈希；控制器移除 merchant_id/shop_ids）；"
+							+ "id 为可服务端解密的 Base64 登录证书。"
+							+ " 失败信封：参数/业务失败 HTTP 200 + data.status_code=422（部分嵌入 400/403）；"
+							+ "localadmin 账号不存在/密码错误嵌入 403；失败次数过多 ForbiddenException → data.status_code=403；"
+							+ "staff/merchant 分支账号错误为 UnauthorizedException，经 unauthorized=true 包装为"
+							+ " HTTP 401 固定英文句 + code=401001（原文案不透出）；无拦截器 401/403 形态。"
+							+ " 副作用：成功登录 Redis SET select_distributor{operatorId}-{companyId}；"
+							+ "失败计数 INCR/EXPIRE 1800s、成功 DEL；绑定分支 upsert distributor_wechat_rel/"
+							+ "distributor_work_wechat_rel 并 DEL 校验键；oauthadmin 自动开通写 operators/companys；"
+							+ "shuyunadmin 自动创建员工写 roles/operators；第三方调用：Prism OAuth/证书同步、"
+							+ "数云网关、微信 sns OAuth（按分支）。",
+			operationId = "companys.operator.credential.get",
+			parameters = {
+				@Parameter(
+						name = "token",
+						description =
+								"内部共享密钥（必填，trim 后须与 ecshopx.common.api-token 一致）；"
+										+ "ADMIN_LOGIN_CHECK_LEVEL=img_code 时同一键兼作图形验证码 token",
+						example = "fixture-common-api-token",
+						required = true,
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "logintype",
+						description =
+								"登录类型（可选，缺省 localadmin）：localadmin/admin/dealer/staff/distributor/"
+										+ "supplier/merchant/oauthadmin/shuyunadmin/oauthworkwechat/workwechatbind/"
+										+ "oauthwechat/wechatbinddistributor/wechatbinddistributorbyusername/"
+										+ "wechatbinddistributorbylite",
+						example = "localadmin",
+						schema = @Schema(type = "string", defaultValue = "localadmin")),
+				@Parameter(
+						name = "username",
+						description =
+								"用户名（localadmin/admin/dealer/staff/distributor/supplier/merchant 分支；"
+										+ "手机号格式按 mobile 查否则 login_name；byusername 分支按姓名匹配）",
+						example = "admin",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "password",
+						description =
+								"密码（localadmin/admin/dealer/staff/distributor/supplier/merchant 分支 BCrypt 校验；"
+										+ "oauthadmin 仅自动开通时可选用作初始密码）",
+						schema = @Schema(type = "string", format = "password")),
+				@Parameter(
+						name = "yzm",
+						description = "图形验证码（仅 ADMIN_LOGIN_CHECK_LEVEL=img_code 时必填，与 token 配对校验）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "code",
+						description =
+								"OAuth 授权码（oauthadmin=ShopEx Prism code 必填；shuyunadmin=数云 code，键存在即触发换票；"
+										+ "oauthwechat=公众号 OAuth code 必填）",
+						example = "shopextest2",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "company_id",
+						description =
+								"租户 ID（workwechatbind/oauthwechat/wechatbinddistributor/byusername/bylite 分支必填，"
+										+ "须可解析为 long；oauthwechat 缺省/非法归 0 后报「缺少参数」）",
+						example = "9001",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "work_userid",
+						description = "企业微信成员 ID（workwechatbind 分支必填，trim 后非空）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "mobile",
+						description =
+								"手机号（workwechatbind 必填；wechatbinddistributor 事实必填——空值仅导致短信校验失败）",
+						example = "13100000000",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "vcode",
+						description =
+								"短信验证码（workwechatbind 必填；wechatbinddistributor 事实必填；"
+										+ "比对 Redis operator-sms:verify:login:{mobile}，TTL 180s）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "check_token",
+						description =
+								"绑定校验 token（workwechatbind 必填；wechatbinddistributor 事实必填；"
+										+ "比对 Redis bind:workwechat:/bind:wechat: 键，TTL 300s）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "app_id",
+						description = "微信应用 appid（wechatbinddistributor/byusername/bylite 分支；缺省空串）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "app_type",
+						description = "微信应用类型（wechatbinddistributor/byusername/bylite 分支；缺省空串）",
+						example = "wx",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "openid",
+						description = "微信 openid（wechatbinddistributor/byusername/bylite 分支；缺省空串）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "unionid",
+						description = "微信 unionid（wechatbinddistributor/byusername/bylite 分支；缺省空串）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "product_model",
+						description =
+								"产品模式（仅 oauthadmin 自动开通时可选；缺省 common.product-model 配置，默认 platform；"
+										+ "写入新公司 menu_type）",
+						example = "platform",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data=证书摘要恒 7 键"
+								+ "（id/company_id/mobile/operator_type/is_authorizer/logintype/menu_type）"
+								+ "+ 条件键 distributor_ids（原始 JSON 字符串）。"
+								+ "业务/参数失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（无权访问该API,签名错误 / 请输入token / 请输入vcode / 图形验证码错误 /"
+								+ " work_userid必填 / 请输入手机号码 / 请输入短信验证码 / check_token不能为空 /"
+								+ " company_id必填 / 短信验证码错误 / 校验信息失效，请重新绑定 / 需关联云店手机号 /"
+								+ " 该手机号已绑定，请更换对应的企业微信账号 / 未查询到更新数据 / 公众号信息有误！ /"
+								+ " 该账号不在店务应用可见范围内 / 微信接口调用失败 / 账号未绑定 / 请先绑定账号 /"
+								+ " 账号不存在 / 该账号已绑定，请更换对应的微信账号 / 登录账号异常 /"
+								+ " 账号未开通，请联系客服 / 账号已开通 / 请使用授权的账号登录 /"
+								+ " 接口请求超时或失败 / 管理员账号错误，请稍后重试~ / 请先设置超级管理员账号~ /"
+								+ " 管理员账号类型错误~ / 企业微信 OAuth 登录请走 workWeChatOauthLogin）；"
+								+ "嵌入 403：账号不存在 / 账号密码错误，请重新登录（localadmin）；"
+								+ "嵌入 403：失败次数过多，请30分钟后重试；嵌入 400：缺少参数（oauthwechat）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorCredentialSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "shuyunadmin 员工换票成功（data 恒 7 键 + distributor_ids）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":\"MGRhMmY5YzE4ZTdiNjQzMg==\",\"company_id\":9001,"
+															+ "\"mobile\":\"13100000000\",\"operator_type\":\"staff\","
+															+ "\"is_authorizer\":false,\"logintype\":\"staff\","
+															+ "\"menu_type\":\"platform\",\"distributor_ids\":\"[]\"}}"),
+									@ExampleObject(
+											name = "fail-token",
+											summary = "token 缺失/与配置不一致（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"无权访问该API,签名错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-localadmin-not-found",
+											summary = "localadmin 账号不存在（嵌入 403）",
+											value = "{\"data\":{\"message\":\"账号不存在\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-rate-limit",
+											summary = "登录失败 >5 次锁 30 分钟（ForbiddenException，嵌入 403）",
+											value =
+													"{\"data\":{\"message\":\"失败次数过多，请30分钟后重试\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-login-account",
+											summary = "getLoginToken 账号摘要缺失 company_id/mobile/operator_id",
+											value = "{\"data\":{\"message\":\"登录账号异常\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shuyun-gateway",
+											summary = "数云网关超时/未配置/响应异常",
+											value = "{\"data\":{\"message\":\"接口请求超时或失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-workwechat-oauth",
+											summary = "logintype=oauthworkwechat 恒拒绝",
+											value =
+													"{\"data\":{\"message\":\"企业微信 OAuth 登录请走 workWeChatOauthLogin\","
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"staff/dealer/distributor/supplier/merchant 分支账号错误（账号不存在 / 账号已禁用 /"
+								+ " 账号密码错误，请重新登录 / 商户未开启，请确认后再重试）为 UnauthorizedException，"
+								+ "经 unauthorized=true 包装为固定英文句 + code=401001（原文案不透出）；"
+								+ "本路径无拦截器 Dingo 401 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "staff-account-error",
+												summary = "员工/商户分支账号错误（包装形态）",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "含 merchant_id/company_id 非数值 NumberFormatException 等兜底。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -187,7 +418,8 @@ public class OperatorsController {
 			notFound = true)
 	@GetMapping(value = "/operator/credential", name = "登陆获取证书")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCredentials(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input =
 				CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body == null ? Map.of() : body);
 		String apiTokenParam = stringVal(input.get("token"));
