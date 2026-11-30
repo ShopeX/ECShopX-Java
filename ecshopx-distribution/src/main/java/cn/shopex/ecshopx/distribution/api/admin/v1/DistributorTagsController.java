@@ -26,8 +26,16 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.common.web.locale.RequestCountryCode;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDelTagActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDelTagBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDelTagSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.service.DistributorMenuPermissionService;
 import cn.shopex.ecshopx.distribution.service.DistributorTagsCreateParamValidator;
 import cn.shopex.ecshopx.distribution.service.DistributorTagsCreateService;
@@ -42,6 +50,14 @@ import cn.shopex.ecshopx.distribution.service.DistributorTagsRelWriteService;
 import cn.shopex.ecshopx.distribution.service.DistributorTagsUpdateService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -70,6 +86,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 		unauthorized = true,
 		notFound = false)
+@Tag(name = "管理端-店铺标签", description = "店铺标签增删改查与店铺-标签关联/解绑（distribution distributor tags）")
 @AdminAuth
 @ShopLog
 @RestController("distributionAdminV1DistributorTags")
@@ -466,10 +483,135 @@ public class DistributorTagsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "店铺与店铺标签解绑",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → ForbiddenException → 200 嵌入 403；company_id 非数值 → 500。"
+							+ "路由权限（distributor.tag.del）失败 → 200 嵌入 403/422。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：distributor_ids、tag_ids 必填**数组语义**"
+							+ "（List/数组/Collection/JSON 数组字符串），各最多 50 个、元素 Long（去重）；非数组 → 200 嵌入 422「店铺参数有误！」/「店铺标签参数有误！」；"
+							+ ">50 →「店铺最多只能选择50个！」/「店铺标签最多只能选择50个！」；非法元素 →「X 含非法元素」；JSON 解析失败 →「X 格式错误」。"
+							+ "assertCallerMayUseDistributors：operator_type 空 → 422「operator_type 不能为空」；越权 → 403「您没有权限管理此店铺」/「权限信息有误」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=1（Integer）。"
+							+ "副作用：事务内按公司收窄店铺/标签 id 后删除 distributor_rel_tags 所有 (distributorId,tagId) 组合（任一侧空/无有效行则不启事务）；写操作日志（log_type=operator）。"
+							+ "@Activated(distributor.tag.del) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.deltag",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "解绑入参（@FlexibleBody；distributor_ids、tag_ids 必填数组，各 ≤50）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionDelTagBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"distributor_ids\":[1,2],\"tag_ids\":[3]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=1（Integer）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（店铺参数有误！/ 店铺标签参数有误！/ 店铺最多只能选择50个！/"
+								+ " 店铺标签最多只能选择50个！/ X 含非法元素 / X 格式错误 / operator_type 不能为空）/ 403（未激活・您没有权限管理此店铺・权限信息有误）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionDelTagSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionDelTagActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "解绑成功（data.status=1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":1}}"),
+									@ExampleObject(
+											name = "fail-dist-param",
+											summary = "distributor_ids 非数组（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺参数有误！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "店铺超过 50 个（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺最多只能选择50个！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "越权（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有权限管理此店铺\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.tag.del】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.tag.del")
 	@PostMapping(value = "/deltag", name = "店铺与店铺标签解绑")
 	public ResponseEntity<?> tagsRemoveDistributor(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
