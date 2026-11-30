@@ -70,6 +70,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorImageVcodeSuc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLogoutSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -2437,6 +2438,48 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("url", url)));
 	}
 
+	@Operation(
+			summary = "获取oauth登出链接",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 显式排除"
+							+ " GET /api/v1/operator/oauth/logout（登录前/登出获取 OAuth 链接）；security 置空（[]）。"
+							+ " 无显式入参。纯配置拼接 URL（OperatorShopexOAuthAuthorizeUrlService.buildOauthLogoutUrl）："
+							+ "基址 common.openapi-shopex-url（缺省 https://openapi.shopex.cn，去尾部斜杠）+ /oauth/logout"
+							+ "?redirect_uri=URLEncode(common.shop-admin-url + \"login\")。"
+							+ " 成功 data 恒 {url}。副作用：无。无业务失败分支（无 401/403/422 形态），仅 500 兜底。",
+			operationId = "companys.operator.oauth.logout.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data={url}（完整 OAuth 登出链接）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysOperatorOauthLogoutSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "登出链接（redirect_uri 指向 shop-admin login）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":"
+																+ "\"https://openapi.shopex.cn/oauth/logout?redirect_uri="
+																+ "https%3A%2F%2Fshopadmin.example.com%2Flogin\"}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案"
+								+ "（纯字符串拼接无 IO，本分支仅兜底意外异常）。本接口公开且无业务校验，无 401/403/422 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
