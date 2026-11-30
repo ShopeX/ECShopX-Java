@@ -32,6 +32,10 @@ import cn.shopex.ecshopx.companys.service.posaccount.PosStoreAccountWriteService
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountBatchStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountBatchStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountBatchStatusBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountBatchStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleBodyDoc;
@@ -773,10 +777,139 @@ public class PosStoreAccountController {
 				ApiResult.ok(statusService.change(requireJwt(request), id, str(body, "action"))));
 	}
 
+	@Operation(
+			summary = "批量变更POS账号状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（requireJwt 缺失经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。**仅 body 通道**；"
+							+ "仅读 ids/action 两键，其余键忽略。action 必填枚举 enable/disable/resign"
+							+ "（先校验，非法 → 422 状态无效）。ids 单值或数组，元素 >0 入选"
+							+ "（null/≤0/非数值静默丢弃；缺失/空/全无效 → 422 请选择账号）。"
+							+ "**部分失败仍走成功信封**：data 恒 3 键 success/skipped/failed——"
+							+ "逐 id 越权 → failed[{id,reason}]；同状态幂等 / 离职不可恢复 → skipped；"
+							+ "全 skipped → 422 无可操作账号。副作用：入选账号 status/updated 逐行更新。"
+							+ "@Activated(store.pos_account) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "store.pos_account.batch_status",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysPosAccountBatchStatusBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch-disable",
+														summary = "批量禁用",
+														value = "{\"ids\":[1,2,3],\"action\":\"disable\"}"),
+												@ExampleObject(
+														name = "single-id",
+														summary = "单值 ids（非数组亦接受）",
+														value = "{\"ids\":1,\"action\":\"enable\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 3 键"
+								+ " success/skipped/failed（部分失败仍为成功信封）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（状态无效 / 请选择账号 / 无可操作账号）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPosAccountBatchStatusSuccessEnvelopeDoc.class,
+													CompanysPosAccountBatchStatusBizFailEnvelopeDoc.class,
+													CompanysPosAccountBatchStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分成功（越权进 failed，同状态/离职进 skipped）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":[1,2],"
+															+ "\"skipped\":[3],\"failed\":[{\"id\":4,\"reason\":\"无访问权限\"}]}}"),
+									@ExampleObject(
+											name = "fail-ids",
+											summary = "ids 缺失/空/全无效（422）",
+											value = "{\"data\":{\"message\":\"请选择账号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-all-skipped",
+											summary = "全部跳过（422）",
+											value = "{\"data\":{\"message\":\"无可操作账号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【store.pos_account】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 JWT 缺失（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 缺失（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意逐 id 越权走成功信封 failed 列表，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "store.pos_account")
 	@PostMapping(value = "/batch-status", name = "批量变更POS账号状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> batchStatus(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		return ResponseEntity.ok(
 				ApiResult.ok(statusService.batch(requireJwt(request), ids(body.get("ids")), str(body, "action"))));
 	}
