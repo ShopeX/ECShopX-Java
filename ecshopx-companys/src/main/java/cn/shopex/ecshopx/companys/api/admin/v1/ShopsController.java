@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteActivatedFailEnvelopeDoc;
@@ -46,6 +47,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusA
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBodyDoc;
@@ -66,6 +69,7 @@ import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -177,9 +181,134 @@ public class ShopsController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@Operation(
+			summary = "获取门店通用配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。只读为主，无写副作用。"
+							+ "country_code 经 query 并入读取（非签名参数）：String 原样 / 其他 String.valueOf /"
+							+ " null/空白回落 zh-CN，否则 trim 作语言切片键。"
+							+ "读 Redis wxShopsSetting:sha1(companyId)：未命中/JSON 非法 → 空（此时会调用店铺隔离"
+							+ "白名单读取，结果丢弃，其 Redis IO/解析失败 → 422「店铺隔离白名单设置读写失败」）；"
+							+ "命中 → 语言切片（loaded[lang] 为 Map）或平铺回退（intro/logo/brand_name 任一非 Map）。"
+							+ "data：company_name 恒有；切片命中时 logo/intro/brand_name/background（写侧 4 键，值透传，"
+							+ "遗留/外部写入可引入其余键）；自营店行存在且 data 非空 → brand_name/logo 被自营店值覆盖。"
+							+ "Redis 读取异常（load）/DB 异常未捕获 → 500。"
+							+ "@Activated(shops.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.setting.get",
+			parameters =
+					@Parameter(
+							name = "country_code",
+							in = ParameterIn.QUERY,
+							required = false,
+							description =
+									"语言标签（可选；query 读取，null/空白回落 zh-CN，否则 trim 作切片键；"
+											+ "切片不存在且无平铺回退时 data 仅 company_name）",
+							example = "zh-CN",
+							schema = @Schema(type = "string")))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data company_name 恒有 + 条件切片 4 键。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（店铺隔离白名单设置读写失败，仅未命中分支）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsSettingGetSuccessEnvelopeDoc.class,
+													CompanysWxShopsSettingGetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-configured",
+											summary = "切片命中（写侧 4 键 + company_name；自营店存在时 brand_name/logo 为覆盖值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"logo\":\"https://example.com/logo.png\",\"intro\":\"欢迎光临示例门店\","
+															+ "\"brand_name\":\"示例品牌\",\"background\":\"\","
+															+ "\"company_name\":\"示例企业\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置/切片不存在（仅 company_name）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_name\":\"示例企业\"}}"),
+									@ExampleObject(
+											name = "fail-422",
+											summary = "未命中分支店铺隔离白名单读取失败（HTTP 仍 200）",
+											value =
+													"{\"data\":{\"message\":\"店铺隔离白名单设置读写失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 读取异常（load 未捕获 DataAccessException）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.setting.get")
 	@GetMapping(value = "/setting", name = "获取门店通用配置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getWxShopsSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getWxShopsSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> merged =
