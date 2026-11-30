@@ -321,7 +321,8 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 		dto.setLogisticsStore(Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it)));
 
 		if (distributorId == 0L || (productModel != null && "platform".equalsIgnoreCase(productModel))) {
-			dto.setIsTotalStore(Boolean.TRUE);
+			// platform 店务：库存 SSOT=items，不落 is_total_store 语义
+			dto.setIsTotalStore(null);
 			dto.setStore(itemLogisticsStoreEnricher.combineEffectiveStore(
 					companyId, distributorId, localStore, it));
 			return dto;

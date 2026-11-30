@@ -70,7 +70,7 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		String productModel = productModelReader.getProductModel(companyId);
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
-		Map<String, Object> itemInfo = skuToItemInfo(sku);
+		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
 		// ECX-11190/F-236：立即下单云仓可购门禁从旧 is_platform_store_buy 改为规则线下仓库开关
 		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId, productModel, itemInfo);
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
@@ -111,7 +111,7 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		String productModel = productModelReader.getProductModel(companyId);
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
-		Map<String, Object> itemInfo = skuToItemInfo(sku);
+		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
 		if (isSubmit) {
@@ -156,7 +156,7 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		String productModel = productModelReader.getProductModel(companyId);
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
-		Map<String, Object> itemInfo = skuToItemInfo(sku);
+		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
 		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId, productModel, itemInfo);
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
@@ -164,7 +164,9 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 	}
 
 	/**
-	 * standard：线下规则仓库开关；platform 等：{@code is_platform_store_buy} + 总部发货豁免（对齐 PHP）。
+	 * standard：线下规则仓库开关；
+	 * platform（BBC）：仅门店 {@code is_platform_store_buy}，不读行上 {@code is_total_store}；
+	 * 其余：{@code is_platform_store_buy} + 总部发货豁免（对齐 PHP）。
 	 */
 	private void assertFastBuyWarehouseAllowed(
 			long companyId, long distributorId, long itemId, String productModel, Map<String, Object> itemInfo) {
@@ -179,6 +181,10 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 			if (!warehouseEnabled) {
 				throw new ResourceException("该店铺未开启云仓可购买");
 			}
+			return;
+		}
+		if (productModel != null && "platform".equalsIgnoreCase(productModel)) {
+			distributorPlatformStoreBuyGateService.assertShopadminPlatformStoreBuyAllowed(companyId, distributorId);
 			return;
 		}
 		distributorPlatformStoreBuyGateService.assertShopadminFastBuyAllowed(companyId, distributorId, itemInfo);
@@ -202,16 +208,19 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		return Math.max(0, intVal(itemInfo.get("store")));
 	}
 
-	private static Map<String, Object> skuToItemInfo(OperatorCartSkuRowDto sku) {
+	static Map<String, Object> skuToItemInfo(OperatorCartSkuRowDto sku, String productModel) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("item_id", sku.getItemId());
 		m.put("store", sku.getStore());
 		m.put("logistics_store", sku.getLogisticsStore());
-		if (sku.getIsTotalStore() != null) {
-			m.put("is_total_store", sku.getIsTotalStore());
-		}
-		if (sku.getDistributorStore() != null) {
-			m.put("distributor_store", sku.getDistributorStore());
+		boolean platform = productModel != null && "platform".equalsIgnoreCase(productModel);
+		if (!platform) {
+			if (sku.getIsTotalStore() != null) {
+				m.put("is_total_store", sku.getIsTotalStore());
+			}
+			if (sku.getDistributorStore() != null) {
+				m.put("distributor_store", sku.getDistributorStore());
+			}
 		}
 		m.put("item_name", sku.getItemName() != null ? sku.getItemName() : "");
 		m.put("special_type", sku.getSpecialType() != null ? sku.getSpecialType() : "normal");

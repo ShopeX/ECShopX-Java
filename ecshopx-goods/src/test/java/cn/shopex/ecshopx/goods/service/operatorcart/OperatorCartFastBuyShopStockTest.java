@@ -1,7 +1,9 @@
 package cn.shopex.ecshopx.goods.service.operatorcart;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import cn.shopex.ecshopx.common.operatorcart.dto.OperatorCartSkuRowDto;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,20 @@ class OperatorCartFastBuyShopStockTest {
 	void headquartersShipmentZeroShopStock() {
 		Map<String, Object> item = Map.of("store", 5, "is_total_store", true);
 		assertEquals(0, OperatorCartFastBuyFacadeImpl.resolveShopStockForFastBuy(10L, "standard", item));
+	}
+
+	@Test
+	void platformSkuToItemInfo_omitsTotalStoreFlags() {
+		OperatorCartSkuRowDto sku = new OperatorCartSkuRowDto();
+		sku.setItemId(1L);
+		sku.setStore(9);
+		sku.setLogisticsStore(2);
+		sku.setIsTotalStore(true);
+		sku.setDistributorStore(3);
+		Map<String, Object> row = OperatorCartFastBuyFacadeImpl.skuToItemInfo(sku, "platform");
+		assertFalse(row.containsKey("is_total_store"));
+		assertFalse(row.containsKey("distributor_store"));
+		assertEquals(9, row.get("store"));
 	}
 
 	@Test
