@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopexBindBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopexBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopexBindStatusSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -59,6 +60,93 @@ public class ShopexBindController {
 		this.shopexAdminBindService = shopexAdminBindService;
 	}
 
+	@Operation(
+			summary = "Shopex绑定状态",
+			description =
+					"鉴权面 admin（方法级 @AdminAuth，分组默认 AdminBearer）：仅 Operator JWT"
+							+ "（直接读 OperatorJwtRequestAttributes claims；本路径不在 PosJwtPathWhitelist，POS 不可达）。"
+							+ " claims 缺失/operator_id≤0 → 401「未登录」（包装固定英文句 + code=401001）；"
+							+ "operator_type≠admin → HTTP 200 + data.status_code=403「仅商家超级管理员可查看绑定状态」。"
+							+ " 无显式入参。操作员不存在报「操作员不存在」（HTTP 200 + 422）。"
+							+ " 成功 data 恒 1 键 bound（operators 三列 passport_uid/eid/shopex_bind_account 非空"
+							+ "且 prism SaasCert JSON 三键 cert_id/node_id/token 非空）。"
+							+ " 副作用：只读（selectById + Redis SaasCert 读取）；@ShopLog 对 GET 跳过，不写日志；无写库/异步/第三方。",
+			operationId = "companys.operator.shopex.bind.status")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 bound。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（操作员不存在）；"
+								+ "非 admin：data.status_code=403（仅商家超级管理员可查看绑定状态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShopexBindStatusSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "已绑定（data.bound=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"bound\":true}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "未绑定（data.bound=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"bound\":false}}"),
+									@ExampleObject(
+											name = "fail-non-admin",
+											summary = "非 admin 账号（HTTP 200，data.status_code=403）",
+											value =
+													"{\"data\":{\"message\":\"仅商家超级管理员可查看绑定状态\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-no-operator",
+											summary = "操作员不存在（HTTP 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"操作员不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：过滤器/拦截器 401 Dingo 信封；claims 缺失/operator_id≤0 经 unauthorized=true"
+								+ " 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-claim",
+											summary = "claims 缺失（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -67,7 +155,8 @@ public class ShopexBindController {
 	@ShopLog
 	@AdminAuth
 	@GetMapping(value = "/operator/shopex-bind/status", name = "Shopex绑定状态")
-	public ResponseEntity<ApiResult<Map<String, Object>>> status(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> status(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long operatorId = requireAdminOperatorId(request, "仅商家超级管理员可查看绑定状态");
 		return ResponseEntity.ok(ApiResult.ok(shopexAdminBindService.getStatusForOperatorId(operatorId)));
 	}
