@@ -116,6 +116,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySetting
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySettingSaveBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPickupcodeSettingActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPickupcodeSettingBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPickupcodeSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingGetSuccessEnvelopeDoc;
@@ -953,7 +954,9 @@ public class SettingController {
 							+ " @Activated(routeAlias=presale.pickupcode.setting.get)：失败 HTTP 200 + "
 							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
 							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
-							+ " 本映射同时接受 GET 与 POST（同一处理器；POST 形态清单另条）。GET 双通道：query 首个非空白值并入，"
+							+ " 本映射同时接受 GET 与 POST（同一处理器；POST 形态清单另条，operationId 由 springdoc 自动追加 _1 后缀）。"
+							+ " 操作级 requestBody 为两形态共享声明（springdoc 在 GET 亦输出；运行期 GET 同样合并 body，GET 客户端按等价 query 传参）。"
+							+ " GET 双通道：query 首个非空白值并入，"
 							+ "JSON body 同名键覆盖（POST 时）；pickupcode_status 显式空串经 overlay 补入（parameterMap 有键而 merged 无键时）。"
 							+ " company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException「无权访问该API,非法访问！」，"
 							+ "jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
@@ -965,6 +968,28 @@ public class SettingController {
 							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
 							+ " 副作用：读分支 Redis 只读；写分支覆盖写 Redis；无数据库写、无第三方网络。",
 			operationId = "companys.pickupcode.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "预售提货码状态读写 POST 请求体（仅 pickupcode_status 一键；可改用等价 query 传参；GET 形态不输出 requestBody）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysPickupcodeSettingBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-on",
+														summary = "开启提货码（JSON 布尔 true）",
+														value = "{\"pickupcode_status\":true}"),
+												@ExampleObject(
+														name = "write-off",
+														summary = "关闭提货码（非 true 值一律存 false）",
+														value = "{\"pickupcode_status\":false}"),
+												@ExampleObject(
+														name = "read",
+														summary = "纯读（空体或缺键）",
+														value = "{}")
+											})),
 			parameters = {
 				@Parameter(
 						name = "pickupcode_status",

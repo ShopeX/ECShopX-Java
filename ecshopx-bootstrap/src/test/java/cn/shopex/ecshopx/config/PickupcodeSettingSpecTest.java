@@ -128,13 +128,13 @@ class PickupcodeSettingSpecTest {
 		assertTrue(security.isArray() && !security.isEmpty(), "security 应含分组默认");
 		assertTrue(security.toString().contains("AdminBearer"), "应为 AdminBearer");
 
-		// GET：仅 1 个可选 query pickupcode_status，无 requestBody
+		// GET：1 个可选 query pickupcode_status；共享映射下操作级 requestBody 亦输出（POST 条目声明，运行期 GET 亦合并 body）
 		JsonNode params = op.path("parameters");
 		assertEquals(1, params.size(), "GET 仅 pickupcode_status 一个 query 参数");
 		assertEquals("pickupcode_status", params.get(0).path("name").asText());
 		assertEquals("query", params.get(0).path("in").asText());
 		assertFalse(params.get(0).path("required").asBoolean(false), "pickupcode_status 可选");
-		assertTrue(op.path("requestBody").isMissingNode(), "GET 不应有 requestBody");
+		assertFalse(op.path("requestBody").isMissingNode(), "共享映射 GET 亦输出操作级 requestBody");
 
 		// 成功 data：恒 1 键 pickupcode_status boolean
 		JsonNode data = root.path("components").path("schemas").path("CompanysPickupcodeSettingData");
