@@ -25,6 +25,8 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatAuthorizeurlSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatBindMobileBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatBindMobileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.BindWorkWechatMobileRequest;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.WorkWechatOauthLoginRequest;
@@ -146,9 +148,107 @@ public class WorkWechatController {
 		throw new UnauthorizedException("登录失败");
 	}
 
+	@Operation(
+			summary = "绑定企业微信手机号",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/workwechat/ 前缀；继承类级 @DingoResponse（unauthorized=true）；security 置空（[]）。"
+							+ " 请求体 DTO BindWorkWechatMobileRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」）："
+							+ "5 键均 @NotBlank——company_id/work_userid/check_token/mobile/vcode；"
+							+ "Bean Validation 按 companyId/workUserid/checkToken/mobile/vcode 顺序取首条违规"
+							+ "（company_id必填 / work_userid必填 / check_token不能为空 / 请输入手机号码 / 请输入短信验证码），失败附 data.errors；"
+							+ "mobile trim 后须 ^1[3456789]\\d{9}$（否则「请输入合法手机号码」）。"
+							+ " logintype 强制 workwechatbind：ADMIN_LOGIN_CHECK_LEVEL=img_code 时本端点不接受 token/yzm，"
+							+ "checkImgCode 恒报「请输入token」；company_id 须可解析（否则「company_id必填」），"
+							+ "login 通道短信校验（不符「短信验证码错误」），重绑定 token 校验"
+							+ "（Redis bind:workwechat:{cid}:{workUserid}，TTL 300s，不符「校验信息失效，请重新绑定」），"
+							+ "按 company+mobile+operator_type=staff 查 operators（无匹配「需关联云店手机号」），"
+							+ "upsert distributor_work_wechat_rel（@Transactional；该 operatorId 已绑定「该手机号已绑定，请更换对应的企业微信账号」；"
+							+ "影响行≠1「未查询到更新数据」），成功后删除重绑定键；"
+							+ "getLoginToken/issueToken 失败报「登录账号异常」/「请使用授权的账号登录」/"
+							+ "「用户信息错误，checkUserAuth」/「登录验证错误」。"
+							+ " 成功 data 恒 1 键 token（HS256 JWT，TTL 缺省 120 分钟）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（CompanysAdminV1ExceptionAdvice）；"
+							+ "无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用：短信验证码只读比对（不删键）+ 重绑定键校验/删除 + upsert distributor_work_wechat_rel（DB 写）"
+							+ "+ Redis select_distributor 会话键；@AdminLog 成功（data 含 token）写登录审计（失败吞掉）；无第三方网络。",
+			operationId = "companys.operator.workwechat.bind.mobile",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "绑定企业微信手机号请求体（DTO 5 键均必填；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWorkwechatBindMobileBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "bind-mobile",
+															summary = "企业微信按手机号绑定员工账号",
+															value =
+																	"{\"company_id\":\"100\",\"work_userid\":\"ZhangSan\","
+																			+ "\"check_token\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\","
+																			+ "\"mobile\":\"13800138000\",\"vcode\":\"123456\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 token（HS256 JWT）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / company_id必填 / work_userid必填 / check_token不能为空 / 请输入手机号码 /"
+								+ " 请输入短信验证码 / 请输入合法手机号码 / 请输入token[img_code 级别] / 短信验证码错误 /"
+								+ " 校验信息失效，请重新绑定 / 需关联云店手机号 / 该手机号已绑定，请更换对应的企业微信账号 /"
+								+ " 未查询到更新数据 / 登录账号异常 / 请使用授权的账号登录 / 用户信息错误，checkUserAuth / 登录验证错误）；"
+								+ "Bean Validation 失败另附 data.errors（字段→消息列表）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWorkwechatBindMobileSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "绑定成功并签发 JWT（data 恒 1 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\"}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "Bean Validation 失败（HTTP 仍 200，附 data.errors）",
+											value =
+													"{\"data\":{\"message\":\"company_id必填\",\"status_code\":422,"
+															+ "\"errors\":{\"companyId\":[\"company_id必填\"]}}}"),
+									@ExampleObject(
+											name = "fail-check-token",
+											summary = "重绑定 token 失效（TTL 300s 过期或不符）",
+											value = "{\"data\":{\"message\":\"校验信息失效，请重新绑定\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-already-bound",
+											summary = "该员工账号已绑定企业微信",
+											value = "{\"data\":{\"message\":\"该手机号已绑定，请更换对应的企业微信账号\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@AdminLog
 	@PostMapping(value = "/bind_mobile", name = "绑定企业微信手机号")
-	public ResponseEntity<ApiResult<Map<String, String>>> bindMobile(@FlexibleBody BindWorkWechatMobileRequest body) {
+	public ResponseEntity<ApiResult<Map<String, String>>> bindMobile(
+			@Parameter(hidden = true) @FlexibleBody BindWorkWechatMobileRequest body) {
 		validateBindWorkWechatMobile(body);
 		if (!MOBILE_WORKWECHAT_BIND.matcher(body.getMobile().trim()).matches()) {
 			throw new BadRequestException("请输入合法手机号码");
