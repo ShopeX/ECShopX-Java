@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartAddSucces
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartFastBuyAddActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartFastBuyAddBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartFastBuyAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateActivatedFailEnvelopeDoc;
@@ -118,10 +121,185 @@ public class OperatorCartController {
 		return ResponseEntity.ok(ApiResult.ok(columnMap));
 	}
 
+	@Operation(
+			summary = "店务立即购买（云仓分桶）",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/cart 前缀，"
+							+ "POS 由 PosJwtAuthenticationFilter 预鉴权；双 token 并存时 DualJwtSupport 取 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 4 键：item_id/num/distributor_id/is_accumulate，均无键存在校验（按值归一）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效（query 空值被过滤）；"
+							+ "非 JSON 通道（form/multipart/无体）参数经 FlexibleHttpServletParameterMap 归一（trim、空值保留）。"
+							+ " distributor_id 必须为有效店铺（不支持平台池 0）；无 is_checked 入参（桶内恒勾选）。"
+							+ " 立即购买不落 companys_operator_cart：行写入 Redis 单桶"
+							+ " shop_fastbuy:sha1(companyId:operatorId:distributorId)（TTL 600 秒），cart_id 恒 0；"
+							+ "同货品且 is_accumulate=true 时 num 累加桶内原数量，不同货品直接覆盖整桶。"
+							+ " 库存门禁：门店有库存（非 platform 模式、非总部发货、store>0）报"
+							+ "「当前商品门店有库存，请从收银加购」；云仓（平台池）可售库存不足报「库存不足」；"
+							+ "总部发货 SKU 豁免云仓开关，其余 SKU 店铺未开启云仓可购买报「该店铺未开启云仓可购买」。"
+							+ " 失败信封：参数/业务失败均 HTTP 200 + data.message/data.status_code=422"
+							+ "（CompanysAdminV1ExceptionAdvice 优先于全局 DINGO_422）；"
+							+ "@Activated 激活/菜单权限失败 HTTP 200 + data.status_code=500 + data.code"
+							+ "（400500/400002/42014）；POS 会话跳过 @Activated 校验。"
+							+ " 副作用：Redis SET（TTL 600 秒）；无数据库写、无异步/第三方调用。",
+			operationId = "companys.operator.cartdata.fastbuyadd",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"立即购买请求体（4 键；可整体省略改走 query；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorCartFastBuyAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "fastbuy-general",
+															summary = "店铺 129 云仓加购 2 件（同货品累加）",
+															value =
+																	"{\"item_id\":1001,\"num\":2,\"distributor_id\":129,"
+																			+ "\"is_accumulate\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data=立即购买桶行恒 8 键"
+								+ "（company_id/operator_id/distributor_id/item_id/is_checked=true/special_type/num/cart_id=0）。"
+								+ "业务/参数失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（店铺信息有误 / 购物车商品有误 / 购买数量有误 / 商品不存在 / 无效商品 / 无效店铺 /"
+								+ " 该店铺未开启云仓可购买 / 当前商品门店有库存，请从收银加购 / 库存不足）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.cartdata.fastbuyadd】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorCartFastBuyAddSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorCartFastBuyAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "加购成功（data 恒 8 键，cart_id=0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":100,"
+															+ "\"operator_id\":1,\"distributor_id\":129,\"item_id\":1001,"
+															+ "\"is_checked\":true,\"special_type\":\"normal\",\"num\":2,"
+															+ "\"cart_id\":0}}"),
+									@ExampleObject(
+											name = "fail-no-shop",
+											summary = "distributor_id 缺失/0/非数值（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"店铺信息有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-item",
+											summary = "item_id 缺失/0/非数值",
+											value = "{\"data\":{\"message\":\"购物车商品有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bad-num",
+											summary = "num 缺失/≤0",
+											value = "{\"data\":{\"message\":\"购买数量有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-item-not-found",
+											summary = "商品不存在",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-invalid-item",
+											summary = "商品不属于该店铺",
+											value = "{\"data\":{\"message\":\"无效商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-invalid-shop",
+											summary = "店铺不存在",
+											value = "{\"data\":{\"message\":\"无效店铺\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-gate",
+											summary = "非总部发货 SKU 且店铺未开启云仓可购买",
+											value =
+													"{\"data\":{\"message\":\"该店铺未开启云仓可购买\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop-stock",
+											summary = "门店有库存，须从收银加购",
+											value =
+													"{\"data\":{\"message\":\"当前商品门店有库存，请从收银加购\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "num 大于云仓可售库存",
+											value = "{\"data\":{\"message\":\"库存不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.cartdata.fastbuyadd】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.cartdata.fastbuyadd")
 	@PostMapping(value = "/cartfastbuyadd", name = "店务立即购买（云仓分桶）")
-	public ResponseEntity<ApiResult<Object>> cartFastBuyAdd(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Object>> cartFastBuyAdd(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
