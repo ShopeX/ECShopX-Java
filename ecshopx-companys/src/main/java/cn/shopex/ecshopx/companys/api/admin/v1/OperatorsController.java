@@ -78,6 +78,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSelectDistrib
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSelectDistributorSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -1505,6 +1507,107 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("token", jwt)));
 	}
 
+	@Operation(
+			summary = "数云登录",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 显式排除"
+							+ " POST /api/v1/operator/shuyun/login（匿名数云 code 换 JWT）；security 置空（[]）。"
+							+ " 请求体 @FlexibleBody 缺省 required=true（空体报「请求体不能为空」）；"
+							+ "logintype 强制 shuyunadmin，转发 code（仅 containsKey 时）/token/yzm；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " ADMIN_LOGIN_CHECK_LEVEL=img_code 时 checkImgCode 校验 token/yzm"
+							+ "（请输入token / 请输入vcode / 图形验证码错误）。"
+							+ " 数云网关换票（basics 签名 POST）：失败/未配置/响应异常报「接口请求超时或失败」，"
+							+ "role=0 admin 走 Prism 通行证校验（管理员账号错误，请稍后重试~），"
+							+ "role=1 无员工且无超管报「请先设置超级管理员账号~」（有则自动创建员工），role 非法报「管理员账号类型错误~」。"
+							+ " getLoginToken 报「登录账号异常」/「请使用授权的账号登录」；issueToken checkUserAuth 报"
+							+ "「用户信息错误，checkUserAuth」/「登录验证错误」；JWT 空白 → 401「登录失败」（包装）。"
+							+ " 成功 data 恒 1 键 token（HS256 JWT，TTL 缺省 120 分钟）。"
+							+ " 副作用：数云网关 + Prism 通行证（第三方）、role=1 自动建档写库、Redis 会话/令牌缓存；"
+							+ "@AdminLog 成功（data 含 token）写登录审计（失败吞掉）；无异步。",
+			operationId = "companys.operator.shuyun.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "数云登录请求体（3 键；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorShuyunLoginBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "shuyun-code",
+															summary = "数云 code 换票（员工）",
+															value = "{\"code\":\"shopextest2\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 token（HS256 JWT）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / 请输入token / 请输入vcode / 图形验证码错误 / 接口请求超时或失败 /"
+								+ " 管理员账号错误，请稍后重试~ / 请先设置超级管理员账号~ / 管理员账号类型错误~ /"
+								+ " 登录账号异常 / 请使用授权的账号登录 / 用户信息错误，checkUserAuth / 登录验证错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorShuyunLoginSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "换票成功（data.token 为 JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\"}}"),
+									@ExampleObject(
+											name = "fail-gateway",
+											summary = "数云网关超时/未配置/响应异常（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"接口请求超时或失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-superadmin",
+											summary = "role=1 无员工且无超管",
+											value = "{\"data\":{\"message\":\"请先设置超级管理员账号~\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-img-code",
+											summary = "img_code 级别验证码不符",
+											value = "{\"data\":{\"message\":\"图形验证码错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"issueToken 返回空白 JWT → UnauthorizedException「登录失败」，经 unauthorized=true 包装为"
+								+ "固定英文句 + code=401001。本接口公开，无拦截器 Dingo 401 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "blank-jwt",
+												summary = "JWT 空白（包装形态）",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；含 JWT sub 空白 /"
+								+ "JWT_SECRET 缺失（IllegalStateException）等。本接口公开，无 HTTP 403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1513,7 +1616,8 @@ public class OperatorsController {
 	@AdminLog
 	@PostMapping(value = "/operator/shuyun/login", name = "数云登录")
 	public ResponseEntity<ApiResult<Map<String, String>>> shuyunLogin(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input =
 				CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body == null ? Map.of() : body);
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
