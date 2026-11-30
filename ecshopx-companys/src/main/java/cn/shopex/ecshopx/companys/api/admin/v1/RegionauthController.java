@@ -25,12 +25,29 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthListParamTypeFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthCreateService;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthDelService;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthDetailService;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthEnableService;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthListService;
 import cn.shopex.ecshopx.companys.service.regionauth.RegionauthUpdateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -52,6 +69,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-地区权限", description = "地区权限的列表/详情/添加/修改/删除/状态操作")
 @RestController("companysAdminV1Regionauth")
 @RequestMapping("/api/v1")
 public class RegionauthController {
@@ -81,14 +99,172 @@ public class RegionauthController {
 		this.regionauthDetailService = regionauthDetailService;
 	}
 
+	@Operation(
+			summary = "地区权限列表",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 跳过 GET。"
+							+ " @Activated(routeAlias=company.regionauth.list)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException「无权访问该API,非法访问！」，"
+							+ "jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " 4 个可选 query：page（Integer，>0 生效否则 1，仅 pageSize>0 时参与分页）、"
+							+ "pageSize（Integer，>0 分页[Page searchCount=false]否则全量）、"
+							+ "regionauth_id（非空白时 trim 解析 long 等值过滤，非数字「参数错误」422）、"
+							+ "state（**键出现即等值过滤**：trim 后空串或非整数「参数错误」422；缺省 in(0,1) 不含 -1 删除）。"
+							+ " page/pageSize 非数值 → Spring 类型不匹配 → **真实 HTTP 400** 标准信封"
+							+ "「参数类型错误: page/pageSize」（data 省略）。"
+							+ " 成功 data 恒 2 键：total_count（Long，过滤条件下计数）+ list（行恒 6 键："
+							+ "regionauth_id/regionauth_name[可 null]/state[0 禁用/1 正常/-1 删除]/company_id/created/updated[可 null]，"
+							+ "created 倒序；空结果 []）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（参数错误）；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：DB 只读 companys_regionauth（count + list/page）；无写库、无 Redis、无第三方网络。",
+			operationId = "companys.regionauth.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行恒 6 键）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（参数错误：regionauth_id 非数字 /"
+								+ " state 空串或非整数）；@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysRegionauthListSuccessEnvelopeDoc.class,
+													CompanysRegionauthListActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行恒 6 键，created 倒序）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":["
+															+ "{\"regionauth_id\":2,\"regionauth_name\":\"华南区\",\"state\":1,\"company_id\":100,"
+															+ "\"created\":1700000100,\"updated\":1700000100},"
+															+ "{\"regionauth_id\":1,\"regionauth_name\":\"华东区\",\"state\":0,\"company_id\":100,"
+															+ "\"created\":1700000000,\"updated\":null}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空结果",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "state 空串 / regionauth_id 非数字（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（Spring MethodArgumentTypeMismatchException → GlobalExceptionHandler.handleTypeMismatch）："
+								+ "page/pageSize 非数值 → ApiResult.fail(400, \"参数类型错误: \" + 参数名)（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysRegionauthListParamTypeFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.regionauth.list")
 	@GetMapping(value = "/regionauth", produces = MediaType.APPLICATION_JSON_VALUE, name = "地区权限列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getlist(
 			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) Integer page,
-			@RequestParam(name = "pageSize", required = false) Integer pageSize,
-			@RequestParam(name = "regionauth_id", required = false) String regionauthIdRaw,
-			@RequestParam(name = "state", required = false) String stateRaw) {
+			@Parameter(
+							name = "page",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "页码（可选；Integer，>0 生效否则按 1；仅 pageSize>0 时参与分页；非数值 → HTTP 400 参数类型错误）",
+							example = "1",
+							schema = @Schema(type = "integer"))
+					@RequestParam(name = "page", required = false) Integer page,
+			@Parameter(
+							name = "pageSize",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "每页条数（可选；Integer，>0 分页[不再二次计数]否则全量返回；非数值 → HTTP 400 参数类型错误）",
+							example = "20",
+							schema = @Schema(type = "integer"))
+					@RequestParam(name = "pageSize", required = false) Integer pageSize,
+			@Parameter(
+							name = "regionauth_id",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "地区权限 ID 过滤（可选；非空白时 trim 解析 long 等值过滤；非数字「参数错误」422；空白等同未传）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "regionauth_id", required = false) String regionauthIdRaw,
+			@Parameter(
+							name = "state",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "状态过滤（可选；**键出现即等值过滤**：trim 后空串或非整数「参数错误」422；"
+									+ "0 禁用 / 1 正常 / -1 删除；缺省 in(0,1) 不含删除）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "state", required = false) String stateRaw) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Long regionauthIdOrNull = null;
 		if (regionauthIdRaw != null && !regionauthIdRaw.isBlank()) {
