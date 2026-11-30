@@ -50,6 +50,21 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -58,6 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-店铺开屏", description = "开屏广告增删改查/轮播图（distribution shop screen）")
 @RestController("distributionAdminV1ShopScreen")
 @RequestMapping("/api/v1/shopScreen")
 public class ShopScreenController {
@@ -262,12 +278,108 @@ public class ShopScreenController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "开屏广告列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → BadRequestException → 200 嵌入 422「company_id 无效」（类级 badRequest=DINGO_422）。"
+							+ "GET query（全可选，宽松解析）：distributor_id（默认 0，非数字归 0）、page（默认 1，非法/<1 归 1）、pageSize（默认 20，非法/<1 归 20）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int）/list（广告行 11 键数组）；按 company_id + distributor_id 过滤，sort/created 倒序。"
+							+ "只读查询。本方法无 @Activated。",
+			operationId = "distribution.shopscreen.advertisement.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（广告行 11 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（company_id 无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionShopScreenAdListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 2 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"title\":\"示例广告\","
+															+ "\"company_id\":1,\"media_type\":\"image\",\"release_status\":true,\"sort\":1,\"distributor_id\":0,\"created\":1700000000}]}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/advertisement", name = "开屏广告列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getAdvertisement(
-			HttpServletRequest request,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "page", required = false) String pageRaw,
-			@RequestParam(name = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "店铺 ID（默认 0；非数字归 0）", schema = @Schema(type = "string"), example = "0")
+					@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（默认 1；非法/<1 归 1）", schema = @Schema(type = "string"), example = "1")
+					@RequestParam(name = "page", required = false) String pageRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+					description = "每页条数（默认 20；非法/<1 归 20）", schema = @Schema(type = "string"), example = "20")
+					@RequestParam(name = "pageSize", required = false) String pageSizeRaw) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
