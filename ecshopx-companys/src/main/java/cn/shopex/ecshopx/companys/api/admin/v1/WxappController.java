@@ -31,6 +31,18 @@ import cn.shopex.ecshopx.companys.api.admin.v1.dto.WxOauthLoginRequest;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.companys.service.auth.OperatorAuthService;
 import cn.shopex.ecshopx.companys.service.auth.wechatoauth.OperatorWechatOauthAuthorizeUrlService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatAuthorizeUrlSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.companys.service.auth.wechatoauth.WechatOauthLoginOutcome;
 import cn.shopex.ecshopx.companys.service.auth.wechatoauth.WechatOauthLoginSuccess;
 import cn.shopex.ecshopx.companys.service.auth.wechatoauth.WechatOauthLoginUnbound;
@@ -61,6 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 		unauthorized = true,
 		notFound = true)
+@Tag(name = "管理端-店务微信OAuth", description = "店务移动收银微信 OAuth 登录/绑定与公众号授权链接")
 @RestController("companysAdminV1Wxapp")
 @RequestMapping("/api/v1/operator/wechat")
 public class WxappController {
@@ -283,6 +296,73 @@ public class WxappController {
 				violations, BIND_WECHAT_BY_USERNAME_VIOLATION_ORDER);
 	}
 
+	@Operation(
+			summary = "获取微信oauth登录链接",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/wechat/ 前缀；方法级 @DingoResponse unauthorized=false；security 置空（[]）。"
+							+ " 入参 company_id（query，必填：null/空串/字面量 \"0\" 报「缺少参数」，不 trim，\" 0 \" 不算缺省）。"
+							+ " getWoaApp(company_id, weixin, touch) 取公众号上下文（mode=authorized/direct），"
+							+ "配置缺失/模式非法报「公众号信息有误！」；buildSnsapiUserinfoAuthorizeUrl 纯拼接"
+							+ " snsapi_userinfo 授权 URL（authorized 含 component_appid，direct 仅 appid），不请求微信接口；"
+							+ "入参不足拼链时 url 为空串。成功 data 恒 1 键 url。"
+							+ " 失败信封：badRequest=DINGO_400 →「缺少参数」HTTP 200 + data.status_code=400；"
+							+ "「公众号信息有误！」HTTP 200 + data.status_code=422；无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用：成功路径写 operator_logs 登录审计（operator_name=登录失败、company_id/operator_id=0，"
+							+ "失败吞掉）；getWoaApp 读公众号配置；无异步/第三方网络调用。",
+			operationId = "companys.operator.wechat.authorizeurl.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 url（可空串）。"
+								+ "参数失败也走 HTTP 200：data.message + data.status_code=400（缺少参数）；"
+								+ "公众号配置失败：data.status_code=422（公众号信息有误！）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWechatAuthorizeUrlSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "授权链接（direct 模式）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":"
+															+ "\"https://open.weixin.qq.com/connect/oauth2/authorize?appid=wx123"
+															+ "&redirect_uri=https%3A%2F%2Fh5.example.com%2Fauth&response_type=code"
+															+ "&scope=snsapi_userinfo&state=uuid&connect_redirect=1#wechat_redirect\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "入参不足拼链（url 空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-missing-company",
+											summary = "company_id 缺失/空/\"0\"（HTTP 仍 200，data.status_code=400）",
+											value = "{\"data\":{\"message\":\"缺少参数\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-woa",
+											summary = "公众号配置缺失/模式非法（HTTP 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"公众号信息有误！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -290,7 +370,14 @@ public class WxappController {
 			notFound = false)
 	@GetMapping(value = "/authorizeurl", name = "获取微信oauth登录链接")
 	public ResponseEntity<ApiResult<Map<String, String>>> getWechatOuthorizeurl(
-			@RequestParam(name = "company_id", required = false) String companyId, HttpServletRequest request) {
+			@Parameter(
+							name = "company_id",
+							description = "租户 ID（必填：null/空串/字面量 \"0\" 报「缺少参数」；不 trim）",
+							required = true,
+							example = "100",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "company_id", required = false) String companyId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		if (isMissingCompanyId(companyId)) {
 			throw new BadRequestException("缺少参数", 400);
 		}
