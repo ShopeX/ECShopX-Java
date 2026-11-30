@@ -116,19 +116,22 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 				continue;
 			}
 			Map<String, Object> ctx = mergeLineSkuContext(line, sku);
-			long distributorId = longVal(line.get("distributor_id"), 0L);
-			int available;
-			if (isSupplierCtx(ctx)) {
-				// 供应商商品不走库存规则（F-234 排除口径）
-				available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
-			} else {
-				// ECX-11188/F-235：云店线上普通商品按生效规则合并可售
-				available = onlineRuleInventoryService.mergedSellable(
-						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
-						companyId,
-						distributorId,
-						itemId);
-			}
+				long distributorId = longVal(line.get("distributor_id"), 0L);
+				int available;
+				if (isSupplierCtx(ctx)) {
+					// 供应商商品不走库存规则（F-234 排除口径）
+					available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+				} else if (isStoreOnlyReceipt(receiptType)) {
+					// 自提/同城：只能扣门店库存——规则未开店仓或门店库存不足 → clamp + tip
+					available = onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
+				} else {
+					// ECX-11188/F-235：其余非快递（兼容）按生效规则合并可售
+					available = onlineRuleInventoryService.mergedSellable(
+							onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+							companyId,
+							distributorId,
+							itemId);
+				}
 			int logisticsDisplay =
 					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, ctx, available);
 			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);
@@ -261,12 +264,21 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		};
 	}
 
-	private static boolean isSupplierCtx(Map<String, Object> ctx) {
-		if (ctx == null) {
-			return false;
+		/** 自提 / 同城配送：结算与下单均只能使用门店库存。 */
+		static boolean isStoreOnlyReceipt(String receiptType) {
+			if (receiptType == null) {
+				return false;
+			}
+			String t = receiptType.trim();
+			return "ziti".equals(t) || "merchant".equals(t);
 		}
-		return longVal(ctx.get("supplier_id"), 0L) > 0L || longVal(ctx.get("supplier_item_id"), 0L) > 0L;
-	}
+
+		private static boolean isSupplierCtx(Map<String, Object> ctx) {
+			if (ctx == null) {
+				return false;
+			}
+			return longVal(ctx.get("supplier_id"), 0L) > 0L || longVal(ctx.get("supplier_item_id"), 0L) > 0L;
+		}
 
 	private static String stringVal(Object v) {
 		return v == null ? "" : v.toString().trim();

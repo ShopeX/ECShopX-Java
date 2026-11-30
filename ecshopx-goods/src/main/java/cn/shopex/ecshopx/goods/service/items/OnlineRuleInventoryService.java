@@ -94,6 +94,18 @@ public class OnlineRuleInventoryService {
 		return (int) Math.min(warehouse + store, Integer.MAX_VALUE);
 	}
 
+	/**
+	 * 自提/同城可售：只计门店池。生效规则（覆盖或全局）未开线上门店库存 → 0；
+	 * 已开启则读 distributor_items 门店库存（不含仓库池）。
+	 */
+	public int storePoolSellable(long companyId, long distributorId, long itemId) {
+		EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
+		if (!src.storeEnabled() || distributorId <= 0L) {
+			return 0;
+		}
+		return (int) Math.min(readStorePoolStore(companyId, distributorId, itemId), Integer.MAX_VALUE);
+	}
+
 	/** 合并可售（批量）：列表/详情多 SKU 一次解析来源 + 池库存。 */
 	public Map<Long, Integer> mergedSellableBatch(long companyId, long distributorId, List<Long> itemIds) {
 		Map<Long, Integer> out = new LinkedHashMap<>();
@@ -191,6 +203,36 @@ public class OnlineRuleInventoryService {
 			return Integer.MIN_VALUE;
 		}
 		return (int) n;
+	}
+
+	/**
+	 * 自提/同城扣减：仅门店池。规则未开线上门店库存或无门店 ID / 库存不足 → null（拒单）。
+	 */
+	public DeductResult deductByStorePoolOnly(long companyId, long itemId, long distributorId, int need) {
+		if (need <= 0) {
+			return new DeductResult(true, 0, 0);
+		}
+		try {
+			EffectiveSource src = effectiveSource(companyId, distributorId, itemId);
+			if (!src.storeEnabled() || distributorId <= 0L) {
+				observability.deductFail(
+						companyId, "vshop", "store", "no_source", distributorId, itemId);
+				return null;
+			}
+			boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+			if (!ok) {
+				observability.deductFail(
+						companyId, "vshop", "store", "insufficient", distributorId, itemId);
+				return null;
+			}
+			return new DeductResult(true, need, 0);
+		} catch (ResourceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			observability.deductFail(
+					companyId, "vshop", "unknown", reasonOf(ex), distributorId, itemId);
+			throw unavailable();
+		}
 	}
 
 	/**

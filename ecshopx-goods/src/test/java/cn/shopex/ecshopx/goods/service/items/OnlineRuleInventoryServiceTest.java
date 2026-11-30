@@ -134,6 +134,49 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
+	@DisplayName("自提/同城：规则未开店仓 → storePoolSellable=0")
+	void storePoolSellable_storeDisabled_returnsZero() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
+
+		assertEquals(0, service.storePoolSellable(COMPANY, DISTRIBUTOR, ITEM));
+	}
+
+	@Test
+	@DisplayName("自提/同城：规则开店仓 → 只读门店池")
+	void storePoolSellable_storeEnabled_readsStorePoolOnly() {
+		stock(3L, 99L);
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+
+		assertEquals(3, service.storePoolSellable(COMPANY, DISTRIBUTOR, ITEM));
+	}
+
+	@Test
+	@DisplayName("自提/同城扣减：规则未开店仓 → 拒单")
+	void deductByStorePoolOnly_storeDisabled_fails() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(false, true, true, EffectiveSource.SOURCE_GLOBAL));
+
+		assertEquals(null, service.deductByStorePoolOnly(COMPANY, ITEM, DISTRIBUTOR, 1));
+	}
+
+	@Test
+	@DisplayName("自提/同城扣减：门店池充足 → 全部门店扣")
+	void deductByStorePoolOnly_ok() {
+		when(inventoryRuleOverrideService.getEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
+		when(itemStoreService.minusItemStore(ITEM, 2, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
+
+		OnlineRuleInventoryService.DeductResult out =
+				service.deductByStorePoolOnly(COMPANY, ITEM, DISTRIBUTOR, 2);
+
+		assertEquals(true, out.ok());
+		assertEquals(2, out.storePool());
+		assertEquals(0, out.warehousePool());
+	}
+
+	@Test
 	@DisplayName("平台单（无门店归属）双来源时门店池不计入，只按仓库池")
 	void mergedSellable_platformLine_warehouseOnly() {
 		Items item = new Items();

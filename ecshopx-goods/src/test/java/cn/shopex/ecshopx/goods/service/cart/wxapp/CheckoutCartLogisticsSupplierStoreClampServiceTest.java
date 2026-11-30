@@ -63,25 +63,69 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		Map<String, Object> line = new HashMap<>();
 		line.put("item_id", 100L);
 		line.put("num", 1);
+		line.put("distributor_id", 11L);
 		line.put("store", 10);
 		line.put("logistics_store", 0);
 		List<Map<String, Object>> valid = new ArrayList<>();
 		valid.add(line);
 
-		// ECX-11188/F-235：规则感知合并可售（默认来源双开，池库存充足 → 不触发 clamp）
-		when(onlineRuleInventoryService.effectiveSource(141L, 0L, 100L))
-				.thenReturn(new cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource(
-						true, true, true, cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource.SOURCE_GLOBAL));
-		when(onlineRuleInventoryService.mergedSellable(
-				org.mockito.ArgumentMatchers.any(),
-				eq(141L), eq(0L), eq(100L)))
-				.thenReturn(10);
+		// 自提：仅门店池可售且充足 → 不触发 clamp
+		when(onlineRuleInventoryService.storePoolSellable(141L, 11L, 100L)).thenReturn(10);
 
 		List<Map<String, Object>> tips = service.clampIfNeeded(
 				141L, true, Map.of("receipt_type", "ziti"), valid, new ArrayList<>(), Map.of());
 
 		assertTrue(tips.isEmpty());
 		assertEquals(1, line.get("num"));
+	}
+
+	@Test
+	void ziti_storeNotEnabled_clampsToZeroWithTip() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 100L);
+		line.put("item_name", "「outdoor jacket」风云御者防风防水冲锋衣");
+		line.put("num", 1);
+		line.put("distributor_id", 11L);
+		line.put("store", 99);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		List<Map<String, Object>> invalid = new ArrayList<>();
+		when(onlineRuleInventoryService.storePoolSellable(141L, 11L, 100L)).thenReturn(0);
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				141L, true, Map.of("receipt_type", "ziti"), valid, invalid, Map.of());
+
+		assertTrue(valid.isEmpty());
+		assertEquals(1, invalid.size());
+		assertEquals(1, tips.size());
+		assertEquals(0, tips.get(0).get("available_num"));
+		String tip = CheckoutCartLogisticsSupplierStoreClampService.buildStoreQuantityAdjustTip(
+				tips, false, "");
+		assertTrue(tip.contains("当前配送方式下部分商品库存不足"));
+		assertTrue(tip.contains("暂无库存"));
+	}
+
+	@Test
+	void merchant_storeInsufficient_clampsNumWithTip() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 100L);
+		line.put("item_name", "测试商品");
+		line.put("num", 5);
+		line.put("distributor_id", 11L);
+		line.put("store", 99);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		when(onlineRuleInventoryService.storePoolSellable(141L, 11L, 100L)).thenReturn(2);
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				141L, true, Map.of("receipt_type", "merchant"), valid, new ArrayList<>(), Map.of());
+
+		assertEquals(1, tips.size());
+		assertEquals(5, tips.get(0).get("original_num"));
+		assertEquals(2, tips.get(0).get("available_num"));
+		assertEquals(2, line.get("num"));
 	}
 
 	@Test

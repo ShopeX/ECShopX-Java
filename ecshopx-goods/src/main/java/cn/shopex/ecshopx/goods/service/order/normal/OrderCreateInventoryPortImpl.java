@@ -106,6 +106,17 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 					line.put("store_pool_num", split.storePool());
 					line.put("rule_deduct_is_total_store", split.storePool() < num);
 				}
+			} else if ("ziti".equalsIgnoreCase(receiptType) || "merchant".equalsIgnoreCase(receiptType)) {
+				// 自提/同城：只能扣门店库存（规则未开店仓或不足 → 拒单）
+				OnlineRuleInventoryService.DeductResult split =
+						onlineRuleInventoryService.deductByStorePoolOnly(companyId, itemId, distributorId, num);
+				if (split == null || !split.ok()) {
+					ok = false;
+				} else {
+					ok = true;
+					line.put("store_pool_num", split.storePool());
+					line.put("rule_deduct_is_total_store", Boolean.FALSE);
+				}
 			} else {
 				// ECX-11188/F-235：云店线上普通行走规则感知扣减（双来源两段式/单来源退化）
 				OnlineRuleInventoryService.DeductResult split =
