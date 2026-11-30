@@ -36,6 +36,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleA
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeRoleSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeShopActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeShopBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeShopBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountChangeShopSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailParamTypeFailEnvelopeDoc;
@@ -778,12 +782,166 @@ public class PosStoreAccountController {
 				ApiResult.ok(writeService.changeRole(requireJwt(request), id, str(body, "role"))));
 	}
 
+	@Operation(
+			summary = "POS账号调店",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（requireJwt 缺失经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。**仅 body 通道**；"
+							+ "仅读 distributor_id 一键，其余键忽略。distributor_id 必填 >0"
+							+ "（Number 或可解析字符串；缺失/null/0/负数/非数值 → 422 请选择调入门店）。"
+							+ "前置：账号不存在/跨公司/原门店越权 → HTTP 200 + data.status_code=403「无访问权限」；"
+							+ "**离职 → 422「账号已离职，无法操作」**；目标门店非 admin 须在 JWT distributor_ids 内"
+							+ "（否则 403）；门店不存在/越公司 → 422 请选择调入门店；JWT company_id 缺失 → 422；"
+							+ "路径 id 非数值 → 真实 HTTP 400。"
+							+ "副作用：pos_store_account 行 distributor_id/updated 更新（无第三方调用、无事件发布）。"
+							+ "成功 data 恒 12 键公开字段回显（shop_code/shop_name 为新门店）。"
+							+ "@Activated(store.pos_account) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "store.pos_account.change_shop",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysPosAccountChangeShopBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "change-shop",
+															summary = "调入门店 10",
+															value = "{\"distributor_id\":10}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 12 键公开字段回显（新门店）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（缺少企业或账号信息 / 账号已离职，无法操作 / 请选择调入门店）/"
+								+ " 403（无访问权限：账号・原门店・目标门店越权）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPosAccountChangeShopSuccessEnvelopeDoc.class,
+													CompanysPosAccountChangeShopBizFailEnvelopeDoc.class,
+													CompanysPosAccountChangeShopActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "调店成功（恒 12 键回显，门店为新店）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,"
+															+ "\"employee_no\":\"A01\",\"name\":\"张三\","
+															+ "\"email\":\"zhangsan@example.com\",\"mobile\":\"13800138000\","
+															+ "\"role\":\"clerk\",\"distributor_id\":10,\"shop_code\":\"S001\","
+															+ "\"shop_name\":\"示例门店\",\"status\":\"enabled\","
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "distributor_id 缺失/无效/门店不存在（422）",
+											value = "{\"data\":{\"message\":\"请选择调入门店\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-resigned",
+											summary = "离职账号（422）",
+											value = "{\"data\":{\"message\":\"账号已离职，无法操作\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "账号/原门店/目标门店越权（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"无访问权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【store.pos_account】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：路径 id 非数值（Spring MethodArgumentTypeMismatchException →"
+								+ " GlobalExceptionHandler.handleTypeMismatch），ApiResult.fail(400, \"参数类型错误: id\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysPosAccountDetailParamTypeFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 JWT 缺失（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 缺失（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意业务越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "store.pos_account")
 	@PostMapping(value = "/{id}/shop", name = "POS账号调店")
 	public ResponseEntity<ApiResult<Map<String, Object>>> changeShop(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "POS账号自增 id（long；非数值 → 真实 HTTP 400 参数类型错误: id）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "integer", format = "int64"))
 			@PathVariable("id") long id,
-			@FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		return ResponseEntity.ok(
 				ApiResult.ok(writeService.changeShop(requireJwt(request), id, body.get("distributor_id"))));
 	}
