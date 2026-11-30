@@ -136,6 +136,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSe
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingSetActivatedFailEnvelopeDoc;
@@ -547,11 +550,146 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "设置分享设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ "白名单：仅 6 场景键 index/planting/itemlist/group/seckill/coupon，场景值为对象时仅取内层"
+							+ " title/desc/imageUrl（存在的键，值原样透传不校验类型）；场景值非对象时改读平铺键 scene.field"
+							+ "（18 个）；空内层不落库；其余键忽略。country_code：String 原样 / 其他非 null 值 String.valueOf；"
+							+ "null/空白回落 zh-CN，否则 trim（不校验 langue.list）。"
+							+ "副作用：整键覆盖写 Redis shareSetting:{companyId}，**仅存当前语言切片，其他语言切片丢失**；"
+							+ "序列化/Redis 写异常吞掉（仅 log.error）仍返回 status=true。"
+							+ "langue.list 未配置 → HTTP 200 + data.status_code=422；"
+							+ "@Activated(share.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "share.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysShareSettingSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "nested",
+														summary = "嵌套场景对象（仅存在的内层键落库）",
+														value =
+																"{\"country_code\":\"zh-CN\","
+																		+ "\"index\":{\"title\":\"好物推荐\",\"desc\":\"分享描述\","
+																		+ "\"imageUrl\":\"https://example.com/share-index.png\"},"
+																		+ "\"coupon\":{\"title\":\"优惠券\"}}"),
+												@ExampleObject(
+														name = "flat",
+														summary = "平铺键通道（场景键非对象时读取 scene.field）",
+														value =
+																"{\"country_code\":\"en-CN\",\"index.title\":\"Home\","
+																		+ "\"index.desc\":\"Share\","
+																		+ "\"index.imageUrl\":\"https://example.com/share-index.png\"}"),
+												@ExampleObject(
+														name = "empty",
+														summary = "空体（写入当前语言空切片，仍返回 status=true）",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true"
+								+ "（写异常被吞掉时仍为 true，不保证写入成功）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（不存在的多语言配置,请检查 application.yml 中 langue.list 配置）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShareSettingSetSuccessEnvelopeDoc.class,
+													CompanysShareSettingSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-langue-422",
+											summary = "langue.list 未配置（HTTP 仍 200，status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"不存在的多语言配置,请检查 application.yml 中 langue.list 配置\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【share.setting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "share.setting.set")
 	@PostMapping(value = "/share/setting", name = "设置分享设置")
 	public ApiResult<Map<String, Object>> setShareSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> nested = buildShareSettingNestedWhitelist(merged);
