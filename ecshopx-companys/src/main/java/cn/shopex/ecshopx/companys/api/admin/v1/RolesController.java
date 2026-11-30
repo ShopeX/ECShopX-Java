@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPermissionGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementCreateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -260,12 +263,152 @@ public class RolesController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "创建企业员工角色",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog POST 写店铺日志。"
+							+ " @Activated(routeAlias=roles.create)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " jwt 属性空防御分支 / 服务侧 company_id 缺失/≤0 → UnauthorizedException"
+							+ "（unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " 请求体 DTO CreateDataRoleRequest（@FlexibleBody 缺省 required=true，空体「请求体不能为空」；忽略未知键）："
+							+ "role_name（必填，null/空白「角色名称不能为空」422）、permission（必填 Map，null/空「permission 不能为空」422；"
+							+ "**必含 shopmenu_alias_name**[字符串数组或单值]，缺失/null「请选中角色菜单权限」422；其余键自由透传）、"
+							+ "role_source（可选，body 非空白优先于 query role_source，缺省 platform）。"
+							+ " 语种经 RequestLangTag（Accept-Language/过滤器 Locale）：非默认语种主表 role_name 占位空串，"
+							+ "译文写 common_lang_mod；默认语种写主表。distributor 运营类型 distributor_id 取 JWT（缺省 0）。"
+							+ " @Transactional：INSERT companys_roles（permission JSON 序列化，失败「权限数据格式错误」422；"
+							+ "影响行≠1「角色保存失败」422）+ 条件 common_lang_mod saveLang。"
+							+ " 成功 data 为新建角色行恒 8 键：role_id/company_id/distributor_id/role_name/role_source/"
+							+ "permission[JSON 解码]/created/updated。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器/服务）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：**DB 写 companys_roles INSERT + 条件 common_lang_mod 译文**；无 Redis、无第三方网络。",
+			operationId = "companys.roles.management.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "创建企业员工角色请求体（role_name/permission 必填；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysRolesManagementCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create",
+															summary = "创建平台角色",
+															value =
+																	"{\"role_name\":\"运营专员\",\"role_source\":\"platform\","
+																			+ "\"permission\":{\"shopmenu_alias_name\":[\"entity\",\"order.list\"]}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 为新建角色行恒 8 键。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / 角色名称不能为空 / permission 不能为空 / 角色来源不能为空 /"
+								+ " 请选中角色菜单权限 / 权限数据格式错误 / 角色保存失败）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysRolesManagementCreateSuccessEnvelopeDoc.class,
+													CompanysRolesManagementCreateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 恒 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"role_id\":1,\"company_id\":100,"
+															+ "\"distributor_id\":0,\"role_name\":\"运营专员\",\"role_source\":\"platform\","
+															+ "\"permission\":{\"shopmenu_alias_name\":[\"entity\",\"order.list\"]},"
+															+ "\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name-empty",
+											summary = "角色名称为空（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"角色名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-menu-permission",
+											summary = "permission 缺 shopmenu_alias_name",
+											value = "{\"data\":{\"message\":\"请选中角色菜单权限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 jwt 属性空 / 服务 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器/服务 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "roles.create")
 	@PostMapping(value = "/roles/management", name = "创建企业员工角色")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createDataRole(
 			HttpServletRequest request,
-			@FlexibleBody CreateDataRoleRequest body,
-			@RequestParam(name = "role_source", required = false) String roleSourceParam) {
+			@Parameter(hidden = true) @FlexibleBody CreateDataRoleRequest body,
+			@Parameter(
+							name = "role_source",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色平台来源（query 等价通道，body role_source 非空白优先；缺省 platform）",
+							example = "platform",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "role_source", required = false) String roleSourceParam) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
