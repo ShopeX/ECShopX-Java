@@ -332,20 +332,29 @@ public class WxappH5CartAddSupport {
 		if (shopId > 0L && shopType != null && !"community".equals(shopType)) {
 			DistributorItems row = distributorItemSkuInfoForStoreService.findRow(companyId, itemId, shopId);
 			if (row != null) {
-				boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
-				// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
+				boolean platformShop = itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId);
 				if (row.getPrice() != null && row.getPrice() > 0L) {
 					price = row.getPrice().intValue();
 				}
-				if (!totalStore) {
-					long distStore = row.getStore() == null ? 0L : row.getStore();
-					effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
-				}
-				boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
-				if (!canSale) {
-					approve = "instock";
-				} else if (!totalStore) {
-					approve = "onsale";
+				if (platformShop) {
+					// platform：库存 SSOT=items，不读 distributor_items.is_total_store / store
+					boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
+					if (!canSale) {
+						approve = "instock";
+					}
+				} else {
+					boolean totalStore = row.getIsTotalStore() == null || Boolean.TRUE.equals(row.getIsTotalStore());
+					// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖（standard 展示后由规则合并覆盖）
+					if (!totalStore) {
+						long distStore = row.getStore() == null ? 0L : row.getStore();
+						effectiveStore = (int) Math.min(distStore, Integer.MAX_VALUE);
+					}
+					boolean canSale = row.getIsCanSale() == null || Boolean.TRUE.equals(row.getIsCanSale());
+					if (!canSale) {
+						approve = "instock";
+					} else if (!totalStore) {
+						approve = "onsale";
+					}
 				}
 			} else {
 				Integer itemDistId = baseItem.getDistributorId();
