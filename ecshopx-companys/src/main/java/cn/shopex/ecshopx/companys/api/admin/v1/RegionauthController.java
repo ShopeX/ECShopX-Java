@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthAddActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthAddBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthDelActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRegionauthListActivatedFailEnvelopeDoc;
@@ -581,10 +583,122 @@ public class RegionauthController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "地区权限删除",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 写店铺日志（非 GET）。"
+							+ " @Activated(routeAlias=company.regionauth.dell，源码即双 l)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException「无权访问该API,非法访问！」，"
+							+ "jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " path id（String，无路由正则；原样作为 SQL 参数 regionauth_id={id}，不做数值解析）。"
+							+ " **软删除**：UPDATE companys_regionauth SET state=-1, updated=当前 Unix 秒 "
+							+ "WHERE regionauth_id={id} AND company_id=JWT AND state=1；"
+							+ "影响行≤0（不存在/已删除 state=-1/禁用 state=0/非数字 id）→「操作失败」422。"
+							+ " 成功 data 恒 1 键 status=true。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：**DB 写 companys_regionauth 软删除 UPDATE**；无 Redis、无第三方网络。",
+			operationId = "companys.regionauth.del")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（操作失败：无 state=1 匹配行）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysRegionauthDelSuccessEnvelopeDoc.class,
+													CompanysRegionauthDelActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "软删除成功（data 恒 1 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-no-row",
+											summary = "无 state=1 匹配行（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"操作失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.regionauth.dell")
 	@DeleteMapping(value = "/regionauth/{id}", name = "地区权限删除")
 	public ResponseEntity<ApiResult<Map<String, Object>>> del(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			HttpServletRequest request,
+			@Parameter(
+							name = "id",
+							in = ParameterIn.PATH,
+							required = true,
+							description = "地区权限 ID（String，无路由正则；原样作 SQL 参数；仅 state=1 行可删，"
+									+ "无匹配/非数字 →「操作失败」422）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("id") String id) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		String regionauthIdPath = id == null ? "" : id;
 		regionauthDelService.del(companyId, regionauthIdPath);
