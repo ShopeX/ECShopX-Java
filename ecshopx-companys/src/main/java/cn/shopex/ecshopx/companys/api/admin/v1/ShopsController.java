@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusB
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBodyDoc;
@@ -330,10 +333,142 @@ public class ShopsController {
 	 * Updates tenant-wide WeChat shop display defaults from the request body and query; persists settings
 	 * after optional self-distributor brand and logo sync delegated to {@link WxShopsSettingSetService}.
 	 */
+	@Operation(
+			summary = "配置门店通用配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。双通道：query 首个非空白值并入、"
+							+ "body 覆盖。请求体为原始 JSON 字符串（@RequestBody String）：null/空白 → 仅 query 生效；"
+							+ "解析失败 → 422「请求体格式错误」；非对象根（数组/标量）→ 仅 query 生效。"
+							+ "仅 country_code/logo/intro/brand_name/background 五键生效，其余键忽略；"
+							+ "logo/intro/brand_name 缺失重置 null、background 缺失重置空串。"
+							+ "副作用：整键覆盖写 Redis wxShopsSetting:sha1(companyId) 当前语言切片"
+							+ "（**其他语言切片丢失**；country_code toString trim 空白 → zh-CN）；"
+							+ "自营分销店存在时同步其 name/logo 并触发 distribution edit / distributor update 事件"
+							+ "（事务提交后发布）；序列化失败 → 422「配置序列化失败」；Redis 写异常未捕获 → 500。"
+							+ "@Activated(shops.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxShopsSettingSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "full",
+														summary = "完整配置（zh-CN 切片）",
+														value =
+																"{\"country_code\":\"zh-CN\",\"logo\":\"https://example.com/logo.png\","
+																		+ "\"intro\":\"欢迎光临示例门店\",\"brand_name\":\"示例品牌\","
+																		+ "\"background\":\"\"}"),
+												@ExampleObject(
+														name = "partial-reset",
+														summary = "仅传 logo（intro/brand_name 重置 null、background 重置空串）",
+														value = "{\"logo\":\"https://example.com/logo.png\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体格式错误 / 配置序列化失败）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsSettingSetSuccessEnvelopeDoc.class,
+													CompanysWxShopsSettingSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-body-format",
+											summary = "请求体 JSON 解析失败（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"请求体格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-serialize",
+											summary = "配置序列化失败",
+											value = "{\"data\":{\"message\":\"配置序列化失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.setting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 写异常（DataAccessException）/自营店同步 DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.setting.set")
 	@PutMapping(value = "/setting", name = "配置门店通用配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setWxShopsSetting(
-			HttpServletRequest request, @RequestBody(required = false) String rawJsonBody) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestBody(required = false) String rawJsonBody) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> bodyMap =
