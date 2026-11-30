@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesListActivatedFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -71,6 +72,78 @@ public class WxExternalRoutesController {
 		this.wxExternalRoutesDeleteService = wxExternalRoutesDeleteService;
 	}
 
+	@Operation(
+			summary = "获取外部小程序路径列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "**占位实现**：方法无入参、无服务调用，成功恒 HTTP 200 **空响应体**"
+							+ "（ResponseEntity.ok().build()），不返回任何数据。无 422 业务分支。"
+							+ "真实路径列表见 GET /api/v1/wxexternalconfigroutes/list。"
+							+ "@Activated(wxexternalroutes.list) 失败 → HTTP 200 + data.status_code=500 + data.code"
+							+ "（200 唯一有体形态）。",
+			operationId = "wxexternalroutes.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**空响应体**（占位实现，无数据返回）。"
+								+ "@Activated 失败也走 HTTP 200：data.message + data.status_code=500 + data.code"
+								+ "（400500/400002/42014）——以下 schema 仅描述该失败形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysWxExternalRoutesListActivatedFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												summary = "@Activated 菜单权限失败（成功时为空体）",
+												value =
+														"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.list】\","
+																+ "\"status_code\":500,\"code\":400500}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-bad-credentials",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxexternalroutes.list")
 	@GetMapping(value = "/list", name = "获取外部小程序路径列表")
 	public ResponseEntity<Void> getwxexternalroutesList() {
