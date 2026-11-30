@@ -109,6 +109,7 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetSu
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorUpdateActivatedFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -672,12 +673,146 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更新店铺",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "公司未激活/禁用 → 200 嵌入 403；路由权限（distributor.edit）失败 → 403/422 嵌入。"
+							+ "路径 distributor_id（正则 \\d+；Long.parseLong 失败 → 嵌入 422 店铺ID无效）。"
+							+ "**Content-Type 依赖合并**：application/json → query 首个非空白值并入 + body 覆盖；其他 CT → 仅 body；review_result query 回退。"
+							+ "请求字段同创建（必填 name/contact/mobile/hour/is_ziti/distribution_type；条件必填 lng/lat/regions_id/regions/shop_code/merchant_id/offline_aftersales_address）；"
+							+ "校验失败 → 嵌入 422；datapass 拦截列回填。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后店铺行（恒 73 键，同创建）。"
+							+ "副作用：更新 Distributor + 多语言 + 退货地址 + afterCommit 事件；操作日志写库（失败 → 500）。badRequest=DINGO_422（无真实 400）。"
+							+ "@Activated(distributor.edit) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distributor.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	DistributionDistributorCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update",
+															summary = "更新店铺（字段同创建，核心字段必填）",
+															value =
+																	"{\"name\":\"旗舰店\",\"contact\":\"张三\",\"mobile\":\"13800000000\","
+																			+ "\"hour\":\"09:00-21:00\",\"is_ziti\":true,\"distribution_type\":0,"
+																			+ "\"lng\":\"121.47\",\"lat\":\"31.23\",\"regions_id\":[310100],"
+																			+ "\"regions\":[\"上海市\"],\"is_delivery\":true,\"shop_code\":\"SH001\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后店铺行（73 键）。"
+								+ "失败也走 HTTP 200：data.status_code=422（店铺ID无效 / 各类必填/格式校验文案）/"
+								+ " 403（未激活・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionDistributorCreateSuccessEnvelopeDoc.class,
+													DistributionDistributorUpdateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 店铺行，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"shop_id\":0,"
+															+ "\"company_id\":1,\"name\":\"旗舰店\",\"mobile\":\"13800000000\","
+															+ "\"is_ziti\":true,\"is_delivery\":true,\"shop_code\":\"SH001\"}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "店铺ID无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺ID无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "店铺名称必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.edit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/操作日志写库失败/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.edit")
 	@PutMapping(value = "/distributor/{distributor_id:\\d+}", name = "更新店铺")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateDistributor(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "店铺 id（路径正则 \\d+；Long.parseLong 失败 → 嵌入 422 店铺ID无效）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@PathVariable("distributor_id") String distributorIdRaw,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
