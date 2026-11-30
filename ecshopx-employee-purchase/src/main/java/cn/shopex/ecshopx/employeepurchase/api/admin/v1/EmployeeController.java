@@ -56,6 +56,8 @@ import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeDeleteActivat
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeUpdateBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EmployeeUpdateSuccessEnvelopeDoc;
@@ -97,18 +99,152 @@ public class EmployeeController {
 		this.employeeDetailService = employeeDetailService;
 	}
 
+	@Operation(
+			summary = "获取企业员工列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id 缺失/≤0 → ForbiddenException → 200 嵌入 403「未激活」（类级 resource=DINGO）。"
+							+ "query：page/pageSize 必填（page<1 → 422「分页参数错误」；pageSize<1 或 >100 → 422「每页显示数量最大100」）；"
+							+ "mobile/account/email/member_mobile/enterprise_id/distributor_id 可选过滤；x-datapass-block 脱敏开关（真值 → name/mobile/member_mobile 脱敏，原样回显 data.datapass_block，缺省 0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 total_count + list（员工行 19 键，name/mobile 解密）+ datapass_block。"
+							+ "副作用：无写库（只读 countList/selectListPage + 门店名 lookup + 解密/脱敏）。"
+							+ "@Activated(employeepurchase.employee.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.employee.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 total_count + list（员工行 19 键）+ datapass_block。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（分页参数错误 / 每页显示数量最大100）/ 403（未激活，company_id 缺失/≤0）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EmployeeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.total_count + list + datapass_block）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"operator_id\":1,\"name\":\"张三\","
+															+ "\"mobile\":\"13800000000\",\"account\":\"emp001\",\"email\":\"emp@example.com\",\"auth_code\":\"\","
+															+ "\"enterprise_id\":1,\"user_id\":0,\"member_mobile\":\"13900000000\",\"created\":1700000000,"
+															+ "\"updated\":1700000000,\"disabled\":false,\"enterprise_sn\":\"ENT001\",\"enterprise_name\":\"示例企业\","
+															+ "\"auth_type\":\"mobile\",\"distributor_name\":\"示例门店\"}],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页参数错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.employee.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "数据脱敏开关（服务层读取；真值 → name/mobile/member_mobile 脱敏；原样回显 data.datapass_block，缺省 0）",
+			schema = @Schema(type = "string"), example = "0")
 	@Activated(routeAlias = "employeepurchase.employee.list")
 	@GetMapping(value = "/employees", name = "获取企业员工列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getList(
-			HttpServletRequest request,
-			@RequestParam("page") int page,
-			@RequestParam("pageSize") int pageSize,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "account", required = false) String account,
-			@RequestParam(value = "email", required = false) String email,
-			@RequestParam(value = "member_mobile", required = false) String member_mobile,
-			@RequestParam(value = "enterprise_id", required = false) String enterprise_id,
-			@RequestParam(value = "distributor_id", required = false) String distributor_id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+					description = "页码（必填，≥1；<1 → 422「分页参数错误」）",
+					schema = @Schema(type = "integer", format = "int32"), example = "1")
+					@RequestParam("page") int page,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+					description = "每页条数（必填，1-100；>100 → 422「每页显示数量最大100」）",
+					schema = @Schema(type = "integer", format = "int32"), example = "20")
+					@RequestParam("pageSize") int pageSize,
+			@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+					description = "员工手机号过滤", schema = @Schema(type = "string"), example = "13800000000")
+					@RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(in = ParameterIn.QUERY, name = "account", required = false,
+					description = "账号过滤", schema = @Schema(type = "string"), example = "emp001")
+					@RequestParam(value = "account", required = false) String account,
+			@Parameter(in = ParameterIn.QUERY, name = "email", required = false,
+					description = "邮箱过滤", schema = @Schema(type = "string"), example = "emp@example.com")
+					@RequestParam(value = "email", required = false) String email,
+			@Parameter(in = ParameterIn.QUERY, name = "member_mobile", required = false,
+					description = "会员手机号过滤", schema = @Schema(type = "string"), example = "13900000000")
+					@RequestParam(value = "member_mobile", required = false) String member_mobile,
+			@Parameter(in = ParameterIn.QUERY, name = "enterprise_id", required = false,
+					description = "企业 ID 过滤", schema = @Schema(type = "string"), example = "1")
+					@RequestParam(value = "enterprise_id", required = false) String enterprise_id,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "门店 ID 过滤", schema = @Schema(type = "string"), example = "0")
+					@RequestParam(value = "distributor_id", required = false) String distributor_id) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
