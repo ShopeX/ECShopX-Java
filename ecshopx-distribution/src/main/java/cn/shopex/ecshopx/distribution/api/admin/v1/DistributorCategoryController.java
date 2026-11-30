@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryCreateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryResourceFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryUnauthorizedPlainEnvelopeDoc;
@@ -423,8 +424,126 @@ public class DistributorCategoryController {
 		}
 	}
 
+	@Operation(
+			summary = "删除店铺分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级无 @DingoResponse** → readCompanyId JWT 属性非 Map → 真实 401 平铺 {code:401,msg:未登录}。"
+							+ "company_id 非数值 → 500；公司不存在/禁用 → 真实 403 平铺 {code:403,msg:未激活或者被禁止登入}。"
+							+ "路径 categoryId（String，tryParseCategoryId 宽松解析 Long）：null/空白/非数值 → HTTP 200"
+							+ " {data:{message:分类不存在,status_code:422}}；分类不存在（service.delete selectOne 命中 null）→ 同样 200 嵌入 422「分类不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：@Transactional 按 company_id + category_id 删除 distribution_distributor_category 行；"
+							+ "DataIntegrityViolationException → ResourceException「数据保存失败」（控制器仅捕获「分类不存在」，此文案再抛）→ 真实 422 平铺 {code:422,msg}。"
+							+ "本方法无 @Activated。",
+			operationId = "distribution.category.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "categoryId 空白/非数值或分类不存在也走 HTTP 200：data.status_code=422（分类不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCategoryDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "categoryId 非数值/分类不存在（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"分类不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器 Dingo 信封（无 code 键）；"
+								+ "控制器 JWT 属性非 Map（类级无 @DingoResponse）→ 平铺 ApiResult {code:401,msg:未登录}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DistributionCategoryUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器/拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（平铺 code=401）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403 平铺 ApiResult（NON_NULL，data 省略）：AdminAuth 拦截器 checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」；或公司不存在/禁用 →「未激活或者被禁止登入」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "forbidden-interceptor",
+											value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"),
+									@ExampleObject(
+											name = "forbidden-company",
+											value = "{\"code\":403,\"msg\":\"未激活或者被禁止登入\"}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422 平铺 ApiResult（类级无 @DingoResponse，ResourceException ann==null）："
+								+ "删除违反数据完整性（DataIntegrityViolationException）→「数据保存失败」（控制器再抛）。NON_NULL data 省略。"
+								+ "注意「分类不存在」走 HTTP 200 嵌入 422，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionCategoryResourceFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "resource-fail",
+												value = "{\"code\":422,\"msg\":\"数据保存失败\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(value = "/category/{categoryId}", name = "删除店铺分类")
-	public ResponseEntity<?> deleteCategory(HttpServletRequest request, @PathVariable("categoryId") String categoryId) {
+	public ResponseEntity<?> deleteCategory(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "categoryId",
+							required = true,
+							description = "分类 ID（字符串，宽松解析 Long；空白/非数值或分类不存在 → 200 嵌入 422「分类不存在」）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("categoryId") String categoryId) {
 		long companyId = readCompanyId(request);
 		companysActivationService.assertShopOperatorCompanyActive(companyId);
 		Optional<Long> idOpt = tryParseCategoryId(categoryId);
