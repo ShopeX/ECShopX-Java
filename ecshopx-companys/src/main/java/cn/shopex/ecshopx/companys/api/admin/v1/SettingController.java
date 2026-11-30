@@ -145,6 +145,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetSucces
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingSetActivatedFailEnvelopeDoc;
@@ -5205,14 +5208,147 @@ public class SettingController {
 		return ApiResult.ok(itemStartNumSettingRedisService.getItemStartNumSetting(companyId));
 	}
 
+	@Operation(
+			summary = "供应商商品起订量读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**共享 GET+POST 映射**（同一 handler；springdoc 对 POST 自动去重"
+							+ " operationId 加 _1 后缀；操作级 requestBody 同时出现在 GET 与 POST）。"
+							+ "双通道：query 首个非空白值并入、body 覆盖；query 空白特例：parameterMap 含"
+							+ " supplier_item_start_num 但 merge 丢弃空白值时回填原始参数值或 \"\"。"
+							+ "**键存在且非 null → 写分支**（归一 flag=!looselyEqualsFalseString，缺省 MODERN："
+							+ "Boolean 取反；字符串仅精确 \"false\" → false，其余 → true；数值 MODERN 一律 true，"
+							+ "LEGACY 0→false；整键覆盖写 Redis SupplierItemStartNum:{companyId} 并回显）；"
+							+ "否则读分支（null/空白/非对象/解析异常 → {supplier_item_start_num:true}；"
+							+ "命中对象透传不归一）。副作用：写分支整键覆盖 Redis；序列化失败 → 422"
+							+ "「保存供应商商品起订量设置失败」；Redis 读写异常未捕获 → 500。"
+							+ "@Activated(supplieritem.startnum.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "supplieritem.startnum.setting.get",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysSupplierItemStartNumSettingBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-false",
+														summary = "写分支：字符串 \"false\" → 归一 false",
+														value = "{\"supplier_item_start_num\":\"false\"}"),
+												@ExampleObject(
+														name = "read",
+														summary = "读分支：空体/键缺失",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键"
+								+ " supplier_item_start_num（读缺省 true / 写归一回显）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（保存供应商商品起订量设置失败）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysSupplierItemStartNumSettingSuccessEnvelopeDoc.class,
+													CompanysSupplierItemStartNumSettingActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读分支未设置/损坏（缺省 true）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"supplier_item_start_num\":true}}"),
+									@ExampleObject(
+											name = "success-write-echo",
+											summary = "写分支归一回显（字符串 \"false\" → false）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"supplier_item_start_num\":false}}"),
+									@ExampleObject(
+											name = "fail-serialize",
+											summary = "写序列化失败（HTTP 仍 200）",
+											value =
+													"{\"data\":{\"message\":\"保存供应商商品起订量设置失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplieritem.startnum.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 读写异常（DataAccessException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplieritem.startnum.setting.get")
 	@RequestMapping(
 			value = "/supplierItems/startNum/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "供应商商品起订量读写")
 	public ApiResult<Map<String, Object>> supplirItemStartNumSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		if (request.getParameterMap().containsKey("supplier_item_start_num")
