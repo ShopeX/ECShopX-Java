@@ -31,6 +31,22 @@ import cn.shopex.ecshopx.distribution.service.CashWithdrawalPayinfoRequestGate;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalProcessRequestGate;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalProcessService;
 import cn.shopex.ecshopx.common.port.MerchantPaymentTradeQueryPort;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalUnauthorizedPlainEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -52,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-分销佣金提现", description = "佣金提现列表、处理与支付信息（distribution cash_withdrawal）")
 @RestController("distributionAdminV1CashWithdrawal")
 @RequestMapping("/api/v1")
 public class CashWithdrawalController {
@@ -131,17 +148,158 @@ public class CashWithdrawalController {
 		}
 	}
 
+	@Operation(
+			summary = "处理佣金提现申请",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**方法级 @DingoResponse unauthorized 缺省 false（覆盖类级 true）** → 控制器 JWT 属性非 Map → 真实 401 **平铺** {code:401,msg:未登录}。"
+							+ "source=salesperson_workwechat 免路由校验；source=salesperson 免公司激活校验。"
+							+ "company_id 缺失/≤0 → 200 嵌入 403「未激活」；路由权限失败 → 403 嵌入「您没有此操作的权限」/ 422 嵌入「帐号没有绑定角色」；"
+							+ "公司未激活/禁用 → 403 嵌入。"
+							+ "路径 id 须整数（否则嵌入 422 处理的佣金提现申请不存在）；process_type/remarks **query 优先、body 回退**；"
+							+ "process_type 必填（argee/reject/success；空/非法 → 嵌入 422 参数错误）；remarks 可选。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：argee → 微信商家付款并置 success；reject/success → 置状态+备注；申请不存在/状态非 apply → 嵌入 422；"
+							+ "操作日志写库（失败 → 500）。badRequest=DINGO_400（本流程无 BadRequest，失败均嵌入 422/403）。"
+							+ "@Activated(distribution.cash_withdrawal.process) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.cash_withdrawal.process",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	DistributionCashWithdrawalProcessBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "process",
+															summary = "处理提现（process_type 必填，query 优先）",
+															value = "{\"process_type\":\"argee\",\"remarks\":\"审核通过\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200：data.status_code=422（处理的佣金提现申请不存在 / 参数错误 /"
+								+ " 当前佣金提现正在处理或已完成 / 付款成功，服务器异常，请通过异常处理重试 / 系统错误，请稍后再试 / 微信错误文案 /"
+								+ " 帐号没有绑定角色，请联系管理员添加）/ 403（未激活・未激活或者被禁止登入・您没有此操作的权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCashWithdrawalProcessSuccessEnvelopeDoc.class,
+													DistributionCashWithdrawalProcessActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "处理成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "申请不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"处理的佣金提现申请不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-process-type",
+											summary = "process_type 空/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.cash_withdrawal.process】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（方法级 unauthorized=false）→ 平铺 {code:401,msg:未登录}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DistributionCashWithdrawalUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（平铺 401）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/操作日志写库失败/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400)
 	@Activated(routeAlias = "distribution.cash_withdrawal.process")
 	@PutMapping(value = "/distribution/cash_withdrawal/{id}", name = "处理佣金提现申请")
 	public ResponseEntity<?> processCashWithdrawal(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "佣金提现申请 id（String；Long.parseLong，非整数 → 嵌入 422 处理的佣金提现申请不存在）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@PathVariable("id") String id,
+			@Parameter(
+					description = "处理类型（query 优先、body 回退；**必填**；argee/reject/success；空/非法 → 嵌入 422 参数错误）",
+					required = true,
+					example = "argee",
+					schema = @Schema(type = "string", allowableValues = {"argee", "reject", "success"}))
 			@RequestParam(value = "process_type", required = false) String processTypeQuery,
+			@Parameter(
+					description = "备注（query 优先、body 回退；可选；reject/success 时 trim 存储）",
+					example = "审核通过",
+					schema = @Schema(type = "string"))
 			@RequestParam(value = "remarks", required = false) String remarksQuery,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		final long cashWithdrawalId;
 		try {
 			cashWithdrawalId = Long.parseLong(id.trim());
