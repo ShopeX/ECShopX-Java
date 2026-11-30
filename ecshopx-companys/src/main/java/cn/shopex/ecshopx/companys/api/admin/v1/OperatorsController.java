@@ -71,6 +71,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEn
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLogoutSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorResetPasswordBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorResetPasswordSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -617,6 +619,95 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "重置密码",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated/@ShopLog，OperatorJwtAuthenticationFilter 显式排除"
+							+ " POST /api/v1/operator/resetpassword（忘记密码重置）；security 置空（[]）。"
+							+ " 入参 3 键：account（手机号，trim 后须 ^1\\d{10}$，否则「手机号码错误」）、"
+							+ "code（短信验证码，须与 Redis admin-forget:{mobile} 一致，命中即消费删除，不符「验证码错误」）、"
+							+ "newpassword（复杂度 ≥8 位、数字/字母/特殊字符至少两种、不含空白与中文，否则报长文案）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效。"
+							+ " 按加密手机号查 operators，无行报「未查询到更新数据」；命中首行 BCrypt 重置密码。"
+							+ " 成功 data 恒 1 键 message=「密码修改成功，请重新登录」。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（手机号码错误 / 验证码错误 /"
+							+ " 密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成 / 未查询到更新数据）；"
+							+ "无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用（@Transactional）：UPDATE operators 密码（BCrypt）/updated；消费 Redis 短信验证码；"
+							+ "无异步/第三方调用（短信由 /operator/sms/code 预先发送）。",
+			operationId = "companys.operator.resetpassword",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "重置密码请求体（3 键；可整体省略改走 query；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorResetPasswordBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "reset-general",
+															summary = "手机号 + 短信验证码重置密码",
+															value =
+																	"{\"account\":\"13800000000\",\"code\":\"123456\","
+																			+ "\"newpassword\":\"Abc12345\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 message=「密码修改成功，请重新登录」。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（手机号码错误 / 验证码错误 / 密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成 /"
+								+ " 未查询到更新数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorResetPasswordSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重置成功（data.message 固定文案）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"密码修改成功，请重新登录\"}}"),
+									@ExampleObject(
+											name = "fail-phone",
+											summary = "account 空白/非手机号（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"手机号码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "短信验证码不符",
+											value = "{\"data\":{\"message\":\"验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pwd",
+											summary = "新密码复杂度不足",
+											value =
+													"{\"data\":{\"message\":\"密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "加密手机号无匹配账号",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -624,7 +715,8 @@ public class OperatorsController {
 			notFound = true)
 	@PostMapping(value = "/operator/resetpassword", name = "重置密码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> resetPassword(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		String account = stringVal(input.get("account"));
 		String code = stringVal(input.get("code"));
