@@ -82,6 +82,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginBo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSmsCodeBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSmsCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -1034,6 +1037,144 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更改用户名和头像",
+			description =
+					"鉴权面 admin（方法级 @AdminAuth，分组默认 AdminBearer）：仅 Operator JWT"
+							+ "（直接读 OperatorJwtAuthenticationFilter claims；本路径不在 PosJwtPathWhitelist，POS 不可达）。"
+							+ " claims 缺失 → 401「未登录」；company_id/operator_id 缺失/≤0 → 401「无权访问该API,非法访问！」"
+							+ "（均经 unauthorized=true 包装为固定英文句 + code=401001）。"
+							+ " 入参 5 键：username/head_portrait 原始透传（仅 trim 非空白时落库）；"
+							+ "pwd/repwd/logintype 控制密码修改——logintype=\"admin\" 跳过密码校验，"
+							+ "否则 pwd 非 null 时校验复杂度（≥8 位、至少两种字符类型）与 repwd 一致（不符「密码不一致」），"
+							+ "通过后 BCrypt 落库；query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody 缺省 required=true：空体报「请求体不能为空」。"
+							+ " updateOperator：账号不存在/UPDATE 0 行报「未查询到更新数据」；跨公司报「无权操作该账号」（嵌入 403）。"
+							+ " 成功 data 恒 1 键 status=更新后账号行恒 25 键（toStatusMap，与修改账号状态同形）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated（operator.update.data）失败"
+							+ " HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。"
+							+ " 副作用（@Transactional）：UPDATE operators（username/head_portrait/password BCrypt/updated）"
+							+ "+ 语言字段同步；@ShopLog PUT 成功写审计；无异步/第三方。",
+			operationId = "operator.update.data",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更改用户名和头像请求体（5 键；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorUpdateDataBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-profile",
+															summary = "仅改用户名与头像",
+															value =
+																	"{\"username\":\"店员甲\","
+																			+ "\"head_portrait\":\"https://cdn.example/avatar.png\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=账号行恒 25 键。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / 密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成 /"
+								+ " 密码不一致 / 未查询到更新数据）；跨公司：data.status_code=403（无权操作该账号）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【operator.update.data】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorUpdateDataSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorUpdateDataActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data.status 恒 25 键，示例节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"operator_id\":3,"
+															+ "\"company_id\":100,\"username\":\"店员甲\","
+															+ "\"head_portrait\":\"https://cdn.example/avatar.png\","
+															+ "\"operator_type\":\"staff\",\"is_disable\":0,\"updated\":1764500000}}}"),
+									@ExampleObject(
+											name = "fail-pwd-complexity",
+											summary = "密码复杂度不足（HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"密码至少8位以上，至少由数字、字母或特殊字符中两种及以上方式组成\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pwd-mismatch",
+											summary = "pwd 与 repwd 不一致",
+											value = "{\"data\":{\"message\":\"密码不一致\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-cross-company",
+											summary = "跨公司操作（HTTP 200，data.status_code=403）",
+											value = "{\"data\":{\"message\":\"无权操作该账号\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【operator.update.data】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：过滤器/拦截器 401 Dingo 信封；claims 缺失或 company_id/operator_id 缺失/≤0"
+								+ " 经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "claims 缺 company_id/operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1044,7 +1185,8 @@ public class OperatorsController {
 	@Activated(routeAlias = "operator.update.data")
 	@PutMapping(value = "/operator/updatedata", name = "更改用户名和头像")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateUserData(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input =
 				CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body == null ? Map.of() : body);
 		String pwd = stringVal(input.get("pwd"));
