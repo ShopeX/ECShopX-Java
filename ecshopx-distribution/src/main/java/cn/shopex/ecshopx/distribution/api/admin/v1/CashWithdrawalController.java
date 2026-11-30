@@ -39,12 +39,15 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnve
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalPayinfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalPayinfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalProcessSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCashWithdrawalUnauthorizedPlainEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -511,10 +514,145 @@ public class CashWithdrawalController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "获取佣金提现支付信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "source=salesperson_workwechat 免路由校验；source=salesperson 免公司激活校验。"
+							+ "company_id 缺失/≤0 → 200 嵌入 403「未激活」；路由权限失败 → 403/422 嵌入；公司未激活/禁用 → 403 嵌入；"
+							+ "operator_type=distributor 无授权店铺 → 422「权限信息有误」/ 越权 → 403「您没有权限管理此店铺」。"
+							+ "路径 cash_withdrawal_id：trim 后非空即可（**不校验整数**，空/空白 → BadRequestException「参数错误」经类级 badRequest=DINGO_422 → HTTP 200+422），"
+							+ "作为 rel_scene_id 字符串匹配 orders_merchant_trade（company_id + rel_scene_name=rebate_cash_withdrawal）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list（行恒 32 键）+ total_count（Integer）；"
+							+ "create_time 倒序，**固定取第 1 页 100 条**（无分页入参；total_count 为全量计数）；查无返回 {list:[],total_count:0}。"
+							+ "只读无副作用（ShopLogInterceptor 跳过 GET；跨 bundle 端口 MerchantPaymentTradeQueryPort → orders 实现）。"
+							+ "@Activated(front.wxapp.cashWithdrawal.payinfo) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.cash_withdrawal.payinfo")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（行 32 键见"
+								+ " DistributionCashWithdrawalPayinfoRow）+ total_count（Integer）。"
+								+ "失败也走 HTTP 200：data.status_code=422（参数错误 / 帐号没有绑定角色，请联系管理员添加 / 权限信息有误 /"
+								+ " 公司未激活 ResourceException 文案）/ 403（未激活・未激活或者被禁止登入・您没有此操作的权限・您没有权限管理此店铺）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCashWithdrawalPayinfoSuccessEnvelopeDoc.class,
+													DistributionCashWithdrawalPayinfoActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 条付款成功交易（行 32 键全量）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"merchant_trade_id\":\"mt1\",\"company_id\":1,"
+															+ "\"rel_scene_id\":\"1\",\"rel_scene_name\":\"rebate_cash_withdrawal\","
+															+ "\"mch_appid\":null,\"mchid\":null,\"payment_action\":\"WECHAT\","
+															+ "\"check_name\":\"NO_CHECK\",\"mobile\":null,\"re_user_name\":\"张三\","
+															+ "\"user_id\":5,\"open_id\":\"oX1234567890\",\"amount\":100,"
+															+ "\"payment_desc\":\"佣金提现\",\"spbill_create_ip\":\"127.0.0.1\","
+															+ "\"status\":\"SUCCESS\",\"payment_no\":null,\"payment_time\":null,"
+															+ "\"error_code\":null,\"error_desc\":null,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,"
+															+ "\"cur_pay_fee\":\"100\",\"cur_fee_symbol\":\"￥\","
+															+ "\"cur_fee_rate\":1.0,\"cur_fee_type\":\"CNY\",\"fee_type\":\"CNY\","
+															+ "\"hf_order_id\":null,\"hf_order_date\":null,\"hf_cash_type\":null,"
+															+ "\"user_cust_id\":null,\"bind_card_id\":null}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配交易（list=[]，total_count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "cash_withdrawal_id 空/空白（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【front.wxapp.cashWithdrawal.payinfo】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "front.wxapp.cashWithdrawal.payinfo")
 	@GetMapping(value = "/distributor/cash_withdrawal/payinfo/{cash_withdrawal_id}", name = "获取佣金提现支付信息")
 	public ResponseEntity<?> getMerchantTradeList(
-			HttpServletRequest request, @PathVariable("cash_withdrawal_id") String cashWithdrawalId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "cash_withdrawal_id",
+							required = true,
+							description = "提现申请 id（字符串，trim 后非空即可，不校验整数；作为 rel_scene_id 匹配商户支付交易）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("cash_withdrawal_id") String cashWithdrawalId) {
 		if (cashWithdrawalId == null || !StringUtils.hasText(cashWithdrawalId.trim())) {
 			throw new BadRequestException("参数错误");
 		}
