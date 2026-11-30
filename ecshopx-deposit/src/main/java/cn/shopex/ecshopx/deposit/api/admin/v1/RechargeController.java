@@ -44,11 +44,15 @@ import cn.shopex.ecshopx.deposit.web.DepositAdminFlexibleInputMerge;
 import cn.shopex.ecshopx.deposit.web.DepositDatapassBlockResolver;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositCountIndexActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositCountIndexSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeBodyDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeUnauthorizedPlainEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -757,10 +761,137 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "deposit.recharge",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（deposit.recharge）失败 → 403 嵌入。"
+							+ "**Content-Type 依赖合并**：application/json → query 首个非空白值并入 + body 覆盖；其他 CT → 仅 body。"
+							+ "user_id 必填（Long，null/空白/非数值 → 422 用户ID必填）；money 必填（单位分，BigDecimal.longValue，"
+							+ "null/空白/非数值 → 422 充值金额必填；<1 → 422 至少充值1分钱）；会员不存在 → 422 会员不存在。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用（事务）：插入 DepositTrade（recharge_admin/SUCCESS，多币种按汇率换算），回填校验失败 → 422 添加失败；"
+							+ "增加用户储值余额；其他异常 → 422（异常文案或 后台充值失败）；操作日志写库失败吞掉，merchant_id 非数值 → 500。"
+							+ "无真实 400 分支（失败均 ResourceException → 200 嵌入 422）。"
+							+ "@Activated(deposit.recharge) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "deposit.recharge",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DepositRechargeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge",
+															summary = "后台充值（user_id/money 必填，money 单位分）",
+															value = "{\"user_id\":1,\"money\":100}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200：data.status_code=422（用户ID必填 / 充值金额必填 / 至少充值1分钱 /"
+								+ " 会员不存在 / 添加失败 / 后台充值失败）/ 403（未激活・公司未激活/禁用・路由无权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeSuccessEnvelopeDoc.class,
+													DepositRechargeActivatedFailEnvelopeDoc.class,
+													DepositRechargeForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "充值成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "user_id 缺失/非数值（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-money",
+											summary = "money <1 分（嵌入 422）",
+											value = "{\"data\":{\"message\":\"至少充值1分钱\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【deposit.recharge】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DepositRechargeUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "deposit.recharge")
 	@PostMapping(value = "/deposit/recharge", name = "deposit.recharge")
 	public ResponseEntity<ApiResult<Map<String, Object>>> recharge(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
