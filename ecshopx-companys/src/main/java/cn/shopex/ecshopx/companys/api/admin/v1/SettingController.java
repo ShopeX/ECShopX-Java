@@ -137,6 +137,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingGetSuccessNullEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareParametersSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetActivatedFailEnvelopeDoc;
@@ -3758,11 +3761,133 @@ public class SettingController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "保存小程序分享参数设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。双通道：query 首个非空白值并入、body 覆盖。"
+							+ "仅读 distributor_param_status 一键，Boolean.TRUE.equals 归一："
+							+ "**仅 Boolean true → true，字符串 \"true\"/数值/null/缺失一律 false**；其余键忽略。"
+							+ "副作用：整键覆盖写 Redis ShareParametersSetting:{companyId}；"
+							+ "序列化/Redis 写异常吞掉（仅 log.error）仍返回归一回显。本路径无 422 业务失败。"
+							+ "@Activated(share.parameters.setting.save) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "share.parameters.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysShareParametersSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "open",
+														summary = "Boolean true → 开启",
+														value = "{\"distributor_param_status\":true}"),
+												@ExampleObject(
+														name = "string-true-normalized-false",
+														summary = "字符串 \"true\" 不归 true（归一为 false）",
+														value = "{\"distributor_param_status\":\"true\"}"),
+												@ExampleObject(
+														name = "empty",
+														summary = "空体（缺失归 false，仍写入并回显）",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 distributor_param_status"
+								+ "（归一后布尔回显；写异常被吞掉时仍回显，不保证写入成功）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShareParametersSettingSaveSuccessEnvelopeDoc.class,
+													CompanysShareParametersSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-true",
+											summary = "入参 Boolean true（回显 true）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_param_status\":true}}"),
+									@ExampleObject(
+											name = "success-false",
+											summary = "入参字符串 \"true\"/缺失（归一回显 false）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_param_status\":false}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【share.parameters.setting.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "share.parameters.setting.save")
 	@PostMapping(value = "/shareParameters/setting", name = "保存小程序分享参数设置")
 	public ApiResult<Map<String, Object>> saveShareParametersSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		return ApiResult.ok(shareParametersSettingRedisService.save(companyId, merged));
