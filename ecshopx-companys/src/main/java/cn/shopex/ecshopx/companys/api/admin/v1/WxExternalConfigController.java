@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigDelet
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigUpdateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalConfigUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -404,12 +407,156 @@ public class WxExternalConfigController {
 		}
 	}
 
+	@Operation(
+			summary = "更新外部小程序配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。**仅 body 通道**；"
+							+ "仅读 app_name/app_id/app_desc 三键，其余键忽略。路径 id trim 空白 → 422 请填写配置ID"
+							+ "（String 路径，非数值由 DB 比较决定，通常 422 未查询到更新数据）。"
+							+ "app_name 必填（null/空白 → 422 请填写小程序名称）；app_id 携带且 trim 非空才更新"
+							+ "（**全局唯一排除自身查重（跨公司）**，已存在 → 422 app_id已存在）；"
+							+ "app_desc 携带且非 null 才更新；缺失键保留原值。"
+							+ "配置行按 company_id + id 查无/更新 0 行/重查空 → 422 未查询到更新数据。"
+							+ "副作用：wx_external_config 行 app_name/updated_at（条件 app_id/app_desc）更新。"
+							+ "成功 data 恒 7 键回显（Carbon 风格时间）。"
+							+ "@Activated(wxexternalconfig.update) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "wxexternalconfig.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxExternalConfigUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "full",
+														summary = "更新名称/APPID/描述",
+														value =
+																"{\"app_name\":\"示例小程序\",\"app_id\":\"wx1234567890abcdef\","
+																		+ "\"app_desc\":\"外部小程序描述\"}"),
+												@ExampleObject(
+														name = "name-only",
+														summary = "仅改名称（app_id/app_desc 保留原值）",
+														value = "{\"app_name\":\"新名称\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 7 键更新回显。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请填写配置ID / 请填写小程序名称 / 未查询到更新数据 / app_id已存在）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxExternalConfigUpdateSuccessEnvelopeDoc.class,
+													CompanysWxExternalConfigUpdateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（恒 7 键，Carbon 风格时间）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"wx_external_config_id\":\"1\",\"company_id\":\"100\","
+															+ "\"app_id\":\"wx1234567890abcdef\",\"app_name\":\"示例小程序\","
+															+ "\"app_desc\":\"外部小程序描述\","
+															+ "\"created_at\":{\"date\":\"2026-01-01 12:00:00.000000\","
+															+ "\"timezone_type\":3,\"timezone\":\"PRC\"},"
+															+ "\"updated_at\":{\"date\":\"2026-01-02 12:00:00.000000\","
+															+ "\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "配置查无/更新 0 行（422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "app_id 全局已存在（排除自身，422）",
+											value = "{\"data\":{\"message\":\"app_id已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalconfig.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxexternalconfig.update")
 	@PutMapping(value = "/wxexternalconfig/update/{wx_external_config_id}", name = "更新外部小程序配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateWxExternalConfig(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"外部小程序配置 id（String；trim 空白 → 422 请填写配置ID；"
+									+ "按 company_id + id 查无 → 422 未查询到更新数据）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@PathVariable("wx_external_config_id") String wxExternalConfigIdRaw,
-			@FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data =
 				wxExternalConfigUpdateService.updateWxExternalConfig(
