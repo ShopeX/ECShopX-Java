@@ -47,6 +47,7 @@ import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesListSuccessEnv
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesCreateBodyDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesDeleteActivatedFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -525,9 +526,122 @@ public class SourcesController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "删除来源",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（source.delete）失败 → 403 嵌入。"
+							+ "路径 source_id：trim 空白/非整数/≤0 → 200 嵌入 422「删除来源出错: ...」。"
+							+ "**成功为 HTTP 200 空响应体**（ResponseEntity.ok().build()）。"
+							+ "副作用（@Transactional）：按 id 查行，不存在 → 422 source_id={id}的来源不存在；跨公司 → 422 删除来源信息有误.；"
+							+ "物理删除（deleteById），0 行 → 422 来源不存在；操作日志写库失败吞掉，merchant_id 非数值 → 500。"
+							+ "无真实 400 分支。@Activated(source.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "source.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：空响应体**（ResponseEntity.ok().build()）。"
+								+ "失败走 Dingo 信封：data.status_code=422（删除来源出错: source_id 不能为空/须为整数/须大于 0 /"
+								+ " 来源id不能为空. / source_id={id}的来源不存在 / 删除来源信息有误.）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeSourcesDeleteActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "来源不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"source_id=1的来源不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-cross-company",
+											summary = "跨公司（嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除来源信息有误.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【source.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "source.delete")
 	@DeleteMapping(value = "/sources/{source_id}", name = "删除来源")
-	public ResponseEntity<Void> deleteSources(HttpServletRequest request, @PathVariable("source_id") String sourceId) {
+	public ResponseEntity<Void> deleteSources(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "来源 id（String；trim + Long.parseLong，须整数 >0；空白/非整数/≤0 → 422 删除来源出错.）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
+			@PathVariable("source_id") String sourceId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
