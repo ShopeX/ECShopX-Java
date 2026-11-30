@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartAddActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartAddBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -350,10 +353,143 @@ public class OperatorCartController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "管理员购物车删除",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/cartdata 前缀，"
+							+ "POS 由 PosJwtAuthenticationFilter 预鉴权；双 token 并存时 DualJwtSupport 取 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 2 键：cart_id/item_id 均可选过滤条件；query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效（query 空值被过滤）。"
+							+ " 归一（nullableTruthyCartFilterLong）：缺失/null/Boolean（true 亦归 0）/空串/\"0\"/非数值/数值 0"
+							+ " → 不追加该维度条件；Number 取 longValue（小数截断）或数字字符串 trim 后解析为 long。"
+							+ " 两条件同时给出时 AND；均缺省 → 清空当前操作员全部购物车行。"
+							+ " 删除始终限定 JWT company_id+operator_id，不命中其他操作员/租户的行；"
+							+ "命中 0 行仍返回成功 data.status=true，本方法无 422 业务失败路径。"
+							+ " 失败信封：@Activated 激活/菜单权限失败 HTTP 200 + data.status_code=500 + data.code"
+							+ "（400500/400002/42014）；POS 会话跳过 @Activated 校验；"
+							+ "staff 账号 query distributor_id>0 越权店铺 → 您没有权限管理此店铺 400002"
+							+ "（中间件层读取 request 参数，与本方法是否读取该键无关）。"
+							+ " 副作用：DELETE companys_operator_cart（单条 SQL，无 @Transactional）；无异步/第三方调用。",
+			operationId = "companys.operator.cartdata.del",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"购物车删除请求体（2 键均可选；可整体省略改走 query；两键均缺省=清空当前操作员购物车）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorCartDelBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "del-by-cart-id",
+														summary = "按购物车行 ID 删除单行",
+														value = "{\"cart_id\":10}"),
+												@ExampleObject(
+														name = "del-by-item-id",
+														summary = "按货品 ID 删除该操作员购物车中该货品行",
+														value = "{\"item_id\":1001}"),
+												@ExampleObject(
+														name = "del-all",
+														summary = "两键均缺省：清空当前操作员全部购物车行",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true"
+								+ "（命中 0 行亦返回 true）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.cartdata.del】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）；"
+								+ "POS 会话跳过 @Activated 校验。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorCartDelSuccessEnvelopeDoc.class,
+													CompanysOperatorCartDelActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data 恒 1 键 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.cartdata.del】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.cartdata.del")
 	@DeleteMapping(value = "/cartdatadel", name = "管理员购物车删除")
-	public ResponseEntity<ApiResult<Map<String, Object>>> delCartData(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> delCartData(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
