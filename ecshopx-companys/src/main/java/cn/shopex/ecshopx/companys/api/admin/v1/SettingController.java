@@ -1650,7 +1650,7 @@ public class SettingController {
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(
 							required = false,
-							description = "储值功能状态读写请求体（仅 recharge_status 一键；可改用等价 query 传参）",
+							description = "储值功能状态读写请求体（仅 recharge_status 一键；JSON / form-urlencoded / multipart 均由 @FlexibleBody 解析；可改用等价 query 传参）",
 							content =
 									@Content(
 											mediaType = "application/json",
