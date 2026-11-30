@@ -116,6 +116,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCr
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionEasyListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionEasyListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetFailEnvelopeDoc;
@@ -1375,10 +1377,136 @@ public class DistributorController {
 		}
 	}
 
+	@Operation(
+			summary = "获取店铺简易列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → 200 嵌入 403；company_id 非数值 → 500；路由（distributor.easy.list）/访问越权 → 200 嵌入 403/422。"
+							+ "**GET 双通道**：@FlexibleBody Map 与同名 query 等价（OAS3 不输出 GET requestBody，body 键以等价 query 表达）；"
+							+ "读取 page/pageSize/is_all/distributor_id/distributorIds/tag_id/is_valid/name/province/city/area/mobile（均可选）；"
+							+ "operator_type/company_id/merchant_id/distributor_ids 由 JWT/激活注入（非用户字段）。"
+							+ "page 缺省 1（<1/溢出→1）；pageSize 缺省 1000，**≤0 → 全量不限制**，正整数→该值；is_all truthy 时忽略 distributor_id 单值。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list（行恒 13 键）+ total_count（Integer）；scope 空/无匹配 → {list:[],total_count:0}。"
+							+ "只读无副作用（ShopLogInterceptor 跳过 GET）。@Activated(distributor.easy.list) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.easylist",
+			parameters = {
+				@Parameter(in = ParameterIn.QUERY, name = "page", description = "页码（缺省 1；<1/溢出→1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(in = ParameterIn.QUERY, name = "pageSize", description = "每页长度（缺省 1000；≤0 → 全量不限制；正整数→该值）", example = "1000", schema = @Schema(type = "integer", defaultValue = "1000")),
+				@Parameter(in = ParameterIn.QUERY, name = "is_all", description = "是否全部（truthy：1/true/非零；为真时忽略 distributor_id 单值）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "distributor_id", description = "单个店铺 ID（scope 收窄；is_all 为真时忽略）", example = "1", schema = @Schema(type = "integer")),
+				@Parameter(in = ParameterIn.QUERY, name = "distributorIds", description = "店铺 ID 集合（JSON 数组字符串或重复参数；元素 Long 或 {distributor_id} 对象）", example = "[1,2]", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "tag_id", description = "标签 ID（单值或 JSON 数组；0/false/空忽略；按标签关联收窄 scope）", example = "3", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "is_valid", description = "有效状态过滤（truthy 时 eq 匹配）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "name", description = "店铺名称（模糊 contains）", example = "张三", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "province", description = "省（eq 匹配）", example = "上海市", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "city", description = "市（eq 匹配）", example = "上海市", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "area", description = "区（eq 匹配）", example = "浦东新区", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "mobile", description = "手机号（精确匹配）", example = "13800000000", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（行 13 键见 DistributionEasyListRow）+ total_count（Integer）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活・您没有权限管理此店铺・权限信息有误）/ 422（路由/访问 ResourceException）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionEasyListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionEasyListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "简易列表（行 13 键 + total_count）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"address\":\"上海市\",\"name\":\"张三店铺\",\"shop_code\":\"SC001\","
+															+ "\"mobile\":\"13800000000\",\"contact\":\"张三\",\"distributor_id\":1,"
+															+ "\"logo\":null,\"hour\":\"09:00-21:00\",\"parent_distributor_id\":0,"
+															+ "\"lng\":\"121.47\",\"lat\":\"31.23\",\"is_distributor\":true,"
+															+ "\"is_default\":false}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "scope 空/无匹配（list=[]，total_count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/越权（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有权限管理此店铺\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.easy.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.easy.list")
 	@GetMapping(value = "/distributor/easylist", name = "获取店铺简易列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getEasyList(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
