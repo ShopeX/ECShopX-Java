@@ -40,6 +40,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAftersalesAddressDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAftersalesAddressDetailSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -494,9 +495,113 @@ public class DistributorAftersalesAddressController {
 				.body(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "获取店铺售后地址详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "路径 address_id（String，前导数字解析）：空白/无前导数字/溢出 Long → BadRequestException → 200 嵌入 422「路径参数格式错误」（类级 badRequest=DINGO_422）。"
+							+ "地址不存在 → ResourceException → 200 嵌入 422「地址不存在」（类级 resource=DINGO）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 即地址详情行（23 固定键 + 条件 *_lang）；name 覆盖为店铺名、logo 取店铺 logo；contact/mobile 解密。"
+							+ "只读查询。本方法无 @Activated。",
+			operationId = "distribution.aftersales.address.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即地址详情行（23 固定键 + 条件 *_lang）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（路径参数格式错误 / 地址不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionAftersalesAddressDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（data 即地址行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"address_id\":1,\"distributor_id\":1,\"company_id\":1,"
+															+ "\"province\":\"广东\",\"city\":\"深圳\",\"area\":\"南山区\",\"address\":\"示例路 1 号\","
+															+ "\"contact\":\"张三\",\"mobile\":\"13800000000\",\"is_default\":2,\"return_type\":\"logistics\","
+															+ "\"name\":\"示例店铺\",\"logo\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "地址不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"地址不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "address_id 格式错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"路径参数格式错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/{address_id}", name = "获取店铺售后地址详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorAfterSalesAddressDetail(
-			HttpServletRequest request, @PathVariable("address_id") String addressId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "address_id",
+							required = true,
+							description = "售后地址 ID（前导数字解析；空白/无前导数字/溢出 Long → 422「路径参数格式错误」）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("address_id") String addressId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
