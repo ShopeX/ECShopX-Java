@@ -73,6 +73,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginSuc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLogoutSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorResetPasswordBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorResetPasswordSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSelectDistributorActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSelectDistributorBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSelectDistributorSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -993,6 +996,129 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "店铺端选择店铺",
+			description =
+					"鉴权面 admin（方法级 @AdminAuth，分组默认 AdminBearer）：仅 Operator JWT"
+							+ "（直接读 OperatorJwtAuthenticationFilter claims；本路径不在 PosJwtPathWhitelist，POS 不可达）。"
+							+ " claims 缺失 → 401「未登录」；company_id/operator_id 缺失/≤0 → 401「无权访问该API,非法访问！」"
+							+ "（均经 unauthorized=true 包装为固定英文句 + code=401001）。"
+							+ " 入参 1 键 set_distributor_id（原始透传，无校验：null→\"0\"，其他→String.valueOf）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody 缺省 required=true：空体报「请求体不能为空」（HTTP 200 + 422）。"
+							+ " 成功 data 恒 1 键 status=true。"
+							+ " @Activated（operator.select.distributor）：distributor 账号跳过菜单权限校验，"
+							+ "但激活/企业校验仍适用；失败 HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。"
+							+ " 副作用：Redis SET select_distributor{operatorId}-{companyId}（无 TTL）；"
+							+ "@ShopLog POST 成功写 operator_logs 审计（失败吞掉）；无数据库写、无异步/第三方。",
+			operationId = "operator.select.distributor",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "店铺端选择店铺请求体（1 键；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorSelectDistributorBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "select-shop",
+															summary = "选中店铺 129",
+															value = "{\"set_distributor_id\":129}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "参数失败也走 HTTP 200：data.message + data.status_code=422（请求体不能为空）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【operator.select.distributor】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorSelectDistributorSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorSelectDistributorActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "选择成功（data 恒 1 键 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-empty-body",
+											summary = "空体（@FlexibleBody required=true，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"请求体不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【operator.select.distributor】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：过滤器/拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "claims 缺失或 company_id/operator_id 缺失/≤0 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "claims 缺 company_id/operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；含 operator_id 超 int 范围"
+								+ "（Math.toIntExact ArithmeticException）等兜底。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1003,7 +1129,8 @@ public class OperatorsController {
 	@Activated(routeAlias = "operator.select.distributor")
 	@PostMapping(value = "/operator/select/distributor", name = "店铺端选择店铺")
 	public ResponseEntity<ApiResult<Map<String, Object>>> shopLoginSelectShopId(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Object setDistributorIdRaw = input.get("set_distributor_id");
 
