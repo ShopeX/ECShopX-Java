@@ -57,6 +57,8 @@ import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeAgreementSetBod
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeAgreementSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeBodyDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeMultipleGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeMultipleGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeUnauthorizedPlainEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -729,9 +731,116 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "deposit.recharge.multiple.get",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（deposit.recharge.multiple.get）失败 → 403 嵌入。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 4 键 start_time/end_time/is_open/multiple："
+							+ "Redis 缺失/空 → 缺省 {0,0,false,1}；有效 JSON → 存储值（start_time/end_time epoch 秒或 null）；无效 JSON → data 整体 null。"
+							+ "无入参。只读，无副作用（ShopLogInterceptor 跳过 GET）。无 422/400 业务分支。"
+							+ "@Activated(deposit.recharge.multiple.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "deposit.recharge.multiple.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键（无效 JSON 时整体 null）。"
+								+ "失败也走 HTTP 200：data.status_code=403（未激活・公司未激活/禁用・路由无权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeMultipleGetSuccessEnvelopeDoc.class,
+													DepositRechargeMultipleGetActivatedFailEnvelopeDoc.class,
+													DepositRechargeForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "缺省配置（Redis 缺失/空）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"start_time\":0,\"end_time\":0,"
+															+ "\"is_open\":false,\"multiple\":1}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "Redis 值无效 JSON（data=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":null}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【deposit.recharge.multiple.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DepositRechargeUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "deposit.recharge.multiple.get")
 	@GetMapping(value = "/deposit/recharge/multiple", name = "deposit.recharge.multiple.get")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRechargeMultipleByCompanyId(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRechargeMultipleByCompanyId(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
