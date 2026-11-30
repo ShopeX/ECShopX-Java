@@ -1946,10 +1946,108 @@ public class SourcesMonitorsController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "获取监控的小程序码流信息",
+			description =
+					"鉴权面 admin：类级 @AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封；"
+							+ "checkUserAuth 失败 → 真实 403 平铺）。**本端点无 @Activated、无控制器 JWT/company_id 校验**，"
+							+ "故无原文 401、无嵌入 403、无 @Activated 500+code 形态。"
+							+ "**GET 双通道**（TrackFlexibleInputMerge）：application/json → query 首个非空白值并入 + body 覆盖；"
+							+ "其他 CT → body 存在则用 body，否则回退 servlet 参数表；OAS 3.0 不输出 GET requestBody，body 键按等价 query 表达。"
+							+ "monitor_id/source_id 必填（标量 trim 非空，否则 422 获取小程序码参数出错，请检查.）；monitor_id 须整数（否则 422 monitor_id 须为整数）。"
+							+ "**成功为 HTTP 200 image/jpeg 二进制流**（width 1280，ResponseEntity.contentType(IMAGE_JPEG).body(bytes)）；"
+							+ "失败走 application/json Dingo 信封 422。跟踪链接不存在 → 422 monitor_id={id}的跟踪链接不存在。"
+							+ "副作用：调用微信 unlimited 小程序码接口生成 JPEG（第三方调用）。"
+							+ "scene = monitor_path_params + \"&s=\" + source_id + \"&m=\" + monitor_id（去首尾 &）。",
+			operationId = "monitors.wxacodestream",
+			parameters = {
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "monitor_id",
+						required = true,
+						description = "监控 id（必填；标量 trim 非空且须整数；缺失 → 422 获取小程序码参数出错，请检查.；非整数 → 422 monitor_id 须为整数）",
+						schema = @Schema(type = "string", example = "1")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "source_id",
+						required = true,
+						description = "来源 id（必填；标量 trim 非空，作为 scene 的 s 参数；缺失 → 422 获取小程序码参数出错，请检查.）",
+						schema = @Schema(type = "string", example = "1"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：image/jpeg 二进制流**（width 1280）。"
+								+ "失败走 application/json Dingo 信封：data.status_code=422（获取小程序码参数出错，请检查. /"
+								+ " monitor_id 须为整数 / monitor_id={id}的跟踪链接不存在）。",
+				content = {
+					@Content(
+							mediaType = "image/jpeg",
+							schema = @Schema(type = "string", format = "binary")),
+					@Content(
+							mediaType = "application/json",
+							schema = @Schema(oneOf = {CompanysBizFailEnvelopeDoc.class}),
+							examples = {
+								@ExampleObject(
+										name = "fail-required",
+										summary = "缺少 monitor_id/source_id（嵌入 422）",
+										value = "{\"data\":{\"message\":\"获取小程序码参数出错，请检查.\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-not-found",
+										summary = "跟踪链接不存在（嵌入 422）",
+										value = "{\"data\":{\"message\":\"monitor_id=1的跟踪链接不存在\",\"status_code\":422}}")
+							})
+				}),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（过滤器 Dingo 信封，无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。本端点无控制器原文 401 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "缺失/非法 Authorization（过滤器 Dingo）",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "微信小程序码接口调用失败/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
 	@GetMapping(value = "/monitorsWxaCodeStream", name = "获取监控的小程序码流信息")
 	public ResponseEntity<byte[]> getMonitorWxaCodeStream(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = TrackFlexibleInputMerge.merge(request, body);
 		ParsedMonitorWxaCodeInput in = parseMonitorWxaCodeMerged(merged);
 		byte[] bytes = monitorsWxaCode64Service.buildJpegBytesWithWidth1280(in.mid(), in.mScene(), in.sScene());
