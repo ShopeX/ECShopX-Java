@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelBodyDo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -318,10 +321,172 @@ public class OperatorCartController {
 		return ResponseEntity.ok(ApiResult.ok(columnMap));
 	}
 
+	@Operation(
+			summary = "管理员购物车更新",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/cartdata 前缀，"
+							+ "POS 由 PosJwtAuthenticationFilter 预鉴权；双 token 并存时 DualJwtSupport 取 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 5 键：item_id 键必填（containsKey 判定），cart_id/num/distributor_id/is_checked 可选；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效（query 空值被过滤）；"
+							+ "非 JSON 通道（form/multipart/无体）参数经 FlexibleHttpServletParameterMap 归一（trim、空值保留），"
+							+ "distributor_id 缺键时可由 @Activated 店铺上下文回填（仅 distributor 账号已选店铺）。"
+							+ " distributor_id 无键存在校验（distributorIdPresent 恒 true，缺省 0=平台池）。"
+							+ " 按 cart_id+JWT company_id/operator_id+入参 distributor_id/item_id 五元组定位既有行，"
+							+ "num 覆盖原数量（不累加）并更新 is_checked/special_type；"
+							+ "行不存在或 num≤0 报「更新购物车的数据有误」，无空数组分支。"
+							+ " 库存按店铺/平台池可售口径（items + distributor_items + 物流库存），不足报「库存不足」；"
+							+ "special_type 取 items.special_type（空白归 normal）。"
+							+ " 失败信封：参数/业务失败均 HTTP 200 + data.message/data.status_code=422"
+							+ "（CompanysAdminV1ExceptionAdvice 优先于全局 DINGO_422）；"
+							+ "@Activated 激活/菜单权限失败 HTTP 200 + data.status_code=500 + data.code"
+							+ "（400500/400002/42014）；POS 会话跳过 @Activated 校验。"
+							+ " 副作用（@Transactional）：UPDATE companys_operator_cart；无 INSERT/DELETE、无异步/第三方调用。",
+			operationId = "companys.operator.cartdata.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"购物车更新请求体（5 键；可整体省略改走 query；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorCartUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-general",
+															summary = "覆盖数量为 3（默认勾选）",
+															value =
+																	"{\"cart_id\":10,\"item_id\":1001,\"num\":3,"
+																			+ "\"distributor_id\":0,\"is_checked\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data=更新后的购物车行恒 8 键"
+								+ "（cart_id/company_id/distributor_id/operator_id/item_id/num/is_checked/special_type）。"
+								+ "业务/参数失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（购物车商品有误 / 商品不存在 / 无效商品 / 库存不足 /"
+								+ " 更新购物车的数据有误 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.cartdata.update】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorCartUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorCartUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 恒 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_id\":10,"
+															+ "\"company_id\":100,\"distributor_id\":0,\"operator_id\":1,"
+															+ "\"item_id\":1001,\"num\":3,\"is_checked\":true,"
+															+ "\"special_type\":\"normal\"}}"),
+									@ExampleObject(
+											name = "fail-no-item",
+											summary = "item_id 键缺失（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"购物车商品有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-item-not-found",
+											summary = "item_id 为 0/不存在/非数值归 0",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-invalid-item",
+											summary = "商品不属于该店铺",
+											value = "{\"data\":{\"message\":\"无效商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "num 大于可售库存",
+											value = "{\"data\":{\"message\":\"库存不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bad-data",
+											summary = "五元组无匹配行或 num≤0",
+											value =
+													"{\"data\":{\"message\":\"更新购物车的数据有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-updated-zero",
+											summary = "并发下 UPDATE 命中 0 行",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.cartdata.update】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.cartdata.update")
 	@PostMapping(value = "/cartdataupdate", name = "管理员购物车更新")
-	public ResponseEntity<ApiResult<Object>> updateCartData(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Object>> updateCartData(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
