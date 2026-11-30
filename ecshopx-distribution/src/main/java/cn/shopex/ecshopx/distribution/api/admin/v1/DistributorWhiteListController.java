@@ -42,6 +42,7 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListAddS
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListDeleteBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListGetSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -225,11 +226,160 @@ public class DistributorWhiteListController {
 				.body(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "获取店铺白名单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 或 company_id 缺失/空白/非数值/≤0 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "GET query 入参（控制器从 request 手动读取）：page（默认 1）、page_size（默认 10，上限 100，驼峰别名 pageSize）、"
+							+ "search_mobile/mobile（手机号精确过滤，search_mobile 优先）、username（用户名前缀 LIKE）、shop_code（店铺编码→解析 distributor_id，未命中则返回空列表）、distributor_id（数组/单值，优先于 shop_code，非法忽略）。"
+							+ "page/page_size 非法（非数字/越界/非字符串非数字）→ 200 嵌入 422「请求参数格式错误」。operator_type=distributor 时默认限定 JWT 自身 distributor_id。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键：list（按 mobile 分组行数组，每行 7 键）、total_count（**字符串**）。"
+							+ "只读查询，无副作用。本方法无 @Activated，无 ResourceException/ForbiddenException（无嵌入 403/422-资源）。",
+			operationId = "distribution.whitelist.get",
+			parameters = {
+				@Parameter(
+						name = "page",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "页码（默认 1；非数字/越界 → 422）",
+						schema = @Schema(type = "integer", format = "int32", defaultValue = "1"),
+						example = "1"),
+				@Parameter(
+						name = "page_size",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "每页条数（默认 10，上限 100；非数字/越界 → 422）",
+						schema = @Schema(type = "integer", format = "int32", defaultValue = "10"),
+						example = "10"),
+				@Parameter(
+						name = "pageSize",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "page_size 的驼峰别名（page_size 缺省时生效）",
+						schema = @Schema(type = "integer", format = "int32")),
+				@Parameter(
+						name = "search_mobile",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "手机号精确过滤（优先于 mobile）",
+						schema = @Schema(type = "string"),
+						example = "13800000000"),
+				@Parameter(
+						name = "mobile",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "手机号精确过滤（search_mobile 缺省时生效）",
+						schema = @Schema(type = "string"),
+						example = "13800000000"),
+				@Parameter(
+						name = "username",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "用户名前缀过滤（LIKE prefix%）",
+						schema = @Schema(type = "string"),
+						example = "张"),
+				@Parameter(
+						name = "shop_code",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "店铺编码 → 解析 distributor_id；未命中 → 返回空列表",
+						schema = @Schema(type = "string"),
+						example = "SHOP001"),
+				@Parameter(
+						name = "distributor_id",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "店铺 ID 过滤（数组/单值，优先于 shop_code；非法值忽略）",
+						array = @ArraySchema(schema = @Schema(type = "integer", format = "int64")))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（按 mobile 分组行数组，每行 7 键 id/company_id/created/updated/mobile/username/distributor_info）、"
+								+ "total_count（字符串）。失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请求参数格式错误，page/page_size 非法）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionWhiteListGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.list + total_count 字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"company_id\":1,\"created\":1700000000,"
+															+ "\"updated\":1700000000,\"mobile\":\"13800000000\",\"username\":\"张三\","
+															+ "\"distributor_info\":[{\"name\":\"示例店铺\",\"shop_code\":\"SHOP001\",\"distributor_id\":1}]}],\"total_count\":\"1\"}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 格式错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请求参数格式错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空 或 company_id 无效（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 非 Map/company_id 无效（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/get",
 			name = "获取店铺白名单",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getWhiteList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getWhiteList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwtMap = readOperatorJwtMap(request);
 		long companyId = parseCompanyIdStrict(jwtMap);
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
