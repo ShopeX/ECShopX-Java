@@ -58,6 +58,8 @@ import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseListSuccess
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseDeleteSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -283,10 +285,120 @@ public class EnterpriseController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删企业",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id 缺失/≤0 → ForbiddenException → 200 嵌入 403「未激活」（类级 resource=DINGO）。"
+							+ "仅路径 enterpriseId（**无请求体**）：该企业仍有员工 → 422「请先删除该企业的员工」；id 空白/非数字/不存在 → 不删除仍 status:true（幂等）；DB 删除异常 → 422「删除失败」或异常文案。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用（@Transactional）：DELETE employee_purchase_enterprises + employee_purchase_enterprise_email_box（仅有效且无员工的企业）。"
+							+ "@Activated(employeepurchase.enterprise.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.enterprise.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（id 无效/不存在也 true）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请先删除该企业的员工 / 删除失败）/ 403（未激活，company_id 缺失/≤0）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EnterpriseDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EnterpriseDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-employees",
+											summary = "请先删除该企业的员工（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请先删除该企业的员工\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.enterprise.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.enterprise.delete")
 	@DeleteMapping(value = "/enterprise/{enterpriseId}", name = "删企业")
 	public ResponseEntity<ApiResult<Map<String, Object>>> delete(
-			@PathVariable("enterpriseId") String enterpriseId, HttpServletRequest request) {
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "enterpriseId",
+							required = true,
+							description = "企业 ID（数字字符串；空白/非数字/不存在 → 不删除仍 status:true；有员工 → 422「请先删除该企业的员工」）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("enterpriseId") String enterpriseId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
