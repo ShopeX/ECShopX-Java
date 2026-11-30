@@ -42,8 +42,11 @@ import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataForbiddenE
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesSaveTagsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesSaveTagsBodyDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeSourcesListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -173,10 +176,145 @@ public class SourcesController {
 		return ResponseEntity.ok(ApiResult.ok(dataRow));
 	}
 
+	@Operation(
+			summary = "获取来源列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（source.list）失败 → 403 嵌入。"
+							+ "**GET 双通道**（DatacubeAdminFlexibleInputMerge.merge）：application/json → query 首个非空白值并入 + body 覆盖；"
+							+ "其他 CT → 仅 body；OAS 3.0 不输出 GET requestBody，body 键按等价 query 表达。"
+							+ "page/pageSize **业务必填**（page ≥1；pageSize 1..1000；空白/非整数/越界 → 422 获取来源列表出错.）；"
+							+ "有效后 page<1→1、pageSize>1000→1000、≤0→10。source_name 可选 truthy eq 过滤。"
+							+ "**成功为 Dingo 信封仅 data 键（无 code/msg）**，data 恒 3 键 total_count（Integer）+ list（行恒 6 键驼峰，sourceId 倒序）"
+							+ "+ checkTags（{tagId:tagName} 对象，无标签恒 []）。只读，无副作用（ShopLogInterceptor 跳过 GET）。无真实 400 分支。"
+							+ "@Activated(source.list) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "source.list",
+			parameters = {
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "page",
+						required = true,
+						description = "页码（**业务必填**；整数 ≥1；空白/非整数/越界 → 422 获取来源列表出错.）",
+						schema = @Schema(type = "string", example = "1")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "pageSize",
+						required = true,
+						description = "每页条数（**业务必填**；整数 1..1000；空白/非整数/越界 → 422 获取来源列表出错.）",
+						schema = @Schema(type = "string", example = "10")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "source_name",
+						description = "来源名称（可选；truthy 时 eq 过滤，trim）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：Dingo 信封仅 data 键，data 恒 3 键 total_count + list（行 6 键驼峰）+ checkTags。"
+								+ "失败也走 HTTP 200：data.status_code=422（获取来源列表出错.：page/pageSize 校验）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeSourcesListSuccessEnvelopeDoc.class,
+													DatacubeSourcesListActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行 6 键驼峰 + checkTags 字典）",
+											value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"sourceId\":1,\"companyId\":1,"
+															+ "\"sourceName\":\"扫码\",\"created\":1700000000,\"updated\":1700086400,"
+															+ "\"tagsId\":[1,2]}],\"checkTags\":{\"1\":\"新客\",\"2\":\"老客\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]，checkTags=[]）",
+											value = "{\"data\":{\"total_count\":0,\"list\":[],\"checkTags\":[]}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "page/pageSize 校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取来源列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【source.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "source.list")
 	@GetMapping(value = "/sources", name = "获取来源列表")
 	public ResponseEntity<Map<String, Object>> getSourcesList(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
