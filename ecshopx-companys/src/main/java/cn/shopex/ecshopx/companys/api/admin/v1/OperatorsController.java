@@ -61,6 +61,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorAppImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorAuthorizeUrlSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorBasicSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -633,6 +636,172 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "修改账号状态",
+			description =
+					"鉴权面 admin（方法级 @AdminAuth，分组默认 AdminBearer）：仅 Operator JWT"
+							+ "（直接读 OperatorJwtAuthenticationFilter 写入的 claims；本路径不在 PosJwtPathWhitelist，"
+							+ "POS token 不可达）。claims 缺失 → 401；company_id/operator_id 缺失/≤0/非数值 →"
+							+ " 401（unauthorized=true 包装为固定英文句 + code=401001）。"
+							+ " 入参 2 键均必填：operator_id（≥1）、is_disable（仅 0/1：1=禁用，0=启用；Boolean 不接受）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=true：JSON 通道空体报「请求体不能为空」（不看 query）；"
+							+ "非法 JSON 无专用处理器，落全局兜底 500；非 JSON 通道 query 参数可充当 body。"
+							+ " 不能修改本人禁用状态（JWT operator_id == 目标 operator_id 报「不能操作本人禁用状态」）；"
+							+ "禁用 self_delivery_staff 且其有未完成配送订单时报"
+							+ "「该配送员还有未配置完的订单，所有订单配送员后可禁用！」；目标行不存在报「未查询到更新数据」。"
+							+ " 成功：data.status 为 UPDATE 后重读的账号行恒 25 键（含 BCrypt 密码哈希，非明文）。"
+							+ " 失败信封：参数/业务失败均 HTTP 200 + data.message/data.status_code=422"
+							+ "（CompanysAdminV1ExceptionAdvice 优先于全局 DINGO_422）；"
+							+ "@Activated 激活/菜单权限失败 HTTP 200 + data.status_code=500 + data.code"
+							+ "（400500/400002/42014）。"
+							+ " 副作用（@Transactional）：UPDATE operators 的 is_disable/updated；"
+							+ "@ShopLog 请求完成后同步 INSERT operator_logs（失败仅 debug 日志，不影响响应）；"
+							+ "无异步/第三方调用。",
+			operationId = "operator.status.change",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description =
+									"修改账号状态请求体（2 键均必填；非 JSON 通道可以 query 充当；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorChangeStatusBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "disable-staff",
+															summary = "禁用账号 2",
+															value = "{\"operator_id\":2,\"is_disable\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=更新后账号行恒 25 键。"
+								+ "业务/参数失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / 状态不能为空 / 账号id不能为空 / 不能操作本人禁用状态 /"
+								+ " 该配送员还有未配置完的订单，所有订单配送员后可禁用！ / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【operator.status.change】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorChangeStatusSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorChangeStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "禁用成功（data.status 恒 25 键，示例节选主要键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"operator_id\":2,"
+															+ "\"company_id\":100,\"mobile\":\"13800000000\",\"login_name\":\"staff01\","
+															+ "\"username\":\"店员甲\",\"head_portrait\":\"\","
+															+ "\"password\":\"$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy\","
+															+ "\"operator_type\":\"staff\",\"eid\":\"\",\"passport_uid\":\"\","
+															+ "\"shopex_bind_account\":\"\",\"distributor_ids\":[129],\"shop_ids\":[],"
+															+ "\"regionauth_id\":0,\"contact\":\"\",\"split_ledger_info\":\"\","
+															+ "\"adapay_open_account_time\":\"\",\"merchant_id\":0,"
+															+ "\"dealer_parent_id\":\"0\",\"is_dealer_main\":0,"
+															+ "\"is_distributor_main\":0,\"is_merchant_main\":0,\"is_disable\":1,"
+															+ "\"created\":1764000000,\"updated\":1764500000}}}"),
+									@ExampleObject(
+											name = "fail-empty-body",
+											summary = "JSON 通道空体（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"请求体不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bad-status",
+											summary = "is_disable 缺失/非 0/1（含 Boolean）",
+											value = "{\"data\":{\"message\":\"状态不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-operator",
+											summary = "operator_id 缺失/<1/非数值",
+											value = "{\"data\":{\"message\":\"账号id不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-self",
+											summary = "目标即当前 JWT 账号",
+											value = "{\"data\":{\"message\":\"不能操作本人禁用状态\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-delivery-orders",
+											summary = "配送员有未完成配送订单时禁用",
+											value =
+													"{\"data\":{\"message\":\"该配送员还有未配置完的订单，所有订单配送员后可禁用！\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-updated-zero",
+											summary = "目标行不存在/UPDATE 命中 0 行",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【operator.status.change】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "claims 缺失或 company_id/operator_id 缺失/≤0 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "claims 缺 company_id/operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "含 @FlexibleBody required=true 时 JSON 通道非法 JSON（JsonProcessingException 无专用处理器）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -643,7 +812,8 @@ public class OperatorsController {
 	@Activated(routeAlias = "operator.status.change")
 	@PutMapping(value = "/operator/changestatus", name = "修改账号状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> changeOperatorStatus(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input =
 				CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body == null ? Map.of() : body);
 		int isDisableInt = parseRequiredIsDisableInt(input.get("is_disable"));
