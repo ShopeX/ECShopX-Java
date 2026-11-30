@@ -34,6 +34,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteBizFailE
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetDefaultActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetDefaultBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetDefaultBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetDefaultSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBodyDoc;
@@ -243,10 +247,134 @@ public class ShopsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "设置默认门店",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。双通道：query 首个非空白值并入、"
+							+ "body 覆盖。仅读 wx_shop_id 一键（缺失类/非数值/≤0 → HTTP 200 + data.status_code=411"
+							+ "「门店必选！」），其余键忽略。JWT shop_ids 白名单越权 → HTTP 200 + data.status_code=403。"
+							+ "副作用（@Transactional）：JWT company_id 全部门店 is_default 置 false → 目标门店"
+							+ " is_default=true、updated 置当前秒；**目标行无 company_id 归属校验**（与更新/删除不同）。"
+							+ "@Activated(shops.defaultshop.set) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.defaultshop.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxShopsSetDefaultBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set-default",
+															summary = "指定门店为默认",
+															value = "{\"wx_shop_id\":101}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=411（门店必选！）/"
+								+ " 422（需要更新的门店不存在 / wx_shop_id={id}的微信店铺不存在）/"
+								+ " 403（JWT shop_ids 白名单越权）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsSetDefaultSuccessEnvelopeDoc.class,
+													CompanysWxShopsSetDefaultBizFailEnvelopeDoc.class,
+													CompanysWxShopsSetDefaultActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-411",
+											summary = "wx_shop_id 缺失/无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"门店必选！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-not-exist",
+											summary = "门店不存在（422）",
+											value = "{\"data\":{\"message\":\"需要更新的门店不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-whitelist-403",
+											summary = "JWT shop_ids 白名单越权（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此项操作权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.defaultshop.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意白名单越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.defaultshop.set")
 	@PostMapping(value = "/setDefaultShop", name = "设置默认门店")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setDefaultShop(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
