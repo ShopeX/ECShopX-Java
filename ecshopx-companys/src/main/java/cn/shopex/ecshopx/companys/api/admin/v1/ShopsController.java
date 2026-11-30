@@ -42,6 +42,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetResourceAct
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetResourceBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetResourceBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetResourceSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSetShopStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBodyDoc;
@@ -1087,10 +1091,144 @@ public class ShopsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "设置门店状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。双通道：query 首个非空白值并入、"
+							+ "body 覆盖。仅读 wx_shop_id/status 两键，其余键忽略。wx_shop_id 缺失类/非数值/≤0 →"
+							+ " HTTP 200 + data.status_code=411「门店必选！」。JWT shop_ids 白名单越权 →"
+							+ " HTTP 200 + data.status_code=500 + code=400500（ResourceException，无开关条件，"
+							+ "与更新/默认/激活接口的 403 不同）。status 归一：true/\"true\" → 营业，false/\"false\" → 停业"
+							+ "（字符串区分大小写）；数值原样；其他字符串按 MySQL CAST AS SIGNED 前缀整数规则；"
+							+ "**缺失/null → is_open 置 null**。副作用（@Transactional）：按 wx_shop_id + company_id"
+							+ " 双条件更新 is_open 与 updated（当前秒）；门店不存在/归属不一致 → 422。"
+							+ "@Activated(shops.status.set) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.status.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysWxShopsSetShopStatusBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "open",
+														summary = "营业",
+														value = "{\"wx_shop_id\":101,\"status\":true}"),
+												@ExampleObject(
+														name = "close",
+														summary = "停业",
+														value = "{\"wx_shop_id\":101,\"status\":false}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=411（门店必选！）/"
+								+ " 422（wx_shop_id={id}的门店不存在 / 请确认您的门店信息后再提交.）/"
+								+ " 500 + code=400500（JWT shop_ids 白名单越权）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsSetShopStatusSuccessEnvelopeDoc.class,
+													CompanysWxShopsSetShopStatusBizFailEnvelopeDoc.class,
+													CompanysWxShopsSetShopStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-411",
+											summary = "wx_shop_id 缺失/无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"门店必选！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-not-exist",
+											summary = "门店不存在（422）",
+											value =
+													"{\"data\":{\"message\":\"wx_shop_id=101的门店不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-whitelist",
+											summary = "JWT shop_ids 白名单越权（500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有此项操作权限\",\"status_code\":500,\"code\":400500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.status.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意白名单越权走 HTTP 200 + data.status_code=500 + code，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.status.set")
 	@PostMapping(value = "/setShopStatus", name = "设置门店状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setShopStatus(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
