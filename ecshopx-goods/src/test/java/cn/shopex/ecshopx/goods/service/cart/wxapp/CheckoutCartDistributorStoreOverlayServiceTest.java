@@ -34,6 +34,9 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		org.mockito.Mockito.lenient()
 				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L))
 				.thenReturn(true);
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(88L))
+				.thenReturn(true);
 		service =
 				new CheckoutCartDistributorStoreOverlayService(
 						distributorItemSkuInfoForStoreService, itemsCategoryDistributorIdResolver);
@@ -81,6 +84,26 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		assertEquals(5, gift.get("store"));
 		assertEquals(12, gift.get("logistics_store"));
 		assertEquals(19900, gift.get("price"));
+	}
+
+	@Test
+	void applyForSkuMaps_platform_ignoresTotalStore_keepsItemsStore() {
+		DistributorItems di = new DistributorItems();
+		di.setIsTotalStore(true);
+		di.setStore(5L);
+		di.setPrice(19900L);
+		when(distributorItemSkuInfoForStoreService.findRow(88L, 8116L, 129L)).thenReturn(di);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 8116L);
+		row.put("store", 120);
+		row.put("is_total_store", true);
+		service.applyForSkuMaps(88L, 129L, List.of(row));
+
+		assertFalse(row.containsKey("is_total_store"));
+		assertEquals(120, row.get("store"));
+		assertEquals(19900, row.get("price"));
+		assertFalse(row.containsKey("logistics_store"));
 	}
 
 	@Test

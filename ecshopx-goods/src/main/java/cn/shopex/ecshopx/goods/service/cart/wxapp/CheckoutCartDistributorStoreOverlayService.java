@@ -27,7 +27,7 @@ import org.springframework.util.StringUtils;
 /**
  * 结算购物车行店铺库存/门店价覆盖：
  * 门店销售价一律读 {@code distributor_items.price}；
- * {@code is_total_store=false} 时 {@code store} 为店铺库存，{@code logistics_store} 为总部可补货库存。
+ * standard：{@code is_total_store=false} 时店存/logistics_store 分开展示；platform 不读铺货表 {@code is_total_store}。
  */
 @Service
 public class CheckoutCartDistributorStoreOverlayService {
@@ -101,6 +101,10 @@ public class CheckoutCartDistributorStoreOverlayService {
 			applyRuleConsumerOverlay(target, skuFallback, di, writeLogisticsWhenApproveMissing);
 			return;
 		}
+		if (itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)) {
+			applyPlatformOverlay(target, di);
+			return;
+		}
 		boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
 		target.put("is_total_store", totalStore);
 		if (di.getPrice() != null && di.getPrice() > 0L) {
@@ -125,6 +129,14 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (di.getStore() != null) {
 			target.put("store", di.getStore().intValue());
 		}
+	}
+
+	/** platform：仅覆门店价与可售标记，库存保持 {@code items} 口径，不读铺货表 {@code is_total_store}。 */
+	private static void applyPlatformOverlay(Map<String, Object> target, DistributorItems di) {
+		if (di.getPrice() != null && di.getPrice() > 0L) {
+			target.put("price", di.getPrice().intValue());
+		}
+		target.remove("is_total_store");
 	}
 
 	/** standard：不写行上 {@code is_total_store}，店价/店存/可补货量仍按关联行覆盖（库存校验走规则）。 */

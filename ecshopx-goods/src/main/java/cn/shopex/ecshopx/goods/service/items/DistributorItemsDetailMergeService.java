@@ -94,7 +94,7 @@ public class DistributorItemsDetailMergeService {
 		}
 
 		if (mainDist != null) {
-			applyShopOverlay(detail, mainDist, distributorId, true, true);
+			applyShopOverlay(detail, mainDist, distributorId, true, true, productModel);
 			detail.put("item_total_store", toInt(detail.get("store")));
 		} else {
 			detail.put("item_total_store", toInt(detail.get("store")));
@@ -108,7 +108,7 @@ public class DistributorItemsDetailMergeService {
 				DistributorItems dr = bySku.get(sid);
 				if (dr != null) {
 					row.put("item_name", detail.get("item_name"));
-					applyShopOverlay(row, dr, distributorId, false, true);
+					applyShopOverlay(row, dr, distributorId, false, true, productModel);
 				} else {
 					row.put("store", 0);
 					row.put("approve_status", "instock");
@@ -125,7 +125,17 @@ public class DistributorItemsDetailMergeService {
 		return detail;
 	}
 
-	private void applyShopOverlay(Map<String, Object> target, DistributorItems di, long distributorId, boolean mainRow, boolean replaceApprove) {
+	private void applyShopOverlay(
+			Map<String, Object> target,
+			DistributorItems di,
+			long distributorId,
+			boolean mainRow,
+			boolean replaceApprove,
+			String productModel) {
+		if ("platform".equals(productModel)) {
+			applyPlatformShopOverlay(target, di, distributorId, mainRow, replaceApprove);
+			return;
+		}
 		boolean totalStore = truthy(di.getIsTotalStore());
 		// 门店访问一律读门店销售价；库存仍仅在 is_total_store=false 时覆盖
 		if (di.getPrice() != null) {
@@ -167,6 +177,39 @@ public class DistributorItemsDetailMergeService {
 		}
 	}
 
+	/**
+	 * platform（BBC）：库存以 {@code items} 为准，不读不写 {@code distributor_items.is_total_store}。
+	 */
+	private static void applyPlatformShopOverlay(
+			Map<String, Object> target,
+			DistributorItems di,
+			long distributorId,
+			boolean mainRow,
+			boolean replaceApprove) {
+		if (di.getPrice() != null) {
+			target.put("price", di.getPrice().intValue());
+		}
+		if (replaceApprove) {
+			if (!truthy(di.getIsCanSale())) {
+				target.put("approve_status", "instock");
+			}
+		}
+		target.put("goods_can_sale", di.getGoodsCanSale());
+		target.put("is_can_sale", di.getIsCanSale());
+		long distId = di.getDistributorId() != null ? di.getDistributorId() : distributorId;
+		target.put("distributor_id", distId);
+		target.remove("is_total_store");
+		if (di.getIsSelfDelivery() != null) {
+			target.put("is_self_delivery", di.getIsSelfDelivery());
+		}
+		if (di.getIsExpressDelivery() != null) {
+			target.put("is_express_delivery", di.getIsExpressDelivery());
+		}
+		if (di.getIsShow() != null && mainRow) {
+			target.put("is_show", di.getIsShow());
+		}
+	}
+
 	private void recalcTotalsAndApprove(Map<String, Object> detail, List<Map<String, Object>> specItems, String productModel, DistributorItems mainDist) {
 		boolean saleStatus = computeDistributorSaleStatus(productModel, mainDist, detail);
 		detail.put("distributor_sale_status", saleStatus);
@@ -193,9 +236,12 @@ public class DistributorItemsDetailMergeService {
 		}
 		boolean canSale = truthy(mainDist.getIsCanSale());
 		boolean goodsCanSale = truthy(mainDist.getGoodsCanSale());
-		boolean totalStore = truthy(mainDist.getIsTotalStore());
 		String ap = str(detail.get("approve_status"));
 		boolean platformOnSale = "onsale".equals(ap) || "offline_sale".equals(ap);
+		if ("platform".equals(productModel)) {
+			return canSale && goodsCanSale && platformOnSale;
+		}
+		boolean totalStore = truthy(mainDist.getIsTotalStore());
 		return canSale && goodsCanSale && (totalStore || platformOnSale);
 	}
 
