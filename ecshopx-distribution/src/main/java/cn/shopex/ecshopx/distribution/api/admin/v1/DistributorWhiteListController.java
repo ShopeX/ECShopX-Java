@@ -32,6 +32,21 @@ import cn.shopex.ecshopx.distribution.service.DistributorWhiteListListService;
 import cn.shopex.ecshopx.distribution.service.export.DistributorWhiteListExportService;
 import cn.shopex.ecshopx.distribution.service.dto.DistributorWhiteListAddCommand;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListAddBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWhiteListAddSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -51,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 		unauthorized = true,
 		notFound = true)
+@Tag(name = "管理端-分销白名单", description = "分销白名单新增/查询/删除/导出（distribution whitelist）")
 @AdminAuth
 @ShopLog
 @RestController("distributionAdminV1DistributorWhiteList")
@@ -76,12 +92,121 @@ public class DistributorWhiteListController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "新增白名单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → parseCompanyIdStrict 抛 UnauthorizedException → 真实 401 包装（同上）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：distributor_id 必填（数组或单个数字）、mobile 必填 trim 非空、id 可选（编辑既有记录）、username 可选。"
+							+ "校验失败 → 200 嵌入 422（distributor_id 不能为空 / distributor_id 无效 / mobile 不能为空 / id 无效 / 请求参数格式错误 / 白名单记录不存在）；越权 → 200 嵌入 403（无权操作该白名单记录）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：id 存在时先删旧 mobile 行；按 distributor_id 逐个插入 distributor_white_list（mobile trim、username、created/updated）+ 多语言；空数组仅删旧不插入仍成功。"
+							+ "本方法无 @Activated。",
+			operationId = "distribution.whitelist.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "新增白名单入参（@FlexibleBody；distributor_id、mobile 必填，id/username 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionWhiteListAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"distributor_id\":[1],\"mobile\":\"13800000000\",\"username\":\"张三\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（distributor_id 不能为空 / distributor_id 无效 / mobile 不能为空 / id 无效 / 请求参数格式错误 / 白名单记录不存在）/"
+								+ " 403（无权操作该白名单记录）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionWhiteListAddSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "mobile 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"mobile 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "越权操作白名单记录（嵌入 403）",
+											value = "{\"data\":{\"message\":\"无权操作该白名单记录\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空 或 company_id 无效（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 非 Map/company_id 无效（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意越权操作白名单走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/add",
 			name = "新增白名单",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> addWhiteList(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> jwtMap = readOperatorJwtMap(request);
 		long companyId = parseCompanyIdStrict(jwtMap);
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
