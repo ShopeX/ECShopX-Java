@@ -112,6 +112,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysNostoresSettingSaveSu
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingReadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingSaveBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOpenDividedSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySettingSaveBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPharmaIndustrySettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingSaveBodyDoc;
@@ -3145,11 +3148,160 @@ public class SettingController {
 		return s;
 	}
 
+	@Operation(
+			summary = "保存医药行业设置",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog POST 写店铺日志。"
+							+ " @Activated(routeAlias=pharma.industry.setting.set)：激活/菜单权限失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}。"
+							+ " POST 双通道：query（首值非空白）与 JSON body 经 CompanysAdminRequestMerge 合并，同名键 body 优先；"
+							+ "@FlexibleBody(required=false)。company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException"
+							+ "「无权访问该API,非法访问！」，jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " 实际读取 3 键：is_pharma_industry（必填，缺失/null/空白/空集合/空 Map「是否为医药行业必填」422；"
+							+ "原样存 Redis；关闭判定 null/false/0/\"0\"/\"false\"/空白，关闭时存在未下架处方药"
+							+ "「关闭医药行业开关需要下架所有处方药商品」422）、use_third_party_system（可选，trim 归一，缺省 \"\"）、"
+							+ "kuaizhen580_config（条件：仅 use_third_party_system=kuaizhen580 且非空；对象或 JSON 对象字符串，"
+							+ "clientId/clientSecret/storeId 必填，storeId 须 long；失败「kuaizhen580 配置不能为空」/"
+							+ "「kuaizhen580 配置格式无效」/「请填写580clientId」/「请填写580clientSecret」/「请填写580门店Id」422）。"
+							+ " 成功 data 恒 2 键（is_pharma_industry 原样 / use_third_party_system 归一）+ 条件第 3 键 kuaizhen580"
+							+ "（company_rel_kuaizhen upsert 行，恒 9 键；更新影响行≠1「未查询到更新数据」422；"
+							+ "online 由 ecshopx.is-dev-mode 决定，新建 is_open=1）。"
+							+ " 失败信封：401 Dingo（过滤器/拦截器，无 code 键）或包装 401001（控制器）；403 标准信封（checkUserAuth）；"
+							+ "业务失败 HTTP 200 + data.status_code=422；500 兜底。"
+							+ " 副作用：Redis 写 PharmaIndustrySetting:{companyId}（2 键 JSON，TTL 由"
+							+ " ecshopx.companys.pharma-industry-setting-ttl-seconds 配置，缺省 0=不过期）；"
+							+ "DB 只读 items 处方药计数（关闭分支）；条件 DB 写 company_rel_kuaizhen upsert；无第三方网络。",
+			operationId = "companys.pharma.industry.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存医药行业设置请求体（is_pharma_industry 必填；可改用等价 query 传参）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysPharmaIndustrySettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "pharma-on",
+														summary = "开启医药行业（不启用第三方）",
+														value = "{\"is_pharma_industry\":true}"),
+												@ExampleObject(
+														name = "pharma-kuaizhen580",
+														summary = "开启并配置快诊 580",
+														value =
+																"{\"is_pharma_industry\":1,\"use_third_party_system\":\"kuaizhen580\","
+																		+ "\"kuaizhen580_config\":{\"clientId\":\"kz-client-001\","
+																		+ "\"clientSecret\":\"kz-secret-abc\",\"storeId\":\"12345\"}}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 + 条件 kuaizhen580（9 键）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（是否为医药行业必填 / 关闭医药行业开关需要下架所有处方药商品 / kuaizhen580 配置不能为空 /"
+								+ " kuaizhen580 配置格式无效 / 请填写580clientId / 请填写580clientSecret / 请填写580门店Id /"
+								+ " 未查询到更新数据）；@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPharmaIndustrySettingSaveSuccessEnvelopeDoc.class,
+													CompanysPharmaIndustrySettingSaveActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（恒 2 键回显）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_pharma_industry\":true,"
+															+ "\"use_third_party_system\":\"\"}}"),
+									@ExampleObject(
+											name = "success-kuaizhen580",
+											summary = "保存并 upsert 快诊 580（条件第 3 键，恒 9 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_pharma_industry\":1,"
+															+ "\"use_third_party_system\":\"kuaizhen580\",\"kuaizhen580\":{\"id\":1,"
+															+ "\"company_id\":100,\"client_id\":\"kz-client-001\","
+															+ "\"client_secret\":\"kz-secret-abc\",\"online\":1,\"is_open\":1,"
+															+ "\"kuaizhen_store_id\":12345,\"created\":1700000000,\"updated\":1700000000}}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "is_pharma_industry 缺失（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"是否为医药行业必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-close-blocked",
+											summary = "关闭开关但存在未下架处方药",
+											value = "{\"data\":{\"message\":\"关闭医药行业开关需要下架所有处方药商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pharma.industry.setting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pharma.industry.setting.set")
 	@PostMapping(value = "/pharmaIndustry/setting", name = "保存医药行业设置")
 	public ApiResult<Map<String, Object>> saveMedicineSetting(
 			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> data = companysPharmaIndustrySettingSaveService.save(companyId, merged);
