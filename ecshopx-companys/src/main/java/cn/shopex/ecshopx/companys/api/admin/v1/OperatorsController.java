@@ -87,6 +87,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataBod
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTokenInvalidateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTokenRefreshSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysYdleadsCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysYdleadsCreateBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysYdleadsCreateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -1580,6 +1583,131 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "云店留资创建",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + 控制器 Operator JWT（缺失「未登录」/company_id 异常"
+							+ "经 unauthorized=true（unauthorizedPassMessage 缺省 false）包装为 401001）。"
+							+ "双通道：query 首个非空白值并入、body 覆盖。仅读 goods_name/call_name/sex/mobile 四键"
+							+ "（stringVal：toString trim，null/空白 → 422 订购套餐必填 / 称呼必填 / 性别必填 /"
+							+ " 手机号码必填），其余键忽略。"
+							+ "副作用：按 company_id + operator_type=admin 查运营账号，**查无 → 静默跳过仍 success**；"
+							+ "命中则 Prism /opa/ydleads/create 签名表单（shopexid=passport_uid、entid=eid + 4 字段）；"
+							+ "**Prism 未配置/调用异常全部吞掉仍 success**——status=true 不保证留资送达。"
+							+ "成功 data 恒 1 键 status=true。"
+							+ "@Activated(companys.ydleads.create) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "companys.ydleads.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysYdleadsCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create",
+															summary = "留资创建（4 键必填）",
+															value =
+																	"{\"goods_name\":\"云店标准版\",\"call_name\":\"张先生\","
+																			+ "\"sex\":\"男\",\"mobile\":\"13800138000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true"
+								+ "（admin 查无/Prism 失败均仍 true）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（订购套餐必填 / 称呼必填 / 性别必填 / 手机号码必填）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysYdleadsCreateSuccessEnvelopeDoc.class,
+													CompanysYdleadsCreateActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "受理成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-goods",
+											summary = "订购套餐缺失/空白（422）",
+											value = "{\"data\":{\"message\":\"订购套餐必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号码缺失/空白（422）",
+											value = "{\"data\":{\"message\":\"手机号码必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.ydleads.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 JWT 缺失/company_id 非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT/company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（方法级 AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "运营账号查询 DB 异常等未捕获也走此形态（Prism 调用异常被吞掉，不在此列）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@ShopLog
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -1590,7 +1718,8 @@ public class OperatorsController {
 	@Activated(routeAlias = "companys.ydleads.create")
 	@PostMapping(value = "/ydleads/create", name = "云店留资创建")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createYdleads(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		String goodsName = stringVal(input.get("goods_name"));
 		if (goodsName == null) {
