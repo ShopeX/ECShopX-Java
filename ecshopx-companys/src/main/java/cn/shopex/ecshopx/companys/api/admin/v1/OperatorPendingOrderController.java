@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingDelete
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingFetchActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingFetchSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
@@ -81,13 +83,161 @@ public class OperatorPendingOrderController {
 		this.operatorPendingOrderService = operatorPendingOrderService;
 	}
 
+	@Operation(
+			summary = "管理员挂单列表",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/pending 前缀；双 token 并存时 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT，缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 3 个 query：distributor_id 长整型缺省 0（过滤维度）；page 缺省 1（<1 归 1）；"
+							+ "pageSize 缺省 20（<1 归 20，无上限）。"
+							+ " 按 company+operator+distributor 分页查 operator_pending_order（created DESC）。"
+							+ " data 恒 2 键 total_count/list；行恒 10 键 + 条件键 memberInfo（user_id>0 且会员存在）。"
+							+ " pending_data 解码：cart → 行数组（10 快照键 + 商品富化键 + item_spec_desc + 条件 medicine_data），"
+							+ "total_num 为各行 num 之和；order → {order_id} 对象，total_num=0；空白 → []，total_num=0。"
+							+ " 载荷 JSON 根非数组非对象/非法 JSON 报「挂单数据格式错误」（HTTP 200 + 422）。"
+							+ " 失败信封：@Activated 失败 HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；"
+							+ "POS 会话跳过 @Activated。"
+							+ " 副作用：只读（分页查挂单 + 会员/商品富化查询）；无写库、无异步/第三方调用。",
+			operationId = "companys.operator.pending.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 total_count/list。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（挂单数据格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.pending.list】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorPendingListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorPendingListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-cart",
+											summary = "cart 挂单列表（pending_data 富化行数组 + memberInfo，示例节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"pending_id\":1,\"company_id\":100,\"distributor_id\":0,"
+															+ "\"operator_id\":1,\"user_id\":5,\"pending_type\":\"cart\","
+															+ "\"created\":1700000000,\"updated\":1700000000,\"pending_data\":[{"
+															+ "\"cart_id\":10,\"company_id\":100,\"distributor_id\":0,"
+															+ "\"operator_id\":1,\"item_id\":1001,\"num\":2,\"is_checked\":1,"
+															+ "\"special_type\":\"normal\",\"shop_id\":0,"
+															+ "\"shop_type\":\"shop_offline\",\"item_name\":\"示例商品\","
+															+ "\"item_bn\":\"\",\"price\":19900,\"pics\":\"\","
+															+ "\"is_medicine\":0,\"is_prescription\":0,\"itemId\":1001,"
+															+ "\"consumeType\":\"\",\"itemName\":\"示例商品\",\"itemBn\":\"\","
+															+ "\"companyId\":\"\",\"item_main_cat_id\":\"\",\"nospec\":false,"
+															+ "\"item_spec_desc\":\"颜色:红\"}],\"total_num\":2,"
+															+ "\"memberInfo\":{\"user_id\":5,\"mobile\":\"13800000000\","
+															+ "\"username\":\"\",\"nickname\":\"\",\"unionid\":\"\",\"open_id\":\"\"}}]}}"),
+									@ExampleObject(
+											name = "success-order",
+											summary = "order 挂单（pending_data 为 {order_id} 对象，total_num=0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"pending_id\":2,\"company_id\":100,\"distributor_id\":0,"
+															+ "\"operator_id\":1,\"user_id\":0,\"pending_type\":\"order\","
+															+ "\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"pending_data\":{\"order_id\":\"202411300001\"},\"total_num\":0}]}}"),
+									@ExampleObject(
+											name = "fail-bad-data",
+											summary = "载荷 JSON 根非数组非对象/非法（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"挂单数据格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.pending.list】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.pending.list")
 	@GetMapping(value = "/pending/list", name = "管理员挂单列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> listPendingData(
-			HttpServletRequest request,
-			@RequestParam(name = "distributor_id", required = false, defaultValue = "0") long distributorId,
-			@RequestParam(name = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "20") int pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							name = "distributor_id",
+							description = "店铺 ID（长整型，缺省 0；挂单过滤维度）",
+							example = "0",
+							schema = @Schema(type = "integer", format = "int64", defaultValue = "0"))
+					@RequestParam(name = "distributor_id", required = false, defaultValue = "0") long distributorId,
+			@Parameter(
+							name = "page",
+							description = "页码（整型，缺省 1；<1 归 1）",
+							example = "1",
+							schema = @Schema(type = "integer", format = "int32", defaultValue = "1"))
+					@RequestParam(name = "page", required = false, defaultValue = "1") int page,
+			@Parameter(
+							name = "pageSize",
+							description = "每页条数（整型，缺省 20；<1 归 20，无上限）",
+							example = "20",
+							schema = @Schema(type = "integer", format = "int32", defaultValue = "20"))
+					@RequestParam(name = "pageSize", required = false, defaultValue = "20") int pageSize) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
 		int normalizedPage = Math.max(1, page);
