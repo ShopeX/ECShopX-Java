@@ -86,9 +86,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataAct
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorUpdateDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTokenInvalidateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTokenRefreshSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -1867,13 +1869,124 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("token", jwt)));
 	}
 
+	@Operation(
+			summary = "刷新token",
+			description =
+					"鉴权面 admin：Operator JWT 过滤器（缺失/非法/黑名单/过期 → 真实 401 Dingo 信封）；"
+							+ "方法级 @DingoResponse(unauthorized=true, unauthorizedPassMessage 缺省 false)："
+							+ "服务校验 Authorization 须 Bearer 前缀（忽略大小写）且 token 非空；"
+							+ "签发器校验黑名单/签名解析/刷新窗口（now-iat ≤ jwtRefreshTtlMinutes 分钟），"
+							+ "失败均 UnauthorizedException 经包装为 401001（原文不透出）。"
+							+ "issueToken checkUserAuth 失败 → HTTP 200 + data.status_code=422"
+							+ "（用户信息错误，checkUserAuth / 登录验证错误）。无 @Activated。"
+							+ "副作用：旧 token 加入黑名单（TTL=旧 exp-now）、会话 operator_id 附着、签发新 JWT；"
+							+ "**新 JWT 经响应头 Authorization: Bearer 返回**（body 仅 result=true）。"
+							+ "JWT sub 空白/密钥缺失（IllegalStateException）/Redis 写异常 → 500。",
+			operationId = "companys.token.refresh",
+			parameters =
+					@Parameter(
+							name = "Authorization",
+							in = ParameterIn.HEADER,
+							required = true,
+							description = "Bearer <当前 JWT>（须在刷新窗口内且未作废；刷新后旧 token 失效）",
+							example = "Bearer eyJhbGciOiJIUzI1NiJ9.example.token",
+							schema = @Schema(type = "string")))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 result=true；"
+								+ "**新 JWT 在响应头 Authorization: Bearer**。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（用户信息错误，checkUserAuth / 登录验证错误，来自 issueToken）。",
+				headers =
+						@Header(
+								name = "Authorization",
+								description = "成功时返回 Bearer <新 JWT>（旧 token 已加入黑名单）",
+								schema = @Schema(type = "string")),
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysTokenRefreshSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "刷新成功（新 token 见响应头）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true}}"),
+									@ExampleObject(
+											name = "fail-checkuserauth",
+											summary = "issueToken checkUserAuth 失败（HTTP 仍 200）",
+											value =
+													"{\"data\":{\"message\":\"用户信息错误，checkUserAuth\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。服务/签发器 Bearer 前缀/空 token/黑名单/"
+								+ "签名解析失败/超刷新窗口（原文不透出）→ 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "刷新窗口 exceeded/校验失败（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "JWT sub 空白/密钥缺失（IllegalStateException）/黑名单 Redis 写异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
 	@GetMapping(value = "/token/refresh", name = "刷新token")
-	public ResponseEntity<ApiResult<Map<String, Boolean>>> tokenRefresh(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Boolean>>> tokenRefresh(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		String newJwt = operatorTokenRefreshService.tokenRefresh(request);
 		return ResponseEntity.ok()
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + newJwt)
