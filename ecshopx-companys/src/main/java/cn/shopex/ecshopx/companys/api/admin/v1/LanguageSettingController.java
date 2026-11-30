@@ -23,8 +23,21 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysLanguageSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysLanguageSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.setting.LanguageSettingRedisService;
 import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -40,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-语言设置", description = "公司多语言启用与默认语言设置的读取与保存")
 @RestController("companysAdminV1LanguageSetting")
 @RequestMapping("/api/v1")
 public class LanguageSettingController {
@@ -53,6 +67,115 @@ public class LanguageSettingController {
 		this.languageSettingRedisService = languageSettingRedisService;
 	}
 
+	@Operation(
+			summary = "获取语言设置",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 跳过 GET。"
+							+ " @Activated(routeAlias=setting.language.get)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException「无权访问该API,非法访问！」，"
+							+ "jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " 无请求参数。读 Redis languageSetting:{companyId}：缺失/空白/读取或解析失败 → 默认设置"
+							+ "（version=0、defaultLanguage=zh-CN、仅 zh-CN 启用、无 updatedAt），静默不报错。"
+							+ " 成功 data 6 固定键：version（乐观锁版本）/defaultLanguage（canonical，非法存储归一 zh-CN）/"
+							+ "enabledCount/languages（恒 6 行 FIXED_ORDER：zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，"
+							+ "行恒 4 键 code/displayName/enabled/sort）/configValid（默认语言已启用）/"
+							+ "configWarning（恒有键，valid 时 null，否则 i18n 文案缺省「默认语言未启用，请保存修正配置」）"
+							+ "条件 updatedAt（Unix 毫秒，仅已保存且可解析）。"
+							+ " 无业务 422 形态（读取不抛业务异常）；401 Dingo（过滤器/拦截器）或包装 401001（控制器）；"
+							+ "403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：Redis 只读；无写库、无第三方网络。",
+			operationId = "companys.language.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 6 固定键 + 条件 updatedAt"
+								+ "（languages 恒 6 行，行恒 4 键）。@Activated 失败也走 HTTP 200："
+								+ "data.message + data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysLanguageSettingGetSuccessEnvelopeDoc.class,
+													CompanysLanguageSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未保存过（version=0，仅 zh-CN 启用，无 updatedAt）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"version\":0,\"defaultLanguage\":\"zh-CN\","
+															+ "\"enabledCount\":1,\"languages\":["
+															+ "{\"code\":\"zh-CN\",\"displayName\":\"中文\",\"enabled\":true,\"sort\":1},"
+															+ "{\"code\":\"en-CN\",\"displayName\":\"English\",\"enabled\":false,\"sort\":2},"
+															+ "{\"code\":\"ar-SA\",\"displayName\":\"العربية\",\"enabled\":false,\"sort\":3},"
+															+ "{\"code\":\"zh-TW\",\"displayName\":\"中文繁体\",\"enabled\":false,\"sort\":4},"
+															+ "{\"code\":\"ja-JP\",\"displayName\":\"日本語\",\"enabled\":false,\"sort\":5},"
+															+ "{\"code\":\"ru-RU\",\"displayName\":\"Русский\",\"enabled\":false,\"sort\":6}],"
+															+ "\"configValid\":true,\"configWarning\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "setting.language.get")
 	@GetMapping(value = "/setting/language", name = "获取语言设置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLanguageSetting(HttpServletRequest request) {
