@@ -28,7 +28,10 @@ import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartPendingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOrderPendingActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOrderPendingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
@@ -217,13 +220,144 @@ public class OperatorPendingOrderController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "管理员待支付订单挂单",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：代码经 DualJwtSupport，"
+							+ "但本路径（/api/v1/operator/order/pending）不在 PosJwtPathWhitelist，POS 不可达，实际仅 Operator JWT。"
+							+ " company_id 与 acting operator_id 取自 JWT，缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 3 个 query：distributor_id/user_id 长整型缺省 0（仅落库归属）；"
+							+ "order_id 必填——null/trim 空白/\"0\" 报「缺少订单号」（HTTP 200 + 422）。"
+							+ " 成功：INSERT operator_pending_order（pending_type=order，pending_data={\"order_id\":\"...\"} JSON 字符串），"
+							+ "data 恒 9 键（pending_id 回填/company_id/distributor_id/operator_id/user_id/pending_type/pending_data/created/updated）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（缺少订单号 / 挂单数据序列化失败）；"
+							+ "@Activated 失败 HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。"
+							+ " 副作用（@Transactional）：INSERT operator_pending_order；无异步/第三方调用。",
+			operationId = "companys.operator.order.pending")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 9 键挂单行（pending_type=order）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（缺少订单号 / 挂单数据序列化失败）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.order.pending】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorOrderPendingSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorOrderPendingActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "订单挂单成功（data 恒 9 键，pending_data 为 JSON 字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pending_id\":1,"
+															+ "\"company_id\":100,\"distributor_id\":0,\"operator_id\":1,"
+															+ "\"user_id\":5,\"pending_type\":\"order\","
+															+ "\"pending_data\":\"{\\\"order_id\\\":\\\"202411300001\\\"}\","
+															+ "\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-no-order",
+											summary = "order_id 缺失/空白/\"0\"（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"缺少订单号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-serialize",
+											summary = "挂单载荷序列化失败（边界）",
+											value = "{\"data\":{\"message\":\"挂单数据序列化失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.order.pending】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.order.pending")
 	@PostMapping(value = "/order/pending", name = "管理员待支付订单挂单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> pendingOrderData(
-			HttpServletRequest request,
-			@RequestParam(name = "distributor_id", required = false, defaultValue = "0") long distributorId,
-			@RequestParam(name = "user_id", required = false, defaultValue = "0") long userId,
-			@RequestParam(name = "order_id", required = false) String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							name = "distributor_id",
+							description = "店铺 ID（长整型，缺省 0=总部；仅落库归属）",
+							example = "0",
+							schema = @Schema(type = "integer", format = "int64", defaultValue = "0"))
+					@RequestParam(name = "distributor_id", required = false, defaultValue = "0") long distributorId,
+			@Parameter(
+							name = "user_id",
+							description = "会员 ID（长整型，缺省 0；仅落库归属）",
+							example = "5",
+							schema = @Schema(type = "integer", format = "int64", defaultValue = "0"))
+					@RequestParam(name = "user_id", required = false, defaultValue = "0") long userId,
+			@Parameter(
+							name = "order_id",
+							description = "订单号（必填：null/trim 空白/\"0\" 报「缺少订单号」；trim 后写入 pending_data）",
+							required = true,
+							example = "202411300001",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "order_id", required = false) String orderId) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
 		if (orderId == null) {
