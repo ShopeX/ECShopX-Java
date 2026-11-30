@@ -55,6 +55,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.EnterpriseCreateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -115,10 +118,137 @@ public class EnterpriseController {
 		this.enterpriseDeleteService = enterpriseDeleteService;
 	}
 
+	@Operation(
+			summary = "添加企业",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id 缺失/≤0 → ForbiddenException → 200 嵌入 403「未激活」（类级 resource=DINGO）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道：name/enterprise_sn/auth_type/sort 恒必填"
+							+ "（空 → 422「名称不能为空」/「企业编码不能为空」/「登录类型不能为空」；sort 缺失/非整数/越界 → 422「填写的排序编号超出范围」）；"
+							+ "auth_type=email 时 relay_host/smtp_port/email_user/email_password/email_suffix 必填（对应 422 文案）；logo/qr_code_bg_image 可选；"
+							+ "is_employee_check_enabled 被 auth_type 覆盖（mobile/account→true，email→false，qr_code 沿用）；同公司 name/enterprise_sn/email_suffix 重复 → 422「XX不能重复」。"
+							+ "company_id/distributor_id/operator_id 由 JWT 注入。**成功为标准 ApiResult {code:200,msg:success,data}**，data 即新增企业行（14 基础键；email 认证另含 5 SMTP 键，email_password 恒掩码）。"
+							+ "副作用（@Transactional）：INSERT employee_purchase_enterprises +（email）INSERT enterprise_email_box。"
+							+ "@Activated(employeepurchase.enterprise.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.enterprise.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加企业入参（@FlexibleBody；name/enterprise_sn/auth_type/sort 必填，email 认证另需 5 SMTP 字段）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EnterpriseCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"name\":\"示例企业\",\"enterprise_sn\":\"ENT001\",\"auth_type\":\"mobile\",\"sort\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即新增企业行（14 基础键；email 认证另含 5 SMTP 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（名称不能为空 / 企业编码不能为空 / 登录类型不能为空 / 填写的排序编号超出范围 /"
+								+ " SMTP服务器不能为空 / 邮箱端口号不能为空 / 请填写正确的发件邮箱 / 邮箱密码不能为空 / 收件邮箱后缀不能为空 / 企业名称不能重复 / 企业编码不能重复 / 企业收件邮箱后缀不能重复）/ 403（未激活）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EnterpriseCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EnterpriseCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "添加成功（mobile 认证，data 14 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"operator_id\":1,\"qr_code_bg_image\":null,"
+															+ "\"is_employee_check_enabled\":true,\"name\":\"示例企业\",\"enterprise_sn\":\"ENT001\",\"logo\":null,"
+															+ "\"auth_type\":\"mobile\",\"disabled\":false,\"sort\":0,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "名称不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "企业名称不能重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业名称不能重复\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.enterprise.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（create 内 DB 异常多被包装为 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.enterprise.add")
 	@PostMapping(value = "/enterprise", name = "添加企业")
 	public ResponseEntity<ApiResult<Map<String, Object>>> create(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
