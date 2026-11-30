@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPermissionGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysRolesManagementListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.dto.CreateDataRoleRequest;
 import cn.shopex.ecshopx.companys.dto.UpdateDataRoleRequest;
@@ -277,16 +279,182 @@ public class RolesController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取角色列表",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 跳过 GET。"
+							+ " @Activated(routeAlias=roles.list)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " jwt 属性空防御分支 → UnauthorizedException 固定英文句 → 401 包装 code=401001；"
+							+ "jwt company_id 缺失/≤0 →「登录验证错误」422。"
+							+ " 6 个 query：page（缺省 1，parseIntLoose 非法按 1，Math.max(1)）、"
+							+ "pageSize（缺省 1000，clamp 1..1000）、role_id（非空白 trim 解析 long 等值过滤，"
+							+ "**不可解析时静默忽略过滤**）、role_name（非空白 trim 精确过滤）、"
+							+ "role_source（缺省 platform，trim 等值过滤）、is_decode_permission（缺省开启；"
+							+ "trim 空串/\"0\" 关闭，其余开启）。语种经 RequestLangTag（Accept-Language/过滤器 Locale）。"
+							+ " distributor 运营类型额外按 JWT distributor_id 过滤（缺省 0）；role_id 升序；Page 计数。"
+							+ " 成功 data 恒 2 键 total_count/list；行 9 固定键（role_id/company_id/distributor_id[null→0]/"
+							+ "role_name[非默认语种译文覆盖]/role_source/created/updated[可 null]/role_name_lang[恒补 zh-CN]/"
+							+ "permission[JSON 解码：null/空→null，合法 JSON→对象/数组/标量，非法→原样串]）"
+							+ "条件 permission_tree（开启解码且 permission 为非空 Map 含非空 shopmenu_alias_name 时，"
+							+ "按 role_source 取版本 platform=1/其余=3 别名闭包构树，节点同权限详情树）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：DB 只读（companys_roles 分页、common_lang_mod 译文、条件 shop_menu 树）；"
+							+ "无写库、无 Redis、无第三方网络。",
+			operationId = "companys.roles.management.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 total_count/list"
+								+ "（行 9 固定键 + 条件 permission_tree）。业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（登录验证错误：jwt company_id 缺失/≤0）；@Activated 失败 data.status_code=500 + data.code。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysRolesManagementListSuccessEnvelopeDoc.class,
+													CompanysRolesManagementListActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "角色列表（行 9 固定键 + 条件 permission_tree）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":["
+															+ "{\"role_id\":1,\"company_id\":100,\"distributor_id\":0,\"role_name\":\"运营专员\","
+															+ "\"role_source\":\"platform\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"role_name_lang\":{\"zh-CN\":\"运营专员\"},"
+															+ "\"permission\":{\"shopmenu_alias_name\":[\"entity\"]},"
+															+ "\"permission_tree\":[{\"shopmenu_id\":682,\"company_id\":0,\"name\":\"商品\","
+															+ "\"url\":\"/shopadmin/entity\",\"sort\":1,\"is_menu\":true,\"pid\":0,"
+															+ "\"apis\":null,\"icon\":\"shopping-bag\",\"is_show\":true,\"alias_name\":\"entity\","
+															+ "\"version\":1,\"disabled\":false,\"created\":1792036073,\"updated\":1792036073,"
+															+ "\"name_lang\":{\"zh-CN\":\"商品\"},\"level\":1,\"menu_type\":[\"all\"]}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空结果",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-jwt-claims",
+											summary = "jwt company_id 缺失（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 jwt 属性空防御分支（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器防御分支（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "roles.list")
 	@GetMapping(value = "/roles/management", name = "获取角色列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDataList(
 			HttpServletRequest request,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "1000") String pageSizeRaw,
-			@RequestParam(name = "role_id", required = false) String roleId,
-			@RequestParam(name = "role_name", required = false) String roleName,
-			@RequestParam(name = "role_source", required = false, defaultValue = "platform") String roleSource,
-			@RequestParam(name = "is_decode_permission", required = false) String isDecodePermissionRaw) {
+			@Parameter(
+							name = "page",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "页码（缺省 1；非法/空白按 1；小于 1 按 1）",
+							example = "1",
+							schema = @Schema(type = "string", defaultValue = "1"))
+					@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(
+							name = "pageSize",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "每页条数（缺省 1000；非法/空白按 1000；clamp 1..1000）",
+							example = "1000",
+							schema = @Schema(type = "string", defaultValue = "1000"))
+					@RequestParam(name = "pageSize", required = false, defaultValue = "1000") String pageSizeRaw,
+			@Parameter(
+							name = "role_id",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色 ID 过滤（非空白 trim 解析 long 等值；不可解析时静默忽略过滤）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "role_id", required = false) String roleId,
+			@Parameter(
+							name = "role_name",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色名称过滤（非空白 trim 后精确匹配 DB 原名）",
+							example = "运营专员",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "role_name", required = false) String roleName,
+			@Parameter(
+							name = "role_source",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "角色平台来源过滤（缺省 platform；trim 等值；platform 平台 / distributor 店铺管理）",
+							example = "platform",
+							schema = @Schema(type = "string", defaultValue = "platform"))
+					@RequestParam(name = "role_source", required = false, defaultValue = "platform") String roleSource,
+			@Parameter(
+							name = "is_decode_permission",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "是否附权限菜单树（缺省开启；trim 空串/\"0\" 关闭，其余开启）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "is_decode_permission", required = false) String isDecodePermissionRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
