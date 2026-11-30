@@ -59,6 +59,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityCreateBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityCreateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -539,10 +542,128 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "创建员工内购活动",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：name/title/pic/share_pic/list_pic/pages_template_id/display_time/employee_begin_time/employee_end_time/minimum_amount/close_modify_hours_after_activity 恒必填（缺 → 422 对应文案）；"
+							+ "employee_limitfee 旧契约必填、新契约默认 0；if_relative_join=1 时 invite_limit/relative_begin_time/relative_end_time 必填；if_share_limitfee=0 时 relative_limitfee 必填；purchase_mode 触发新契约（enterprise_configs/is_passphrase_enabled）。"
+							+ "预热时间晚于员工/家属开始购买时间 → 422。company_id/distributor_id/operator_id 由 JWT 注入。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 即新增活动行（多分支联合：新契约 purchase_mode/enterprise_configs，旧契约 employee_limitfee/passphrase_enterprises）。"
+							+ "副作用（@Transactional）：插入 employee_purchase_activities + 企业关联/配置。@Activated(employeepurchase.activity.create) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "employeepurchase.activity.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "创建员工内购活动入参（@FlexibleBody；11 字段恒必填，其余按契约/亲友分支）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ActivityCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"name\":\"示例内购\",\"title\":\"示例标题\",\"pic\":\"https://cdn.example.com/pic.jpg\","
+																			+ "\"share_pic\":\"https://cdn.example.com/share.jpg\",\"list_pic\":\"https://cdn.example.com/list.jpg\","
+																			+ "\"pages_template_id\":1,\"display_time\":1700000000,\"employee_begin_time\":1700000000,"
+																			+ "\"employee_end_time\":1800000000,\"employee_limitfee\":10000,\"minimum_amount\":0,"
+																			+ "\"close_modify_hours_after_activity\":0,\"enterprise_id\":[1]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即新增活动行（多分支联合）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请输入活动名称 / 请输入活动标题 / 请上传活动图片 / 请选择活动首页关联模版 / 请选择活动预热时间 / 预热时间不能晚于员工开始购买时间 等）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ActivityCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													ActivityCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 活动行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"distributor_id\":0,"
+															+ "\"name\":\"示例内购\",\"title\":\"示例标题\",\"status\":\"active\",\"enterprise_id\":[1],"
+															+ "\"employee_limitfee\":10000,\"if_relative_join\":false,\"is_passphrase_enabled\":\"false\"}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "活动名称必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请输入活动名称\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.activity.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.activity.create")
 	@PostMapping(value = "/employeepurchase/activity", name = "创建员工内购活动")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createActivity(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
