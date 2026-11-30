@@ -125,6 +125,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionGetShopSucces
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsDeleteBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsListRowDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsListSuccessEnvelopeDoc;
@@ -2104,10 +2106,122 @@ public class DistributorController {
 				ApiResult.ok(Map.of("status", out.status(), "res", out.res() != null ? out.res() : true)));
 	}
 
+	@Operation(
+			summary = "导出店铺关联商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → 200 嵌入 403；company_id 非数值 → 500；assertRouteAllowed(distributor.item.exportlist)+assertCanExport 越权 → 403/422。"
+							+ "**GET 双通道**：@FlexibleBody Map 与同名 query 等价（OAS3 不输出 GET requestBody，body 键以等价 query 表达）。"
+							+ "distributor_id 必填（coalesce null/空白/「0」→ 0 → ResourceException「请选择店铺」→ HTTP 200 {data:{message:请选择店铺,status_code:422}}）；"
+							+ "goods_ids（商品 ID 集合）、keywords（名称模糊）、is_can_sale（true/false）可选过滤。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：发布异步导出文件任务（分页 500），本端点仅提交任务、文件异步生成。"
+							+ "@Activated(distributor.item.exportlist) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.items.export",
+			parameters = {
+				@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = true, description = "店铺（分销员）ID（必填；null/空白/「0」→ 200 嵌入 422「请选择店铺」）", example = "1", schema = @Schema(type = "integer")),
+				@Parameter(in = ParameterIn.QUERY, name = "goods_ids", description = "商品 ID 集合（JSON 数组字符串或重复参数；可选过滤）", example = "[10,20]", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "keywords", description = "商品名称关键词（模糊，可选）", example = "商品", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "is_can_sale", description = "是否可售（true/false，可选）", example = "true", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请选择店铺 / operator_type 不能为空 / 路由 ResourceException）/"
+								+ " 403（未激活・您没有权限管理此店铺・权限信息有误）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionItemsExportSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionItemsExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提交导出成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "distributor_id 缺失/0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择店铺\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "越权（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有权限管理此店铺\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.item.exportlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB/队列异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.item.exportlist")
 	@GetMapping(value = "/distributor/items/export", name = "导出店铺关联商品列表")
-	public ResponseEntity<?> exportDistributorItems(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<?> exportDistributorItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
