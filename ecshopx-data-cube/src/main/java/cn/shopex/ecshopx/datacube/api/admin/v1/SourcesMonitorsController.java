@@ -59,6 +59,8 @@ import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesDel
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsStatsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsStatsSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -1623,14 +1625,154 @@ public class SourcesMonitorsController {
 	private static final Set<String> STATS_DATE_TYPES =
 			Set.of("today", "yesterday", "before7days", "before30days", "beforemonth", "custom");
 
+	@Operation(
+			summary = "获取监控页面的来源统计",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（assertMonitorsList）失败 → 403 嵌入。"
+							+ "monitor_id/date_type **业务必填**；date_type 枚举 today/yesterday/before7days/before30days/beforemonth/custom；"
+							+ "custom 时 begin_date/end_date 必填（支持 ISO/yyyy/MM/dd/yyyy-M-d/yyyyMMdd/yyyy-MM-dd HH:mm:ss）。"
+							+ "校验失败 → 200 嵌入 422「获取监控页面的来源统计出错.」（custom 日期空/格式无效 → 同前缀明细文案）。"
+							+ "**成功为 Dingo 信封仅 data 键（无 code/msg）**，data 恒 2 键 stats_total（汇总 9 键）+ stats_list（来源行 13 键，source_id 升序）。"
+							+ "PV/UV/会员访客/注册/进店来自 Redis，支付笔数/金额来自订单聚合；转化率 payNum*100/uv（2 位 + 全角％）。"
+							+ "来源不存在 → 422 source_id={id}的来源不存在；DataAccessException → 422 驱动文案截断 2000。"
+							+ "只读，无副作用（ShopLogInterceptor 跳过 GET）。无真实 400 分支。"
+							+ "@Activated(monitors.stats) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "monitors.stats")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：Dingo 信封仅 data 键，data 恒 2 键 stats_total（9 键）+ stats_list（行 13 键）。"
+								+ "失败也走 HTTP 200：data.status_code=422（获取监控页面的来源统计出错. /"
+								+ " begin date/end date 不能为空・日期格式无效 / source_id={id}的来源不存在 / 驱动错误文案）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeMonitorsStatsSuccessEnvelopeDoc.class,
+													DatacubeMonitorsStatsActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "来源统计（stats_total 9 键 + stats_list 行 13 键）",
+											value =
+													"{\"data\":{\"stats_total\":{\"total_pv\":100,\"total_uv\":50,\"total_visitor\":30,"
+															+ "\"total_member_visitor\":20,\"total_pay_num\":5,\"total_pay_amount\":100.00,"
+															+ "\"total_register_num\":3,\"total_entries_num\":8,\"total_conversion_rate\":\"10.00％\"},"
+															+ "\"stats_list\":[{\"monitor_id\":1,\"source_id\":1,\"company_id\":1,\"source_name\":\"扫码\","
+															+ "\"register_num\":1,\"entries_num\":2,\"total_pv\":20,\"total_uv\":10,"
+															+ "\"total_member_visitor\":4,\"total_visitor\":6,\"total_pay_num\":1,"
+															+ "\"total_pay_amount\":20.00,\"conversion_rate\":\"10.00％\"}]}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "monitor_id/date_type 校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取监控页面的来源统计出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【monitors.stats】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/Redis・DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@ShopLog
 	@Activated(routeAlias = "monitors.stats")
 	@GetMapping(value = "/monitorsstats", name = "获取监控页面的来源统计")
 	public ResponseEntity<Map<String, Object>> getStats(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "监控 id（String，**业务必填**；空白 → 422 获取监控页面的来源统计出错.）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "monitor_id", required = false) String monitorIdRaw,
+			@Parameter(
+					description = "日期类型（**业务必填**；枚举；非法 → 422 获取监控页面的来源统计出错.）",
+					required = true,
+					example = "before7days",
+					schema =
+							@Schema(
+									type = "string",
+									allowableValues = {
+										"today", "yesterday", "before7days", "before30days", "beforemonth", "custom"
+									}))
 			@RequestParam(name = "date_type", required = false) String dateTypeRaw,
+			@Parameter(
+					description = "开始日期（date_type=custom 时必填；多格式；空/无效 → 422 begin date 不能为空/日期格式无效）",
+					example = "2026-11-01",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "begin_date", required = false) String beginDateRaw,
+			@Parameter(
+					description = "结束日期（date_type=custom 时必填；多格式；空/无效 → 422 end date 不能为空/日期格式无效）",
+					example = "2026-11-29",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "end_date", required = false) String endDateRaw) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
