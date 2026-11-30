@@ -37,6 +37,23 @@ import cn.shopex.ecshopx.datacube.service.MonitorsWxaCode64Service;
 import cn.shopex.ecshopx.datacube.web.DatacubeAdminFlexibleInputMerge;
 import cn.shopex.ecshopx.datacube.web.TrackFlexibleInputMerge;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URLEncoder;
@@ -61,6 +78,7 @@ import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 
 @AdminAuth
+@Tag(name = "管理端-数据立方页面监控", description = "页面监控链接与来源关联、统计、小程序码（datacube monitors/sources）")
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
 @RestController("datacubeAdminV1SourcesMonitors")
 @RequestMapping("/api/v1/datacube")
@@ -103,12 +121,157 @@ public class SourcesMonitorsController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "获取页面监控列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（monitors.list）失败 → 403 嵌入。"
+							+ "**成功为 Dingo 信封仅 data 键（无 code/msg）**，data 恒 2 键 total_count（Integer）+ list"
+							+ "（行恒 11 键，**驼峰命名**：monitorId/companyId/wxappid/nickName/monitorPath/monitorPathParams/"
+							+ "created/updated/pageName/regionauthId/regionauth_name；monitorId 倒序）。"
+							+ "page/pageSize **业务必填**（String）：空白/非整数/越界 → 200 嵌入 422「获取监控列表出错.」"
+							+ "（page ≥1；pageSize 1..50）；有效后 page<1→1、pageSize>100→100、≤0→10。"
+							+ "wxappid/regionauth_id/monitorPath（→monitor_path）为可选 eq 过滤（存在即生效）。"
+							+ "只读，无副作用（ShopLogInterceptor 跳过 GET）。无真实 400 分支。"
+							+ "@Activated(monitors.list) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "monitors.list",
+			parameters = {
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "wxappid",
+						description = "小程序 appid（可选；存在即 eq 过滤）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "regionauth_id",
+						description = "区域权限 id（可选；存在即 eq 过滤）",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "monitorPath",
+						description = "监控页面路径（可选；存在即 eq 过滤，映射 monitor_path）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：Dingo 信封仅 data 键，data 恒 2 键 total_count（Integer）+ list（行恒 11 键，驼峰）。"
+								+ "失败也走 HTTP 200：data.status_code=422（获取监控列表出错.：page/pageSize 校验）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeMonitorsListSuccessEnvelopeDoc.class,
+													DatacubeMonitorsListActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行恒 11 键，驼峰命名）",
+											value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"monitorId\":1,\"companyId\":1,"
+															+ "\"wxappid\":\"wx1234567890abcdef\",\"nickName\":\"商城\","
+															+ "\"monitorPath\":\"pages/index\",\"monitorPathParams\":\"id=1\","
+															+ "\"created\":1700000000,\"updated\":1700086400,\"pageName\":\"首页\","
+															+ "\"regionauthId\":\"0\",\"regionauth_name\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "page/pageSize 校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取监控列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【monitors.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@ShopLog
 	@Activated(routeAlias = "monitors.list")
 	@GetMapping(value = "/monitors", name = "获取页面监控列表")
 	public ResponseEntity<Map<String, Object>> getSourcesMonitors(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "页码（String，**业务必填**；整数 ≥1；空白/非整数/越界 → 422 获取监控列表出错.）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "page", required = false) String pageRaw,
+			@Parameter(
+					description = "每页条数（String，**业务必填**；整数 1..50；空白/非整数/越界 → 422 获取监控列表出错.）",
+					required = true,
+					example = "10",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "pageSize", required = false) String pageSizeRaw) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
