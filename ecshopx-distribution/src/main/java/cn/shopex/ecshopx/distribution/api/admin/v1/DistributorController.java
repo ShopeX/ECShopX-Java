@@ -103,6 +103,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -1716,11 +1719,134 @@ public class DistributorController {
 		return v == null ? null : String.valueOf(v);
 	}
 
+	@Operation(
+			summary = "保存距离配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 非数值 → 500。公司未激活/禁用 → 200 嵌入 403；路由权限（distribution.distance.save）失败 → 403/422 嵌入。"
+							+ "**Content-Type 依赖合并**：application/json → query 首个非空白值并入 + body 覆盖；其他 CT → 仅 body。"
+							+ "distance 可选（null → 0；非数值/空/超 int 范围 → 嵌入 422 distance 参数无效）；"
+							+ "distributor_id/distributorIds 可选作用域（staff 受 JWT distributor_ids 限制，无可操作店铺 → 嵌入 422）；"
+							+ "company_id≤0 → 嵌入 422 company_id 无效；merchant 的 merchant_id 无效 → 嵌入 422 merchant_id 无效。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 distance（回显整数或小数 String）。"
+							+ "副作用：按 company_id/merchant/店铺作用域批量更新配送距离。badRequest=DINGO_422（失败均嵌入，无真实 400）。"
+							+ "@Activated(distribution.distance.save) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.distance.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	DistributionDistanceSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set",
+															summary = "保存距离配置（distance/作用域可选）",
+															value = "{\"distance\":5,\"distributor_id\":[1,2]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 distance。"
+								+ "失败也走 HTTP 200：data.status_code=422（distance 参数无效 / company_id 无效 /"
+								+ " merchant_id 无效 / 无可操作的店铺 / 帐号没有绑定角色，请联系管理员添加）/"
+								+ " 403（未激活・未激活或者被禁止登入・您没有此操作的权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionDistanceSetSuccessEnvelopeDoc.class,
+													DistributionDistanceSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 恒 distance）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distance\":5}}"),
+									@ExampleObject(
+											name = "fail-distance",
+											summary = "distance 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"distance 参数无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "路由无权限（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.distance.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.distance.save")
 	@PostMapping(value = "/distribution/setdistance", name = "保存距离配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setDistance(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
