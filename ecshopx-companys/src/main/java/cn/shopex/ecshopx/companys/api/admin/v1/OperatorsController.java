@@ -68,6 +68,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCredentialSuc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorGetInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOauthLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -1170,6 +1172,94 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "operator oauth登录",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 显式排除"
+							+ " POST /api/v1/operator/oauth/login（匿名 OAuth code 换 JWT）；security 置空（[]）。"
+							+ " 请求体 DTO OperatorOauthLoginRequest（@FlexibleBody 缺省 required=true，空体报「请求体不能为空」）；"
+							+ "控制器仅转发 hasText 的 code/logintype/product_model 三键至 retrieveByCredentials，"
+							+ "不转发 token/yzm/username/password。典型 logintype=oauthadmin：Prism 交换授权码 →"
+							+ " 按 shopexid 查 admin 账号，SaaS 且允许在线开通时自动建档（写 operators/companys）。"
+							+ " logintype 缺省 localadmin（因未转发 username/password 多报「账号不存在」嵌入 403）；"
+							+ "ADMIN_LOGIN_CHECK_LEVEL=img_code 时因未转发 token 报「请输入token」。"
+							+ " 成功 data 恒 1 键 token：HS256 紧凑 JWT（getLoginToken 载荷 + sub/iss/jti/iat/nbf/exp，"
+							+ "TTL JWT_TTL 缺省 120 分钟），后续 Authorization: Bearer {token}。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（登录账号异常 / 账号未开通，请联系客服 /"
+							+ " 账号已开通 / 请使用授权的账号登录 / 用户信息错误，checkUserAuth / 登录验证错误 / 请输入token）；"
+							+ "localadmin 账号错误嵌入 403；无 HTTP 401/403 形态（公开、无拦截器鉴权）；500 兜底"
+							+ "（JWT sub 空白 / JWT_SECRET 缺失 IllegalStateException 等）。"
+							+ " 副作用：Prism OAuth 换票 + 证书同步（第三方）、Redis 令牌缓存与 select_distributor 会话键、"
+							+ "自动开通写库；@AdminLog 成功（data 含 token）写 operator_logs 登录审计（失败吞掉）；无异步。",
+			operationId = "companys.operator.oauth.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "operator oauth 登录请求体（DTO 3 键；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorOauthLoginBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "oauthadmin",
+															summary = "ShopEx OAuth code 登录",
+															value =
+																	"{\"code\":\"prism-auth-code\",\"logintype\":\"oauthadmin\","
+																			+ "\"product_model\":\"platform\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 token（HS256 JWT）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（登录账号异常 / 账号未开通，请联系客服 / 账号已开通 / 请使用授权的账号登录 /"
+								+ " 用户信息错误，checkUserAuth / 登录验证错误 / 请输入token / 请求体不能为空）；"
+								+ "localadmin 账号不存在/密码错误嵌入 403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorOauthLoginSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "换票成功（data.token 为 JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":"
+															+ "\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpZCIsImNvbXBhbnlfaWQiOjEwMH0.signature\"}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "code 空白/Prism 换票失败/账号仍缺失（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"登录账号异常\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-open",
+											summary = "SaaS 且未允许在线开通时账号不存在",
+											value = "{\"data\":{\"message\":\"账号未开通，请联系客服\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-img-token",
+											summary = "img_code 校验级别下未转发 token",
+											value = "{\"data\":{\"message\":\"请输入token\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "含 JWT sub 空白 / JWT_SECRET 缺失（IllegalStateException）等。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1177,7 +1267,8 @@ public class OperatorsController {
 			notFound = true)
 	@AdminLog
 	@PostMapping(value = "/operator/oauth/login", name = "operator oauth登录")
-	public ResponseEntity<ApiResult<Map<String, String>>> login(@FlexibleBody OperatorOauthLoginRequest body) {
+	public ResponseEntity<ApiResult<Map<String, String>>> login(
+			@Parameter(hidden = true) @FlexibleBody OperatorOauthLoginRequest body) {
 		OperatorOauthLoginRequest b = body != null ? body : new OperatorOauthLoginRequest();
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
 		if (StringUtils.hasText(b.getCode())) {
