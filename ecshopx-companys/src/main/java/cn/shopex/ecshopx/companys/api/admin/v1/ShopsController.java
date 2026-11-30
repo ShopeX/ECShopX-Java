@@ -52,6 +52,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingGetSucc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSyncActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsSyncBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsUpdateBodyDoc;
@@ -170,9 +172,119 @@ public class ShopsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "同步微信门店到本地",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。无显式入参；"
+							+ "JWT authorizer_appid 必需（缺失/空白 → HTTP 200 + data.status_code=400"
+							+ "「当前账号未绑定公众号或小程序，请先授权绑定」）。成功 **HTTP 204 无响应体**。"
+							+ "流程：微信门店小程序审核状态校验（0 未提交 / 2 审核中 / 3 审核失败 / 4 管理员拒绝 → 422；"
+							+ "API 失败/errcode 非 0 → 422 查询门店小程序失败.）→ 分页拉取门店列表"
+							+ "（每页 10，至多 100 页）→ 按 poi_id 全局查找 upsert wxshops"
+							+ "（存在则更新并置 company_id 为当前企业；不存在则新增，distributor_id=0）。"
+							+ "副作用：第三方微信 API 调用 + wxshops 批量写入；图片序列化失败 → 422 门店数据序列化失败；"
+							+ "DB 异常未捕获 → 500。"
+							+ "@Activated(shops.sync) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.sync")
+	@ApiResponses({
+		@ApiResponse(responseCode = "204", description = "同步成功，无响应体（ResponseEntity.noContent）。"),
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 仅失败形态：data.message + data.status_code=400（未绑定授权）/"
+								+ " 422（查询门店小程序失败. / 未提交门店小程序申请. / 审核中 / 审核失败(原因) /"
+								+ " 管理员拒绝(原因) / 门店数据序列化失败）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsSyncBizFailEnvelopeDoc.class,
+													CompanysWxShopsSyncActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-unbound-400",
+											summary = "JWT 未绑定 authorizer_appid（嵌入 400）",
+											value =
+													"{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-auditing",
+											summary = "门店小程序审核中（422）",
+											value =
+													"{\"data\":{\"message\":\"门店小程序正在审核中，暂时不能做门店相关操作，请耐心等待.\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-query",
+											summary = "微信 API 失败/errcode 非 0（422）",
+											value = "{\"data\":{\"message\":\"查询门店小程序失败.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.sync】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.sync")
 	@GetMapping(value = "/sync", name = "同步微信门店到本地")
-	public ResponseEntity<Void> syncWxShops(HttpServletRequest request) {
+	public ResponseEntity<Void> syncWxShops(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Object rawAid = jwt.get("authorizer_appid");
