@@ -65,6 +65,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenAdD
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenSliderGetFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenSliderGetRowDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenSliderGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenSliderSaveBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionShopScreenSliderSaveSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -756,9 +758,119 @@ public class ShopScreenController {
 		}
 	}
 
+	@Operation(
+			summary = "保存轮播",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id（JWT）缺失/空白/非数值/≤0 → BadRequestException → 200 嵌入 422「company_id 无效」（类级 badRequest=DINGO_422）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：title/sub_title/style_params/image_list 必填（依次校验 → 422 请填写标题/请填写副标题/请填写样式参数/请选择图片）；"
+							+ "style_params/image_list 接受 JSON 对象/数组或字符串（非法 JSON → 422「JSON 格式无效」）；distributor_id 可选（默认 0，非数字 → 422）；desc_status 可选；company_id/slide_id 仅更新分支可选。"
+							+ "按 company_id + distributor_id 命中已有则更新（不存在 → 422「未查询到更新数据」）、否则新增。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 即保存后的轮播行（8 键）。本方法无 @Activated。",
+			operationId = "distribution.shopscreen.slider.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存轮播入参（@FlexibleBody；title/sub_title/style_params/image_list 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionShopScreenSliderSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"title\":\"示例轮播\",\"sub_title\":\"副标题\",\"style_params\":{\"shape\":\"circle\"},"
+																			+ "\"image_list\":[\"https://cdn.example.com/1.jpg\"],\"distributor_id\":1,\"desc_status\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即保存后的轮播行（8 键）。"
+								+ "失败也走 HTTP 200（plain Dingo {data:{message,status_code}}）：422（company_id 无效 / 请填写标题 / 请填写副标题 / 请填写样式参数 / 请选择图片 / JSON 格式无效 / distributor_id 格式错误 / 未查询到更新数据 / slide_id 格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionShopScreenSliderSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 8 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"slide_id\":1,\"title\":\"示例轮播\",\"sub_title\":\"副标题\","
+															+ "\"company_id\":1,\"distributor_id\":1,\"desc_status\":true,\"image_list\":[],\"style_params\":{\"shape\":\"circle\"}}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "标题必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写标题\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-json",
+											summary = "JSON 格式无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"JSON 格式无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/slider", name = "保存轮播")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveSlider(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeBasicConfig(request, body);
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
