@@ -23,8 +23,21 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysMcpSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysMcpSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.setting.McpSettingRedisService;
 import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -41,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-MCP 设置", description = "公司 MCP 服务开关与端点信息的读取与保存")
 @RestController("companysAdminV1McpSetting")
 @RequestMapping("/api/v1")
 public class McpSettingController {
@@ -54,6 +68,105 @@ public class McpSettingController {
 		this.mcpSettingRedisService = mcpSettingRedisService;
 	}
 
+	@Operation(
+			summary = "获取 MCP 设置",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog 跳过 GET。"
+							+ " @Activated(routeAlias=setting.mcp.get)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " company_id 取自 JWT（属性空/company_id null/非数字 → UnauthorizedException「未登录」；"
+							+ "unauthorized=true 不透传 → 401 包装 code=401001；本控制器不做 ≤0 校验）。"
+							+ " 无显式请求参数；隐含头 X-Forwarded-Proto + X-Forwarded-Host（两者均非空白时作为请求基址，"
+							+ "否则 requestURL 去 URI）用于 mcp_url 回退拼接。"
+							+ " 读 Redis mcpSetting:{companyId}：缺失/读取/解析失败静默归 enabled=false。"
+							+ " 成功 data 恒 3 键：enabled（存储归一：Boolean 原样 / \"1\"/\"true\"/\"yes\" 不分大小写 true /"
+							+ " \"0\"/\"false\"/\"no\" false / 其余含缺失 false）、mcp_url（ecx.mcp.public-base-url 优先，"
+							+ "否则请求基址；去尾 / 后拼 ecx.mcp.path 缺省 /api/mcp）、server_name（恒 ecshopx-admin）。"
+							+ " 无业务 422 形态；401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：Redis 只读；无写库、无第三方网络。",
+			operationId = "companys.mcp.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 3 键 enabled/mcp_url/server_name。"
+								+ "@Activated 失败也走 HTTP 200：data.message + data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysMcpSettingGetSuccessEnvelopeDoc.class,
+													CompanysMcpSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未开启（enabled=false）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":false,"
+															+ "\"mcp_url\":\"https://shop.example.com/api/mcp\",\"server_name\":\"ecshopx-admin\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器「未登录」（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器未登录（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "setting.mcp.get")
 	@GetMapping(value = "/setting/mcp", name = "获取 MCP 设置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMcpSetting(HttpServletRequest request) {
