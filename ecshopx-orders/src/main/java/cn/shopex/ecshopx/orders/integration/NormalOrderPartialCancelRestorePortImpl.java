@@ -18,9 +18,9 @@ package cn.shopex.ecshopx.orders.integration;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
-import cn.shopex.ecshopx.common.order.excard.ExcardInventoryPort;
 import cn.shopex.ecshopx.common.port.order.LimitedTimeSaleQuotaFen;
 import cn.shopex.ecshopx.common.port.order.NormalOrderPartialCancelRestorePort;
+import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
@@ -39,19 +39,19 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final NormalOrdersItemsMapper normalOrdersItemsMapper;
-	private final ExcardInventoryPort excardInventoryPort;
+	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
 	private final PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort;
 	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 
 	public NormalOrderPartialCancelRestorePortImpl(
 			NormalOrdersMapper normalOrdersMapper,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
-			ExcardInventoryPort excardInventoryPort,
+			OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort,
 			PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort,
 			PartialCancelPromotionRestorePort partialCancelPromotionRestorePort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
-		this.excardInventoryPort = excardInventoryPort;
+		this.orderCancelItemStoreRestorePort = orderCancelItemStoreRestorePort;
 		this.pointsmallPartialCancelItemStorePort = pointsmallPartialCancelItemStorePort;
 		this.partialCancelPromotionRestorePort = partialCancelPromotionRestorePort;
 	}
@@ -96,14 +96,19 @@ public class NormalOrderPartialCancelRestorePortImpl implements NormalOrderParti
 				continue;
 			}
 			long itemId = row.getItemId() == null ? 0L : row.getItemId();
-			long distributorId = row.getDistributorId() == null ? 0L : row.getDistributorId();
-			boolean isTotal = Boolean.TRUE.equals(row.getIsTotalStore());
 			String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
 			if (!inIgnoreCase(oc, "seckill", "pointsmall")) {
-				excardInventoryPort.minusItemStore(
+				// ECX-11188/F-235：与整单取消一致，带 store_pool_num 走分池回补
+				orderCancelItemStoreRestorePort.restoreStore(
 						ItemInventoryLineContext.fromOrderLine(
-								companyId, itemId, row.getSupplierId(), distributorId, isTotal, receiptType),
-						-cancelNum);
+								companyId,
+								itemId,
+								row.getSupplierId(),
+								row.getDistributorId(),
+								row.getIsTotalStore(),
+								row.getStorePoolNum() == null ? 0 : row.getStorePoolNum(),
+								receiptType),
+						cancelNum);
 			}
 			if ("pointsmall".equalsIgnoreCase(oc)) {
 				boolean ok =
