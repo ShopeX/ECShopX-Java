@@ -148,6 +148,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingSetSucces
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSupplierItemStartNumSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTradeRateSettingActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTradeRateSettingBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysTradeRateSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingSetActivatedFailEnvelopeDoc;
@@ -1343,14 +1346,141 @@ public class SettingController {
 		return ApiResult.ok(webUrlSettingRedisService.readPayload(companyId));
 	}
 
+	@Operation(
+			summary = "评价状态读写",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。**共享 GET+POST 映射**（同一 handler；springdoc 对 POST 自动去重"
+							+ " operationId 加 _1 后缀；操作级 requestBody 同时出现在 GET 与 POST）。"
+							+ "双通道：query 首个非空白值并入、body 覆盖；query 空白特例：parameterMap 含 rate_status"
+							+ " 但 merge 丢弃空白值时回填原始首值或 \"\"。**键存在且非 null → 写分支**"
+							+ "（归一：Boolean 原值；数值 0→true/非0→false；字符串 \"true\"→true、\"\"→false、"
+							+ "零值数值串→true、其余→false；结构化类型→false；整键覆盖写 Redis"
+							+ " TradeRateSetting:{companyId} 并回显；**序列化/写异常吞掉仍回显**）；"
+							+ "否则读分支（null/空白 → {rate_status:false}；命中对象透传；"
+							+ "**JSON 解析失败 → data 键省略**，响应仅 code/msg）。无 422 业务分支；"
+							+ "Redis 读取异常未捕获 → 500。"
+							+ "@Activated(trade.rate.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "trade.rate.setting.get",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysTradeRateSettingBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "write-true",
+														summary = "写分支：Boolean true → 归一 true",
+														value = "{\"rate_status\":true}"),
+												@ExampleObject(
+														name = "read",
+														summary = "读分支：空体/键缺失",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 读缺省/写回显 {rate_status}"
+								+ "（读命中透传 Map；**读解析失败 data 键省略**）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysTradeRateSettingSuccessEnvelopeDoc.class,
+													CompanysTradeRateSettingActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-read-default",
+											summary = "读分支未设置（缺省 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rate_status\":false}}"),
+									@ExampleObject(
+											name = "success-write-echo",
+											summary = "写分支归一回显",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rate_status\":true}}"),
+									@ExampleObject(
+											name = "success-read-parse-fail",
+											summary = "读解析失败（data 键省略，NON_NULL）",
+											value = "{\"code\":200,\"msg\":\"success\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.rate.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 读取异常（DataAccessException）未捕获也走此形态（写异常被吞掉，不在此列）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.rate.setting.get")
 	@RequestMapping(
 			value = "/traderate/setting",
 			method = {RequestMethod.GET, RequestMethod.POST},
 			name = "评价状态读写")
 	public ApiResult<Object> rateSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		overlayRateStatusFromParameterMap(request, merged);
