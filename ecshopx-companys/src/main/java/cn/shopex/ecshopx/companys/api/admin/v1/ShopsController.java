@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDetailGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.setting.WxShopsSettingGetService;
 import cn.shopex.ecshopx.companys.service.setting.WxShopsSettingSetService;
 import cn.shopex.ecshopx.companys.service.wxshops.WxShopsCreateService;
@@ -267,10 +270,156 @@ public class ShopsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取单个微信门店详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。只读，无副作用。"
+							+ "JWT shop_ids 白名单非空且路径 id 不在其中（含非整数）→ **成功 data=[]（空数组，非错误）**。"
+							+ "路径校验：空白 → 422 errors validation.required；非整数 → validation.integer；"
+							+ "<1 → validation.min.numeric。详情恒 30 键 + 条件 resource_name"
+							+ "（资源包有效：resource_id>0 且 expired_at>当前秒；资源包行缺失 → 422；"
+							+ "无有效资源包时 resource_id 覆盖为 null）。行不存在/company_id 缺失・不可解析・与 JWT 不一致 →"
+							+ " 422「获取门店信息有误，请确认您的门店的ID.」。is_open 归一后恒 true；"
+							+ "qqmapimg 为服务端拼接腾讯地图静态图 URL。"
+							+ "@Activated(shops.detail) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 为详情对象（恒 30 键 + 条件"
+								+ " resource_name）或 []（白名单拦截）。业务失败也走 HTTP 200：data.message +"
+								+ " data.status_code=422（路径校验伴 errors；获取门店信息有误，请确认您的门店的ID. /"
+								+ " resource_id={rid}的资源包不存在！）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsDetailGetSuccessEnvelopeDoc.class,
+													CompanysWxShopsDetailGetBizFailEnvelopeDoc.class,
+													CompanysWxShopsDetailGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-detail",
+											summary = "详情（无有效资源包：resource_id 覆盖 null，无 resource_name）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"wx_shop_id\":101,\"map_poi_id\":\"1234567890\","
+															+ "\"store_name\":\"示例门店\",\"poi_id\":\"123456789\","
+															+ "\"lng\":\"121.473701\",\"lat\":\"31.230416\","
+															+ "\"address\":\"上海市黄浦区示例路100号\",\"category\":\"生活服务\","
+															+ "\"pic_list\":[\"https://example.com/shop-1.jpg\"],"
+															+ "\"contract_phone\":\"021-12345678\",\"distributor_id\":0,"
+															+ "\"hour\":\"09:00-21:00\",\"add_type\":3,\"credential\":null,"
+															+ "\"company_name\":null,\"qualification_list\":null,\"card_id\":null,"
+															+ "\"status\":5,\"errmsg\":null,\"company_id\":100,"
+															+ "\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"resource_id\":null,\"expired_at\":null,\"is_domestic\":1,"
+															+ "\"country\":\"中国\",\"city\":\"上海\",\"is_direct_store\":1,"
+															+ "\"is_open\":true,"
+															+ "\"qqmapimg\":\"http://apis.map.qq.com/ws/staticmap/v2/?key=&size=500x249&zoom=16"
+															+ "&center=31.230416,121.473701&markers=color:blue|label:A|31.230416,121.473701\"}}"),
+									@ExampleObject(
+											name = "success-resource",
+											summary = "有效资源包（第 31 键 resource_name 出现）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"wx_shop_id\":101,"
+															+ "\"resource_id\":5,\"expired_at\":4701945600,"
+															+ "\"resource_name\":\"门店资源包\",\"company_id\":100}}"),
+									@ExampleObject(
+											name = "success-whitelist-empty",
+											summary = "JWT shop_ids 白名单拦截（成功 data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-path-integer",
+											summary = "wx_shop_id 非整数（422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取门店详情出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"wx_shop_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "门店不存在/归属不一致（422）",
+											value =
+													"{\"data\":{\"message\":\"获取门店信息有误，请确认您的门店的ID.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.detail")
 	@GetMapping(value = "/{wx_shop_id}", name = "获取单个微信门店详情")
 	public ResponseEntity<ApiResult<Object>> getWxShopsDetail(
-			HttpServletRequest request, @PathVariable("wx_shop_id") String wxShopIdPath) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"微信门店自增 id（trim 后 Long.parseLong，须整数且 ≥1；空白 → 422 errors"
+									+ " validation.required；非整数 → validation.integer；<1 → validation.min.numeric；"
+									+ "JWT shop_ids 白名单非空且不在其中（含非整数）→ 成功 data=[]）",
+					required = true,
+					example = "101",
+					schema = @Schema(type = "string"))
+			@PathVariable("wx_shop_id") String wxShopIdPath) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		List<Long> allowed = wxShopsJwtShopIdWhitelist.allowedShopIds(jwt.get("shop_ids"));
