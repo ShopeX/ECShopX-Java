@@ -116,6 +116,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCo
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAftersalesListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAftersalesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeSuccessEnvelopeDoc;
@@ -3188,16 +3190,162 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "获取可退货店铺列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "GET query（全可选，String）：distributor_id（默认 0；>0 时校验店铺存在，不存在 → 200 嵌入 422「店铺不存在或无效」，并排除自身、page=1 置顶当前店铺）、"
+							+ "merchant_id（默认 0；>0 按商户过滤且行移除 merchant_name）、is_selected（1/true 已选模式，仅关联店铺；置顶需 offline_aftersales_self≠0）、"
+							+ "distributor_name（名称模糊）、page（默认 1）/pageSize（默认 10，非法回落默认）。"
+							+ "公司不存在/禁用 → ForbiddenException → 200 嵌入 403（Dingo）。过滤 is_valid=true、offline_aftersales_other=1。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list（复用管理端门店行 89 键）/total_count（int，含置顶行）。"
+							+ "只读查询。@Activated(distributor.aftersales.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.aftersales.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（门店行 89 键）/total_count。"
+								+ "店铺不存在/无效：Dingo data.status_code=422。公司未激活：data.status_code=403。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionAftersalesListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionAftersalesListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 2 键；行复用门店行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"distributor_id\":1,\"name\":\"示例店铺\","
+															+ "\"store_name\":\"示例店铺\",\"selfDeliveryRule\":{}}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "distributor_id 店铺不存在（Dingo 嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺不存在或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.aftersales.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.aftersales.list")
 	@GetMapping(value = "/distributors/aftersales", name = "获取可退货店铺列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOtherOfflineAftersalesDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdParam,
-			@RequestParam(value = "merchant_id", required = false, defaultValue = "0") String merchantIdParam,
-			@RequestParam(value = "is_selected", required = false, defaultValue = "0") String isSelected,
-			@RequestParam(value = "distributor_name", required = false) String distributorName,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageParam,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "distributor_id",
+							required = false,
+							description = "当前店铺 ID（默认 0；>0 校验存在，不存在 → 422；排除自身并在 page=1 置顶）",
+							schema = @Schema(type = "string", defaultValue = "0"),
+							example = "1")
+					@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdParam,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "merchant_id",
+							required = false,
+							description = "商户 ID 过滤（默认 0；>0 按商户过滤且行移除 merchant_name）",
+							schema = @Schema(type = "string", defaultValue = "0"),
+							example = "0")
+					@RequestParam(value = "merchant_id", required = false, defaultValue = "0") String merchantIdParam,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "is_selected",
+							required = false,
+							description = "已选模式（1/true 仅关联店铺；置顶需 offline_aftersales_self≠0）",
+							schema = @Schema(type = "string", defaultValue = "0"),
+							example = "0")
+					@RequestParam(value = "is_selected", required = false, defaultValue = "0") String isSelected,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "distributor_name",
+							required = false,
+							description = "店铺名称模糊过滤",
+							schema = @Schema(type = "string"),
+							example = "示例")
+					@RequestParam(value = "distributor_name", required = false) String distributorName,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "page",
+							required = false,
+							description = "页码（默认 1；非法回落 1）",
+							schema = @Schema(type = "string", defaultValue = "1"),
+							example = "1")
+					@RequestParam(value = "page", required = false, defaultValue = "1") String pageParam,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "pageSize",
+							required = false,
+							description = "每页条数（默认 10；非法回落 10）",
+							schema = @Schema(type = "string", defaultValue = "10"),
+							example = "10")
+					@RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeParam) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
