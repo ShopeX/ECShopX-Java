@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataForbiddenE
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeDeliveryStaffDataActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeDeliveryStaffDataBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeDeliveryStaffDataExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeDeliveryStaffDataExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeDeliveryStaffDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.service.DatacubeShopRoutePermissionService;
 import cn.shopex.ecshopx.datacube.service.deliverystaff.AdminDeliveryStaffDataExportParamBuilder;
@@ -346,15 +348,134 @@ public class DeliveryStaffDataController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "获取配送员统计导出",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（datacube.deliverystaff.data.export）失败 → 403 嵌入。"
+							+ "**成功为 Dingo 信封仅 data 键（无 code/msg）**，data 恒 1 键 status=true（仅表示已受理）。"
+							+ "start/end 为 **epoch 秒**：空白/非数值 → 当天 00:00:00/23:59:59（Asia/Shanghai）；"
+							+ "start>end → 200 嵌入 422 结束日期要大于等于开始日期。本端点不接受 year/month/day/page/pageSize/is_sort。"
+							+ "delivery_staff_name/mobile trim 过滤；merchant_id/distributor_id 非数值忽略/归 0。"
+							+ "副作用：缺省异步入队导出任务（文件异步生成）；"
+							+ "datacube.cron.delivery-staff-export.sync-inline=true 时同步内联 CSV 导出。"
+							+ "全部入参为 String，无类型不匹配/业务 400 分支。"
+							+ "@Activated(datacube.deliverystaff.data.export) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "datacube.deliverystaff.data.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：Dingo 信封仅 data 键，data 恒 1 键 status=true（已受理导出）。"
+								+ "失败也走 HTTP 200：data.status_code=422（结束日期要大于等于开始日期）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeDeliveryStaffDataExportSuccessEnvelopeDoc.class,
+													DatacubeDeliveryStaffDataExportActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已受理导出（恒 status=true）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-range",
+											summary = "start>end（嵌入 422）",
+											value = "{\"data\":{\"message\":\"结束日期要大于等于开始日期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【datacube.deliverystaff.data.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/同步内联导出或入队异常/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "datacube.deliverystaff.data.export")
 	@GetMapping(value = "/Deliverystaffdata/export", name = "获取配送员统计导出")
 	public ResponseEntity<Map<String, Object>> exportDeliverystaffdata(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "配送员姓名（trim 后模糊过滤）", schema = @Schema(type = "string"))
 			@RequestParam(name = "delivery_staff_name", required = false) String deliveryStaffName,
+			@Parameter(description = "配送员手机号（trim 后过滤）", schema = @Schema(type = "string"))
 			@RequestParam(name = "delivery_staff_mobile", required = false) String deliveryStaffMobile,
+			@Parameter(description = "商户 id（String→Long，非数值忽略）", schema = @Schema(type = "string"))
 			@RequestParam(name = "merchant_id", required = false) String merchantIdQuery,
+			@Parameter(description = "分销员 id（String→Long，非数值归 0；>0 时过滤）", schema = @Schema(type = "string"))
 			@RequestParam(name = "distributor_id", required = false) String distributorIdQuery,
+			@Parameter(
+					description = "开始时间（**epoch 秒**；空白/非数值 → 当天 00:00:00 Asia/Shanghai）",
+					schema = @Schema(type = "string", example = "1700000000"))
 			@RequestParam(name = "start", required = false) String startRaw,
+			@Parameter(
+					description = "结束时间（**epoch 秒**；空白/非数值 → 当天 23:59:59 Asia/Shanghai；须 ≥start）",
+					schema = @Schema(type = "string", example = "1700086399"))
 			@RequestParam(name = "end", required = false) String endRaw) {
 		Map<String, Object> user = requireOperatorUser(request);
 		long companyId = requireActiveCompanyId(user);
