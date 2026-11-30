@@ -42,6 +42,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionRelTagSuccess
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagCreateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionTagListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.service.DistributorMenuPermissionService;
@@ -361,9 +363,120 @@ public class DistributorTagsController {
 		return body != null ? body : new LinkedHashMap<>();
 	}
 
+	@Operation(
+			summary = "删除店铺标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 公司不存在/禁用 → 200 嵌入 403；路由（distributor.tag.delete）/越权 → 403/422。"
+							+ "路径 tagId（String，tryParseTagId）：无效 → no-op 仍 status:true；有效 → 按 company_id + tag_id 删除 distributor_tags 行。"
+							+ "delete DataIntegrityViolationException → ResourceException「数据保存失败」→ 200 嵌入 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用：删除标签行；写操作日志（log_type=operator）。@Activated(distributor.tag.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.tag.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（路径 id 无效亦 no-op 成功）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（数据保存失败）/ 403（未激活或者被禁止登入・您没有此操作的权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionTagDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionTagDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "数据完整性冲突（嵌入 422）",
+											value = "{\"data\":{\"message\":\"数据保存失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.tag.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.tag.delete")
 	@DeleteMapping(value = "/tag/{tagId}", name = "删除店铺标签")
-	public ResponseEntity<?> deleteTag(HttpServletRequest request, @PathVariable("tagId") String tagId) {
+	public ResponseEntity<?> deleteTag(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "tagId",
+							required = true,
+							description = "标签 ID（数字字符串；无效 → no-op 仍 status:true）",
+							example = "3",
+							schema = @Schema(type = "string"))
+					@PathVariable("tagId") String tagId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
