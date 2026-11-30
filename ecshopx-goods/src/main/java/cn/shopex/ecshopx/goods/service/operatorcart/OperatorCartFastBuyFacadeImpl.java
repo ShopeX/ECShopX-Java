@@ -73,9 +73,9 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
 		// ECX-11190/F-236：立即下单云仓可购门禁从旧 is_platform_store_buy 改为规则线下仓库开关
 		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId, productModel, itemInfo);
-		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
-		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
-		OperatorFastBuyStockValidator.validate(shopStock, platformStock, (int) Math.min(num, Integer.MAX_VALUE));
+		int[] pools = resolveFastBuyStockPools(companyId, distributorId, itemId, productModel, sku, itemInfo);
+		OperatorFastBuyStockValidator.validate(
+				pools[0], pools[1], (int) Math.min(num, Integer.MAX_VALUE));
 
 		Map<String, Object> existing = operatorShopFastBuyRedisService.get(companyId, operatorId, distributorId);
 		Map<String, Object> row = new LinkedHashMap<>();
@@ -112,12 +112,13 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 		OperatorCartSkuRowDto sku =
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
 		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
-		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
-		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
+		int[] pools = resolveFastBuyStockPools(companyId, distributorId, itemId, productModel, sku, itemInfo);
+		int shopStock = pools[0];
+		int platformStock = pools[1];
 		if (isSubmit) {
 			OperatorFastBuyStockValidator.validate(shopStock, platformStock, (int) Math.min(num, Integer.MAX_VALUE));
 		}
-		itemInfo.put("store", Math.max(intVal(itemInfo.get("store")), platformStock));
+		itemInfo.put("store", platformStock > 0 && shopStock <= 0 ? platformStock : Math.max(shopStock, platformStock));
 
 		List<Map<String, Object>> cartRowMaps = new ArrayList<>();
 		Map<String, Object> cartRow = new LinkedHashMap<>();
@@ -158,9 +159,32 @@ public class OperatorCartFastBuyFacadeImpl implements OperatorCartFastBuyFacade 
 				operatorCartSkuLoadFacade.resolveSkuForOperatorCartAdd(companyId, distributorId, itemId, productModel);
 		Map<String, Object> itemInfo = skuToItemInfo(sku, productModel);
 		assertFastBuyWarehouseAllowed(companyId, distributorId, itemId, productModel, itemInfo);
+		int[] pools = resolveFastBuyStockPools(companyId, distributorId, itemId, productModel, sku, itemInfo);
+		OperatorFastBuyStockValidator.validate(pools[0], pools[1], (int) Math.min(num, Integer.MAX_VALUE));
+	}
+
+	/** @return int[2]：门店池、仓库池（standard 线下规则；其余 legacy 口径） */
+	private int[] resolveFastBuyStockPools(
+			long companyId,
+			long distributorId,
+			long itemId,
+			String productModel,
+			OperatorCartSkuRowDto sku,
+			Map<String, Object> itemInfo) {
+		if (productModel != null && "standard".equalsIgnoreCase(productModel)) {
+			int shopStock = Math.max(0, sku.getStore());
+			int warehouseStock = 0;
+			if (shopStock <= 0
+					&& inventoryRuleOverrideService
+							.getOfflineEffectiveSource(companyId, distributorId, itemId)
+							.offlineWarehouseSellable()) {
+				warehouseStock = Math.max(0, sku.getWarehouseStore());
+			}
+			return new int[] {shopStock, warehouseStock};
+		}
 		int platformStock = OnsalePlatformStoreSupport.resolvePlatformStoreForSkuRow(itemInfo);
 		int shopStock = resolveShopStockForFastBuy(distributorId, productModel, itemInfo);
-		OperatorFastBuyStockValidator.validate(shopStock, platformStock, (int) Math.min(num, Integer.MAX_VALUE));
+		return new int[] {shopStock, platformStock};
 	}
 
 	/**

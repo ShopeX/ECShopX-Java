@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.distribution.service.DistributorPlatformStoreBuyGateSer
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsListSkuSpecApplier;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsRelListCoreService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsAttrListRepository;
@@ -76,6 +77,7 @@ public class GoodsItemsListFacadeService {
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
 	private final DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService;
 	private final DistributorItemsRelListCoreService distributorItemsRelListCoreService;
+	private final InventoryRuleOverrideService inventoryRuleOverrideService;
 	private final LangueProperties langueProperties;
 
 	public GoodsItemsListFacadeService(ItemsListQueryRepository itemsListQueryRepository,
@@ -92,6 +94,7 @@ public class GoodsItemsListFacadeService {
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
 			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
 			DistributorItemsRelListCoreService distributorItemsRelListCoreService,
+			InventoryRuleOverrideService inventoryRuleOverrideService,
 			LangueProperties langueProperties) {
 		this.itemsListQueryRepository = itemsListQueryRepository;
 		this.supplierItemsListQueryRepository = supplierItemsListQueryRepository;
@@ -113,6 +116,7 @@ public class GoodsItemsListFacadeService {
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
 		this.distributorPlatformStoreBuyGateService = distributorPlatformStoreBuyGateService;
 		this.distributorItemsRelListCoreService = distributorItemsRelListCoreService;
+		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
 		this.langueProperties = langueProperties;
 	}
 
@@ -275,11 +279,19 @@ public class GoodsItemsListFacadeService {
 			distributorItemsRelListCoreService.applyDistributorSkuReplace(
 					companyId, onsaleDistributorId, rows, true);
 		}
-		boolean exposePlatformStore =
-				!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
-						&& onsaleDistributorId > 0L
-						&& distributorPlatformStoreBuyGateService.isEnabled(companyId, onsaleDistributorId);
-		OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, exposePlatformStore);
+		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
+		boolean offlineWarehouseListEnabled = false;
+		boolean exposePlatformStore = false;
+		if (ruleConsumer && onsaleDistributorId > 0L) {
+			OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
+					companyId, onsaleDistributorId, rows, inventoryRuleOverrideService);
+			offlineWarehouseListEnabled = inventoryRuleOverrideService.offlineWarehouseEnabledForOnsaleList(companyId);
+		} else if (onsaleDistributorId > 0L) {
+			exposePlatformStore =
+					!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
+							&& distributorPlatformStoreBuyGateService.isEnabled(companyId, onsaleDistributorId);
+			OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, exposePlatformStore);
+		}
 
 		LinkedHashMap<String, Object> filterInternal = new LinkedHashMap<>(p);
 		if (!usePlatformItemsTable) {
@@ -291,7 +303,11 @@ public class GoodsItemsListFacadeService {
 		out.put("warning_store", warningStore);
 		out.put("filter", GoodsItemsListResponseFilterBuilder.build(querySnap, filterInternal, true));
 		if (onsaleDistributorId > 0L) {
-			out.put("is_platform_store_buy", exposePlatformStore);
+			if (ruleConsumer) {
+				out.put("offline_warehouse_enabled", offlineWarehouseListEnabled);
+			} else {
+				out.put("is_platform_store_buy", exposePlatformStore);
+			}
 		}
 		return out;
 	}

@@ -21,7 +21,6 @@ import cn.shopex.ecshopx.common.operatorcart.OperatorCartDataListFacade;
 import cn.shopex.ecshopx.common.operatorcart.OperatorCartFastBuyFacade;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCheckoutCartPort;
-import cn.shopex.ecshopx.distribution.service.DistributorPlatformStoreBuyGateService;
 import cn.shopex.ecshopx.goods.service.cart.wxapp.CheckoutCartLogisticsSupplierStoreClampService;
 import cn.shopex.ecshopx.goods.service.cart.wxapp.WxappH5CartListService;
 import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendCheckoutMergeService;
@@ -46,8 +45,6 @@ public class OrderCheckoutCartPortImpl implements OrderCheckoutCartPort {
 
 	private final OperatorCartFastBuyFacade operatorCartFastBuyFacade;
 
-	private final DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService;
-
 	private final WxappH5CartListService wxappH5CartListService;
 
 	private final StringRedisTemplate stringRedisTemplate;
@@ -57,13 +54,11 @@ public class OrderCheckoutCartPortImpl implements OrderCheckoutCartPort {
 	public OrderCheckoutCartPortImpl(
 			OperatorCartDataListFacade operatorCartDataListFacade,
 			OperatorCartFastBuyFacade operatorCartFastBuyFacade,
-			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
 			WxappH5CartListService wxappH5CartListService,
 			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate stringRedisTemplate,
 			ObjectMapper objectMapper) {
 		this.operatorCartDataListFacade = operatorCartDataListFacade;
 		this.operatorCartFastBuyFacade = operatorCartFastBuyFacade;
-		this.distributorPlatformStoreBuyGateService = distributorPlatformStoreBuyGateService;
 		this.wxappH5CartListService = wxappH5CartListService;
 		this.stringRedisTemplate = stringRedisTemplate;
 		this.objectMapper = objectMapper;
@@ -79,7 +74,6 @@ public class OrderCheckoutCartPortImpl implements OrderCheckoutCartPort {
 		boolean fastBuy = "fastbuy".equals(stringVal(pr.get("cart_type")));
 		Map<String, Object> cart;
 		if (fastBuy) {
-			distributorPlatformStoreBuyGateService.assertShopadminPlatformStoreBuyAllowed(companyId, distributorId);
 			operatorCartFastBuyFacade.revalidateFastBuyPlatformStock(companyId, operatorId, distributorId);
 			cart = operatorCartFastBuyFacade.getFastBuyCartDataList(
 					companyId, operatorId, distributorId, userId, true);

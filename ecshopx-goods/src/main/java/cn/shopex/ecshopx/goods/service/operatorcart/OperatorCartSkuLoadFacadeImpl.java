@@ -328,6 +328,32 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			return dto;
 		}
 
+		if (productModel != null && "standard".equalsIgnoreCase(productModel)) {
+			dto.setIsTotalStore(null);
+			dto.setWarehouseStore(Math.max(0, localStore));
+			LambdaQueryWrapper<DistributorItems> dw = new LambdaQueryWrapper<>();
+			dw.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId)
+					.eq(DistributorItems::getItemId, itemId);
+			DistributorItems di = distributorItemsMapper.selectOne(dw);
+			if (di != null) {
+				if (di.getPrice() != null && di.getPrice() > 0) {
+					long p = di.getPrice();
+					dto.setUnitPriceFen(p > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) p);
+				}
+				int shopStore = di.getStore() != null ? Math.max(0, di.getStore().intValue()) : 0;
+				dto.setDistributorStore(shopStore);
+				if (Boolean.FALSE.equals(di.getIsCanSale())) {
+					dto.setStore(0);
+					return dto;
+				}
+				dto.setStore(shopStore);
+				return dto;
+			}
+			dto.setStore(0);
+			dto.setDistributorStore(0);
+			return dto;
+		}
+
 		LambdaQueryWrapper<DistributorItems> dw = new LambdaQueryWrapper<>();
 		dw.eq(DistributorItems::getCompanyId, companyId).eq(DistributorItems::getDistributorId, distributorId)
 				.eq(DistributorItems::getItemId, itemId);

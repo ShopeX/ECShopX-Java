@@ -208,6 +208,16 @@ public class InventoryRuleOverrideService {
 	}
 
 	/**
+	 * POS onsale 列表级「线下仓库库存」开关：读公司全局规则（行级仍按 {@link #getOfflineEffectiveSource}）。
+	 */
+	public boolean offlineWarehouseEnabledForOnsaleList(long companyId) {
+		InventoryRuleGlobal global = inventoryRuleGlobalMapper.selectOne(
+				new LambdaQueryWrapper<InventoryRuleGlobal>()
+						.eq(InventoryRuleGlobal::getCompanyId, companyId));
+		return global != null && Boolean.TRUE.equals(global.getOfflineWarehouseEnabled());
+	}
+
+	/**
 	 * 批量生效来源解析（列表/详情多 SKU 用，ECX-11188）：
 	 * 商品关联规则（且门店在规则内）> 全商品规则（且门店在规则内）> 全局。
 	 */
