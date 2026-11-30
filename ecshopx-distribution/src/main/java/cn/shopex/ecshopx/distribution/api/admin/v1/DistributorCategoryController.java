@@ -29,7 +29,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryCreateBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryResourceFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.service.DistributorCategoryService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
@@ -39,6 +42,7 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -248,9 +252,134 @@ public class DistributorCategoryController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "新增店铺分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级无 @DingoResponse** → readCompanyId JWT 属性非 Map → 真实 401 平铺 {code:401,msg:未登录}。"
+							+ "company_id 非数值 → 500；公司不存在/禁用 → 真实 403 平铺 {code:403,msg:未激活或者被禁止登入}。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：仅读取 category_name（必填，trim 后非空；"
+							+ "空/空白 → HTTP 200 {data:{message:请填写店铺分类名称,status_code:422}}）。"
+							+ "双通道：JSON content-type 时 mergeInput 先取请求参数（query/form）再 putAll(body)（body 优先），category_name 同名 query 与 body 等价。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 直接为分类行（恒 6 键）**，非列表包装。"
+							+ "副作用：@Transactional 插入 distribution_distributor_category；category_code=4 随机字节→8 位大写十六进制；"
+							+ "created/updated=当前 Unix 秒；DataIntegrityViolationException → ResourceException「数据保存失败」→ 真实 422 平铺 {code:422,msg}。"
+							+ "本方法无 @Activated。",
+			operationId = "distribution.category.create",
+			requestBody =
+					@RequestBody(
+							required = false,
+							description = "新增分类入参（@FlexibleBody；category_name 必填，亦可经同名 query 传入）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionCategoryCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"category_name\":\"服装\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 直接为分类行（6 键见 DistributionCategoryListRow）。"
+								+ "category_name 空/空白也走 HTTP 200：data.status_code=422（请填写店铺分类名称）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCategoryCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新建分类行（6 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"category_id\":1,\"company_id\":1,"
+															+ "\"category_name\":\"服装\",\"category_code\":\"DC123456\","
+															+ "\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "category_name 空/空白（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"请填写店铺分类名称\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器 Dingo 信封（无 code 键）；"
+								+ "控制器 JWT 属性非 Map（类级无 @DingoResponse）→ 平铺 ApiResult {code:401,msg:未登录}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DistributionCategoryUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器/拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（平铺 code=401）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403 平铺 ApiResult（NON_NULL，data 省略）：AdminAuth 拦截器 checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」；或公司不存在/禁用 →「未激活或者被禁止登入」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "forbidden-interceptor",
+											value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"),
+									@ExampleObject(
+											name = "forbidden-company",
+											value = "{\"code\":403,\"msg\":\"未激活或者被禁止登入\"}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422 平铺 ApiResult（类级无 @DingoResponse，ResourceException ann==null）："
+								+ "插入违反数据完整性（DataIntegrityViolationException）→「数据保存失败」。NON_NULL data 省略。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionCategoryResourceFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "resource-fail",
+												value = "{\"code\":422,\"msg\":\"数据保存失败\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/category", name = "新增店铺分类")
 	public ResponseEntity<?> createCategory(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyId(request);
 		companysActivationService.assertShopOperatorCompanyActive(companyId);
 		Map<String, Object> merged = mergeInput(request, body);
