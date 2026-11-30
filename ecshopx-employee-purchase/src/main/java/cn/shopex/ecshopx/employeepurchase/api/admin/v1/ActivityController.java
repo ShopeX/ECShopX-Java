@@ -85,6 +85,8 @@ import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityEndSuccessEnv
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityIfShareStoreSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityItemListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.ActivityItemListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -192,19 +194,163 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "获取活动商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id 缺失/≤0 → ForbiddenException → 200 嵌入 403「未激活」（类级 resource=DINGO）。"
+							+ "9 个 query 参数：activity_id 必填（缺失 → 422「活动ID必填」）；page/pageSize 必填（空白/非数字/<1 → 422「分页参数错误」；pageSize>100 → 422「每页显示数量最大100」）；"
+							+ "main_cat_id（多值取最后一个）/category（含子级）/item_name/item_bn/shelf_status 可选过滤；distributor_id 默认 0（>0 时头行 store 覆写为分销库存）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（去重 goods 总数）+ list（按 goods_id 分组头行；多规格头行含 spec_items/total_item_spec/item_spec_desc；total_count=0 或翻页越界 → list=[]）。"
+							+ "副作用：无写库（只读查询）。@Activated(employeepurchase.activity.items.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.activity.items.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（头行 22 基础列 + 多规格 item_spec_desc/spec_items/total_item_spec）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（活动ID必填 / 分页参数错误 / 每页显示数量最大100）/ 403（未激活，company_id 缺失/≤0）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ActivityItemListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													ActivityItemListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（多规格头行含 spec_items）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"activity_id\":1,\"item_id\":100,\"goods_id\":50,\"company_id\":1,"
+															+ "\"activity_price\":1000,\"activity_store\":99,\"limit_fee\":0,\"limit_num\":0,"
+															+ "\"sort\":0,\"shelf_status\":1,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"item_name\":\"示例商品\",\"goods_bn\":\"SPU001\",\"item_bn\":\"SKU001\",\"nospec\":\"false\","
+															+ "\"store\":99,\"price\":2000,\"pics\":[\"https://cdn.example.com/a.jpg\"],"
+															+ "\"default_item_id\":100,\"is_medicine\":0,\"is_prescription\":0,"
+															+ "\"item_spec_desc\":\"红色,XL\",\"total_item_spec\":2,\"spec_items\":[{"
+															+ "\"item_id\":100,\"goods_id\":50,\"item_bn\":\"SKU001\",\"nospec\":\"false\","
+															+ "\"activity_price\":1000,\"store\":99,\"price\":2000,\"item_spec_desc\":\"红色,XL\"}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activity-id",
+											summary = "活动ID必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页参数错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.activity.items.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.activity.items.list")
 	@GetMapping(value = "/employeepurchase/activity/items", name = "获取活动商品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityItemList(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) Long activityId,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam,
-			@RequestParam(value = "main_cat_id", required = false) List<Long> mainCatId,
-			@RequestParam(value = "category", required = false) Long category,
-			@RequestParam(value = "item_name", required = false) String itemName,
-			@RequestParam(value = "item_bn", required = false) String itemBn,
-			@RequestParam(value = "shelf_status", required = false) Integer shelfStatus,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "activity_id", required = true,
+					description = "活动 ID（必填；缺失 → 422「活动ID必填」）",
+					schema = @Schema(type = "integer", format = "int64"), example = "1")
+					@RequestParam(value = "activity_id", required = false) Long activityId,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+					description = "页码（必填，≥1；空白/非数字/<1 → 422「分页参数错误」）",
+					schema = @Schema(type = "string"), example = "1")
+					@RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+					description = "每页条数（必填，1-100；>100 → 422「每页显示数量最大100」）",
+					schema = @Schema(type = "string"), example = "20")
+					@RequestParam(value = "pageSize", required = false) String pageSizeParam,
+			@Parameter(in = ParameterIn.QUERY, name = "main_cat_id", required = false,
+					description = "主分类 ID（可多值，取最后一个元素生效）")
+					@RequestParam(value = "main_cat_id", required = false) List<Long> mainCatId,
+			@Parameter(in = ParameterIn.QUERY, name = "category", required = false,
+					description = "销售分类 ID（含子级递归过滤）",
+					schema = @Schema(type = "integer", format = "int64"), example = "1")
+					@RequestParam(value = "category", required = false) Long category,
+			@Parameter(in = ParameterIn.QUERY, name = "item_name", required = false,
+					description = "商品名称模糊过滤", schema = @Schema(type = "string"), example = "示例")
+					@RequestParam(value = "item_name", required = false) String itemName,
+			@Parameter(in = ParameterIn.QUERY, name = "item_bn", required = false,
+					description = "商品编号过滤", schema = @Schema(type = "string"), example = "SKU001")
+					@RequestParam(value = "item_bn", required = false) String itemBn,
+			@Parameter(in = ParameterIn.QUERY, name = "shelf_status", required = false,
+					description = "上下架过滤：1 上架，0 下架",
+					schema = @Schema(type = "integer", format = "int32"), example = "1")
+					@RequestParam(value = "shelf_status", required = false) Integer shelfStatus,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "分销商 ID（默认 0；>0 时头行 store 覆写为分销库存）",
+					schema = @Schema(type = "integer", format = "int64", defaultValue = "0"), example = "0")
+					@RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
