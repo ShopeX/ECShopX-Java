@@ -26,10 +26,14 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.service.protocol.ShopProtocolSetService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolSetBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolSetSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -70,10 +74,158 @@ public class ProtocolController {
 		this.shopProtocolSetService = shopProtocolSetService;
 	}
 
+	@Operation(
+			summary = "更新协议信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。双通道：query/form 参数首值并入、"
+							+ "body 覆盖。仅读 country_code/data 两键，其余键忽略。data 必填非空数组，元素为对象或"
+							+ " JSON 对象字符串；每行 type 必填非空白（不校验枚举）。member_logout 行含日期键时校验："
+							+ "null/\"\"/\"0\" 归当天，更新/生效日期不得早于当天、生效不得早于更新。"
+							+ "save_type trim == \"draft\" → 草稿保存（type_draft 字段，无 digest/日志）；"
+							+ "否则正式保存（重置 type_draft 为 \"[]\"，写 content 的 MD5 digest，digest 变化时插"
+							+ " protocol_update_log）。member_logout_config 仅写 type/title/new_rights。"
+							+ "副作用：Redis hash 写入 + 条件 DB 日志；Redis 写异常/序列化失败未捕获 → 500。"
+							+ "@Activated(shops.protocol.put) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.protocol.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															implementation =
+																	CompanysShopProtocolSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "formal",
+														summary = "正式保存注册协议（重置草稿、写 digest、条件日志）",
+														value =
+																"{\"country_code\":\"zh-CN\",\"data\":[{"
+																		+ "\"type\":\"member_register\",\"title\":\"注册协议\","
+																		+ "\"content\":\"<p>注册协议内容</p>\","
+																		+ "\"update_date\":\"2026-01-01\","
+																		+ "\"take_effect_date\":\"2026-01-01\"}]}"),
+												@ExampleObject(
+														name = "draft",
+														summary = "草稿保存注销协议（save_type=draft，不写 digest/日志）",
+														value =
+																"{\"data\":[{\"type\":\"member_logout\",\"title\":\"注销协议\","
+																		+ "\"content\":\"<p>草稿内容</p>\",\"update_date\":\"2026-03-01\","
+																		+ "\"take_effect_date\":\"2026-03-01\",\"save_type\":\"draft\"}]}"),
+												@ExampleObject(
+														name = "logout-config",
+														summary = "注销提示配置（仅 type/title/new_rights 生效）",
+														value =
+																"{\"data\":[{\"type\":\"member_logout_config\","
+																		+ "\"title\":\"订单完成之前，无法注销会员。如有疑问，请联系客服\","
+																		+ "\"new_rights\":\"1\"}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（协议格式有误！ / 协议类型必填！ / 更新日期不能大于生效日期 /"
+								+ " 更新日期不能小于当前日期 / 生效日期不能小于当前日期）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShopProtocolSetSuccessEnvelopeDoc.class,
+													CompanysShopProtocolSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "data 缺失/非数组/空数组/元素非法（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"协议格式有误！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type-required",
+											summary = "行内 type 缺失/空白",
+											value = "{\"data\":{\"message\":\"协议类型必填！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-date-order",
+											summary = "member_logout 生效日期早于更新日期",
+											value = "{\"data\":{\"message\":\"更新日期不能大于生效日期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.protocol.put】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 写异常（DataAccessException）与序列化失败（IllegalStateException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.protocol.put")
 	@PutMapping(value = "/protocol", name = "更新协议信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> set(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		Enumeration<String> names = request.getParameterNames();
 		while (names.hasMoreElements()) {
