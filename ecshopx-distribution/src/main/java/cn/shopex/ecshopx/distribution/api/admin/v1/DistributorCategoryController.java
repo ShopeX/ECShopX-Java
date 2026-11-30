@@ -24,9 +24,24 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionCategoryUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.service.DistributorCategoryService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -43,6 +58,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "管理端-店铺分类", description = "店铺分类列表、详情、新增、更新与删除（distribution distributor category）")
 @AdminAuth
 @ShopLog
 @RestController("distributionAdminV1DistributorCategory")
@@ -61,10 +77,151 @@ public class DistributorCategoryController {
 		this.distributorCategoryService = distributorCategoryService;
 	}
 
+	@Operation(
+			summary = "获取店铺分类列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级无 @DingoResponse** → 控制器 readCompanyId JWT 属性非 Map → UnauthorizedException →"
+							+ " 真实 401 平铺 {code:401,msg:未登录}（区别于过滤器 Dingo 401）。"
+							+ "company_id 非数值 → NumberFormatException → 500；公司不存在/禁用 → ForbiddenException →"
+							+ " 真实 403 平铺 {code:403,msg:未激活或者被禁止登入}。"
+							+ "page/pageSize **业务必填**（query，手动从 parameterMap 读取，非 @RequestParam）：缺键 → HTTP 200"
+							+ " {data:{message:请填写页码/请填写每页长度,status_code:422}}；值空/「0」/非数值 → 缺省 page=1、pageSize=20；"
+							+ "(page-1)*pageSize<0 → 200 嵌入 422「Offset must be a positive integer or zero, X given」。"
+							+ "category_name 可选 String，非空时按名称 LIKE 模糊（转义 %/_）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Integer）+ list（行恒 6 键，created 倒序）。"
+							+ "只读无副作用（ShopLogInterceptor 跳过 GET）；本方法无 @Activated。",
+			operationId = "distribution.category.list",
+			parameters = {
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "page",
+						required = true,
+						description = "页码（业务必填，缺键报「请填写页码」；空/「0」/非数值缺省 1；(page-1)*pageSize<0 报 Offset 错误）",
+						example = "1",
+						schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "pageSize",
+						required = true,
+						description = "每页长度（业务必填，缺键报「请填写每页长度」；空/「0」/非数值缺省 20；无上限校验）",
+						example = "20",
+						schema = @Schema(type = "integer", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count（Integer）+ list（行 6 键见"
+								+ " DistributionCategoryListRow）。分页校验失败也走 HTTP 200：data.status_code=422"
+								+ "（请填写页码 / 请填写每页长度 / Offset must be a positive integer or zero, X given）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCategoryListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行 6 键 + total_count）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"category_id\":1,\"company_id\":1,\"category_name\":\"服装\","
+															+ "\"category_code\":\"DC123456\",\"created\":1700000000,"
+															+ "\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]，total_count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "缺 page 键（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"请填写页码\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "缺 pageSize 键（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写每页长度\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-offset",
+											summary = "(page-1)*pageSize<0（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"Offset must be a positive integer or zero, -20 given\","
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级无 @DingoResponse）→ 平铺 ApiResult {code:401,msg:未登录}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DistributionCategoryUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器/拦截器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（平铺 code=401）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403 平铺 ApiResult（NON_NULL，data 省略）：AdminAuth 拦截器 checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」；或公司不存在/禁用（assertShopOperatorCompanyActive"
+								+ " ForbiddenException，类级无 @DingoResponse）→「未激活或者被禁止登入」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "forbidden-interceptor",
+											summary = "AdminAuth 拦截器 checkUserAuth 失败",
+											value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"),
+									@ExampleObject(
+											name = "forbidden-company",
+											summary = "公司不存在/禁用（业务 ForbiddenException）",
+											value = "{\"code\":403,\"msg\":\"未激活或者被禁止登入\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/category", name = "获取店铺分类列表")
 	public ResponseEntity<?> getCategoryList(
-			HttpServletRequest request,
-			@RequestParam(value = "category_name", required = false) String categoryName) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "category_name",
+							description = "店铺分类名称（可选，非空时 LIKE 模糊匹配，转义 %/_）",
+							example = "服装",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "category_name", required = false) String categoryName) {
 		long companyId = readCompanyId(request);
 		companysActivationService.assertShopOperatorCompanyActive(companyId);
 		Pagination pagination = parseRequiredPagination(request);
