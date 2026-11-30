@@ -24,6 +24,20 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.service.protocol.ShopProtocolSetService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShopProtocolGetSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -42,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-店铺协议", description = "店铺协议（注册/隐私/注销/注销提示配置）读写")
 @RestController("companysAdminV1Protocol")
 @RequestMapping("/api/v1/shops")
 public class ProtocolController {
@@ -93,11 +108,155 @@ public class ProtocolController {
 		}
 	}
 
+	@Operation(
+			summary = "获取协议信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。只读为主；Redis 缺失时可能从"
+							+ " protocol_update_log 回填并写回 Redis（_draft 与 member_logout_config 不回填）。"
+							+ "type trim 非空 → 单类型模式（data 仅请求类型键，未设置时值仅 title 默认 + draft:[]）；"
+							+ "null/空白 → 全量模式（存储 hash 全部字段，可含 *_draft 与遗留键）。"
+							+ "country_code：null/\"\"/\"0\" 回落 zh-CN，其他值原样保留（含纯空白）→ 小写去连字符作语言键"
+							+ "（zhcn → hash:companyProtocol:sha1(companyId)，其他 → hash:companyProtocol_{lang}:sha1）。"
+							+ "每键值 = 存储 JSON 对象透传（空白/损坏/非对象 → 空对象）+ title 按类型补默认 + draft 恒有"
+							+ "（草稿对象/数组透传，缺失/损坏 → []）。读路径无 422；Redis/DB 异常未捕获 → 500。"
+							+ "@Activated(shops.protocol.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.protocol.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 键为协议类型（运行时决定，"
+								+ "写侧证实 8 个可能键见 schema）；每值 title 默认补齐、draft 恒有。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShopProtocolGetSuccessEnvelopeDoc.class,
+													CompanysShopProtocolGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-single",
+											summary = "type=member_register（单类型模式，无草稿 draft:[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"member_register\":{"
+															+ "\"type\":\"member_register\",\"title\":\"注册协议\","
+															+ "\"content\":\"<p>注册协议内容</p>\",\"update_date\":\"2026-01-01\","
+															+ "\"take_effect_date\":\"2026-01-01\",\"update_time\":1700000000,"
+															+ "\"digest\":\"d41d8cd98f00b204e9800998ecf8427e\",\"draft\":[]}}}"),
+									@ExampleObject(
+											name = "success-all",
+											summary = "全量模式（4 类型；member_logout 含草稿对象；member_logout_config 仅 3 键 + draft）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"member_register\":{\"type\":\"member_register\",\"title\":\"注册协议\","
+															+ "\"content\":\"<p>注册协议内容</p>\",\"update_date\":\"2026-01-01\","
+															+ "\"take_effect_date\":\"2026-01-01\",\"update_time\":1700000000,"
+															+ "\"digest\":\"d41d8cd98f00b204e9800998ecf8427e\",\"draft\":[]},"
+															+ "\"privacy\":{\"type\":\"privacy\",\"title\":\"隐私政策\","
+															+ "\"content\":\"<p>隐私政策内容</p>\",\"update_date\":\"\","
+															+ "\"take_effect_date\":\"\",\"update_time\":1700000000,"
+															+ "\"digest\":\"d41d8cd98f00b204e9800998ecf8427e\",\"draft\":[]},"
+															+ "\"member_logout\":{\"type\":\"member_logout\",\"title\":\"注销协议\","
+															+ "\"content\":\"<p>注销协议内容</p>\",\"update_date\":\"2026-02-01\","
+															+ "\"take_effect_date\":\"2026-02-01\",\"update_time\":1700000000,"
+															+ "\"digest\":\"d41d8cd98f00b204e9800998ecf8427e\","
+															+ "\"draft\":{\"type\":\"member_logout\",\"title\":\"注销协议\","
+															+ "\"content\":\"<p>草稿内容</p>\",\"update_date\":\"2026-03-01\","
+															+ "\"take_effect_date\":\"2026-03-01\",\"update_time\":1700003600}},"
+															+ "\"member_logout_config\":{\"type\":\"member_logout_config\","
+															+ "\"title\":\"订单完成之前，无法注销会员。如有疑问，请联系客服\","
+															+ "\"new_rights\":\"0\",\"draft\":[]}}}"),
+									@ExampleObject(
+											name = "success-unset",
+											summary = "type=member_register 未设置且无日志（仅 title 默认 + draft:[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"member_register\":{"
+															+ "\"title\":\"注册协议\",\"draft\":[]}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.protocol.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis/DB 读取异常与回填序列化失败（IllegalStateException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.protocol.get")
 	@GetMapping(value = "/protocol", name = "获取协议信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> get(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"协议类型（可选；trim 非空 → 单类型模式，仅返回该类型键，不校验枚举，"
+									+ "已知 member_register/privacy/member_logout/member_logout_config，亦可查 *_draft；"
+									+ "null/空白 → 全量模式，返回存储全部类型键）",
+					example = "member_register",
+					schema = @Schema(type = "string"))
 			@RequestParam(value = "type", required = false) String type,
+			@Parameter(
+					description =
+							"语言标签（可选；null/\"\"/\"0\" 回落 zh-CN，其他值原样保留（含纯空白），"
+									+ "小写去连字符后作 Redis 语言键：zhcn → companyProtocol，其他 → companyProtocol_{lang}）",
+					example = "zh-CN",
+					schema = @Schema(type = "string"))
 			@RequestParam(value = "country_code", required = false) String countryCode) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = shopProtocolSetService.get(companyId, type, countryCode);
