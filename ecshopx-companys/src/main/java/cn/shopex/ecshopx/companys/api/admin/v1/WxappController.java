@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindAcc
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindAccountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindMobileBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatBindMobileSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfigBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatJsConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -636,10 +638,91 @@ public class WxappController {
 		return ResponseEntity.ok(ApiResult.ok(Map.<String, Object>of("status", true)));
 	}
 
+	@Operation(
+			summary = "前台获取JsSDK",
+			description =
+					"**公开接口**：无 @AdminAuth，OperatorJwtAuthenticationFilter 排除 /api/v1/operator/wechat/ 前缀；"
+							+ "security 置空（[]）。@Activated（wechat.distributor.js.config）存在，但匿名请求无 Operator claims"
+							+ "→ ActivatedMiddlewareService.handle 早退跳过（仅携带 JWT 时才校验菜单权限）。"
+							+ " 入参 2 键：url（必填，body=null/url=null/trim 空白均报「当前页面url必填」）、"
+							+ "company_id（必填正整数：null/≤0/空白/\"0\" 报「当前页面companyId必填」，非数值报「companyId 格式错误」）。"
+							+ " @FlexibleBody required=false：解析器允许空体/非法 JSON 静默忽略，但控制器空体即报 url 必填。"
+							+ " getWoaApp(company_id, weixin, touch) 取公众号上下文（authorized/direct），配置缺失/模式非法报「公众号信息有误！」；"
+							+ "jsapi_ticket 走 Redis 缓存（wechat:mp:jssdk:jsapi_ticket:，TTL 7000s），未命中调微信接口（失败「微信接口调用失败」）；"
+							+ "sha1 签名产出 JsSDK 配置。成功 data 恒 8 键 beta/debug/jsApiList([\"scanQRCode\"])/appId/nonceStr/timestamp/url/signature。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用：读公众号配置 + jsapi_ticket Redis 缓存读写 + 微信第三方接口（缓存未命中）；无数据库写、无异步。",
+			operationId = "wechat.distributor.js.config",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "前台获取 JsSDK 请求体（2 键；body 事实必填，空体报「当前页面url必填」；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWechatJsConfigBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "js-config",
+															summary = "页面 URL + 租户 ID 换取 JsSDK 配置",
+															value = "{\"url\":\"https://h5.example.com/page?a=1\",\"company_id\":100}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 8 键 JsSDK 配置。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（当前页面url必填 / 当前页面companyId必填 / companyId 格式错误 / 公众号信息有误！ / 微信接口调用失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWechatJsConfigSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "JsSDK 配置（data 恒 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"beta\":false,\"debug\":false,"
+															+ "\"jsApiList\":[\"scanQRCode\"],\"appId\":\"wx123\","
+															+ "\"nonceStr\":\"aB3xY9kLmN2pQrSt\",\"timestamp\":1700000000,"
+															+ "\"url\":\"https://h5.example.com/page?a=1\","
+															+ "\"signature\":\"e10adc3949ba59abbe56e057f20f883e\"}}"),
+									@ExampleObject(
+											name = "fail-url",
+											summary = "url 缺失/空白（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"当前页面url必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 缺失/≤0",
+											value = "{\"data\":{\"message\":\"当前页面companyId必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-woa",
+											summary = "公众号配置缺失/模式非法",
+											value = "{\"data\":{\"message\":\"公众号信息有误！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@Activated(routeAlias = "wechat.distributor.js.config")
 	@PostMapping(value = "/distributor/js/config", name = "前台获取JsSDK")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorJsConfig(
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		if (body == null) {
 			throw new BadRequestException("当前页面url必填");
 		}
