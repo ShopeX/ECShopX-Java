@@ -46,6 +46,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageCreateBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageCreateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -233,10 +236,136 @@ public class StoreHomePageAdminController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "创建内购模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id ≤0/非数字 → **BadRequestException** → 200 嵌入 **422**「未激活」（非 403）；company_id 缺失 → NPE → 500。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（**query 覆盖 body**）；仅取 7 键（CREATE_FIELD_KEYS），其余忽略："
+							+ "template_name 必填（空 → 422「模版名称不能为空」）；page_name/page_description 必填（空 → 422「页面名称与描述不能为空」）；"
+							+ "is_open 可选（归一：null→true，false/0→false，其余→true）；page_share_title/page_share_desc/page_share_imageUrl 可选可空。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 即新增模版行（13 键）。"
+							+ "副作用（@Transactional）：createCustomizePage（小程序装修页，重复/失败 → 422「创建装修页失败」）+ INSERT employee_purchase_store_home_page。"
+							+ "@Activated(employeepurchase.store_home_page.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.store_home_page.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "创建内购模版入参（@FlexibleBody；template_name/page_name/page_description 必填，仅 7 键生效）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = StoreHomePageCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"template_name\":\"默认模板\",\"page_name\":\"内购首页\",\"page_description\":\"企业内购门店首页\",\"is_open\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 即新增模版行（13 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未激活，company_id ≤0/非数字 / 模版名称不能为空 / 页面名称与描述不能为空 / 创建装修页失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													StoreHomePageCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													StoreHomePageCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 13 键模版行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"template_name\":\"默认模板\","
+															+ "\"page_name\":\"内购首页\",\"page_description\":\"企业内购门店首页\",\"page_share_title\":null,"
+															+ "\"page_share_desc\":null,\"page_share_imageUrl\":null,\"is_open\":1,"
+															+ "\"weapp_customize_page_id\":10,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-template-name",
+											summary = "模版名称不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模版名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "页面名称与描述不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"页面名称与描述不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-active",
+											summary = "公司未激活（嵌入 422，BadRequest）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.store_home_page.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "本控制器 company_id 未激活走 HTTP 200 + data.status_code=422（BadRequest），无嵌入 403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 缺失 → readCompanyId NPE 也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.store_home_page.create")
 	@PostMapping(value = "/employeepurchase/store-home-page", name = "创建内购模版")
 	public ResponseEntity<ApiResult<Map<String, Object>>> create(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
 		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
