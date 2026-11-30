@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailActiv
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailParamTypeFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountResetPasswordActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountResetPasswordBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountResetPasswordSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountUpdateBodyDoc;
@@ -449,10 +452,143 @@ public class PosStoreAccountController {
 		return ResponseEntity.ok(ApiResult.ok(writeService.update(requireJwt(request), id, body)));
 	}
 
+	@Operation(
+			summary = "重置POS账号密码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（requireJwt 缺失经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。无请求体；路径 id 非数值 →"
+							+ " 真实 HTTP 400「参数类型错误: id」。JWT company_id 缺失 → 422 缺少企业或账号信息。"
+							+ "账号不存在/跨公司/门店越权 → HTTP 200 + data.status_code=403「无访问权限」；"
+							+ "**离职账号 → 422「账号已离职，无法重置密码」**；生成/加密失败 → 422「密码生成失败请重试」"
+							+ "（不覆盖原密文）。副作用：password_cipher 更新为可逆密文、updated 置当前秒。"
+							+ "成功 data 恒 2 键 id + password（**新明文密码仅本次响应返回**）。"
+							+ "@Activated(store.pos_account) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "store.pos_account.reset_password")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 id + password（新明文）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（缺少企业或账号信息 / 账号已离职，无法重置密码 / 密码生成失败请重试）/"
+								+ " 403（无访问权限）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPosAccountResetPasswordSuccessEnvelopeDoc.class,
+													CompanysPosAccountResetPasswordBizFailEnvelopeDoc.class,
+													CompanysPosAccountResetPasswordActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重置成功（新明文密码仅本次返回）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"password\":\"Xk9mP2qL\"}}"),
+									@ExampleObject(
+											name = "fail-resigned",
+											summary = "离职账号（422）",
+											value =
+													"{\"data\":{\"message\":\"账号已离职，无法重置密码\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-generate",
+											summary = "密码生成/加密失败（422，不覆盖原密文）",
+											value = "{\"data\":{\"message\":\"密码生成失败请重试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "账号不存在/跨公司/门店越权（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"无访问权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【store.pos_account】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：路径 id 非数值（Spring MethodArgumentTypeMismatchException →"
+								+ " GlobalExceptionHandler.handleTypeMismatch），ApiResult.fail(400, \"参数类型错误: id\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysPosAccountDetailParamTypeFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 JWT 缺失（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 缺失（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意业务越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "store.pos_account")
 	@PostMapping(value = "/{id}/reset-password", name = "重置POS账号密码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> resetPassword(
-			HttpServletRequest request, @PathVariable("id") long id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "POS账号自增 id（long；非数值 → 真实 HTTP 400 参数类型错误: id）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "integer", format = "int64"))
+			@PathVariable("id") long id) {
 		return ResponseEntity.ok(ApiResult.ok(passwordService.reset(requireJwt(request), id)));
 	}
 
