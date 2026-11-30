@@ -128,6 +128,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSendOmsSettingSetBody
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSendOmsSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSetBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWhitelistSettingSaveBodyDoc;
@@ -565,11 +568,137 @@ public class SettingController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "配置固定的自提地址",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth；"
+							+ "沿用分组默认 AdminBearer。类级 @DingoResponse(unauthorized=true)；@ShopLog POST 写店铺日志。"
+							+ " @Activated(routeAlias=company.selfdelivery.set.address)：失败 HTTP 200 + "
+							+ "data{message,status_code=500,code=400500/400002/42014}（菜单权限码 400500 仅"
+							+ " common.check-superadmin-permission=true 时可能出现，缺省 false）。"
+							+ " company_id 取自 JWT（缺失/≤0/非数字 → UnauthorizedException「无权访问该API,非法访问！」，"
+							+ "jwt 属性空防御分支「未登录」；unauthorized=true 不透传 → 401 包装 code=401001）。"
+							+ " POST 双通道：query（首值非空白）与 JSON body 经 CompanysAdminRequestMerge 合并，同名键 body 优先；"
+							+ "@FlexibleBody(required=false)。仅读 addreeList 一键（**源码拼写 addree**）："
+							+ "缺失/null/空数组/非数组/元素非对象 →「地址参数有误」422（query 字符串形态无法构成数组，须 JSON body）。"
+							+ " 行 5 键必填（null 或 String.valueOf trim 空）：username「收货人姓名不能为空」/telephone「手机号不能为空」/"
+							+ "regions_id「地区不能为空」/adrdetail「详细地址不能为空」/regions「地区不能为空」（均 422）；其余键原样透传存储。"
+							+ " 整表覆盖写 Redis selfDeliveryAddress:{companyId}（序列化/写入异常吞掉仍返回 status=true）。"
+							+ " 成功 data 恒 1 键 status=true（不回显保存值）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 200+500+code；"
+							+ "401 Dingo（过滤器/拦截器）或包装 401001（控制器）；403 标准信封（checkUserAuth）；500 兜底。"
+							+ " 副作用：Redis 整表覆盖写；无数据库写、无第三方网络。",
+			operationId = "company.selfdelivery.set.address",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "配置固定的自提地址请求体（addreeList 必填数组，行 5 键必填；空体报「地址参数有误」）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysSelfdeliveryAddressSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set",
+															summary = "配置一条自提地址",
+															value =
+																	"{\"addreeList\":[{\"username\":\"张三\",\"telephone\":\"13800138000\","
+																			+ "\"regions_id\":\"310100\",\"adrdetail\":\"某某路 100 号\","
+																			+ "\"regions\":[\"上海市\",\"上海市\",\"黄浦区\"]}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（地址参数有误 / 收货人姓名不能为空 / 手机号不能为空 / 地区不能为空 / 详细地址不能为空）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysSelfdeliveryAddressSetSuccessEnvelopeDoc.class,
+													CompanysSelfdeliveryAddressSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 恒 1 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "addreeList 缺失/非数组/空（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"地址参数有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-username",
+											summary = "行 username 缺失",
+											value = "{\"data\":{\"message\":\"收货人姓名不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.selfdelivery.set.address")
 	@PostMapping(value = "/setting/selfdelivery", name = "配置固定的自提地址")
 	public ApiResult<Map<String, Object>> setSelfdeliveryAddress(
 			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> merged = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		List<Map<String, Object>> list = normalizeSelfdeliveryAddreeList(merged);
