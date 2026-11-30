@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartPendingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOrderPendingActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorOrderPendingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingDeleteBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorPendingDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
@@ -399,10 +402,134 @@ public class OperatorPendingOrderController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "管理员挂单数据删除",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/pending 前缀；双 token 并存时 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 1 键 pending_id（弱类型）；query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效。"
+							+ " 解析：null/Boolean false/空集合/Number≤0/字符串空白・\"0\" → 「缺少挂单ID」（422）；"
+							+ "非数值字符串 → -1 占位（删除条件不命中任何行，仍返回 status=true）；正整数 → 按 ID 删除。"
+							+ " 成功 data 恒 1 键 status=true（DELETE 命中 0 行亦 true，无失败分支）。"
+							+ " 失败信封：参数失败 HTTP 200 + data.status_code=422（缺少挂单ID）；"
+							+ "@Activated 失败 HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；"
+							+ "POS 会话跳过 @Activated 校验。"
+							+ " 副作用（@Transactional）：DELETE operator_pending_order（company_id+operator_id+pending_id）；"
+							+ "无异步/第三方调用。",
+			operationId = "companys.operator.pending.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "挂单删除请求体（1 键；可整体省略改走 query；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorPendingDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "delete-by-id",
+															summary = "按挂单 ID 删除",
+															value = "{\"pending_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "参数失败也走 HTTP 200：data.message + data.status_code=422（缺少挂单ID）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.pending.delete】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorPendingDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorPendingDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data 恒 1 键 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-no-id",
+											summary = "pending_id 缺失/false/空集合/≤0/空白/\"0\"（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"缺少挂单ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.pending.delete】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.pending.delete")
 	@DeleteMapping(value = "/pending/delete", name = "管理员挂单数据删除")
 	public ResponseEntity<ApiResult<Map<String, Object>>> delPendingData(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
 		Map<String, Object> input =
