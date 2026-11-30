@@ -114,6 +114,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetSu
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeSuccessEnvelopeDoc;
@@ -147,6 +149,7 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjec
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -570,11 +573,165 @@ public class DistributorController {
 		return m;
 	}
 
+	@Operation(
+			summary = "获取店铺列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → DualJwtSupport.claims 空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "**GET 双通道**：@FlexibleBody Map 与 query 等价合并（OAS3 不输出 GET requestBody，过滤键以等价 query 参数表达）。"
+							+ "公司不存在/禁用 → ForbiddenException → 200 嵌入 403（Dingo）；路由权限（distributor.list）失败 → 200 嵌入 403/422（Dingo）。"
+							+ "过滤：page（默认 1）/pageSize（默认 1000）、name/shop_code/province/city/area/merchant_name 模糊、mobile 精确、"
+							+ "distribution_type/payment_subject/open_divided/distributor_category_id/is_app 数值、is_valid（cloud_all 特殊）、"
+							+ "distributor_id/distributorIds/tag_id/item_tag_id ID 列表、show_distributor_self/unbound/is_all 真值、show_items（≠0 追加 itemList）、x-datapass-block（真值脱敏 mobile/contact）。"
+							+ "merchant/distributor 操作员按 JWT 限定范围；distributor 无关联店铺 → 空列表。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 5 键 list（门店行=基础 89 键 + 附加 is_openAccount/link/discountCardList[/itemList]）/total_count/tagList（13 键）/distributor_self（Long 标量）/datapass_block（1/0）。"
+							+ "只读查询。@Activated(distributor.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.distributor.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+						description = "页码（默认 1）", schema = @Schema(type = "integer", format = "int32", defaultValue = "1"), example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+						description = "每页条数（默认 1000）", schema = @Schema(type = "integer", format = "int32", defaultValue = "1000"), example = "20"),
+				@Parameter(name = "name", in = ParameterIn.QUERY, required = false,
+						description = "店铺名模糊过滤", schema = @Schema(type = "string"), example = "示例"),
+				@Parameter(name = "shop_code", in = ParameterIn.QUERY, required = false,
+						description = "店铺编码模糊过滤", schema = @Schema(type = "string"), example = "SHOP"),
+				@Parameter(name = "province", in = ParameterIn.QUERY, required = false,
+						description = "省模糊过滤", schema = @Schema(type = "string"), example = "广东"),
+				@Parameter(name = "city", in = ParameterIn.QUERY, required = false,
+						description = "市模糊过滤", schema = @Schema(type = "string"), example = "深圳"),
+				@Parameter(name = "area", in = ParameterIn.QUERY, required = false,
+						description = "区模糊过滤（去除「区」字）", schema = @Schema(type = "string"), example = "南山"),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY, required = false,
+						description = "手机号精确过滤", schema = @Schema(type = "string"), example = "13800000000"),
+				@Parameter(name = "merchant_name", in = ParameterIn.QUERY, required = false,
+						description = "商户名模糊过滤", schema = @Schema(type = "string"), example = "商户"),
+				@Parameter(name = "distribution_type", in = ParameterIn.QUERY, required = false,
+						description = "分销类型过滤（merchant/distributor 操作员忽略）", schema = @Schema(type = "integer", format = "int32"), example = "1"),
+				@Parameter(name = "payment_subject", in = ParameterIn.QUERY, required = false,
+						description = "支付主体过滤", schema = @Schema(type = "integer", format = "int32"), example = "1"),
+				@Parameter(name = "open_divided", in = ParameterIn.QUERY, required = false,
+						description = "是否开启分账过滤", schema = @Schema(type = "integer", format = "int32"), example = "1"),
+				@Parameter(name = "distributor_category_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺分类 ID 过滤", schema = @Schema(type = "integer", format = "int64"), example = "1"),
+				@Parameter(name = "is_valid", in = ParameterIn.QUERY, required = false,
+						description = "有效状态过滤（cloud_all 特殊集合）", schema = @Schema(type = "string"), example = "true"),
+				@Parameter(name = "is_app", in = ParameterIn.QUERY, required = false,
+						description = "是否小程序场景（默认 0）", schema = @Schema(type = "integer", format = "int32", defaultValue = "0"), example = "0"),
+				@Parameter(name = "show_distributor_self", in = ParameterIn.QUERY, required = false,
+						description = "真值（1/true）时不过滤虚拟总店", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "unbound", in = ParameterIn.QUERY, required = false,
+						description = "真值时仅未绑定店铺", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "is_all", in = ParameterIn.QUERY, required = false,
+						description = "真值时忽略 distributor_id 范围", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID 列表过滤（数组/单值/JSON 数组字符串）", array = @ArraySchema(schema = @Schema(type = "integer", format = "int64"))),
+				@Parameter(name = "distributorIds", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID 列表过滤（distributor_id 缺省时生效）", array = @ArraySchema(schema = @Schema(type = "integer", format = "int64"))),
+				@Parameter(name = "tag_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺标签 ID 列表过滤（命中空 → 空列表）", array = @ArraySchema(schema = @Schema(type = "integer", format = "int64"))),
+				@Parameter(name = "show_items", in = ParameterIn.QUERY, required = false,
+						description = "非 0 时每店追加 itemList（最多 10 条）", schema = @Schema(type = "integer", format = "int32", defaultValue = "0"), example = "1"),
+				@Parameter(name = "item_tag_id", in = ParameterIn.QUERY, required = false,
+						description = "商品标签 ID 列表（show_items≠0 时过滤展示商品）", array = @ArraySchema(schema = @Schema(type = "integer", format = "int64"))),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.QUERY, required = false,
+						description = "数据通行证拦截标记（真值 → datapass_block=1 并脱敏 mobile/contact）", schema = @Schema(type = "string"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键 list/total_count/tagList/distributor_self/datapass_block。"
+								+ "公司未激活/路由/越权失败：Dingo data.status_code=403/422。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionDistributorListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionDistributorListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 5 键；行=基础门店行+附加键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"distributor_id\":1,\"name\":\"示例店铺\","
+															+ "\"is_openAccount\":true,\"link\":\"pages/index?dtid=1\",\"discountCardList\":[]}],"
+															+ "\"total_count\":1,\"tagList\":[],\"distributor_self\":0,\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT claims 空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT claims 空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限/越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "distributor.list")
 	@GetMapping(value = "/distributors", name = "获取店铺列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorList(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = DualJwtSupport.claims(request);
 		if (claims == null || claims.isEmpty()) {
 			throw new UnauthorizedException("未登录");
