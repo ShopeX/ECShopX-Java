@@ -73,6 +73,8 @@ import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateActiv
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateBodyDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeRuleUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositTradeListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositTradeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.admin.v1.doc.DepositRechargeUnauthorizedPlainEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1496,10 +1498,148 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "deposit.trades",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（deposit.trades）失败 → 403 嵌入。"
+							+ "**@DataPass 数据通行证**：DepositTradeListDatapassService.apply 设置拦截标记；拦截时 list 行 mobile 脱敏（DataMasking.maskMobile）。"
+							+ "page/pageSize 隐式 query（缺省 1/20，非数值/≤0 → 缺省）；mobile 11 位 → 手机号 eq（加密），否则按 deposit_trade_id eq；"
+							+ "user_id/shop_name eq 过滤；date_begin 设置但 date_end 空 → 直接空结果；trade_type 逗号分隔多值 in 过滤。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）+ list"
+							+ "（行恒 25 键驼峰，timeStart 倒序，trade_status=SUCCESS）。只读，无副作用（ShopLogInterceptor 跳过 GET）。无 422/400 业务分支。"
+							+ "@Activated(deposit.trades) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "deposit.trades",
+			parameters = {
+				@Parameter(in = ParameterIn.QUERY, name = "page",
+						description = "页码（可选；缺省 1；非数值/≤0 → 缺省）",
+						schema = @Schema(type = "string", example = "1")),
+				@Parameter(in = ParameterIn.QUERY, name = "pageSize",
+						description = "每页条数（可选；缺省 20；非数值/≤0 → 缺省）",
+						schema = @Schema(type = "string", example = "20")),
+				@Parameter(in = ParameterIn.QUERY, name = "mobile",
+						description = "手机号/交易 id（11 位 → 手机号 eq 加密匹配；否则按 deposit_trade_id eq）",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "user_id",
+						description = "用户 id（可选；eq 过滤）", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "shop_name",
+						description = "门店名（可选；eq 过滤）", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "date_begin",
+						description = "开始日期（可选；设置但 date_end 空 → 空结果；timeStart ≥）",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "date_end",
+						description = "结束日期（可选；timeStart ≤）", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "trade_type",
+						description = "交易类型（可选；逗号分隔多值 in 过滤）", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count（Long）+ list（行 25 键驼峰，mobile datapass 拦截时脱敏）。"
+								+ "失败也走 HTTP 200：data.status_code=403（未激活・公司未激活/禁用・路由无权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositTradeListSuccessEnvelopeDoc.class,
+													DepositTradeListActivatedFailEnvelopeDoc.class,
+													DepositRechargeForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "交易流水（行 25 键驼峰）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"depositTradeId\":\"D123\",\"companyId\":\"1\",\"memberCardCode\":null,"
+															+ "\"shopId\":null,\"shopName\":null,\"userId\":\"1\",\"mobile\":\"13800000000\","
+															+ "\"openId\":null,\"money\":\"10000\",\"tradeType\":\"recharge_admin\","
+															+ "\"authorizerAppid\":null,\"wxaAppid\":null,\"detail\":\"后台充值100.00元\","
+															+ "\"timeStart\":\"1700000000\",\"timeExpire\":\"1700000000\",\"tradeStatus\":\"SUCCESS\","
+															+ "\"transactionId\":null,\"bankType\":null,\"rechargeRuleId\":null,\"payType\":null,"
+															+ "\"feeType\":null,\"curFeeType\":null,\"curFeeRate\":null,\"curFeeSymbol\":null,"
+															+ "\"curPayFee\":null}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【deposit.trades】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DepositRechargeUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "deposit.trades")
 	@GetMapping(value = "/deposit/trades", name = "deposit.trades")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getDepositTradeList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getDepositTradeList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
