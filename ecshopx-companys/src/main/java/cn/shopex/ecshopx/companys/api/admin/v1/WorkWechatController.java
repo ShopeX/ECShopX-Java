@@ -23,6 +23,9 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWorkwechatAuthorizeurlSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.BindWorkWechatMobileRequest;
 import cn.shopex.ecshopx.companys.api.admin.v1.dto.WorkWechatOauthLoginRequest;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
@@ -31,6 +34,15 @@ import cn.shopex.ecshopx.companys.service.auth.workwechatoauth.OperatorWorkWecha
 import cn.shopex.ecshopx.companys.service.auth.workwechatoauth.WorkWechatOauthLoginOutcome;
 import cn.shopex.ecshopx.companys.service.auth.workwechatoauth.WorkWechatOauthLoginSuccess;
 import cn.shopex.ecshopx.companys.service.auth.workwechatoauth.WorkWechatOauthLoginUnbound;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -55,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 		unauthorized = true,
 		notFound = true)
+@Tag(name = "管理端-店务企业微信OAuth", description = "店务移动收银企业微信 OAuth 登录/绑定与授权链接")
 @RestController("companysAdminV1WorkWechat")
 @RequestMapping("/api/v1/operator/workwechat")
 public class WorkWechatController {
@@ -181,6 +194,90 @@ public class WorkWechatController {
 				violations, WORKWECHAT_OAUTH_LOGIN_VIOLATION_ORDER, 400);
 	}
 
+	@Operation(
+			summary = "获取企业微信oauth登录链接",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/workwechat/ 前缀；security 置空（[]）。"
+							+ " 方法级 @DingoResponse(resource=DINGO, badRequest=DINGO_400, unauthorized=true)；"
+							+ "BadRequest/Resource 实际由 CompanysAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）统一写"
+							+ " HTTP 200 + data{message,status_code=嵌入码??422}。"
+							+ " GET query company_id（Spring required=false，但 null/空串/字面量 \"0\"（不 trim）即报「缺少参数」status_code=400）。"
+							+ " 服务侧：trim 后须可解析为 long（否则「company_id」422），companys 行须存在（否则「company_id」422）；"
+							+ "读 Redis workwechat:config:{sha1(companyId)} 视图配置（缺失回退默认空结构；"
+							+ "viewConfig==null 防御分支报「company_id未配置」422，getViewConfig 实际不返回 null）；"
+							+ "agents.dianwu.agent_id 须非空白（否则「您还没有配置店务端企业微信信息！」422；corpid 不校验，可为空串）。"
+							+ " 成功 data 恒 1 键 url：https://open.weixin.qq.com/connect/oauth2/authorize?appid={corpid}"
+							+ "&redirect_uri={回调基址(?|&)company_id= urlencode(入参原值)}&response_type=code&scope=snsapi_base"
+							+ "&state=urlencode(入参原值)#wechat_redirect；回调基址取 ecshopx.work-wechat.dis-workwechat-h5-auth-uri"
+							+ "（DIS_WORKWECHAT_H5_AUTHURI，缺省空串）；服务返回 null 时 url 为空串。"
+							+ " 副作用：DB 只读（companys、work_wechat_verify_domain_file 最新校验文件名）；Redis 只读配置；"
+							+ "**成功响应后写 operator_logs 登录审计**（log_type=login、operator_name=登录失败、"
+							+ "company_id/operator_id/merchant_id=0、request_uri、ip；写失败吞掉）；无第三方网络调用（纯 URL 拼装）。"
+							+ " 无 HTTP 401/403 形态（公开）；500 兜底。",
+			operationId = "companys.operator.workwechat.authorizeurl.get",
+			parameters = {
+				@Parameter(
+						name = "company_id",
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						required = true,
+						description = "租户 ID（query；null/空串/字面量 \"0\"（不 trim）报「缺少参数」status_code=400；"
+								+ "trim 后须可解析为 long 且 companys 行存在，否则「company_id」422）",
+						example = "100",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 url（企业微信 snsapi_base 授权链接）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=400（缺少参数）或 422"
+								+ "（company_id / company_id未配置[防御分支] / 您还没有配置店务端企业微信信息！）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWorkwechatAuthorizeurlSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "授权链接（data 恒 1 键 url）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":"
+															+ "\"https://open.weixin.qq.com/connect/oauth2/authorize?appid=ww1234567890abcdef"
+															+ "&redirect_uri=https%3A%2F%2Fh5.example.com%2Fworkwechat%3Fcompany_id%3D100"
+															+ "&response_type=code&scope=snsapi_base&state=100#wechat_redirect\"}}"),
+									@ExampleObject(
+											name = "fail-missing-param",
+											summary = "company_id 缺失/空/\"0\"（HTTP 仍 200，status_code=400）",
+											value = "{\"data\":{\"message\":\"缺少参数\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-company-id",
+											summary = "company_id 不可解析或公司不存在（文案即 company_id）",
+											value = "{\"data\":{\"message\":\"company_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-configured",
+											summary = "未配置店务端企业微信自建应用 AgentID",
+											value = "{\"data\":{\"message\":\"您还没有配置店务端企业微信信息！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
