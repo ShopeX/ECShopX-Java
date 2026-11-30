@@ -40,9 +40,12 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartAddSucces
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartDelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -333,13 +336,235 @@ public class OperatorCartController {
 		return ResponseEntity.ok(ApiResult.ok(columnMap));
 	}
 
+	@Operation(
+			summary = "获取管理员购物车",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径命中 PosJwtPathWhitelist 的 /api/v1/operator/cartdata 前缀；双 token 并存时 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 4 个 query 参数均可选：user_id 会员 ID（0=无会员，跳过会员价/券/积分预览）、"
+							+ "distributor_id 店铺过滤（0=平台池/总部）、coupon_discount 券码（空=无券预览）、"
+							+ "point_use 使用积分（0=仅返回余额/上限/规则）；均弱类型归一（非数值→0）。"
+							+ " country_code query 优先、Accept-Language 头回落解析语言标签，"
+							+ "但当前会员价规则不区分语言（预留参数，不影响响应）。"
+							+ " 响应：valid_cart 为 shop 桶（基础 22 键，汇总 9 键被 POS 促销覆盖；"
+							+ "券预览 deduct>0 时全部桶追加 coupon_discount_fee/coupon_info 并调整 discount_fee/total_fee；"
+							+ "积分预览仅第一个桶合并余额/上限/规则/抵扣字段，point_use=0 也写能力字段）；"
+							+ "invalid_cart 为失效行（基础 10 键，部分分支另含 sale_price）；"
+							+ "有行时 is_check_store 恒 true，空购物车响应无本键。"
+							+ " 行金额单位分；total_fee 经 POS 促销后为字符串、券命中行 int、积分抵扣行数值；"
+							+ "限时特惠行含 limitedTimeSaleAct/activity_price/is_last_price=true，"
+							+ "满减/满折行含 promotions/activity_info 与分摊。"
+							+ " 空购物车/SKU 全失效返回 {invalid_cart:[],valid_cart:[]} 并清理失效行。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422（未查询到更新数据 /"
+							+ " 券预览按提交口径重载购物车的 购物车为空・商品已失效 / 积分不足・超出本单可用积分抵扣・"
+							+ "订单使用积分不能低于一积分 等，积分文案用规则名，缺省「积分」）；"
+							+ "@Activated 失败 HTTP 200 + data.status_code=500 + data.code（400500/400002/42014），"
+							+ "POS 会话跳过 @Activated 校验。"
+							+ " 副作用：DELETE 失效购物车行、num≤0 且库存>0 时 UPDATE num=1；"
+							+ "读 Redis（活动参与次数/积分规则/换购已选）与营销/会员库；券/积分仅预览不写订单；无异步/第三方写。",
+			operationId = "companys.operator.cartdata.list",
+			parameters = {
+				@Parameter(
+						name = "country_code",
+						description =
+								"语言标签（CountryCodeLocaleFilter 优先于 Accept-Language 解析；"
+										+ "当前会员价规则不区分语言，预留参数，不影响响应）",
+						example = "zh-CN",
+						schema = @Schema(type = "string")),
+				@Parameter(
+						name = "Accept-Language",
+						in = ParameterIn.HEADER,
+						description =
+								"语言头（country_code 缺省时回落；解析为支持标签 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，"
+										+ "缺省 zh-CN；当前会员价不区分语言，预留）",
+						example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data=valid_cart shop 桶 + invalid_cart 失效行"
+								+ "（+有行时 is_check_store=true）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（未查询到更新数据 / 购物车为空 / 商品已失效 / 积分不足 / 超出本单可用积分抵扣 /"
+								+ " 订单使用积分不能低于一积分 / 积分支付未开启）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.cartdata.list】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorCartListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorCartListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-plain",
+											summary = "无促销命中（行 total_fee 经 POS 促销管线后为字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"valid_cart\":[{\"shop_id\":129,"
+															+ "\"shop_type\":\"distributor\",\"shop_name\":\"示例门店\",\"address\":\"\","
+															+ "\"mobile\":\"\",\"lat\":\"\",\"lng\":\"\",\"hour\":\"\",\"is_ziti\":false,"
+															+ "\"is_delivery\":true,\"item_fee\":19900,\"cart_total_price\":19900,"
+															+ "\"cart_total_num\":1,\"cart_total_count\":1,\"discount_fee\":0,"
+															+ "\"member_discount\":0,\"total_fee\":19900,\"used_activity\":[],"
+															+ "\"used_activity_ids\":[],\"activity_grouping\":[],"
+															+ "\"vipgrade_guide_title\":\"\",\"gift_activity\":[],"
+															+ "\"plus_buy_activity\":[],\"list\":[{\"cart_id\":631,\"company_id\":38,"
+															+ "\"operator_id\":21,\"distributor_id\":129,\"item_id\":7666,\"num\":1,"
+															+ "\"is_checked\":true,\"special_type\":\"normal\","
+															+ "\"shop_type\":\"shop_offline\",\"shop_id\":129,\"sale_price\":19900,"
+															+ "\"price\":19900,\"is_last_price\":false,\"discount_fee\":0,"
+															+ "\"total_fee\":\"19900\",\"store\":100,\"market_price\":19900,"
+															+ "\"item_type\":\"normal\",\"approve_status\":\"onsale\","
+															+ "\"item_name\":\"java 一个规格 仅一个sku\",\"pics\":\"\","
+															+ "\"item_spec_desc\":\"\",\"parent_id\":0,\"goods_id\":7666,"
+															+ "\"user_id\":0,\"type\":0,\"crossborder_tax_rate\":\"0\","
+															+ "\"taxstrategy_id\":0,\"taxation_num\":0,\"origincountry_id\":\"\","
+															+ "\"is_medicine\":0,\"start_num\":0,\"origincountry_name\":\"\","
+															+ "\"origincountry_img_url\":\"\",\"promotion_activity\":[],"
+															+ "\"activity_info\":[]}]}],\"invalid_cart\":[],"
+															+ "\"is_check_store\":true}}"),
+									@ExampleObject(
+											name = "success-limited-sale",
+											summary = "限时特惠命中（桶聚合 + 行 limitedTimeSaleAct/activity_info）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"valid_cart\":[{\"shop_id\":129,"
+															+ "\"shop_type\":\"distributor\",\"item_fee\":20000,"
+															+ "\"cart_total_price\":20000,\"cart_total_num\":1,"
+															+ "\"cart_total_count\":1,\"discount_fee\":1000,\"member_discount\":0,"
+															+ "\"total_fee\":19000,\"used_activity\":[{\"activity_id\":88,"
+															+ "\"activity_name\":\"周末秒杀\"}],\"used_activity_ids\":[88],"
+															+ "\"activity_grouping\":[{\"activity_id\":88,"
+															+ "\"activity_name\":\"周末秒杀\",\"activity_tag\":\"限时优惠\","
+															+ "\"activity_type\":\"limited_time_sale\",\"cart_ids\":[7001],"
+															+ "\"discount_fee\":\"1000\"}],\"vipgrade_guide_title\":\"\","
+															+ "\"gift_activity\":[],\"plus_buy_activity\":[],\"list\":[{"
+															+ "\"cart_id\":7001,\"item_id\":8116,\"num\":1,\"is_checked\":true,"
+															+ "\"price\":20000,\"activity_price\":19000,\"is_last_price\":true,"
+															+ "\"discount_fee\":1000,\"total_fee\":\"19000\","
+															+ "\"limitedTimeSaleAct\":{\"activity_id\":88,"
+															+ "\"marketing_type\":\"limited_time_sale\","
+															+ "\"marketing_name\":\"周末秒杀\",\"promotion_tag\":\"限时优惠\"},"
+															+ "\"activity_info\":[{\"type\":\"limited_time_sale\",\"id\":88,"
+															+ "\"rule\":\"限时优惠\",\"info\":\"周末秒杀\","
+															+ "\"discount_fee\":\"1000\"}]}]}],\"invalid_cart\":[],"
+															+ "\"is_check_store\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空购物车/SKU 全失效（无 is_check_store 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"invalid_cart\":[],\"valid_cart\":[]}}"),
+									@ExampleObject(
+											name = "fail-no-update-data",
+											summary = "num≤0 置 1 回写 UPDATE 命中 0 行（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-coupon-cart-empty",
+											summary = "券预览按提交口径重载购物车无勾选行",
+											value = "{\"data\":{\"message\":\"购物车为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-point-insufficient",
+											summary = "point_use 大于会员积分余额（文案用规则名，缺省「积分」）",
+											value = "{\"data\":{\"message\":\"积分不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.cartdata.list】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.cartdata.list")
 	@GetMapping(value = "/cartdatalist", name = "获取管理员购物车")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCartDataList(HttpServletRequest request,
-			@RequestParam(value = "user_id", required = false, defaultValue = "0") String userIdRaw,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(value = "coupon_discount", required = false, defaultValue = "") String couponDiscount,
-			@RequestParam(value = "point_use", required = false, defaultValue = "0") String pointUseRaw) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCartDataList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							name = "user_id",
+							description = "会员 ID（弱类型 long，非数值→0；0=无会员，跳过会员价/券/积分预览）",
+							example = "0",
+							schema = @Schema(type = "string", defaultValue = "0"))
+					@RequestParam(value = "user_id", required = false, defaultValue = "0") String userIdRaw,
+			@Parameter(
+							name = "distributor_id",
+							description = "店铺 ID 过滤（弱类型 long，非数值→0；0=平台池/总部）",
+							example = "0",
+							schema = @Schema(type = "string", defaultValue = "0"))
+					@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(
+							name = "coupon_discount",
+							description = "券码（getUserCardList 返回的 code；空=无券预览；仅 user_id>0 生效）",
+							example = "CPN888",
+							schema = @Schema(type = "string", defaultValue = ""))
+					@RequestParam(value = "coupon_discount", required = false, defaultValue = "") String couponDiscount,
+			@Parameter(
+							name = "point_use",
+							description = "使用积分数（弱类型 int，非数值→0；0=仅返回余额/上限/规则；仅 user_id>0 且第一个桶 total_fee>0 生效）",
+							example = "0",
+							schema = @Schema(type = "string", defaultValue = "0"))
+					@RequestParam(value = "point_use", required = false, defaultValue = "0") String pointUseRaw) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
 		long distributorId = longVal(distributorIdRaw, 0L);
