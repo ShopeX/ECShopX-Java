@@ -39,6 +39,22 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.admin.v1.doc.StoreHomePageListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -47,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-内购模版", description = "内购模版（门店首页配置）增删改查（employee purchase store home page）")
 @RestController("employeepurchaseStoreHomePageAdminV1")
 @RequestMapping("/api/v1")
 public class StoreHomePageAdminController {
@@ -77,13 +94,134 @@ public class StoreHomePageAdminController {
 		this.storeHomePageService = storeHomePageService;
 	}
 
+	@Operation(
+			summary = "内购模版列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "JWT company_id ≤0/非数字 → **BadRequestException** → 200 嵌入 **422**「未激活」（本控制器用 BadRequest 而非 Forbidden，故为 422 不是 403）；company_id 缺失 → NPE → 500。"
+							+ "3 个 query 参数：page 默认 1（钳 ≥1）；pageSize 默认 20（钳 1～100）；distributor_id 可选过滤（非数字 → 422「distributor_id 无效」；"
+							+ "分销商操作员 operator_type=distributor 时按 JWT distributor_id 隔离，忽略此过滤）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list（模版行 13 键，按 id DESC）+ total_count（总数）。"
+							+ "副作用：无写库（只读 selectPage）。"
+							+ "@Activated(employeepurchase.store_home_page.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "employeepurchase.store_home_page.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（模版行 13 键）+ total_count。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未激活，company_id ≤0/非数字 / distributor_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													StoreHomePageListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													StoreHomePageListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.list + total_count）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"template_name\":\"默认模板\","
+															+ "\"page_name\":\"内购首页\",\"page_description\":\"企业内购门店首页\",\"page_share_title\":\"内购商城\","
+															+ "\"page_share_desc\":\"专属内购优惠\",\"page_share_imageUrl\":\"https://cdn.example.com/share.jpg\","
+															+ "\"is_open\":1,\"weapp_customize_page_id\":10,\"created\":1700000000,\"updated\":1700000000}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-not-active",
+											summary = "公司未激活（嵌入 422，BadRequest）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-distributor",
+											summary = "distributor_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"distributor_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【employeepurchase.store_home_page.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "本控制器 company_id 未激活走 HTTP 200 + data.status_code=422（BadRequest），无嵌入 403。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 缺失 → readCompanyId NPE 也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "employeepurchase.store_home_page.list")
 	@GetMapping(value = "/employeepurchase/store-home-page", name = "内购模版列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（默认 1；<1 钳为 1）",
+					schema = @Schema(type = "integer", format = "int32", defaultValue = "1"), example = "1")
+					@RequestParam(value = "page", defaultValue = "1") int page,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+					description = "每页条数（默认 20；钳制 1～100）",
+					schema = @Schema(type = "integer", format = "int32", defaultValue = "20"), example = "20")
+					@RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "门店 ID 过滤（可选；非数字 → 422「distributor_id 无效」；分销商操作员忽略此过滤，按 JWT distributor_id 隔离）",
+					schema = @Schema(type = "string"), example = "0")
+					@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
 		Map<String, Object> operatorJwt = requireOperatorJwt(request);
 		long companyId = readCompanyId(operatorJwt);
 		int authDistributorId = resolveAuthDistributorId(operatorJwt, request);
