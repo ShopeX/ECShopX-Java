@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleUpdateBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionSalespersonRoleDeleteSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -271,12 +274,134 @@ public class DistributorSalespersonRoleController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "修改门店角色",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → BadRequestException「company_id 无效」→ 200 嵌入 422；路径 salesmanRoleId 无效（parsePathSalesmanRoleId）→ BadRequestException「参数错误」→ 200 嵌入 422。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：role_name 必填（trim 非空；空白 → BadRequestException「门店角色不能为空」/en「Store role cannot be empty」→ 200 嵌入 422）；rule_ids 可选数组（非数组 → 空数组）。"
+							+ "角色不存在 → ResourceException「未查询到更新数据」/en「No update data found」→ 200 嵌入 422；rule_ids 序列化失败 →「rule_ids 数据异常」→ 200 嵌入 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后角色行（恒 4 键 salesman_role_id/company_id/role_name/rule_ids）。"
+							+ "副作用：按 company_id + salesman_role_id 更新 role_name/rule_ids。@Activated(distribution.salesperson.role.update) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.salesperson.role.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "修改入参（@FlexibleBody；role_name 必填，rule_ids 可选数组）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionSalespersonRoleUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"role_name\":\"店长\",\"rule_ids\":[1,2]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后角色行（4 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：company_id 无效 / 参数错误 / 门店角色不能为空 / 未查询到更新数据 / rule_ids 数据异常。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionSalespersonRoleUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionSalespersonRoleUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新后角色行（4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"salesman_role_id\":1,\"company_id\":1,"
+															+ "\"role_name\":\"店长\",\"rule_ids\":[1,2]}}"),
+									@ExampleObject(
+											name = "fail-role-name",
+											summary = "role_name 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"门店角色不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "角色不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesperson.role.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesperson.role.update")
 	@PutMapping(value = "/{salesmanRoleId}", name = "修改门店角色")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateRole(
-			HttpServletRequest request,
-			@PathVariable("salesmanRoleId") String salesmanRoleId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.PATH,
+							name = "salesmanRoleId",
+							required = true,
+							description = "门店角色 ID（数字字符串；空白/非数值/≤0 → 200 嵌入 422「参数错误」）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@PathVariable("salesmanRoleId") String salesmanRoleId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
