@@ -67,6 +67,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocatio
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocationUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocationUpdateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocationUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocationListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPickupLocationListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -115,21 +117,142 @@ public class PickupLocationController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取自提点列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → BadRequestException → 200 嵌入 422「company_id 无效」（类级 badRequest=DINGO_422）。"
+							+ "GET query（全可选）：page（默认 1）/pageSize（默认 20，蛇形 page_size 别名）、name/address 模糊、province/city/area 精确、"
+							+ "rel_distributor_id（关联店铺过滤）、distributor_id（店铺范围）。"
+							+ "店铺范围：distributor 传 rel 按关联查（强制当前登录店铺）、未传按当前店铺自建；平台端传 rel 按 rel、未传仅总部自建（distributor_id=0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）/list（自提点行 18 键 + 附加 rel_distributor_name）。"
+							+ "只读查询。@Activated(pickuplocation.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.pickuplocation.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 18 键 + rel_distributor_name）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionPickupLocationListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionPickupLocationListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 2 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":0,\"rel_distributor_id\":1,\"name\":\"示例自提点\",\"rel_distributor_name\":\"示例店铺\","
+															+ "\"workdays\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pickuplocation.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "pickuplocation.list.get")
 	@GetMapping(value = "/list", name = "获取自提点列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPickupLocationList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "page_size", required = false) String pageSizeSnakeRaw,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "province", required = false) String province,
-			@RequestParam(value = "city", required = false) String city,
-			@RequestParam(value = "area", required = false) String area,
-			@RequestParam(value = "address", required = false) String address,
-			@RequestParam(value = "rel_distributor_id", required = false) String relDistributorIdRaw,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（默认 1）", schema = @Schema(type = "string"), example = "1")
+					@RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+					description = "每页条数（默认 20）", schema = @Schema(type = "string"), example = "20")
+					@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+					description = "pageSize 的蛇形别名（pageSize 缺省时生效）", schema = @Schema(type = "string"))
+					@RequestParam(value = "page_size", required = false) String pageSizeSnakeRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+					description = "自提点名称模糊过滤", schema = @Schema(type = "string"), example = "示例")
+					@RequestParam(value = "name", required = false) String name,
+			@Parameter(in = ParameterIn.QUERY, name = "province", required = false,
+					description = "省精确过滤", schema = @Schema(type = "string"), example = "广东")
+					@RequestParam(value = "province", required = false) String province,
+			@Parameter(in = ParameterIn.QUERY, name = "city", required = false,
+					description = "市精确过滤", schema = @Schema(type = "string"), example = "深圳")
+					@RequestParam(value = "city", required = false) String city,
+			@Parameter(in = ParameterIn.QUERY, name = "area", required = false,
+					description = "区精确过滤", schema = @Schema(type = "string"), example = "南山区")
+					@RequestParam(value = "area", required = false) String area,
+			@Parameter(in = ParameterIn.QUERY, name = "address", required = false,
+					description = "地址模糊过滤", schema = @Schema(type = "string"), example = "示例路")
+					@RequestParam(value = "address", required = false) String address,
+			@Parameter(in = ParameterIn.QUERY, name = "rel_distributor_id", required = false,
+					description = "关联店铺 ID 过滤（>0 按关联查）", schema = @Schema(type = "string"), example = "1")
+					@RequestParam(value = "rel_distributor_id", required = false) String relDistributorIdRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "店铺 ID（店铺范围；缺省取 @Activated 注入）", schema = @Schema(type = "string"), example = "1")
+					@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
