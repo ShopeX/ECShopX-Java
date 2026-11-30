@@ -29,6 +29,22 @@ import cn.shopex.ecshopx.companys.service.posaccount.PosStoreAccountPasswordServ
 import cn.shopex.ecshopx.companys.service.posaccount.PosStoreAccountQueryService;
 import cn.shopex.ecshopx.companys.service.posaccount.PosStoreAccountStatusService;
 import cn.shopex.ecshopx.companys.service.posaccount.PosStoreAccountWriteService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailParamTypeFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPosAccountDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +61,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-POS账号", description = "门店 POS 账号（pos_store_account）增删改查、密码/状态/角色/调店、导出")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -93,11 +110,145 @@ public class PosStoreAccountController {
 								requireJwt(request), keyword, role, distributorId, status, page, pageSize)));
 	}
 
+	@Operation(
+			summary = "POS账号详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（requireJwt 缺失经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。只读，无写副作用；"
+							+ "@DataPass(store.pos_account) 敏感数据放行审计（拦截器恒放行，未授权时置"
+							+ " x-datapass-block 请求属性并记录审计，本端点响应字段不因此脱敏）。"
+							+ "JWT company_id/companyId 缺失/不可解析 → HTTP 200 + data.status_code=422"
+							+ "「缺少企业或账号信息」。账号不存在/跨公司/非 admin 且门店不在 JWT distributor_ids →"
+							+ " HTTP 200 + data.status_code=403「无访问权限」（ForbiddenException，非真实 403）。"
+							+ "路径 id 非数值 → 真实 HTTP 400「参数类型错误: id」。"
+							+ "成功 data 恒 12 键公开字段（不含密码；字符串 null 归空串；门店名回填）。"
+							+ "@Activated(store.pos_account) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "store.pos_account.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 12 键公开字段。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（缺少企业或账号信息）/"
+								+ " 403（无访问权限：账号不存在・跨公司・门店越权）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPosAccountDetailSuccessEnvelopeDoc.class,
+													CompanysPosAccountDetailBizFailEnvelopeDoc.class,
+													CompanysPosAccountDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（恒 12 键，不含密码）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,"
+															+ "\"employee_no\":\"A01\",\"name\":\"张三\","
+															+ "\"email\":\"zhangsan@example.com\",\"mobile\":\"13800138000\","
+															+ "\"role\":\"clerk\",\"distributor_id\":10,\"shop_code\":\"S001\","
+															+ "\"shop_name\":\"示例门店\",\"status\":\"enabled\","
+															+ "\"created\":1700000000,\"updated\":1700086400}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "账号不存在/跨公司/门店越权（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"无访问权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-claim",
+											summary = "JWT 缺少企业/账号信息（422）",
+											value = "{\"data\":{\"message\":\"缺少企业或账号信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【store.pos_account】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：路径 id 非数值（Spring MethodArgumentTypeMismatchException →"
+								+ " GlobalExceptionHandler.handleTypeMismatch），ApiResult.fail(400, \"参数类型错误: id\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												implementation =
+														CompanysPosAccountDetailParamTypeFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "param-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 JWT 缺失（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 缺失（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。注意业务越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass(pathAlias = "store.pos_account")
 	@Activated(routeAlias = "store.pos_account")
 	@GetMapping(value = "/{id}", name = "POS账号详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> detail(
-			HttpServletRequest request, @PathVariable("id") long id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "POS账号自增 id（long；非数值 → 真实 HTTP 400 参数类型错误: id）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "integer", format = "int64"))
+			@PathVariable("id") long id) {
 		return ResponseEntity.ok(ApiResult.ok(queryService.detail(requireJwt(request), id)));
 	}
 
