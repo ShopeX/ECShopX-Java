@@ -55,6 +55,7 @@ import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsListSuccessEn
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesBodyDoc;
+import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.datacube.api.admin.v1.doc.DatacubeMonitorsRelSourcesSuccessEnvelopeDoc;
@@ -1414,12 +1415,130 @@ public class SourcesMonitorsController {
 		return ResponseEntity.ok(ApiResult.ok(rows));
 	}
 
+	@Operation(
+			summary = "删除监控页面的某个来源",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}（unauthorized 缺省 false）。"
+							+ "company_id 缺失/≤0 → HTTP 200 + data.status_code=403「未激活」；非数值 → 500。"
+							+ "公司未激活/禁用 → 403 嵌入；路由权限（monitors.relsources.delete）失败 → 403 嵌入。"
+							+ "路径 monitor_id/source_id：trim 空白 → 422 删除监控页面关联来源出错: 缺少必填字段；"
+							+ "非整数原样作为字符串参与删除；falsy（0/\"0\"/空白）→ 422 删除来源监控缺少参数.。"
+							+ "**成功为 HTTP 200 空响应体**（ResponseEntity.ok().build()）。"
+							+ "副作用：按 company_id+monitor_id+source_id 物理删除单条关联；"
+							+ "DataAccessException → 422 驱动文案截断 2000；操作日志写库失败吞掉，merchant_id 非数值 → 500。"
+							+ "无真实 400 分支。@Activated(monitors.relsources.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "monitors.relsources.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：空响应体**（ResponseEntity.ok().build()）。"
+								+ "失败走 Dingo 信封：data.status_code=422（删除监控页面关联来源出错: 缺少必填字段 /"
+								+ " 删除跟踪链接信息有误. / 删除来源监控缺少参数. / 驱动错误文案）/"
+								+ " 403（未激活・公司未激活/禁用・路由无权限）/ 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DatacubeMonitorsRelSourcesDeleteActivatedFailEnvelopeDoc.class,
+													DatacubeCompanyDataForbiddenEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-missing",
+											summary = "缺少 monitor_id/source_id（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"删除监控页面关联来源出错: 缺少必填字段 monitor_id, source_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-falsy",
+											summary = "monitor_id/source_id 为 0/空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除来源监控缺少参数.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "company_id 缺失/≤0（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【monitors.relsources.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													DatacubeCompanyDataUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id/merchant_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@ShopLog
 	@Activated(routeAlias = "monitors.relsources.delete")
 	@DeleteMapping(value = "/monitorsRelSources/{monitor_id}/{source_id}", name = "删除监控页面的某个来源")
 	public ResponseEntity<Void> deleteRelSources(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "监控 id（String；trim 空白 → 422 缺少必填字段；0/\"0\" → 422 删除来源监控缺少参数.；非整数原样字符串删除）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@PathVariable("monitor_id") String monitorId,
+			@Parameter(
+					description = "来源 id（String；trim 空白 → 422 缺少必填字段；0/\"0\" → 422 删除来源监控缺少参数.；非整数原样字符串删除）",
+					required = true,
+					example = "1",
+					schema = @Schema(type = "string"))
 			@PathVariable("source_id") String sourceId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
