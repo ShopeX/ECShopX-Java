@@ -135,6 +135,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsSaveBody
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsSaveFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionItemsSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionListBackgroundGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionListBackgroundSaveBodyDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionListBackgroundSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionPaymentSubjectSetFailEnvelopeDoc;
@@ -3325,11 +3327,127 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("background_url", backgroundUrl)));
 	}
 
+	@Operation(
+			summary = "保存门店列表背景图",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → 200 嵌入 403；company_id 非数值 → 500。"
+							+ "background_url **双通道**：query @RequestParam 优先（非空白），否则 body background_url（操作级 requestBody 声明，@FlexibleBody 参数 hidden）；"
+							+ "空白 → BadRequestException「背景图URL不能为空」→ badRequest=DINGO_422 → 200 嵌入 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 status（Boolean 恒 true）+ background_url（trim 后回显）。"
+							+ "副作用：写 Redis distributor_list_background:{companyId}；setBackgroundUrl 返回 false → ResourceException「背景图保存失败」→ 200 嵌入 422（防御分支）。"
+							+ "本方法无 @Activated。",
+			operationId = "distribution.list.background.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存背景图入参（@FlexibleBody；background_url 必填，亦可经同名 query 传入，query 优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionListBackgroundSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"background_url\":\"https://cdn.example.com/bg.png\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 status=true + background_url（trim 回显）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（背景图URL不能为空 / 背景图保存失败）/ 403（未激活或者被禁止登入）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionListBackgroundSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=true + background_url 回显）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"background_url\":\"https://cdn.example.com/bg.png\"}}"),
+									@ExampleObject(
+											name = "fail-url",
+											summary = "background_url 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"背景图URL不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/禁用走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/distributor/list/background", name = "保存门店列表背景图")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveDistributorListBackground(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			@RequestParam(value = "background_url", required = false) String backgroundUrlParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "background_url",
+							required = true,
+							description = "背景图 URL（query 优先于 body；空白 → 200 嵌入 422「背景图URL不能为空」）",
+							example = "https://cdn.example.com/bg.png",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "background_url", required = false) String backgroundUrlParam) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
