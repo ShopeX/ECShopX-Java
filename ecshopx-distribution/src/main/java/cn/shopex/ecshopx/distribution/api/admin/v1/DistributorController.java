@@ -48,7 +48,6 @@ import cn.shopex.ecshopx.distribution.service.DistributorItemsUpdateRequestGate;
 import cn.shopex.ecshopx.distribution.service.dto.SaveDistributorItemsResult;
 import cn.shopex.ecshopx.distribution.service.DistributorPaymentSubjectRequestGate;
 import cn.shopex.ecshopx.distribution.service.DistributorPaymentSubjectService;
-import cn.shopex.ecshopx.distribution.service.DistributorBatchStatusService;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateOrchestrator;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateParamNormalizer;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateParamValidator;
@@ -97,6 +96,22 @@ import cn.shopex.ecshopx.distribution.service.DistributorDeliveryDistanceUpdateS
 import cn.shopex.ecshopx.common.distribution.CompanyMapGeocodePort;
 import cn.shopex.ecshopx.distribution.service.DistributorListBackgroundRedisService;
 import cn.shopex.ecshopx.distribution.service.OfflineAftersalesDistributorListService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceGetSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Shop-batch distributor creation delegates to the same {@link DistributorCreateOrchestrator} and
@@ -117,6 +132,7 @@ import cn.shopex.ecshopx.distribution.service.OfflineAftersalesDistributorListSe
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-分销店铺", description = "店铺（分销员）增删改查、商品、配送距离等（distribution distributor）")
 @RestController("distributionAdminV1DistributorCrud")
 @RequestMapping("/api/v1")
 public class DistributorController {
@@ -134,7 +150,6 @@ public class DistributorController {
 	private final DistributorUpdateRequestGate distributorUpdateRequestGate;
 	private final DistributorUpdateParamNormalizer distributorUpdateParamNormalizer;
 	private final DistributorUpdateOrchestrator distributorUpdateOrchestrator;
-	private final DistributorBatchStatusService distributorBatchStatusService;
 	private final DistributorPaymentSubjectRequestGate distributorPaymentSubjectRequestGate;
 	private final DistributorPaymentSubjectService distributorPaymentSubjectService;
 	private final DistributorInfoResolveService distributorInfoResolveService;
@@ -174,7 +189,6 @@ public class DistributorController {
 			DistributorUpdateRequestGate distributorUpdateRequestGate,
 			DistributorUpdateParamNormalizer distributorUpdateParamNormalizer,
 			DistributorUpdateOrchestrator distributorUpdateOrchestrator,
-			DistributorBatchStatusService distributorBatchStatusService,
 			DistributorPaymentSubjectRequestGate distributorPaymentSubjectRequestGate,
 			DistributorPaymentSubjectService distributorPaymentSubjectService,
 			DistributorInfoResolveService distributorInfoResolveService,
@@ -212,7 +226,6 @@ public class DistributorController {
 		this.distributorUpdateRequestGate = distributorUpdateRequestGate;
 		this.distributorUpdateParamNormalizer = distributorUpdateParamNormalizer;
 		this.distributorUpdateOrchestrator = distributorUpdateOrchestrator;
-		this.distributorBatchStatusService = distributorBatchStatusService;
 		this.distributorPaymentSubjectRequestGate = distributorPaymentSubjectRequestGate;
 		this.distributorPaymentSubjectService = distributorPaymentSubjectService;
 		this.distributorInfoResolveService = distributorInfoResolveService;
@@ -305,54 +318,6 @@ public class DistributorController {
 			return n.longValue();
 		}
 		return Long.parseLong(o.toString());
-	}
-
-	private static List<Long> parseDistributorIdList(Object raw) {
-		if (raw == null) {
-			return List.of();
-		}
-		List<Long> out = new ArrayList<>();
-		if (raw instanceof Collection<?> col) {
-			for (Object o : col) {
-				if (o == null) {
-					continue;
-				}
-				try {
-					long id = o instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(o).trim());
-					if (id > 0L) {
-						out.add(id);
-					}
-				} catch (NumberFormatException ignored) {
-					// skip invalid element
-				}
-			}
-			return out;
-		}
-		if (raw instanceof Object[] arr) {
-			return parseDistributorIdList(List.of(arr));
-		}
-		String s = String.valueOf(raw).trim();
-		if (!StringUtils.hasText(s)) {
-			return List.of();
-		}
-		if (s.startsWith("[") && s.endsWith("]")) {
-			s = s.substring(1, s.length() - 1);
-		}
-		for (String part : s.split(",")) {
-			String t = part.trim();
-			if (!StringUtils.hasText(t)) {
-				continue;
-			}
-			try {
-				long id = Long.parseLong(t);
-				if (id > 0L) {
-					out.add(id);
-				}
-			} catch (NumberFormatException ignored) {
-				// skip
-			}
-		}
-		return out;
 	}
 
 	private record DeliveryDistanceWriteParsed(int forDb, Object echoInData) {}
@@ -628,52 +593,6 @@ public class DistributorController {
 		operatorLogsWriteService.addLogs(logCtx);
 
 		return ResponseEntity.ok(ApiResult.ok(row));
-	}
-
-	@Activated(routeAlias = "distributor.edit")
-	@PutMapping(value = "/distributors/batch-status", name = "批量更改店铺状态")
-	public ResponseEntity<ApiResult<Map<String, Object>>> batchUpdateDistributorStatus(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
-		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
-		if (!(raw instanceof Map<?, ?> ud)) {
-			throw new UnauthorizedException("未登录");
-		}
-		Map<String, Object> user = new LinkedHashMap<>();
-		for (Map.Entry<?, ?> e : ud.entrySet()) {
-			user.put(String.valueOf(e.getKey()), e.getValue());
-		}
-		long companyId = toLong(ud.get("company_id"));
-		companysActivationService.assertShopOperatorCompanyActive(companyId);
-		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
-		List<Long> ids = parseDistributorIdList(merged.get("distributor_ids"));
-		Object isValidObj = merged.get("is_valid");
-		String isValid = isValidObj == null ? "" : String.valueOf(isValidObj).trim();
-		String requestLang = RequestCountryCode.resolve(langueProperties, merged);
-		Map<String, Object> result =
-				distributorBatchStatusService.batch(companyId, user, ids, isValid, requestLang);
-
-		long operatorId = toLong(ud.get("operator_id"));
-		Map<String, Object> logCtx = new LinkedHashMap<>();
-		logCtx.put("company_id", companyId);
-		logCtx.put("operator_id", (int) operatorId);
-		logCtx.put("request_uri", "/api/v1/distributors/batch-status");
-		logCtx.put("ip", clientIp(request));
-		try {
-			logCtx.put("params", objectMapper.writeValueAsString(merged));
-		} catch (Exception e) {
-			logCtx.put("params", merged.toString());
-		}
-		logCtx.put("operator_name", "批量更改店铺状态");
-		logCtx.put("log_type", "operator");
-		Object merchantId = ud.get("merchant_id");
-		if (merchantId != null) {
-			logCtx.put(
-					"merchant_id",
-					merchantId instanceof Number n ? n.longValue() : Long.parseLong(merchantId.toString()));
-		}
-		operatorLogsWriteService.addLogs(logCtx);
-
-		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
 	@Activated(routeAlias = "distributor.payment.subject.set")
@@ -1473,11 +1392,129 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "获取距离配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 非数值 → 500。公司未激活/禁用 → 200 嵌入 403；路由权限（distribution.distance.get）失败 → 403/422 嵌入。"
+							+ "**GET 双通道**：distributor_id 取 query（distributor_id/distributor_id[]）+ json body 合并；**必填单个**"
+							+ "（多个 → 422 只能查看单个店铺的配送距离；空/非数值/≤0 → 422 店铺ID必填）。OAS 3.0 不输出 GET requestBody，按等价 query 表达。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 distance（Integer）。"
+							+ "只读，无副作用（ShopLogInterceptor 跳过 GET）。无真实 400 分支。"
+							+ "@Activated(distribution.distance.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.distance.get",
+			parameters = {
+				@Parameter(
+						in = ParameterIn.QUERY,
+						name = "distributor_id",
+						required = true,
+						description = "店铺 id（**必填单个**；query distributor_id/distributor_id[] + json body 合并；多个 → 422 只能查看单个店铺的配送距离；空/非数值/≤0 → 422 店铺ID必填）",
+						schema = @Schema(type = "string", example = "1"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 distance（Integer）。"
+								+ "失败也走 HTTP 200：data.status_code=422（只能查看单个店铺的配送距离 / 店铺ID必填 /"
+								+ " 帐号没有绑定角色，请联系管理员添加）/ 403（未激活・未激活或者被禁止登入・您没有此操作的权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionDistanceGetSuccessEnvelopeDoc.class,
+													DistributionDistanceGetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "距离配置（data 恒 distance）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distance\":5}}"),
+									@ExampleObject(
+											name = "fail-multi",
+											summary = "多个店铺 id（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能查看单个店铺的配送距离\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "店铺 id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "路由无权限（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.distance.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.distance.get")
 	@GetMapping(value = "/distribution/getdistance", name = "获取距离配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistance(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
