@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartListSucce
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCartUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorScanAddCartActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorScanAddCartBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorScanAddCartSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -103,10 +106,149 @@ public class OperatorCartController {
 		this.operatorCartPointPreviewFacade = operatorCartPointPreviewFacade;
 	}
 
+	@Operation(
+			summary = "扫条形码加入购物车",
+			description =
+					"鉴权面 admin（类级 @AdminAuth，分组默认 AdminBearer）：Operator JWT 或 POS JWT"
+							+ "（本路径为 PosJwtPathWhitelist 精确项 /api/v1/operator/scancodeAddcart；双 token 并存时 POS 优先）。"
+							+ " company_id 与 acting operator_id 取自 JWT（POS 用 pos_store_account_id，回退 id），"
+							+ "缺失/≤0 → 401（固定英文句 + code=401001）。"
+							+ " 入参 2 键：distributor_id（弱类型 long 缺省 0）、barcode（归一 null→\"0\"/Number→long 串/其他 trim）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody required=false：空体/非法 JSON/非对象根静默忽略，仅 query 生效。"
+							+ " 条码解析：门店扩展码（items_barcode）→门店主条码（items.barcode）→平台池（distributor_id=0）回退；"
+							+ "无匹配/空白报「商品找不到」，多匹配/非法 ID 报「商品数据异常」，并校验商品属本企业。"
+							+ " 复用 addCartData（num=1、is_checked=true、accumulate=true、键存在恒 true）："
+							+ "SKU 解析报「商品不存在」/「无效商品」，库存不足报「库存不足」，无行 INSERT、有行累加 UPDATE"
+							+ "（命中 0 行报「未查询到更新数据」）；num=1 不会返回空数组。"
+							+ " 成功 data 恒 8 键（cart_id/company_id/distributor_id/operator_id/item_id/num/is_checked/special_type）。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；@Activated 失败 HTTP 200 +"
+							+ " data.status_code=500 + data.code（400500/400002/42014）；POS 会话跳过 @Activated。"
+							+ " 副作用（@Transactional）：INSERT/UPDATE companys_operator_cart；读 items/items_barcode；无异步/第三方。",
+			operationId = "companys.operator.cartdata.scanadd",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "扫码加购请求体（2 键；可整体省略改走 query；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorScanAddCartBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "scan-general",
+															summary = "平台池扫条码加购 1 件",
+															value = "{\"distributor_id\":0,\"barcode\":\"6901234567890\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 8 键购物车行。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（商品找不到 / 商品数据异常 / 商品不存在 / 无效商品 / 库存不足 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + data.code"
+								+ "（您没有操作权限【companys.operator.cartdata.scanadd】400500 / 未激活・未激活或者被禁止登入・"
+								+ "权限信息有误・您没有权限管理此店铺 400002 / 帐号没有绑定角色，请联系管理员添加 42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorScanAddCartSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													CompanysOperatorScanAddCartActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "扫码加购成功（data 恒 8 键，num=1）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_id\":10,"
+															+ "\"company_id\":100,\"distributor_id\":0,\"operator_id\":1,"
+															+ "\"item_id\":1001,\"num\":1,\"is_checked\":true,"
+															+ "\"special_type\":\"normal\"}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "条码无匹配/空白（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"商品找不到\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-data",
+											summary = "条码多匹配/非法 ID",
+											value = "{\"data\":{\"message\":\"商品数据异常\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "可售库存不足",
+											value = "{\"data\":{\"message\":\"库存不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated-permission",
+											summary = "@Activated 菜单权限失败（HTTP 200，status_code=500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【companys.operator.cartdata.scanadd】\","
+															+ "\"code\":400500,\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"鉴权失败：拦截器 401 Dingo 信封（data.message/data.status_code=401，无业务 code）；"
+								+ "JWT 缺 company_id/acting operator_id 时经 unauthorized=true 包装为固定英文句 + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "missing-credentials",
+											summary = "缺失/非法 Authorization 头",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad"
+															+ " credentials or an invalid authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "invalid-token",
+											summary = "token 过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "missing-company-claim",
+											summary = "JWT 缺 company_id/acting operator_id（控制器包装，code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\","
+															+ "\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"鉴权拦截器会话/激活校验失败（AdminAuthInterceptor 捕获 enrichment/checkUserAuth 的"
+								+ " ResourceException → ApiResult.fail(403, msg)，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"登录验证错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "companys.operator.cartdata.scanadd")
 	@PostMapping(value = "/scancodeAddcart", name = "扫条形码加入购物车")
-	public ResponseEntity<ApiResult<Object>> scanCodeSales(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Object>> scanCodeSales(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		long operatorId = DualJwtSupport.requireActingOperatorId(request);
