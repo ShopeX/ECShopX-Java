@@ -66,6 +66,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusB
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorChangeStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorCredentialSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorGetInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -531,6 +532,53 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(operatorBasicUserService.getBasicUserById(id, token)));
 	}
 
+	@Operation(
+			summary = "获取图片验证码",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated/@ShopLog，OperatorJwtAuthenticationFilter 显式排除"
+							+ " GET /api/v1/operator/images/code（登录前获取验证码）；security 置空（[]），无鉴权参数。"
+							+ " 入参 type 可选：null/空白/不匹配 ^[a-zA-Z0-9_-]{1,48}$ 时静默归 forget（不报错），"
+							+ "合法值 trim 后原样用作 Redis 键段。"
+							+ " 成功 data 恒 2 键：imageToken（32 随机字节 md5 hex）、imageData（150×48 PNG data URL，"
+							+ "4 位字符取自 ABCDEFGHJKLMNPQRSTUVWXYZ23456789）。"
+							+ " 副作用：Redis SET admin-{type}:{token}=短语（TTL 300 秒）并 info 日志；"
+							+ "短语由 checkImageVcode 大小写不敏感校验、命中即 DEL（credential img_code 校验 /"
+							+ " 忘记密码短信前置）；无数据库写、无第三方调用。"
+							+ " 无业务失败分支（无 401/403/422 形态）；仅 PNG writer 缺失/IO/Redis 意外异常走 500 兜底。",
+			operationId = "companys.operator.image.vcode.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。ApiResult code=200、msg=success、data 恒 2 键 imageToken/imageData。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysOperatorImageVcodeSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "验证码（type 缺省 forget）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{"
+																+ "\"imageToken\":\"9f2c4a1e7b3d5f8091a2b3c4d5e6f708\","
+																+ "\"imageData\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJYAAAAwCAYAAAAa...\"}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "含 PNG ImageIO writer 缺失（IllegalStateException）/ IO（UncheckedIOException）/ Redis 意外异常。"
+								+ "本接口公开且无业务校验，无 401/403/422 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -538,7 +586,14 @@ public class OperatorsController {
 			notFound = true)
 	@GetMapping(value = "/operator/images/code", name = "获取图片验证码")
 	public ResponseEntity<ApiResult<Map<String, String>>> getImageVcode(
-			@RequestParam(value = "type", required = false) String type) {
+			@Parameter(
+							name = "type",
+							description =
+									"验证码通道键段（可选：null/空白/不匹配 ^[a-zA-Z0-9_-]{1,48}$ 静默归 forget；"
+											+ "合法值 trim 后原样用作 Redis 键段 admin-{type}:{token}）",
+							example = "forget",
+							schema = @Schema(type = "string", defaultValue = "forget"))
+					@RequestParam(value = "type", required = false) String type) {
 		Map<String, String> data = operatorsImageVcodeService.generateImageVcode(type);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
