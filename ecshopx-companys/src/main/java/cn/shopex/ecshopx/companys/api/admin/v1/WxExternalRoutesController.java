@@ -23,6 +23,21 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.companys.service.wxexternalroutes.WxExternalRoutesDeleteService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxExternalRoutesDeleteSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -41,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-外部小程序路径", description = "外部小程序路径（wx_external_routes）删除（列表/创建/更新为占位空响应）")
 @RestController("companysAdminV1WxExternalRoutes")
 @RequestMapping("/api/v1/wxexternalroutes")
 public class WxExternalRoutesController {
@@ -72,10 +88,117 @@ public class WxExternalRoutesController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "删除外部小程序路径",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。"
+							+ "路径变量名为 wx_external_config_id，但服务实际按 **wx_external_routes_id**（路径表主键）"
+							+ "删除（代码事实）：trim 空白/非整数/≤0 → HTTP 200 + data.status_code=422「路径不存在」"
+							+ "（String 路径，无真实 400 类型不匹配形态）。"
+							+ "副作用：按 company_id + wx_external_routes_id 删除 wx_external_routes 行；"
+							+ "**无存在性检查**，id 不存在/跨公司删除 0 行仍 status=true。DB 异常 → 500。"
+							+ "@Activated(wxexternalroutes.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "wxexternalroutes.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（路径不存在）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxExternalRoutesDeleteSuccessEnvelopeDoc.class,
+													CompanysWxExternalRoutesDeleteActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（恒 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-not-exist",
+											summary = "路径 id 空白/非整数/≤0（422）",
+											value = "{\"data\":{\"message\":\"路径不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxexternalroutes.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxexternalroutes.delete")
 	@DeleteMapping(value = "/{wx_external_config_id}", name = "删除外部小程序路径")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteWxExternalRoutes(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"路径 id（变量名 wx_external_config_id，实际按 wx_external_routes_id 删除；"
+									+ "String，服务内 trim + Long.parseLong，须整数 >0；"
+									+ "空白/非整数/≤0 → 422 路径不存在）",
+					required = true,
+					example = "10",
+					schema = @Schema(type = "string"))
 			@PathVariable("wx_external_config_id") String wxExternalConfigId) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		wxExternalRoutesDeleteService.deleteWxExternalRoutes(companyId, wxExternalConfigId);
