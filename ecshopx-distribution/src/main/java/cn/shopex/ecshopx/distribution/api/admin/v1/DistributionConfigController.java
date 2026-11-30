@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigSetBodyDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -191,10 +193,129 @@ public class DistributionConfigController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "保存分润配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map/空 → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "company_id 缺失/空白/非数值/≤0 → 嵌入 422「company_id 无效」。"
+							+ "请求体 distributor 6 键均必填（服务校验，缺失 → BadRequestException → badRequest=DINGO_422 → 嵌入 422："
+							+ "是否开启分润配置 / 拉新店铺分润配置必填 / 拉新导购分润配置必填 / 推广导购分润配置必填 / 门店开单分润配置必填 / 结算时间必填）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 company_id + distributor（保存后回读，6 键）。"
+							+ "副作用：写 Redis distribution:config:{sha1(companyId)} + 按 popularize_seller 比例应用默认商品分润。"
+							+ "DTO 无 bean-validation 注解，@Valid 不产生字段约束（无真实 422 校验形态）。"
+							+ "@Activated(distribution.config.save) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "distribution.config.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(implementation = DistributionConfigSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save",
+															summary = "保存分润配置（distributor 6 键必填）",
+															value =
+																	"{\"distributor\":{\"show\":1,\"distributor\":5,\"seller\":5,"
+																			+ "\"popularize_seller\":5,\"distributor_seller\":5,\"plan_limit_time\":7}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 company_id + distributor（6 键）。"
+								+ "失败也走 HTTP 200：data.status_code=422（company_id 无效 / 是否开启分润配置 /"
+								+ " 拉新店铺分润配置必填 / 拉新导购分润配置必填 / 推广导购分润配置必填 / 门店开单分润配置必填 / 结算时间必填）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionConfigGetSuccessEnvelopeDoc.class,
+													DistributionConfigSetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 2 键 + distributor 6 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,"
+															+ "\"distributor\":{\"show\":1,\"distributor\":5,\"seller\":5,"
+															+ "\"popularize_seller\":5,\"distributor_seller\":5,\"plan_limit_time\":7}}}"),
+									@ExampleObject(
+											name = "fail-show",
+											summary = "show 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"是否开启分润配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.config.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map/空（unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map/空（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.config.save")
 	@PostMapping(value = "/distribution/config", name = "保存分润配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setConfig(
-			HttpServletRequest request, @Valid @FlexibleBody SetDistributionConfigRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @Valid @FlexibleBody SetDistributionConfigRequest body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = parsePositiveLongClaim(jwt, "company_id", "company_id 无效");
 		Map<String, Object> data = distributionConfigSetService.setConfig(companyId, body);
