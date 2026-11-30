@@ -80,6 +80,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnve
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorShuyunLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSmsCodeBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorSmsCodeSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -608,6 +610,89 @@ public class OperatorsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取手机短信验证码",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated/@ShopLog，OperatorJwtAuthenticationFilter 显式排除"
+							+ " POST /api/v1/operator/sms/code（忘记密码短信前置）；security 置空（[]）。"
+							+ " 入参 3 键：mobile（trim 后须 ^1\\d{10}$，否则「手机号码错误」）、token（图形验证码 token，"
+							+ "空白「请输入token」）、yzm（图形验证码，空白「请输入vcode」）；"
+							+ "query 与 JSON body 双通道合并，同名键 body 覆盖 query。"
+							+ " @FlexibleBody 缺省 required=true：空体报「请求体不能为空」。"
+							+ " 图形验证码 forget 通道校验（不符「验证码错误」，命中即消费）；加密手机号查 staff 账号"
+							+ "（无匹配「没有找到该手机号码」，company_id 非法「账号信息异常，请稍后重试」）；"
+							+ "重发间隔 ttl>240 报「请N秒后重试发送验证码」；每日上限 send-sms-day:{mobile}>5 报"
+							+ "「今日发送短信次数已达5次」；6 位验证码写 Redis 并经短信网关下发（失败「短信发送失败，请稍后重试」）。"
+							+ " 成功 data 恒 1 键 status=true。"
+							+ " 失败信封：业务失败 HTTP 200 + data.status_code=422；无 HTTP 401/403 形态（公开）；500 兜底。"
+							+ " 副作用：Redis 图形验证码消费 + admin-forget 验证码存储 + 每日计数 INCR/EXPIRE；"
+							+ "短信第三方发送（Shopex SMS HTTP 或企业短信端口，按 entId/entPwd 配置选择）；无数据库写、无异步。",
+			operationId = "companys.operator.sms.code",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "获取短信验证码请求体（3 键；JSON / form-urlencoded / multipart）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorSmsCodeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "sms-general",
+															summary = "手机号 + 图形验证码换取短信",
+															value =
+																	"{\"mobile\":\"13800000000\","
+																			+ "\"token\":\"9f2c4a1e7b3d5f8091a2b3c4d5e6f708\",\"yzm\":\"A3K9\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（请求体不能为空 / 手机号码错误 / 请输入token / 请输入vcode / 验证码错误 /"
+								+ " 没有找到该手机号码 / 账号信息异常，请稍后重试 / 请N秒后重试发送验证码 /"
+								+ " 今日发送短信次数已达5次 / 短信发送失败，请稍后重试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorSmsCodeSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发送成功（data 恒 1 键 status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-phone",
+											summary = "手机号空白/非手机号（HTTP 仍 200，data.status_code=422）",
+											value = "{\"data\":{\"message\":\"手机号码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-image",
+											summary = "图形验证码不符",
+											value = "{\"data\":{\"message\":\"验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-daily-cap",
+											summary = "每日短信次数超限",
+											value = "{\"data\":{\"message\":\"今日发送短信次数已达5次\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -615,7 +700,8 @@ public class OperatorsController {
 			notFound = true)
 	@PostMapping(value = "/operator/sms/code", name = "获取手机短信验证码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSmsCode(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body == null ? Map.of() : body);
 		String mobile = stringVal(input.get("mobile"));
 		String token = stringVal(input.get("token"));
