@@ -114,6 +114,9 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistanceSetSu
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionWxaCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateBodyDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionDistributorCreateSuccessEnvelopeDoc;
@@ -1470,13 +1473,145 @@ public class DistributorController {
 				ApiResult.ok(distributeCountReadService.getDistributorCount(pathParsedLong)));
 	}
 
+	@Operation(
+			summary = "获取店铺小程序码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "**类级 unauthorized=true** → 控制器 JWT 属性非 Map → 真实 401 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。"
+							+ "GET query：distributor_id（业务必填，缺失/空白/非数字 → **ApiResult 包装** 200 {code:200,msg:success,data:{message:获取小程序码参数出错，请检查.,status_code:422,errors:{distributor_id:[validation.required]}}}；「0」通过校验）；"
+							+ "codetype（默认 index，取值 index/store/scancode，非法 → 422「codetype 无效」）；template_name（缺省 \"\"，未开通对应小程序 → 422「没有开通此小程序，不能下载」）。"
+							+ "company_id 缺失（toLong→0）/公司不存在/禁用 → ForbiddenException → 200 嵌入 403（Dingo）；路由权限（distributor.wxacode）/访问越权（distributorInfoAccessGate）失败 → 200 嵌入 403/422（Dingo）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 base64Image（data:image/jpg;base64, 前缀）/tempname/url（上传失败兜底 \"\"）。"
+							+ "副作用：调用微信 getwxacodeunlimit 两次 + Espier 图片上传（第三方）。@Activated(distributor.wxacode) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.wxacode")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 base64Image/tempname/url。"
+								+ "distributor_id 校验/取码失败：ApiResult 包装 data.status_code=422（可选 errors.distributor_id）。"
+								+ "激活/路由/越权失败：Dingo data.status_code=403/422。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionWxaCodeSuccessEnvelopeDoc.class,
+													DistributionWxaCodeFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													DistributionWxaCodeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "取码成功（data 3 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"base64Image\":\"data:image/jpg;base64,/9j/4AAQ\","
+															+ "\"tempname\":\"yykweishop\",\"url\":\"https://cdn.example.com/wxacode.jpg\"}}"),
+									@ExampleObject(
+											name = "fail-params",
+											summary = "distributor_id 缺失/非数字（ApiResult 包装嵌入 422 + errors）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"获取小程序码参数出错，请检查.\","
+															+ "\"status_code\":422,\"errors\":{\"distributor_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司不存在/禁用（Dingo 嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distributor.wxacode】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句）；"
+								+ "控制器 JWT 属性非 Map（类级 unauthorized=true）→ 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 JWT 属性非 Map（包装 code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限/越权走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数值（NumberFormatException）/第三方异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distributor.wxacode")
 	@GetMapping(value = "/distributor/wxacode", name = "获取店铺小程序码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getWxaDistributorCodeStream(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "codetype", required = false) String codeTypeRaw,
-			@RequestParam(value = "template_name", required = false) String templateName) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "distributor_id",
+							required = false,
+							description = "店铺（分销员）ID（业务必填：缺失/空白/非数字 → 422；「0」通过校验进入取码）",
+							example = "1",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "codetype",
+							required = false,
+							description = "小程序码类型（默认 index；非法值 → 422「codetype 无效」）",
+							example = "index",
+							schema =
+									@Schema(
+											type = "string",
+											allowableValues = {"index", "store", "scancode"},
+											defaultValue = "index"))
+					@RequestParam(value = "codetype", required = false) String codeTypeRaw,
+			@Parameter(
+							in = ParameterIn.QUERY,
+							name = "template_name",
+							required = false,
+							description = "小程序模板名（缺省 \"\"；未开通对应小程序 → 422「没有开通此小程序，不能下载」）",
+							example = "yykweishop",
+							schema = @Schema(type = "string"))
+					@RequestParam(value = "template_name", required = false) String templateName) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
