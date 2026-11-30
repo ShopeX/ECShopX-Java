@@ -25,6 +25,12 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWxShopsDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.setting.WxShopsSettingGetService;
 import cn.shopex.ecshopx.companys.service.setting.WxShopsSettingSetService;
 import cn.shopex.ecshopx.companys.service.wxshops.WxShopsCreateService;
@@ -39,6 +45,14 @@ import cn.shopex.ecshopx.companys.service.wxshops.WxShopsSetShopStatusService;
 import cn.shopex.ecshopx.companys.service.wxshops.WxShopsSyncService;
 import cn.shopex.ecshopx.companys.web.CompanysAdminRequestMerge;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collection;
 import java.util.Collections;
@@ -63,6 +77,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信门店", description = "微信门店（wxshops）增删改查、同步、默认/资源/状态设置")
 @RestController("companysAdminV1Shops")
 @RequestMapping("/api/v1/shops/wxshops")
 public class ShopsController {
@@ -306,9 +321,140 @@ public class ShopsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "删除微信门店",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ "（unauthorizedPassMessage 缺省 false）包装为 401001）。"
+							+ "成功 **HTTP 204 无响应体**；业务失败仍 HTTP 200（data.status_code=422/400/500）。"
+							+ "校验顺序：路径 wx_shop_id 整数≥1 → JWT shop_ids 白名单（越权 500+400500，无开关条件）→"
+							+ " 门店存在 → company_id 归属 → authorizer_appid 已绑定（缺失 400）→ poi_id 非空 →"
+							+ " 微信 delStore（任何失败 → 422 删除微信门店失败.）→ 资源包校验/释放 → 本地删除。"
+							+ "副作用：第三方微信 delStore 调用；条件资源包释放（left_shop_num+1 + resources_op_log"
+							+ " release 日志）；wxshops 行删除（本地部分 @Transactional）。"
+							+ "@Activated(shops.delete) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "shops.delete")
+	@ApiResponses({
+		@ApiResponse(responseCode = "204", description = "删除成功，无响应体（ResponseEntity.noContent）。"),
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 仅失败形态：data.message + data.status_code=422（路径校验伴 errors："
+								+ "wx_shop_id → validation.integer/validation.min.numeric；门店不存在/越公司/"
+								+ "poi_id 空/微信删除失败/资源包不存在/配额上限）/ 400（未绑定公众号或小程序）/"
+								+ " 500 + code=400500（JWT shop_ids 白名单越权）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsDeleteBizFailEnvelopeDoc.class,
+													CompanysWxShopsDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-path-integer",
+											summary = "wx_shop_id 非整数（422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"删除门店出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"wx_shop_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "fail-path-min",
+											summary = "wx_shop_id 小于 1（422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"删除门店出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"wx_shop_id\":[\"validation.min.numeric\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-exist",
+											summary = "门店不存在（422）",
+											value =
+													"{\"data\":{\"message\":\"wx_shop_id=101的微信店铺不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定公众号或小程序（嵌入 400）",
+											value =
+													"{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-whitelist",
+											summary = "JWT shop_ids 白名单越权（500 + code=400500）",
+											value =
+													"{\"data\":{\"message\":\"您没有此项操作权限\",\"status_code\":500,\"code\":400500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shops.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shops.delete")
 	@DeleteMapping(value = "/{wx_shop_id}", name = "删除微信门店")
-	public ResponseEntity<Void> deleteWxShops(HttpServletRequest request, @PathVariable("wx_shop_id") String wxShopId) {
+	public ResponseEntity<Void> deleteWxShops(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"微信门店自增 id（trim 后 Long.parseLong，须整数且 ≥1；"
+									+ "非整数 → 422 errors wx_shop_id:[validation.integer]；"
+									+ "小于 1 → 422 errors wx_shop_id:[validation.min.numeric]）",
+					required = true,
+					example = "101",
+					schema = @Schema(type = "string"))
+			@PathVariable("wx_shop_id") String wxShopId) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		String t = wxShopId == null ? "" : wxShopId.trim();
