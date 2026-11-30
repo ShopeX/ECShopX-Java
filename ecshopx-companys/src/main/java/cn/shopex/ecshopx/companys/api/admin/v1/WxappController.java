@@ -45,6 +45,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginUnauthorizedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatOauthLoginUnboundEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatSmsCodeBodyDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysOperatorWechatSmsCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -844,10 +846,100 @@ public class WxappController {
 		return addr != null ? addr : "";
 	}
 
+	@Operation(
+			summary = "发送手机短信验证码",
+			description =
+					"**公开接口**：无 @AdminAuth/@Activated，OperatorJwtAuthenticationFilter 排除"
+							+ " /api/v1/operator/wechat/ 前缀；继承类级 @DingoResponse；security 置空（[]）。"
+							+ " POST 双通道：query（取首值且非空白）与 JSON body 经 CompanysAdminRequestMerge 合并，"
+							+ "同名键 body 优先；@FlexibleBody(required=false)，可纯 query 传参。"
+							+ " 实际读取 2 键：mobile（必填，trim 后 ^1\\d{10}$，否则「手机号码错误」422）、"
+							+ "type（可选，缺省 login，仅允许 login，否则「错误的短信验证类型」422）；"
+							+ "company_id 不是入参，由 mobile 命中的 operator_type=distributor operators 行带出"
+							+ "（无行/company_id/operator_id 缺失或≤0 →「该手机号尚未关联云店账号」422；"
+							+ "distributor_wechat_rel 已存在 →「该手机号已在店务端绑定」422）。"
+							+ " 发送编排：当日计数 operator-sms:today-num:login:{mobile} ≥5 →「验证码发送过于频繁」422；"
+							+ "60s 锁 operator-sms:lock:login:{mobile} 占用 →「请N秒后重试发送验证码」422（N=锁剩余 TTL，动态）；"
+							+ "6 位随机码经 Shopex ent 网关（配置 entId/entPwd 时，webapi.sms.shopex.cn 对时 + api.sms.shopex.cn 发送，签名【商派】）"
+							+ "或 CompanySmsSendPort（@Primary Aliyun 适配器 → 公司短信通道路由，scene verification_code）发送；"
+							+ "成功后写 operator-sms:verify:login:{mobile}（TTL 180s）并递增当日计数（TTL 至当日结束）。"
+							+ " **网关发送失败（返回 false）被服务层忽略，仍返回 data.status=true**（不写验证码键、不递增计数）。"
+							+ " 成功 data 恒 1 键 status=true。失败均 HTTP 200 + data.status_code=422"
+							+ "（CompanysAdminV1ExceptionAdvice）；无 HTTP 401/403 形态；500 兜底。"
+							+ " 副作用：DB 只读（operators、distributor_wechat_rel count）；Redis 写（锁/当日计数/验证码）；"
+							+ "第三方短信网关 HTTP；@AdminLog 因 data 无 token 不写登录审计；无数据库写。",
+			operationId = "companys.operator.wechat.sms.code",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "发送手机短信验证码请求体（mobile 必填、type 可选；可改用等价 query 传参）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CompanysOperatorWechatSmsCodeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "sms-code",
+															summary = "微信绑定流程发送登录验证码",
+															value = "{\"mobile\":\"13800138000\",\"type\":\"login\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 1 键 status=true"
+								+ "（网关发送失败被忽略，仍 true）。业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（手机号码错误 / 该手机号尚未关联云店账号 / 该手机号已在店务端绑定 / 错误的短信验证类型 /"
+								+ " 验证码发送过于频繁 / 请N秒后重试发送验证码）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysOperatorWechatSmsCodeSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "受理成功（data 恒 1 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号缺失或格式错误",
+											value = "{\"data\":{\"message\":\"手机号码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound-mobile",
+											summary = "手机号未关联分销商账号",
+											value = "{\"data\":{\"message\":\"该手机号尚未关联云店账号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-already-bound",
+											summary = "手机号已在店务端绑定",
+											value = "{\"data\":{\"message\":\"该手机号已在店务端绑定\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-rate-limit",
+											summary = "60s 锁占用（N 为剩余秒数，动态）",
+											value = "{\"data\":{\"message\":\"请42秒后重试发送验证码\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。本接口公开，无 HTTP 401/403 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@AdminLog
 	@PostMapping(value = "/sms/code", name = "发送手机短信验证码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSmsCode(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> input = CompanysAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		operatorWechatBindSmsCodeService.sendWechatBindSmsCode(input);
 		return ResponseEntity.ok(ApiResult.ok(Map.<String, Object>of("status", true)));
