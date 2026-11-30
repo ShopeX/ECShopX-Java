@@ -68,6 +68,14 @@ public class ItemsCategoryDistributorIdResolver {
 		return privateResolveProductModel(companyId);
 	}
 
+	/**
+	 * 线上库存规则（F-235）C 端消费范围：仅 {@code standard}（menu_type=4）。
+	 * {@code platform} 等保持 items / 供应商扣减，不读覆盖与全局规则。
+	 */
+	public boolean isOnlineInventoryRuleConsumerEnabled(long companyId) {
+		return "standard".equals(privateResolveProductModel(companyId));
+	}
+
 	/** BBC：{@code companys.menu_type=3}（platform）；店务 onsale 列表不暴露云仓，与 B2C/standard（4）等区分。 */
 	public boolean isBbcPlatformMenuType(long companyId) {
 		Companys c = companysMapper.selectById(companyId);

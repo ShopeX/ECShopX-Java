@@ -120,9 +120,9 @@ public class WxappGoodsItemsPriceAndStoreService {
 		boolean shopScreen = ItemLogisticsStoreEnricher.isShopScreenParam(request.getParameter("isShopScreen"));
 		itemLogisticsStoreEnricher.enrichDetailForWxapp(companyId, distributorId, data, shopScreen);
 		applyGroupStoreMin(data, promotionActivityData, effectiveItemId, baselineStore);
-		// ECX-11188/F-235：云店详情库存按生效规则合并可售（主 SKU + 规格 SKU）；
-		// 店务大屏/活动跳过分支/供应商商品保持现状
-		if (!shopScreen
+		// ECX-11188/F-235：standard 云店库存按生效规则合并可售；platform 保持 items 展示
+		if ("standard".equals(productModel)
+				&& !shopScreen
 				&& !isActivitySkipType(activityType)
 				&& !isSupplierDetail(data)) {
 			onlineRuleInventoryService.applyMergedSellableToDetail(

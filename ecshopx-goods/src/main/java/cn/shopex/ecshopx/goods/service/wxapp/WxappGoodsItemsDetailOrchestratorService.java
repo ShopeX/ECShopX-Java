@@ -173,8 +173,11 @@ public class WxappGoodsItemsDetailOrchestratorService {
 		if (!preview) {
 			itemLogisticsStoreEnricher.enrichDetailForWxapp(companyId, distributorId, result, shopScreen);
 		}
-		// ECX-11482：与价库存小接口一致——非大屏/非活动跳过/非供应商时，详情可售走线上规则合并
-		if (!shopScreen && !isActivitySkipType(activityType) && !isSupplierDetail(result)) {
+		// ECX-11482：与价库存小接口一致——standard 且非大屏/非活动跳过/非供应商时走线上规则合并
+		if ("standard".equals(productModel)
+				&& !shopScreen
+				&& !isActivitySkipType(activityType)
+				&& !isSupplierDetail(result)) {
 			onlineRuleInventoryService.applyMergedSellableToDetail(
 					result, companyId, distributorId, effectiveItemId);
 		}

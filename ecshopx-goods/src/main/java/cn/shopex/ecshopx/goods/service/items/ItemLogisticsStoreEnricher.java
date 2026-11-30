@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.items;
 import cn.shopex.ecshopx.distribution.service.DistributorDeliveryCapability;
 import cn.shopex.ecshopx.distribution.service.DistributorDeliveryCapabilityService;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
@@ -46,14 +47,17 @@ public class ItemLogisticsStoreEnricher {
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final DistributorDeliveryCapabilityService distributorDeliveryCapabilityService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public ItemLogisticsStoreEnricher(
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
-			DistributorDeliveryCapabilityService distributorDeliveryCapabilityService) {
+			DistributorDeliveryCapabilityService distributorDeliveryCapabilityService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.distributorDeliveryCapabilityService = distributorDeliveryCapabilityService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	public int resolveLogisticsStore(long companyId, Items item) {
@@ -337,8 +341,9 @@ public class ItemLogisticsStoreEnricher {
 			if (isActivitySkipDisplay(line)) {
 				continue;
 			}
-			// 仅店铺独立库存行需要二次合成；总部发货行已在列表 enrich 时合成
-			if (!Boolean.FALSE.equals(line.get("is_total_store"))) {
+			boolean ruleConsumer =
+					itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
+			if (!ruleConsumer && !Boolean.FALSE.equals(line.get("is_total_store"))) {
 				continue;
 			}
 			long itemId = toLong(line.get("item_id"));

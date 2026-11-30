@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.ArrayList;
@@ -38,12 +39,15 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 
 	private final ItemAvailableStoreResolver itemAvailableStoreResolver;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public CheckoutCartLogisticsSupplierStoreClampService(
 			ItemAvailableStoreResolver itemAvailableStoreResolver,
-			OnlineRuleInventoryService onlineRuleInventoryService) {
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.itemAvailableStoreResolver = itemAvailableStoreResolver;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	/**
@@ -116,10 +120,15 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 				continue;
 			}
 			Map<String, Object> ctx = mergeLineSkuContext(line, sku);
+				if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
+					ctx.remove("is_total_store");
+				}
 				long distributorId = longVal(line.get("distributor_id"), 0L);
 				int available;
 				if (isSupplierCtx(ctx)) {
 					// 供应商商品不走库存规则（F-234 排除口径）
+					available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+				} else if (!itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
 					available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
 				} else if (isStoreOnlyReceipt(receiptType)) {
 					// 自提/同城：只能扣门店库存——规则未开店仓或门店库存不足 → clamp + tip

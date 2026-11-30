@@ -48,6 +48,19 @@ class ItemsCategoryDistributorIdResolverBbcMenuTypeTest {
 	}
 
 	@Test
+	void isOnlineInventoryRuleConsumerEnabled_onlyStandard() {
+		Companys standard = new Companys();
+		standard.setMenuType(4);
+		when(companysMapper.selectById(1L)).thenReturn(standard);
+		assertThat(resolver.isOnlineInventoryRuleConsumerEnabled(1L)).isTrue();
+
+		Companys platform = new Companys();
+		platform.setMenuType(3);
+		when(companysMapper.selectById(2L)).thenReturn(platform);
+		assertThat(resolver.isOnlineInventoryRuleConsumerEnabled(2L)).isFalse();
+	}
+
+	@Test
 	void isBbcPlatformMenuType_falseWhenMenuTypeUnsetEvenIfDefaultProductModelPlatform() {
 		Companys unset = new Companys();
 		unset.setMenuType(0);

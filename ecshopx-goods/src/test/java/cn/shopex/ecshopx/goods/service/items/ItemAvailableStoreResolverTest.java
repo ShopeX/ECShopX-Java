@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.goods.service.items;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,12 +17,24 @@ class ItemAvailableStoreResolverTest {
 
 	@Mock
 	private SupplierItemStoreService supplierItemStoreService;
+	@Mock
+	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private ItemAvailableStoreResolver resolver;
 
 	@BeforeEach
 	void setUp() {
-		resolver = new ItemAvailableStoreResolver(supplierItemStoreService);
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(false);
+		resolver = new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver);
+	}
+
+	@Test
+	void standardRuleConsumer_ignoresTotalStoreFlag_usesStoreOnly() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(4L)).thenReturn(true);
+		Map<String, Object> ctx = ctx(0L, 0L, 18, 6, true);
+		assertEquals(18, resolver.resolveAvailable(4L, "ziti", ctx));
 	}
 
 	@Test

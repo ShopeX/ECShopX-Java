@@ -49,6 +49,8 @@ class OrderCreateFormatDataPortImplShopIdAlignPhpTest {
 
 	@Mock
 	private cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService itemSpecImageLookupService;
+	@Mock
+	private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private OrderCreateFormatDataPortImpl port;
 
@@ -63,7 +65,8 @@ class OrderCreateFormatDataPortImplShopIdAlignPhpTest {
 						orderCheckoutFullGiftService,
 						orderCheckoutPlusBuyService,
 						itemSpecImageLookupService,
-						messageSource);
+						messageSource,
+						itemsCategoryDistributorIdResolver);
 		doNothing().when(normalOrderCheckoutCouponFacade).applyOptimalCouponAndSilentDeduction(any());
 		doNothing().when(orderDirectedCrowdDiscountPort).applySetUserTotalDiscountIfNeeded(any());
 	}

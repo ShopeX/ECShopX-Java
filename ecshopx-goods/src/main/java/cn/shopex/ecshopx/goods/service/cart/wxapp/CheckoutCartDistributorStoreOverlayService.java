@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import java.util.List;
 import java.util.Map;
@@ -32,10 +33,13 @@ import org.springframework.util.StringUtils;
 public class CheckoutCartDistributorStoreOverlayService {
 
 	private final DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public CheckoutCartDistributorStoreOverlayService(
-			DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService) {
+			DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.distributorItemSkuInfoForStoreService = distributorItemSkuInfoForStoreService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	public void applyForLines(
@@ -92,6 +96,11 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (di == null) {
 			return;
 		}
+		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
+		if (ruleConsumer) {
+			applyRuleConsumerOverlay(target, skuFallback, di, writeLogisticsWhenApproveMissing);
+			return;
+		}
 		boolean totalStore = Boolean.TRUE.equals(di.getIsTotalStore());
 		target.put("is_total_store", totalStore);
 		if (di.getPrice() != null && di.getPrice() > 0L) {
@@ -99,6 +108,33 @@ public class CheckoutCartDistributorStoreOverlayService {
 		}
 		if (totalStore) {
 			return;
+		}
+		int platformStore =
+				skuFallback != null ? intVal(skuFallback.get("store"), 0) : intVal(target.get("store"), 0);
+		String approve = stringVal(target.get("approve_status"));
+		if (!StringUtils.hasText(approve) && skuFallback != null) {
+			approve = stringVal(skuFallback.get("approve_status"));
+		}
+		boolean writeLogistics =
+				"onsale".equals(approve)
+						|| "offline_sale".equals(approve)
+						|| (writeLogisticsWhenApproveMissing && !StringUtils.hasText(approve));
+		if (writeLogistics) {
+			target.put("logistics_store", platformStore);
+		}
+		if (di.getStore() != null) {
+			target.put("store", di.getStore().intValue());
+		}
+	}
+
+	/** standard：不写行上 {@code is_total_store}，店价/店存/可补货量仍按关联行覆盖（库存校验走规则）。 */
+	private static void applyRuleConsumerOverlay(
+			Map<String, Object> target,
+			Map<String, Object> skuFallback,
+			DistributorItems di,
+			boolean writeLogisticsWhenApproveMissing) {
+		if (di.getPrice() != null && di.getPrice() > 0L) {
+			target.put("price", di.getPrice().intValue());
 		}
 		int platformStore =
 				skuFallback != null ? intVal(skuFallback.get("store"), 0) : intVal(target.get("store"), 0);

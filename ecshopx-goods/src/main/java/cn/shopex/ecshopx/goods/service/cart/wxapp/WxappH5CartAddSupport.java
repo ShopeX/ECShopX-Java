@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.ItemsMedicine;
 import cn.shopex.ecshopx.goods.repository.ItemsMedicineRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import cn.shopex.ecshopx.goods.service.items.ItemLogisticsStoreEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService;
@@ -57,6 +58,7 @@ public class WxappH5CartAddSupport {
 	private final WxappH5DistributorCartPromotionService wxappH5DistributorCartPromotionService;
 	private final ItemSpecImageLookupService itemSpecImageLookupService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public WxappH5CartAddSupport(
 			ItemsRepository itemsRepository,
@@ -71,7 +73,8 @@ public class WxappH5CartAddSupport {
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
 			WxappH5DistributorCartPromotionService wxappH5DistributorCartPromotionService,
 			ItemSpecImageLookupService itemSpecImageLookupService,
-			OnlineRuleInventoryService onlineRuleInventoryService) {
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.itemsRepository = itemsRepository;
 		this.itemsMedicineRepository = itemsMedicineRepository;
 		this.distributorMapper = distributorMapper;
@@ -85,6 +88,7 @@ public class WxappH5CartAddSupport {
 		this.wxappH5DistributorCartPromotionService = wxappH5DistributorCartPromotionService;
 		this.itemSpecImageLookupService = itemSpecImageLookupService;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	public Map<String, Object> formatAddCartData(Map<String, Object> params, Map<String, Object> cartInfo) {
@@ -353,8 +357,9 @@ public class WxappH5CartAddSupport {
 		}
 		effectiveStore = itemLogisticsStoreEnricher.combineEffectiveStore(
 				companyId, shopId, effectiveStore, baseItem);
-		// ECX-11188/F-235：云店线上普通商品按生效规则合并可售（供应商/社区拼团保持现状）
-		if ((baseItem.getSupplierItemId() == null || baseItem.getSupplierItemId() <= 0)
+		// ECX-11188/F-235：standard 按生效规则合并可售；platform 保持 items 口径
+		if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)
+				&& (baseItem.getSupplierItemId() == null || baseItem.getSupplierItemId() <= 0)
 				&& !"community".equals(shopType)) {
 			effectiveStore = onlineRuleInventoryService.mergedSellable(
 					onlineRuleInventoryService.effectiveSource(companyId, shopId, itemId),

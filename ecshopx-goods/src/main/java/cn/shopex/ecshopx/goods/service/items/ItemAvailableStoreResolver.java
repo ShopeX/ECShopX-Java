@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -31,9 +32,13 @@ import org.springframework.stereotype.Component;
 public class ItemAvailableStoreResolver {
 
 	private final SupplierItemStoreService supplierItemStoreService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
-	public ItemAvailableStoreResolver(SupplierItemStoreService supplierItemStoreService) {
+	public ItemAvailableStoreResolver(
+			SupplierItemStoreService supplierItemStoreService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.supplierItemStoreService = supplierItemStoreService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	/**
@@ -43,6 +48,20 @@ public class ItemAvailableStoreResolver {
 	public int resolveAvailable(long companyId, String receiptType, Map<String, Object> ctx) {
 		if (ctx == null) {
 			return 0;
+		}
+		if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
+			if (isLogistics(receiptType)) {
+				long supplierId = longVal(ctx.get("supplier_id"), 0L);
+				if (supplierId > 0L) {
+					long supplierItemId = longVal(ctx.get("supplier_item_id"), 0L);
+					if (supplierItemId > 0L) {
+						return Math.max(
+								0, supplierItemStoreService.resolveSupplierItemStore(companyId, supplierItemId));
+					}
+					return Math.max(0, intVal(ctx.get("logistics_store"), 0));
+				}
+			}
+			return Math.max(0, intVal(ctx.get("store"), 0));
 		}
 		if (isLogistics(receiptType)) {
 			long supplierId = longVal(ctx.get("supplier_id"), 0L);

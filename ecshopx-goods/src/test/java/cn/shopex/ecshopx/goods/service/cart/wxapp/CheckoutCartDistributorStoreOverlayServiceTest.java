@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,12 +24,19 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 	@Mock
 	private DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService;
+	@Mock
+	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private CheckoutCartDistributorStoreOverlayService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new CheckoutCartDistributorStoreOverlayService(distributorItemSkuInfoForStoreService);
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(38L))
+				.thenReturn(true);
+		service =
+				new CheckoutCartDistributorStoreOverlayService(
+						distributorItemSkuInfoForStoreService, itemsCategoryDistributorIdResolver);
 	}
 
 	@Test
@@ -48,8 +56,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 		service.applyForSkuMaps(38L, 129L, maps);
 
-		assertFalse(Boolean.TRUE.equals(gift.get("is_total_store")));
-		assertEquals(false, gift.get("is_total_store"));
+		assertFalse(gift.containsKey("is_total_store"));
 		assertEquals(0, gift.get("logistics_store"));
 		assertEquals(901, gift.get("store"));
 	}
@@ -70,9 +77,9 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 		service.applyForSkuMaps(38L, 129L, maps);
 
-		assertTrue(Boolean.TRUE.equals(gift.get("is_total_store")));
-		assertEquals(12, gift.get("store"));
-		assertNull(gift.get("logistics_store"));
+		assertFalse(gift.containsKey("is_total_store"));
+		assertEquals(5, gift.get("store"));
+		assertEquals(12, gift.get("logistics_store"));
 		assertEquals(19900, gift.get("price"));
 	}
 

@@ -11,6 +11,7 @@ import cn.shopex.ecshopx.distribution.service.DistributorDeliveryCapability;
 import cn.shopex.ecshopx.distribution.service.DistributorDeliveryCapabilityService;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,13 +32,21 @@ class ItemLogisticsStoreEnricherDeliveryDisplayTest {
 	private SupplierItemsRepository supplierItemsRepository;
 	@Mock
 	private DistributorDeliveryCapabilityService distributorDeliveryCapabilityService;
+	@Mock
+	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private ItemLogisticsStoreEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(false);
 		enricher = new ItemLogisticsStoreEnricher(
-				itemsRepository, supplierItemsRepository, distributorDeliveryCapabilityService);
+				itemsRepository,
+				supplierItemsRepository,
+				distributorDeliveryCapabilityService,
+				itemsCategoryDistributorIdResolver);
 	}
 
 	@Test

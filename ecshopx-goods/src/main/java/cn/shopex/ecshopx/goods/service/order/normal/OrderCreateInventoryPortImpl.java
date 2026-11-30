@@ -21,7 +21,7 @@ import cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCreateInventoryPort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
-import cn.shopex.ecshopx.goods.service.items.InventoryDeductTargetResolver;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemInventoryOrchestratorService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
@@ -39,18 +39,21 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 	private final LimitPersonBuyService limitPersonBuyService;
 	private final SeckillUserBuysStoreService seckillUserBuysStoreService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
+	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	public OrderCreateInventoryPortImpl(
 			ItemInventoryOrchestratorService itemInventoryOrchestratorService,
 			PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort,
 			LimitPersonBuyService limitPersonBuyService,
 			SeckillUserBuysStoreService seckillUserBuysStoreService,
-			OnlineRuleInventoryService onlineRuleInventoryService) {
+			OnlineRuleInventoryService onlineRuleInventoryService,
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
 		this.itemInventoryOrchestratorService = itemInventoryOrchestratorService;
 		this.pointsmallPartialCancelItemStorePort = pointsmallPartialCancelItemStorePort;
 		this.limitPersonBuyService = limitPersonBuyService;
 		this.seckillUserBuysStoreService = seckillUserBuysStoreService;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
+		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 	}
 
 	@Override
@@ -71,6 +74,7 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		if (!(itemsRaw instanceof List<?> list)) {
 			return;
 		}
+		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		for (Object o : list) {
 			if (!(o instanceof Map<?, ?> row)) {
 				continue;
@@ -83,8 +87,7 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 				continue;
 			}
 			long distributorId = longVal(line.get("distributor_id"), 0L);
-			// PHP AbstractNormalOrder: uses_platform_item_stock || is_total_store
-			boolean isTotalStore = usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
+			boolean isTotalStore = resolveLineTotalStoreForDeduct(ruleConsumer, usePlatformItemStock, line);
 			long supplierId = longVal(line.get("supplier_id"), 0L);
 			boolean ok;
 			if (pointsmallOrder) {
@@ -95,6 +98,9 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 						ItemInventoryLineContext.of(
 								companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
 						num);
+			} else if (!ruleConsumer) {
+				ok = legacyMinusStore(
+						companyId, itemId, num, distributorId, isTotalStore, supplierId, receiptType);
 			} else if (shopadminOrder) {
 				// ECX-11190/F-236：店务/POS 线下行走线下规则（固定门店→仓库，仓库开关控制）
 				OnlineRuleInventoryService.DeductResult split =
@@ -136,6 +142,31 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 		}
 		recordLimitedBuyPurchases(od);
 		recordLimitedTimeSalePurchases(od);
+	}
+
+	/**
+	 * standard 线上扣减走规则，行上不再依赖 {@code is_total_store}；platform 等仍对齐 PHP 行标记。
+	 */
+	private static boolean resolveLineTotalStoreForDeduct(
+			boolean ruleConsumer, boolean usePlatformItemStock, Map<String, Object> line) {
+		if (ruleConsumer) {
+			return usePlatformItemStock;
+		}
+		return usePlatformItemStock || !Boolean.FALSE.equals(line.get("is_total_store"));
+	}
+
+	private boolean legacyMinusStore(
+			long companyId,
+			long itemId,
+			int num,
+			long distributorId,
+			boolean isTotalStore,
+			long supplierId,
+			String receiptType) {
+		return itemInventoryOrchestratorService.minusItemStore(
+				ItemInventoryLineContext.of(
+						companyId, itemId, supplierId, distributorId, isTotalStore, receiptType, 0L),
+				num);
 	}
 
 	/** 对齐 PHP AbstractNormalOrder 扣库存后 createLimitPerson。 */

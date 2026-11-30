@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import static org.mockito.Mockito.lenient;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemStoreService;
@@ -24,14 +26,22 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 	@Mock
 	private SupplierItemStoreService supplierItemStoreService;
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
+	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private CheckoutCartLogisticsSupplierStoreClampService service;
 
 	@BeforeEach
 	void setUp() {
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(true);
+		lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(true);
 		service = new CheckoutCartLogisticsSupplierStoreClampService(
-				new ItemAvailableStoreResolver(supplierItemStoreService),
-				onlineRuleInventoryService);
+				new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver),
+				onlineRuleInventoryService,
+				itemsCategoryDistributorIdResolver);
 	}
 
 	@Test

@@ -3,12 +3,14 @@ package cn.shopex.ecshopx.goods.service.order.normal;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
+import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.items.ItemInventoryOrchestratorService;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.promotions.service.LimitPersonBuyService;
@@ -42,11 +44,17 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 	@Mock
 	private OnlineRuleInventoryService onlineRuleInventoryService;
 
+	@Mock
+	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+
 	@InjectMocks
 	private OrderCreateInventoryPortImpl port;
 
 	@BeforeEach
 	void stubDeductOk() {
+		org.mockito.Mockito.lenient()
+				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(anyLong()))
+				.thenReturn(true);
 		org.mockito.Mockito.lenient()
 				.when(onlineRuleInventoryService.deductByRule(anyLong(), anyLong(), anyLong(), anyInt()))
 				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 1, 0));
@@ -96,6 +104,34 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 		org.assertj.core.api.Assertions.assertThat(params.get("number")).isEqualTo(2L);
 		org.assertj.core.api.Assertions.assertThat(params.get("user_id")).isEqualTo(1172L);
 		org.assertj.core.api.Assertions.assertThat(params.get("company_id")).isEqualTo(141L);
+	}
+
+	@Test
+	void minusStores_standardIgnoresLineIsTotalStoreForNonRulePaths() {
+		when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(141L)).thenReturn(true);
+		Map<String, Object> item = new LinkedHashMap<>();
+		item.put("item_id", 7670L);
+		item.put("num", 1);
+		item.put("distributor_id", 0L);
+		item.put("is_total_store", true);
+		item.put("supplier_id", 99L);
+
+		Map<String, Object> od = new LinkedHashMap<>();
+		od.put("company_id", 141L);
+		od.put("receipt_type", "logistics");
+		od.put("order_class", "normal");
+		od.put("uses_platform_item_stock", 0);
+		od.put("items", List.of(item));
+
+		NormalOrderCreateParams p = new NormalOrderCreateParams();
+		p.setOrderData(od);
+		when(itemInventoryOrchestratorService.minusItemStore(any(), anyInt())).thenReturn(true);
+		port.minusStores(p);
+
+		org.mockito.ArgumentCaptor<cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext> captor =
+				org.mockito.ArgumentCaptor.forClass(cn.shopex.ecshopx.common.inventory.ItemInventoryLineContext.class);
+		verify(itemInventoryOrchestratorService).minusItemStore(captor.capture(), eq(1));
+		org.assertj.core.api.Assertions.assertThat(captor.getValue().isTotalStore()).isFalse();
 	}
 
 	@Test
