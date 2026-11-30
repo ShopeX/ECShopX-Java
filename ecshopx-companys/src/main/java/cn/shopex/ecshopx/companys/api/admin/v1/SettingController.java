@@ -134,6 +134,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSe
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSetBodyDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysSelfdeliveryAddressSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysShareSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysWebUrlSettingSetActivatedFailEnvelopeDoc;
@@ -565,10 +567,140 @@ public class SettingController {
 		return ApiResult.ok(Map.of("status", Boolean.TRUE));
 	}
 
+	@Operation(
+			summary = "获取分享设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。只读，无副作用。data 恒 6 场景键"
+							+ "（index/planting/itemlist/group/seckill/coupon，缺省各 {title:\"\",desc:\"\",imageUrl:\"\"}），"
+							+ "再被 country_code 对应语言切片**整键覆盖**（非逐字段合并，内层键可缺失）；"
+							+ "切片全键透传，遗留/外部写入可引入其余顶层键。country_code 不校验 langue.list，"
+							+ "null/空白回落 zh-CN，切片不存在时仅返回缺省值。"
+							+ "langue.list 未配置 → HTTP 200 + data.status_code=422；Redis 读取异常未捕获 → 500；"
+							+ "JSON 解析失败静默归缺省。@Activated(share.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "share.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 6 场景键（语言切片整键覆盖）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（不存在的多语言配置,请检查 application.yml 中 langue.list 配置）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysShareSettingGetSuccessEnvelopeDoc.class,
+													CompanysShareSettingGetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未设置/切片不存在（恒 6 场景缺省值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"index\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"planting\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"itemlist\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"group\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"seckill\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"coupon\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-configured",
+											summary = "zh-CN 切片命中（整键覆盖，内层键可缺失；其余场景仍缺省）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"index\":{\"title\":\"好物推荐\",\"desc\":\"分享描述\","
+															+ "\"imageUrl\":\"https://example.com/share-index.png\"},"
+															+ "\"planting\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"itemlist\":{\"title\":\"商品列表\"},"
+															+ "\"group\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"seckill\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"},"
+															+ "\"coupon\":{\"title\":\"优惠券\",\"desc\":\"领券分享\","
+															+ "\"imageUrl\":\"https://example.com/share-coupon.png\"}}}"),
+									@ExampleObject(
+											name = "fail-langue-422",
+											summary = "langue.list 未配置（HTTP 仍 200，status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"不存在的多语言配置,请检查 application.yml 中 langue.list 配置\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【share.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "Redis 读取异常（DataAccessException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "share.setting.get")
 	@GetMapping(value = "/share/setting", name = "获取分享设置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getShareSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description =
+							"语言标签（可选；null/空白回落 zh-CN，否则 trim 原样作存储根下切片键，"
+									+ "不校验 langue.list；切片不存在时仅返回 6 场景缺省值。"
+									+ "配置缺省支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU）",
+					example = "zh-CN",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "country_code", required = false) String countryCode) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = shareSettingRedisService.getEffective(companyId, countryCode);
