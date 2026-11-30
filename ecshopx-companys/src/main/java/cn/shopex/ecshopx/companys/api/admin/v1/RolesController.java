@@ -26,6 +26,12 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.locale.RequestCountryCode;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysPermissionGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.dto.CreateDataRoleRequest;
 import cn.shopex.ecshopx.companys.dto.UpdateDataRoleRequest;
 import cn.shopex.ecshopx.companys.service.roles.DataRoleCreateService;
@@ -34,6 +40,15 @@ import cn.shopex.ecshopx.companys.service.roles.DataRoleUpdateService;
 import cn.shopex.ecshopx.companys.service.roles.RolesManagementDetailService;
 import cn.shopex.ecshopx.companys.service.roles.RolesManagementListService;
 import cn.shopex.ecshopx.companys.service.roles.RolesPermissionQueryService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +69,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-角色权限", description = "企业员工角色管理与权限菜单树")
 @RestController("companysAdminV1Roles")
 @RequestMapping("/api/v1")
 public class RolesController {
@@ -86,9 +102,150 @@ public class RolesController {
 		this.rolesManagementDetailService = rolesManagementDetailService;
 	}
 
+	@Operation(
+			summary = "获取权限详情",
+			description =
+					"**admin JWT**：OperatorJwtAuthenticationFilter 未排除本路径，类级 @AdminAuth（AdminAuthInterceptor 二次校验）；"
+							+ "沿用分组默认 AdminBearer（Authorization: Bearer {token}）。类级 @DingoResponse(unauthorized=true)；@ShopLog 跳过 GET。"
+							+ " query version（可选）：非空且≠\"0\" 时强制菜单版本 3 并恒序列化空 children 数组；"
+							+ "否则按 operator_type 取版本（distributor=3/dealer=5/merchant=6/supplier=7/其余=1）。"
+							+ " 隐含 query country_code（可选）：语种标签（zh-CN/en-CN/ar-SA 等），覆盖节点 name 并写 name_lang；"
+							+ "缺省回退 RequestLangTag（query/Accept-Language）。"
+							+ " jwt company_id 缺失/≤0 →「登录验证错误」422；staff/distributor/dealer 分支 operator_id 缺失/≤0 同样。"
+							+ " **公司不存在或已过期 → data 恒 [{url:\"/login\"}]（单键退化形态）**；菜单无匹配行 → data=[]。"
+							+ " 正常 data 为权限菜单树：节点 15 snake 基底键 + name_lang + level 恒有；"
+							+ "children（可见子节点或 version query 存在时空数组，否则键移除）、isChildrenMenu（children 非空时）、"
+							+ "menu_type（level 1-3，all/b2c/platform/standard/in_purchase，缺省 [\"all\"]）、"
+							+ "is_super（仅第 2 层 /setting/operatorlogs，恒 \"Y\"，非 admin 移除该节点）条件出现。"
+							+ " 后处理：/shopadmin/applications 无 children 移除；is_open_pc_template=2 移除 /wxapp/pcmall；"
+							+ "is_open_domain_setting=2 移除 /setting/domain_setting；supplier 未审核（is_check≠1）只留 /supplier/setting "
+							+ "且 children 只留含 supplier_register 项。角色分支（staff/distributor/dealer）按角色 shopmenu_alias_name 集构树。"
+							+ " 失败信封：401 Dingo（缺失/非法 Authorization 固定英文句；黑名单/过期/校验失败「登录验证错误」，无 code 键）；"
+							+ "控制器 jwt 属性空防御分支 → 401 包装 code=401001；403 标准信封（checkUserAuth 失败，data 省略）；"
+							+ "业务失败 HTTP 200 + data.status_code=422；500 兜底。"
+							+ " 副作用：DB 只读（companys、shop_menu、shop_menu_rel_type、角色/别名、supplier、common_lang_mod、menu_type）；"
+							+ "Redis 只读 select_distributor（distributor 选择）；无写库、无异步、无第三方网络。",
+			operationId = "companys.permission.get",
+			parameters = {
+				@Parameter(
+						name = "country_code",
+						in = ParameterIn.QUERY,
+						required = false,
+						description = "语种标签（可选；覆盖节点 name 译文并写 name_lang 第二键；缺省回退 Accept-Language/默认 zh-CN）",
+						example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 为权限菜单树数组"
+								+ "（公司不存在/过期退化 [{url:\"/login\"}]；无匹配菜单 []）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422（登录验证错误：jwt company_id/operator_id 缺失或≤0）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysPermissionGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-tree",
+											summary = "权限菜单树（真实种子键值，zh-CN 请求；叶子无 children/isChildrenMenu 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"shopmenu_id\":682,\"company_id\":0,"
+															+ "\"name\":\"商品\",\"url\":\"/shopadmin/entity\",\"sort\":1,\"is_menu\":true,\"pid\":0,"
+															+ "\"apis\":\"point.member.rule.info\\noperator.update.data\",\"icon\":\"shopping-bag\","
+															+ "\"is_show\":true,\"alias_name\":\"entity\",\"version\":3,\"disabled\":false,"
+															+ "\"created\":1792036073,\"updated\":1792036073,\"name_lang\":{\"zh-CN\":\"商品\"},"
+															+ "\"level\":1,\"menu_type\":[\"all\"],\"isChildrenMenu\":true,\"children\":[{"
+															+ "\"shopmenu_id\":683,\"company_id\":0,\"name\":\"商品管理\","
+															+ "\"url\":\"/shopadmin/entity/goodsphysical\",\"sort\":1,\"is_menu\":true,\"pid\":682,"
+															+ "\"apis\":\"goods.items.lists\\ngoods.items.detail\",\"icon\":null,\"is_show\":true,"
+															+ "\"alias_name\":\"goodsphysical\",\"version\":3,\"disabled\":false,"
+															+ "\"created\":1792036073,\"updated\":1792055400,"
+															+ "\"name_lang\":{\"zh-CN\":\"商品管理\"},\"level\":2,\"menu_type\":[\"platform\"]}]}]}"),
+									@ExampleObject(
+											name = "success-expired-company",
+											summary = "公司不存在/过期（单键退化形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"url\":\"/login\"}]}"),
+									@ExampleObject(
+											name = "fail-jwt-claims",
+											summary = "jwt company_id/operator_id 缺失（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/token 过期/校验失败「登录验证错误」。控制器 jwt 属性空防御分支（实际不可达）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											summary = "黑名单/过期/校验失败",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器防御分支（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/permission", name = "获取权限详情")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getPermission(
-			@RequestParam(name = "version", required = false) String version, HttpServletRequest request) {
+			@Parameter(
+							name = "version",
+							in = ParameterIn.QUERY,
+							required = false,
+							description = "菜单版本开关（可选）：非空且≠\"0\" 时强制版本 3 并恒序列化空 children；"
+									+ "否则按 operator_type 取版本（distributor=3/dealer=5/merchant=6/supplier=7/其余=1）",
+							example = "3",
+							schema = @Schema(type = "string"))
+					@RequestParam(name = "version", required = false) String version,
+			HttpServletRequest request) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (jwt == null || jwt.isEmpty()) {
