@@ -70,6 +70,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAllSettingsGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAllSettingsGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
@@ -4264,6 +4266,162 @@ public class SettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "获取全部配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
+							+ " 包装为 401001）。无显式入参：company_id 取自 JWT。只读聚合，无副作用："
+							+ "AllSettingsAggregateService.getAllSetting 恒 17 个顶层键（固定顺序），全部走各 Redis 读分支。"
+							+ "分支失败行为：nostores/dianwu/item_price/category_style/open_distributor_divided"
+							+ " 读取・解析异常 → HTTP 200 + data.status_code=422；traderate/cancel 的 Redis 读取异常未捕获 → 500；"
+							+ "traderate_setting/share_parameters_setting JSON 解析失败与 category_style 损坏时对应键为 null；"
+							+ "invoice_setting 未设置/异常时为 []（空数组）。@Activated(all.setting.get) 失败 →"
+							+ " HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "all.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 17 个顶层键（各子对象键集合见 schema）。"
+								+ "业务失败也走 HTTP 200：data.message + data.status_code=422"
+								+ "（无店铺展示设置读写失败 / 获取店务端设置失败 / 获取分类页设置失败 /"
+								+ " 店铺隔离白名单设置读写失败 / 商品价格显示设置专属文案）；"
+								+ "@Activated 失败 data.status_code=500 + data.code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAllSettingsGetSuccessEnvelopeDoc.class,
+													CompanysAllSettingsGetActivatedFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "全部未设置（各分支缺省值；invoice_setting 为 []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"traderate_setting\":{\"rate_status\":false},"
+															+ "\"share_parameters_setting\":{\"distributor_param_status\":false},"
+															+ "\"whitelist_setting\":{\"whitelist_status\":false,"
+															+ "\"whitelist_tips\":\"登录失败，手机号不在白名单内！\"},"
+															+ "\"pickupcode_setting\":{\"pickupcode_status\":false},"
+															+ "\"gift_setting\":{\"minus_shop_gift_store\":false,\"check_gift_store\":false},"
+															+ "\"sendoms_setting\":{\"ziti_send_oms\":false},"
+															+ "\"nostores_setting\":{\"nostores_status\":false},"
+															+ "\"recharge_setting\":{\"recharge_status\":true},"
+															+ "\"cancel_setting\":{\"repeat_cancel\":false},"
+															+ "\"item_store_setting\":{\"item_store_status\":true},"
+															+ "\"item_sales_setting\":{\"item_sales_status\":true},"
+															+ "\"invoice_setting\":[],"
+															+ "\"dianwu_setting\":{\"dianwu_show_status\":false},"
+															+ "\"item_price_setting\":{\"cart_page\":{\"market_price\":true},"
+															+ "\"order_page\":{\"market_price\":true},"
+															+ "\"item_page\":{\"market_price\":true,\"member_price\":false,\"svip_price\":false}},"
+															+ "\"category_style\":{\"style\":\"category\"},"
+															+ "\"medicine_setting\":{\"is_pharma_industry\":0,\"use_third_party_system\":\"\","
+															+ "\"kuaizhen580_config\":{\"client_id\":\"\",\"client_secret\":\"\","
+															+ "\"kuaizhen_store_id\":0}},"
+															+ "\"open_distributor_divided\":{\"status\":false,\"template_id\":0}}}"),
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已配置（invoice_setting 为 11 键对象；medicine_setting 走 kuaizhen580 分支）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"traderate_setting\":{\"rate_status\":true},"
+															+ "\"share_parameters_setting\":{\"distributor_param_status\":true},"
+															+ "\"whitelist_setting\":{\"whitelist_status\":true,"
+															+ "\"whitelist_tips\":\"登录失败，手机号不在白名单内！\"},"
+															+ "\"pickupcode_setting\":{\"pickupcode_status\":true},"
+															+ "\"gift_setting\":{\"minus_shop_gift_store\":true,\"check_gift_store\":true},"
+															+ "\"sendoms_setting\":{\"ziti_send_oms\":true},"
+															+ "\"nostores_setting\":{\"nostores_status\":true},"
+															+ "\"recharge_setting\":{\"recharge_status\":false},"
+															+ "\"cancel_setting\":{\"repeat_cancel\":true},"
+															+ "\"item_store_setting\":{\"item_store_status\":false},"
+															+ "\"item_sales_setting\":{\"item_sales_status\":false},"
+															+ "\"invoice_setting\":{\"invoice_status\":\"1\",\"invoice_limit\":\"order\","
+															+ "\"invoice_method\":\"online\",\"freight_invoice\":\"1\",\"freight_name\":\"运费\","
+															+ "\"apply_type\":\"1\",\"invoice_open_term\":30,\"special_invoice\":\"1\","
+															+ "\"apply_node\":\"1\",\"invoice_seller_type\":\"1\",\"freight_tax_rate\":6},"
+															+ "\"dianwu_setting\":{\"dianwu_show_status\":true},"
+															+ "\"item_price_setting\":{\"cart_page\":{\"market_price\":false},"
+															+ "\"order_page\":{\"market_price\":false},"
+															+ "\"item_page\":{\"market_price\":true,\"member_price\":true,\"svip_price\":true}},"
+															+ "\"category_style\":{\"style\":\"items\"},"
+															+ "\"medicine_setting\":{\"is_pharma_industry\":1,"
+															+ "\"use_third_party_system\":\"kuaizhen580\","
+															+ "\"kuaizhen580_config\":{\"client_id\":\"kz-client-001\","
+															+ "\"client_secret\":\"kz-secret-abc\",\"kuaizhen_store_id\":12345}},"
+															+ "\"open_distributor_divided\":{\"status\":true,\"template_id\":123}}}"),
+									@ExampleObject(
+											name = "fail-biz-422",
+											summary = "分支读取/解析异常（HTTP 仍 200，status_code=422）",
+											value = "{\"data\":{\"message\":\"无店铺展示设置读写失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【all.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401。过滤器/拦截器 Dingo 形态（无 code 键）：缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」。控制器 company_id 缺失/非法（原文不透出）→"
+								+ " 包装形态 message=Unable to authenticate user. + code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-bad-credentials",
+											summary = "缺失/非法 Authorization（过滤器/拦截器）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 company_id 非法（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden）：checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」"
+								+ "→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "traderate/cancel 分支的 Redis 读取异常（DataAccessException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "all.setting.get")
 	@GetMapping(value = "/settings", name = "获取全部配置")
 	public ApiResult<Map<String, Object>> getAllSetting(HttpServletRequest request) {
