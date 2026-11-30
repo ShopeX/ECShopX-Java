@@ -34,6 +34,21 @@ import cn.shopex.ecshopx.crossborder.service.TaxstrategyInfoQueryService;
 import cn.shopex.ecshopx.crossborder.service.TaxstrategyListService;
 import cn.shopex.ecshopx.crossborder.service.TaxstrategyUpdateService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryListForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderOriginCountryListUnauthorizedPlainEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderTaxstrategyListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.crossborder.api.admin.v1.doc.CrossborderTaxstrategyListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -52,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-跨境税费策略", description = "跨境税费策略（crossborder_taxstrategy）增删改查")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422
@@ -94,12 +110,134 @@ public class TaxstrategyController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "税费策略列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "控制器 JWT 属性非 Map → 真实 401 ApiResult {code:401,msg:未登录}"
+							+ "（类级 unauthorized 缺省 false，原文透出）。company_id 非数值 → 500。"
+							+ "公司不存在/禁用 → HTTP 200 + data.status_code=403「未激活或者被禁止登入」；"
+							+ "路由权限（crossborder.taxstrategy.getlist）失败 → 403 嵌入。"
+							+ "page/pageSize 为 String：空白/0/负数/非数值归 1/10（不报错）；keywords 非空白时"
+							+ " taxstrategy_name LIKE %keywords%（未转义）。只读，无副作用。"
+							+ "data 恒 2 键 list（行 4 键 id/taxstrategy_name/created/updated，state=1，created 倒序，"
+							+ "**不含策略内容**）+ total_count（Integer）。无 422 业务分支。"
+							+ "@Activated(crossborder.taxstrategy.getlist) 失败 → HTTP 200 + data.status_code=500 + data.code。",
+			operationId = "crossborder.taxstrategy.getlist")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：ApiResult code=200、msg=success，data 恒 2 键 list + total_count。"
+								+ "失败也走 HTTP 200：data.status_code=403（公司未激活/禁用・路由无权限）/"
+								+ " 500 + code（@Activated 失败，400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CrossborderTaxstrategyListSuccessEnvelopeDoc.class,
+													CrossborderTaxstrategyListActivatedFailEnvelopeDoc.class,
+													CrossborderOriginCountryListForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行 4 键，不含策略内容）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":1,\"taxstrategy_name\":\"跨境综合税\","
+															+ "\"created\":1700000000,\"updated\":1700086400}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "路由无权限（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【crossborder.taxstrategy.getlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器 Dingo 信封（无 code 键，缺失/非法 Authorization 固定英文句；"
+								+ "黑名单/过期/校验失败「登录验证错误」）；控制器 JWT 属性非 Map →"
+								+ " ApiResult {code:401,msg:未登录}（unauthorized 缺省 false，原文透出，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CrossborderOriginCountryListUnauthorizedPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "缺失/非法 Authorization（过滤器 Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											summary = "控制器 JWT 属性非 Map（ApiResult 原文）",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意公司未激活/路由无权限走 HTTP 200 + data.status_code=403，不在此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "company_id 非数值（NumberFormatException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "crossborder.taxstrategy.getlist")
 	@GetMapping(value = "/crossborder/taxstrategy", name = "税费策略列表")
 	public ResponseEntity<?> getList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(
+					description = "页码（可选；String，空白/0/负数/非数值归 1）",
+					example = "1",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "page", required = false) String pageParam,
+			@Parameter(
+					description = "每页条数（可选；String，空白/0/负数/非数值归 10）",
+					example = "10",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "pageSize", required = false) String pageSizeParam,
+			@Parameter(
+					description = "策略名称模糊过滤（可选；非空白时 LIKE %keywords%，未转义）",
+					example = "综合税",
+					schema = @Schema(type = "string"))
 			@RequestParam(name = "keywords", required = false) String keywords) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
