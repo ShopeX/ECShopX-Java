@@ -25,6 +25,12 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsApiFileNameService;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsCodeDataOrchestratorService;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsDataOrchestratorService;
@@ -33,6 +39,14 @@ import cn.shopex.ecshopx.goods.service.export.dto.ExportItemsApiFileNameResult;
 import cn.shopex.ecshopx.goods.service.export.dto.ExportItemsCodeOrchestratorResult;
 import cn.shopex.ecshopx.goods.service.export.dto.ExportItemsDataOrchestratorResult;
 import cn.shopex.ecshopx.goods.service.export.dto.ExportItemsTagOrchestratorResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +65,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品导出", description = "商品/标签/商品码导出与 API 文件名（goods export）")
 @RestController("goodsAdminV1ExportItems")
 @RequestMapping("/api/v1/goods")
 public class ExportItemsController {
@@ -146,10 +161,116 @@ public class ExportItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "导出商品码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=true → **真实 HTTP 401 包装信封** 401001）；"
+							+ "company_id/operator_id 缺失/非数字 → BadRequest「{key} 缺失或无效」（类级 DINGO_422 → HTTP 仍 200 + data.status_code=422）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form + body 合并（body 覆盖；Activated 选店 distributor_id 注入）；"
+							+ "全部键可选过滤（28 键，见 schema）；item_holder 归一 item_source（supplier/self/platform），source 兜底。"
+							+ "export_type 缺省 wxa（须已开通 yykweishop 小程序，否则 422「没有开通此小程序，不能下载.」）；rebate 须 0..3（否则 422「rebate 参数无效」）；"
+							+ "supplier_name/category/tag_id/distributor_id/item_id 过滤无命中 → 对应 422 文案（没有符合条件的供应商商品 / 指定的分类下没有商品 /"
+							+ " 指定的标签下没有商品 / 没有符合条件的商品 / 没有符合条件的店铺 / 不存在店铺商品）；store_gt/store_lt 非数字 → 真实 500。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：**item_bn 模糊无命中 → {list:[],total_count:0}**；"
+							+ "否则派发异步导出任务 → {status:true}（文件异步生成）。"
+							+ "副作用：异步导出任务派发（dispatch）；wxa 形态查授权 appid；无同步写库。"
+							+ "@Activated(goods.tag.export，与 /tag/export 共用别名) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "goods.code.export",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "导出商品码入参（@FlexibleBody；全部键可选过滤；export_type 缺省 wxa；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCodeExportBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-wxa",
+														summary = "小程序码导出（缺省 export_type=wxa）",
+														value = "{\"item_type\":\"normal\",\"approve_status\":\"onsale\"}"),
+												@ExampleObject(
+														name = "body-item-bn",
+														summary = "按货号/条码过滤（无命中返回空列表形态）",
+														value = "{\"item_bn\":\"BN001\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 双形态——任务已派发 {status:true}；item_bn 无命中 {list:[],total_count:0}。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（company_id 缺失或无效 / operator_id 缺失或无效 /"
+								+ " rebate 参数无效 / 没有开通此小程序，不能下载. / 没有符合条件的供应商商品 / 指定的分类下没有商品 / 指定的标签下没有商品 /"
+								+ " 没有符合条件的商品 / 没有符合条件的店铺 / 不存在店铺商品）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsCodeExportSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													GoodsCodeExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-enqueued",
+											summary = "导出任务已派发（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "item_bn 无命中（空列表形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-wxa",
+											summary = "未开通小程序（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"没有开通此小程序，不能下载.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-rebate",
+											summary = "rebate 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"rebate 参数无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经类级 unauthorized=true 包装 → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；store_gt/store_lt 非数字（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.export")
 	@PostMapping(value = "/code/export", name = "导出商品码")
-	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsCodeData(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsCodeData(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
