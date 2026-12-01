@@ -71,6 +71,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditSuccessEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreatePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeletePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeleteValidationFailDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -2093,11 +2096,133 @@ public class ItemsController {
 		return m;
 	}
 
+	@Operation(
+			summary = "删除商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本方法无 @DingoResponse（类级亦无）：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "路径 item_id：非数字 → **HTTP 200** {code:200,msg:success,data:{message:\"删除商品出错.\",status_code:422,errors:{item_id:[validation.integer]}}}；"
+							+ "<1 → 同形态 errors:[validation.min.numeric]。"
+							+ "query distributor_id 缺省 0（LeadingNumberParser 取前导数字，非数字 → 0）；须与商品归属店铺一致，否则真实 422「店铺商品信息有误，不可删除」。"
+							+ "company_id/operator_id 缺失/非数字 → 真实 400「{key} 缺失或无效」；前置门 operator_type 空 → 400；"
+							+ "激活/权限失败 → 真实 403（未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）。"
+							+ "商品不存在/跨公司 → 真实 422「删除商品信息有误」；supplier 操作员走供应商删除（is_market=1 → 422「商品可售状态,不能删除」，并递归删除平台池商品）。"
+							+ "多规格按 default_item_id 删除全部 SKU。**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：删除 items/库存/属性关系/分类关系/内容标签(services)/店铺商品/会员价/条码/操作员购物车；搜索索引删除扇出；提交后派发删除事件；写操作员日志。"
+							+ "@Activated(goods.items.delete) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.items.delete】」/「未激活」）。",
+			operationId = "goods.items.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={status:true}；路径 item_id 校验失败 → data={message:\"删除商品出错.\",status_code:422,errors:{item_id:[...]}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsItemsDeleteSuccessEnvelopeDoc.class,
+													GoodsItemsDeleteValidationFailDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-integer",
+											summary = "item_id 非数字（HTTP 200 校验体）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"删除商品出错.\","
+															+ "\"status_code\":422,\"errors\":{\"item_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "validation-min",
+											summary = "item_id <1（HTTP 200 校验体）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"删除商品出错.\","
+															+ "\"status_code\":422,\"errors\":{\"item_id\":[\"validation.min.numeric\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / operator_id 缺失或无效 / operator_type 不能为空。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（无 Dingo 包装）：标准 ApiResult（无 data）——未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-shop",
+												value = "{\"code\":403,\"msg\":\"您没有权限管理此店铺\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——删除商品信息有误 / 店铺商品信息有误，不可删除 /"
+								+ " 商品可售状态,不能删除（供应商 is_market=1）/ 商品id不能为空（供应商路径）；@Activated(goods.items.delete) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDeletePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-info",
+											value = "{\"code\":422,\"msg\":\"删除商品信息有误\"}"),
+									@ExampleObject(
+											name = "fail-shop-mismatch",
+											value = "{\"code\":422,\"msg\":\"店铺商品信息有误，不可删除\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.items.delete】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.delete")
 	@DeleteMapping(value = "/items/{item_id}", name = "删除商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> deleteItems(HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdParam) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> deleteItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "商品 ID（正整数字符串；非数字 → HTTP 200 校验体 validation.integer；<1 → validation.min.numeric）", example = "101")
+					@PathVariable("item_id") String itemId,
+			@Parameter(description = "店铺 ID（可选，缺省 0；取前导数字，非数字 → 0；须与商品归属店铺一致，否则真实 422「店铺商品信息有误，不可删除」）",
+					required = false, example = "0")
+					@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdParam) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtRaw)) {
 			throw new UnauthorizedException("未登录");
