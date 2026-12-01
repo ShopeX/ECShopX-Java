@@ -38,6 +38,10 @@ import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptDeletePlainFailEnve
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptUpdateBodyDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptUpdatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.service.FormRoutePermissionService;
 import cn.shopex.ecshopx.form.service.TranscriptCreateService;
 import cn.shopex.ecshopx.form.service.TranscriptDeleteService;
@@ -425,12 +429,143 @@ public class TranscriptsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "更新成绩单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内再校验 JWT 属性：缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → **真实 HTTP 401** 标准 ApiResult {code:401,msg}）；"
+							+ "company_id 缺失/≤0 → ForbiddenException「未激活」；公司不存在/禁用 → 「未激活或者被禁止登入」；"
+							+ "路由权限 assertTranscriptUpdate → 「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」"
+							+ "（ForbiddenException 经类级 resource=DINGO → **HTTP 仍 200** + data.status_code=403）。"
+							+ "path 参数 transcript_id：空白/非数字 → 真实 HTTP 400「transcript_id 无效」（类级 badRequest=NONE）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：JSON 时 query/form + body 合并（body 覆盖），非 JSON 取 form 映射；"
+							+ "company_id/transcript_id 由 JWT/path 注入覆盖。"
+							+ "主行不存在 → 422「transcriptId为{X}的成绩单不存在」；跨租户 → 422「无权访问该成绩单」（ECX-10912）。"
+							+ "PATCH 差量：transcript_name/template_name 键存在且非 null 才更新；**transcript_status 未设/null → 存 \"off\"**（与 create 的 \"\" 不同）。"
+							+ "**evaluateItems 实际必填**（缺失/null → 真实 400「缺少 evaluateItems，无法更新考评项」；非数组 → 「evaluateItems 须为数组」）；"
+							+ "行差量同步：truthy prop_id → 按 company+transcript+prop_id 定位更新（不存在 → 422「propid为{X}的属性不存在」，ECX-10875 防跨租户抢绑；"
+							+ "非数字 → 真实 400「prop_id 格式无效」）；无 prop_id → prop_name 必需（缺失整行跳过）新增；旧属性不在新列表 → 删除；"
+							+ "prop_name 重复 → 422「考评项目名称不能重复！」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键（transcript_status 原始字符串；updated 刷新；"
+							+ "evaluate_items 为同步后保留/新增/更新的行，全删 → []）。"
+							+ "副作用（事务）：UPDATE transcripts + DELETE/UPDATE/INSERT transcript_properties 差量同步。"
+							+ "@Activated(transcript.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "transcript.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新成绩单入参（@FlexibleBody；evaluateItems 实际必填；transcript_name/template_name/transcript_status 可选差量；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = FormTranscriptUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"transcript_name\":\"期末成绩单\",\"transcript_status\":\"on\","
+																			+ "\"evaluateItems\":[{\"prop_id\":1,\"prop_name\":\"语文\",\"prop_unit\":\"分\"},"
+																			+ "{\"prop_name\":\"数学\",\"prop_unit\":\"分\"}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键（含差量同步后的 evaluate_items）。"
+								+ "部分失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、422（transcriptId为{X}的成绩单不存在 / 无权访问该成绩单 /"
+								+ " propid为{X}的属性不存在 / 考评项目名称不能重复！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													FormTranscriptUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													FormTranscriptUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 恒 8 键，evaluate_items 为同步后行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"transcript_id\":1,\"transcript_name\":\"期末成绩单\","
+															+ "\"company_id\":1,\"template_name\":\"default\",\"transcript_status\":\"on\","
+															+ "\"created\":1764500000,\"updated\":1764500100,"
+															+ "\"evaluate_items\":[{\"prop_id\":1,\"transcript_id\":1,\"company_id\":1,"
+															+ "\"prop_name\":\"语文\",\"prop_unit\":\"分\"},{\"prop_id\":2,\"transcript_id\":1,"
+															+ "\"company_id\":1,\"prop_name\":\"数学\",\"prop_unit\":\"分\"}]}}"),
+									@ExampleObject(
+											name = "fail-cross-company",
+											summary = "跨租户访问（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该成绩单\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-prop-not-found",
+											summary = "prop_id 不属本成绩单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"propid为99的属性不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "考评项目名称重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"考评项目名称不能重复！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【transcript.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（类级 badRequest=NONE）：标准 ApiResult（无 data）——transcript_id 无效 /"
+								+ " 缺少 evaluateItems，无法更新考评项 / evaluateItems 须为数组 / prop_id 格式无效。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptUpdatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-missing-items",
+											value = "{\"code\":400,\"msg\":\"缺少 evaluateItems，无法更新考评项\"}"),
+									@ExampleObject(
+											name = "fail-prop-id",
+											value = "{\"code\":400,\"msg\":\"prop_id 格式无效\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → 标准 ApiResult {code:401,msg}，无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptUpdatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "transcript.update")
 	@PatchMapping(value = "/transcript/{transcript_id}", name = "更新成绩单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateTranscript(
-			HttpServletRequest request,
-			@PathVariable("transcript_id") String transcriptIdPath,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "成绩单主键 ID（必填；trim 后须可解析为 long，否则真实 HTTP 400「transcript_id 无效」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("transcript_id") String transcriptIdPath,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
