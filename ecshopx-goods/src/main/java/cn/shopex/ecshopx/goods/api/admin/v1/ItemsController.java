@@ -59,7 +59,19 @@ import cn.shopex.ecshopx.goods.service.items.ItemStoreBatchRow;
 import cn.shopex.ecshopx.goods.service.items.ItemsTemplateWriteService;
 import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsQueryService;
 import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsWriteService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -83,6 +95,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品管理", description = "商品创建/更新/审核/删除/列表/详情与批量操作（goods items）")
 @RestController("goodsAdminV1Items")
 @RequestMapping("/api/v1/goods")
 public class ItemsController {
@@ -207,10 +220,130 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "商品审核",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "前置 gate（validateBeforeAudit）：operator_type 空白 → 真实 400「operator_type 不能为空」；"
+							+ "审核路由权限 → 真实 403「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」；"
+							+ "company_id 缺失/≤0 → 403「未激活」；公司禁用 → 403「未激活或者被禁止登入」（salesperson 来源跳过激活检查，"
+							+ "salesperson_workwechat 来源跳过路由权限）；distributor 无店铺列表 → 403「权限信息有误」；选店不在允许列表 → 403「您没有权限管理此店铺」。"
+							+ "company_id/operator_id 经 readRequiredLong（缺失/非数字 → 真实 400「company_id 缺失或无效」/「operator_id 缺失或无效」）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：JSON 时 query/form + body 合并（body 覆盖），非 JSON 取 form 映射；"
+							+ "operator_type 由 JWT 注入覆盖。audit_status/audit_reason 原样写入（可 null；库值枚举 submitting/approved/processing/rejected，代码不校验）。"
+							+ "**goods_id 四分支**：数字/数字串 → 单商品；非空数组 → IN 批量；null/空白 → 仅更新 goods_id IS NULL 的行；"
+							+ "**空数组 → 本公司全部商品（无 goods_id 条件，慎用）**；非数字串 → NumberFormatException → 真实 500。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（无行数检查）。"
+							+ "副作用：UPDATE items 审核字段 + updated；搜索索引异步 upsert 扇出；写操作员日志（operator_name=商品审核）。"
+							+ "@Activated(goods.items.audit) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.items.audit】」/「未激活」）。",
+			operationId = "goods.items.audit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "商品审核入参（@FlexibleBody；audit_status/audit_reason/goods_id 均可选；goods_id 缺省/空数组语义见字段说明；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsItemsAuditBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "single",
+														summary = "单商品审核通过",
+														value = "{\"goods_id\":1001,\"audit_status\":\"approved\",\"audit_reason\":\"资料齐全\"}"),
+												@ExampleObject(
+														name = "batch",
+														summary = "批量审核拒绝",
+														value = "{\"goods_id\":[1001,1002],\"audit_status\":\"rejected\",\"audit_reason\":\"图片不合规\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（无匹配行也 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsAuditSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "审核成功（data.status=true）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / operator_id 缺失或无效 / operator_type 不能为空。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsAuditPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsAuditPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（gate 校验，无 Dingo 包装）：标准 ApiResult（无 data）——未激活 / 未激活或者被禁止登入 /"
+								+ " 权限信息有误 / 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsAuditPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-permission",
+											value = "{\"code\":403,\"msg\":\"您没有此操作的权限\"}"),
+									@ExampleObject(
+											name = "fail-inactive",
+											value = "{\"code\":403,\"msg\":\"未激活或者被禁止登入\"}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：@Activated(goods.items.audit) 失败的 ResourceException 走默认分支 →"
+								+ " 标准 ApiResult（无 data），msg 如「您没有操作权限【goods.items.audit】」/「未激活」（嵌入 500+业务码不体现）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsAuditPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.items.audit】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；goods_id 非数字串（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.audit")
 	@PutMapping(value = "/audit/items", name = "商品审核")
-	public ResponseEntity<ApiResult<Map<String, Object>>> auditItems(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> auditItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
