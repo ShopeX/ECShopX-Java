@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.ServiceLabelsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.ServiceLabelsCreateService;
 import cn.shopex.ecshopx.goods.service.ServiceLabelsListService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -305,10 +308,128 @@ public class ServiceLabelsController {
 		}
 	}
 
+	@Operation(
+			summary = "数值属性详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）；"
+							+ "company_id 经 readRequiredLong（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "路径 label_id：空白 → 包装 422「获取会员数值属性出错.」+ errors{label_id:[validation.required]}；非数字 → validation.integer；<1 → validation.min.numeric。"
+							+ "行不存在 → 包装 422「label_id={id}的会员数值属性不存在」；他公司 → 包装 422「获取会员数值属性信息有误，请确认您的ID.」。"
+							+ "BadRequest 经控制器局部 @ExceptionHandler、Resource 经 GoodsAdminV1ExceptionAdvice，均包装 HTTP 200 {data:{message,status_code:422[,errors]}}，无真实 400/422；"
+							+ "@Activated(goods.servicelabels.detail) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键 label_id/label_name/label_price（分）/label_desc/service_type/company_id/created/updated。只读，无写库。",
+			operationId = "goods.servicelabels.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data 恒 8 键；业务/参数失败 → {data:{message,status_code:422[,errors]}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ServiceLabelsDetailSuccessEnvelopeDoc.class,
+													ServiceLabelsDetailBizFailEnvelopeDoc.class,
+													ServiceLabelsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "数值属性详情",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"label_id\":1,\"label_name\":\"次卡次数\","
+															+ "\"label_price\":10000,\"label_desc\":\"\",\"service_type\":\"timescard\","
+															+ "\"company_id\":1,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "biz-label-id-required",
+											summary = "label_id 空白（包装 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取会员数值属性出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"label_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "biz-not-found",
+											summary = "行不存在（包装 422）",
+											value = "{\"data\":{\"message\":\"label_id=1的会员数值属性不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-mismatch",
+											summary = "他公司（包装 422）",
+											value = "{\"data\":{\"message\":\"获取会员数值属性信息有误，请确认您的ID.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.servicelabels.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，类级 unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.servicelabels.detail")
 	@GetMapping(value = "/{label_id}", name = "数值属性详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getServiceLabelsDetail(
-			HttpServletRequest request, @PathVariable("label_id") String labelId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "数值属性 ID（必填；≥1 整数；空白 → 包装 422 errors.label_id validation.required；非数字 → validation.integer；<1 → validation.min.numeric）", example = "1")
+					@PathVariable("label_id") String labelId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
