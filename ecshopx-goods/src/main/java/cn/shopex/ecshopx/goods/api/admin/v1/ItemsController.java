@@ -78,6 +78,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailPlainFailEnvelop
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -2387,6 +2390,146 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "更新商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（**方法级** @DingoResponse unauthorized=true → 真实 HTTP 401 包装信封 401001，固定英文文案）。"
+							+ "**方法级 @DingoResponse(resource=DINGO, badRequest=DINGO_422)：BadRequest/Resource/Forbidden 失败 HTTP 仍 200，错误在 data.status_code（422/403）**。"
+							+ "路径 item_id：非数字/<1 → 422「请确认您所编辑的商品是否存在」；body item_id 非 0 且与路径不一致 → 同文案。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：JSON 时 query/form + body 合并（body 覆盖），非 JSON 取 query+form 参数映射。"
+							+ "控制器强制：company_id/operator_id/merchant_id/authorizer_appid/operator_type 取自 JWT（company_id/operator_id 缺失/非数字 → 422「{key} 缺失或无效」）；"
+							+ "item_id 恒为路径值；origincountry_id/taxstrategy_id/taxation_num 缺省 0。"
+							+ "前置门（GoodsItemsCreateRequestGate.validateBeforeUpdate）：operator_type 空 → 422；company_id 缺失/≤0 → 403「未激活」；"
+							+ "公司禁用 → 403「未激活或者被禁止登入」（salesperson 来源跳过激活检查，salesperson_workwechat 来源跳过路由权限）；"
+							+ "distributor 无店铺列表 → 403「权限信息有误」；越权选店 → 403「您没有权限管理此店铺」；"
+							+ "菜单权限（check-superadmin-permission 开启时）→ 403「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」。"
+							+ "参数校验（422）：item_name/pics/sort 必填；consume_type every/all/notconsume；normal 需 templates_id/brand_id/分类（供应商商品需 audit_status）；"
+							+ "other_product_materials ≤20 项且 url 必填。"
+							+ "**三分支**：operator_type=supplier（JWT）→ supplier_id=operator_id、audit_status→submitting（除非 processing）走供应商 upsert；"
+							+ "入参 supplier_id>0 → 供应商商品分支（audit_status=approved 先 upsert，再 reviewGoods 写审核，rejected 重置已同步副本；"
+							+ "商品不存在/跨公司 → 422「商品不存在或无权」）；其余走平台 upsert。"
+							+ "平台路径 goods_id 缺省/0 → 更新前清理（ItemProcessUpdateItemService：商品须存在且 distributor_id 与库一致，否则 422「更新的商品无效」；"
+							+ "多规格删除未出现在 spec_items 行 item_id 列表中的既有 SKU 及其库存/条码/积分/店铺商品/分类关系；清理规格/参数关系；services 清理内容标签）。"
+							+ "业务校验（422）：approve_status 四值；非赠品 price>0；金额元转分格式；normal store 0..999999999；rebate≥0；delivery_time 非负整数天；"
+							+ "分类/主类目/品牌/规格/参数/运费模板存在性；item_bn 重复；多规格 spec_items 非空；services type_labels 必填；"
+							+ "赠品活动守卫「无法被设置为赠品」；拼团活动价/会员价高于售价守卫；供应商同步起订量「起订量格式错误」。"
+							+ "nospec=false/0 → 多规格（spec_items）；否则单规格（顶层即 SKU）。金额键元转分；item_bn/goods_bn 空自动生成 KC/PC。"
+							+ "平台路径 audit_status 固定 approved（店铺/门店开启商品审核 → processing），入参 audit_status 被忽略；country_code 决定多语言切片。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：更新前清理 + upsert items/supplier_items + 条码/库存/规格关系 + 分类/品牌/参数关联 + 多语言 + 药品 + 默认标记；"
+							+ "提交后派发商品事件/店铺同步/搜索索引；供应商编辑同步已链接平台副本；写操作员日志（operator_name=更新商品）。"
+							+ "@Activated(goods.items.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "goods.items.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新商品入参（@FlexibleBody；item_name/pics/sort 必填；normal 另需 templates_id/brand_id/分类；多规格用 spec_items；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsItemsUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-single-normal",
+														summary = "单规格普通商品更新（顶层即 SKU）",
+														value =
+																"{\"item_name\":\"口罩\",\"item_type\":\"normal\",\"pics\":[\"https://img/1.jpg\"],"
+																		+ "\"sort\":1,\"templates_id\":1,\"brand_id\":1,\"item_main_cat_id\":1,"
+																		+ "\"item_category\":[10],\"approve_status\":\"onsale\",\"price\":100,\"store\":100}"),
+												@ExampleObject(
+														name = "body-multi-spec",
+														summary = "多规格更新（nospec=false + spec_items；未列出的既有 SKU 将被删除）",
+														value =
+																"{\"item_name\":\"服装\",\"item_type\":\"normal\",\"pics\":[\"https://img/1.jpg\"],"
+																		+ "\"sort\":1,\"templates_id\":1,\"brand_id\":1,\"nospec\":false,"
+																		+ "\"spec_items\":[{\"item_id\":101,\"approve_status\":\"onsale\",\"price\":100,\"store\":10,"
+																		+ "\"item_spec\":[{\"spec_id\":1,\"spec_value_id\":2}]}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 多形态：成功 → 标准 ApiResult code=200、msg=success，data={status:true}；"
+								+ "BadRequest/Resource 失败 → Dingo 信封 {data:{message,status_code:422}}（请确认您所编辑的商品是否存在 / 商品名称必填 /"
+								+ " 核销类型参数不正确 / 请上传商品图片 / 排序值必须为整数 / 运费模板必填 / 请选择品牌 / 请选择销售分类 / 审核状态不能为空 /"
+								+ " operator_type 不能为空 / company_id 缺失或无效 / operator_id 缺失或无效 / 其他产品资料格式不正确 /"
+								+ " 其他产品资料最多上传20个文件 / 其他产品资料文件地址不能为空 / 更新的商品无效 / 无权更新该供应商商品 / 商品不存在或无权 /"
+								+ " 请填写正确的规格数据 / 请选择正确的商品状态 / 非赠品商品销售价必须大于0 / 价格格式错误：{值} / 数值格式错误：{值} /"
+								+ " 库存为0-999999999的整数 / 请输入正确的分销佣金 / 发货时间格式错误，请填写非负整数天数（如 2） / 选中的分类不存在 或 错误 /"
+								+ " 您选中的主类目不存在 / 您选中的品牌不存在 / 您选中的规格不存在 / 您选中的规格值不存在 / 您选中的参数不存在 /"
+								+ " 您选中的参数值不存在 / 您选中的运费模板不存在 / SKU编码重复: {bn} / SKU编码不能重复: {bn} / 该货号商品已存在: {bn} /"
+								+ " 无法被设置为赠品 / 请选择商品内容 / 缺少参数数值属性ID / 起订量格式错误 / 拼团名称【{名}】的活动价格大于商品价格，请检查后再提交！ /"
+								+ " 商品会员价大于销售价，请检查后再提交！）；"
+								+ "Forbidden（前置门）→ {data:{message,status_code:403}}（未激活 / 权限信息有误 / 您没有权限管理此店铺 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）；"
+								+ "@Activated 失败 → {data:{message,code,status_code:500}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsItemsUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													GoodsItemsUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "商品名称缺失（BadRequest → DINGO_422）",
+											value = "{\"data\":{\"message\":\"商品名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-item-id",
+											summary = "路径 item_id 非法或与 body 不一致",
+											value = "{\"data\":{\"message\":\"请确认您所编辑的商品是否存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-invalid-item",
+											summary = "商品不存在/跨公司/店铺不符（更新前清理）",
+											value = "{\"data\":{\"message\":\"更新的商品无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "前置门越权（Forbidden → data.status_code=403）",
+											value = "{\"data\":{\"message\":\"您没有权限管理此店铺\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 激活/菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经方法级 unauthorized=true 包装 →"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「该账号已被禁用.」→ code=401002）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；未捕获数值解析异常等也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.update")
 	@PutMapping(value = "/items/{item_id}", name = "更新商品")
 	@DingoResponse(
@@ -2395,9 +2538,11 @@ public class ItemsController {
 			unauthorized = true,
 			notFound = false
 	)
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateItems(HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "商品 ID（正整数字符串；非数字/<1 → HTTP 200 data.status_code=422「请确认您所编辑的商品是否存在」；body item_id 非 0 时须与本值一致）", example = "101")
+					@PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
