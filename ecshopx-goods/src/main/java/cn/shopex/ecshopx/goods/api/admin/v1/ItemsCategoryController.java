@@ -53,11 +53,15 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetPl
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCreatecategoryBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCreatecategoryPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCreatecategorySuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -82,7 +86,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
-@Tag(name = "管理端-商品分类", description = "商品分类列表/详情/保存/更新/删除与可售过滤开关（goods category）")
+@Tag(name = "管理端-商品分类", description = "商品分类列表/详情/保存/更新/删除/平面创建与可售过滤开关（goods category）")
 @RestController("goodsAdminV1ItemsCategory")
 @RequestMapping("/api/v1/goods")
 public class ItemsCategoryController {
@@ -1110,11 +1114,133 @@ public class ItemsCategoryController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "平面创建分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失/company_id 缺失或非数字 → UnauthorizedException「未登录」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "请求体 @FlexibleBody Map（required，操作级 requestBody 声明，参数 hidden；体缺失/空 → 真实 400「请求体不能为空」；"
+							+ "JSON 解析失败无专用处理器 → 真实 500 固定文案）；非 JSON 通道取 form/query 参数（Activated 选店 distributor_id 属性注入）。"
+							+ "校验（真实 422）：category_name 必填非空白「分类名称必填」（无长度上限）；sort 键必填且 ≥0「排序必须大于等于0」；"
+							+ "parent_id 键存在须 ≥0「父级ID必须大于等于0」；同公司+同父级+同名+同 is_main_category+同 distributor_id 重复「分类名称已存在」；"
+							+ "父级不存在「父级分类不存在」；无 id 回写「保存失败」；序列化失败「goods 参数序列化失败」。"
+							+ "语义：parent_id 键缺失 → 根分类（parent_id=0，level=1，path=自身 id）；键存在 → 子分类（父为根 → level=2，否则父 level+1；"
+							+ "path=父 path,自身 id）。is_main_category 真值 → 主类目（distributor_id 恒 0），否则取 JWT distributor_id（缺省 0）。"
+							+ "country_code：body 键优先 → query → Accept-Language/缺省 zh-CN（多语言分类名存储语种）。"
+							+ "**成功响应体为 {\"data\":{\"status\":true}}（无 code/msg 键，非标准 ApiResult）**。"
+							+ "副作用（事务）：INSERT items_category + path 回写 + 多语言分类名 upsert；无 dispatch。"
+							+ "@Activated(goods.createcategory.create) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.createcategory.create】」/「未激活」）。",
+			operationId = "goods.createcategory.create",
+			parameters =
+					@Parameter(
+							name = "Accept-Language",
+							in = ParameterIn.HEADER,
+							description = "语言回落（可选；body/query country_code 均缺失时生效；支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU 及别名）",
+							required = false,
+							example = "zh-CN"),
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "平面创建分类入参（@FlexibleBody；category_name/sort 必填；parent_id 键存在与否决定根/子分类）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCreatecategoryBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-root",
+														summary = "创建根分类（无 parent_id 键）",
+														value = "{\"category_name\":\"服装\",\"sort\":0,\"is_main_category\":false}"),
+												@ExampleObject(
+														name = "body-child",
+														summary = "创建子分类（parent_id 键存在）",
+														value =
+																"{\"category_name\":\"男装\",\"sort\":1,\"parent_id\":10,"
+																		+ "\"customize_page_id\":0,\"country_code\":\"zh-CN\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功响应体 {data:{status:true}}（无 code/msg 键，非标准 ApiResult）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCreatecategorySuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "创建成功",
+												value = "{\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——请求体不能为空（体缺失/空 JSON/空 form）/"
+								+ " distributor_id 无效（JWT distributor_id 非数字）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCreatecategoryPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-body-empty",
+												value = "{\"code\":400,\"msg\":\"请求体不能为空\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/company_id 缺失或非数字 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCreatecategoryPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——分类名称必填 / 排序必须大于等于0 / 父级ID必须大于等于0 /"
+								+ " 分类名称已存在 / 父级分类不存在 / 保存失败 / goods 参数序列化失败；"
+								+ "@Activated(goods.createcategory.create) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCreatecategoryPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-duplicate",
+											value = "{\"code\":422,\"msg\":\"分类名称已存在\"}"),
+									@ExampleObject(
+											name = "fail-parent",
+											value = "{\"code\":422,\"msg\":\"父级分类不存在\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.createcategory.create】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；请求体 JSON 解析失败（JsonProcessingException 无专用处理器）"
+								+ "与其它未捕获运行时异常也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.createcategory.create")
 	@PostMapping(value = "/createcategory", name = "平面创建分类")
-	public ResponseEntity<Map<String, Object>> createClassification(HttpServletRequest request,
-			@RequestParam(name = "country_code", required = false) String countryCodeParam,
-			@FlexibleBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> createClassification(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "语言标签（可选；body country_code 优先于本 query 参数；多语言分类名存储语种，缺省回落 Accept-Language/zh-CN）",
+					required = false, example = "zh-CN")
+					@RequestParam(name = "country_code", required = false) String countryCodeParam,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
