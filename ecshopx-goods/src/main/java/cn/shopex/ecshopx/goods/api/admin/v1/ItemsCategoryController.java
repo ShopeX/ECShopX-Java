@@ -46,6 +46,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoSuccessEnvelope
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoValidationFailDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdatePlainFailEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -120,11 +123,108 @@ public class ItemsCategoryController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("enabled", enabled)));
 	}
 
+	@Operation(
+			summary = "设置分类可售过滤开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "enabled：**query 参数优先，body.enabled 兜底**（@FlexibleBody required，操作级 requestBody 声明，参数 hidden；"
+							+ "体缺失 → 真实 400「请求体不能为空」）；均缺失 → ResourceException「enabled必填」（真实 422）。"
+							+ "解析：Boolean 原值；Number intValue==1；字符串 \"1\"/\"true\"（忽略大小写）→ true；其余（含 false/0）→ false。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 enabled（boolean，回显解析值）。"
+							+ "副作用：Redis SET goods:category:saleable_filter:{companyId}=\"1\"/\"0\"；无写库。"
+							+ "@Activated(goods.category.saleable_filter.set) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.saleable_filter.set】」/「未激活」）。",
+			operationId = "goods.category.saleable_filter.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "设置分类可售过滤开关入参（@FlexibleBody；enabled 必填，query 同名参数优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCategorySaleableFilterSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"enabled\":\"true\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 enabled（回显解析后的开关值）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterSetSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "设置成功（data.enabled 回显）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——请求体不能为空 / company_id 缺失或无效。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterSetPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterSetPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——enabled必填（query 与 body 均缺失）；"
+								+ "@Activated(goods.category.saleable_filter.set) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterSetPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-enabled",
+											value = "{\"code\":422,\"msg\":\"enabled必填\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.saleable_filter.set】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.saleable_filter.set")
 	@PostMapping(value = "/category/saleable-filter", name = "设置分类可售过滤开关")
-	public ResponseEntity<ApiResult<Map<String, Object>>> setSaleableCategoryFilterStatus(HttpServletRequest request,
-			@RequestParam(name = "enabled", required = false) String enabledParam,
-			@FlexibleBody Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> setSaleableCategoryFilterStatus(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "开关值（query 优先于 body.enabled；Boolean/Number==1/\"1\"/\"true\" → 开启，其余关闭；均缺失 → 真实 422「enabled必填」）",
+					required = false, example = "true", schema = @Schema(type = "string"))
+					@RequestParam(name = "enabled", required = false) String enabledParam,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
