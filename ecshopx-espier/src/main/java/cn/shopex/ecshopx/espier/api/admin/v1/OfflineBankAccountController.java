@@ -38,6 +38,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountDeleteA
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountListsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountListsSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -81,13 +83,121 @@ public class OfflineBankAccountController {
 		this.offlineBankAccountApplicationService = offlineBankAccountApplicationService;
 	}
 
+	@Operation(
+			summary = "获取线下收款账户列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），按 company_id 过滤。"
+							+ "query 参数 page/pageSize 宽松解析（parseIntQueryLoose：键缺失分别缺省 1/20；trim 后取 ^[+-]?\\d+ 前缀，如 \"3abc\"→3；空白/无前缀/溢出→0）："
+							+ "page 为 1 基页码，OFFSET=max(page-1,0)；**pageSize≤0 时不加 LIMIT，返回全量**；created 倒序。"
+							+ "country_code 可选（语言标签，缺省/空白 zh-CN）：非默认语种对 bank_account_name/bank_name/remark 做多语言切片覆盖，不新增键。"
+							+ "本方法不抛 BadRequestException（类级 badRequest=DINGO_400 对本条不生效）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（本公司总数，不受分页影响）/list（每行恒 11 键，与详情同形；"
+							+ "is_default 为字符串 \"true\"/\"false\"；created/updated 为 Unix 秒；total_count=0 时空数组）。"
+							+ "副作用：无（只读查询 offline_bank_account 与多语言切片表）。"
+							+ "@Activated(espier.offline.backaccount.lists) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.offline.backaccount.lists")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（每行恒 11 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierOfflineBankAccountListsSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierOfflineBankAccountListsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（total_count + list，每行恒 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":["
+															+ "{\"id\":1,\"company_id\":1,\"bank_account_name\":\"户名1\","
+															+ "\"bank_account_no\":\"12313123123\",\"bank_name\":\"中国工商银行\","
+															+ "\"china_ums_no\":\"102100000013\",\"pic\":\"\",\"remark\":\"\","
+															+ "\"is_default\":\"true\",\"created\":1764500000,\"updated\":1764500000},"
+															+ "{\"id\":2,\"company_id\":1,\"bank_account_name\":\"户名2\","
+															+ "\"bank_account_no\":\"6222020200112233\",\"bank_name\":\"中国建设银行\","
+															+ "\"china_ums_no\":\"105100000017\",\"pic\":\"\",\"remark\":\"\","
+															+ "\"is_default\":\"false\",\"created\":1764400000,\"updated\":1764400000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "本公司无账户（total_count=0，list 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT 公司 ID 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.offline.backaccount.lists】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.offline.backaccount.lists")
 	@GetMapping(value = "/lists", name = "获取线下收款账户列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLists(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "country_code", required = false) String countryCodeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（可选，1 基；键缺失缺省 1；宽松解析 ^[+-]?\\d+ 前缀，空白/无前缀/溢出→0；OFFSET=max(page-1,0)）",
+					required = false, example = "1", schema = @Schema(type = "string"))
+					@RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(description = "每页条数（可选；键缺失缺省 20；宽松解析同 page；**≤0 时不加 LIMIT 返回全量**）",
+					required = false, example = "20", schema = @Schema(type = "string"))
+					@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(description = "语言标签（可选，缺省/空白 zh-CN；如 zh-CN、en-CN、zh-TW、ja-JP、ru-RU、ar-SA）；"
+					+ "非默认语种对 bank_account_name/bank_name/remark 做多语言切片覆盖",
+					required = false, example = "zh-CN", schema = @Schema(type = "string"))
+					@RequestParam(value = "country_code", required = false) String countryCodeRaw) {
 		long companyId = extractCompanyId(request);
 		String lang = (countryCodeRaw == null || !StringUtils.hasText(countryCodeRaw.trim()))
 				? "zh-CN"
