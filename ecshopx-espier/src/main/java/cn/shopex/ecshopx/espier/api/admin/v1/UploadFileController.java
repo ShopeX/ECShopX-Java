@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadErrorFileExportSucc
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFilesListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFilesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadFileService;
 import cn.shopex.ecshopx.espier.service.upload.EspierUploadShouldQueueParser;
@@ -261,15 +263,131 @@ public class UploadFileController {
 				.body(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "获取上传文件列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_id/operator_type/merchant_id 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」）。"
+							+ "过滤：file_type（缺省 member_info）+ supplier_id（supplier 操作员=operator_id，否则 0）+ merchant_id（merchant 操作员 JWT 值）"
+							+ "+ distributor_id/relation_id（非 0 时过滤；Activated 选店属性优先于 distributor_id 参数）；created 倒序。"
+							+ "**page/pageSize 实际必填**（签名 required=false 但缺失/空白/非法即报错，类级 DINGO_400 → HTTP 仍 200 + 嵌入 400）："
+							+ "严格整数 ^(?:\\+|[-])?(?:0|[1-9]\\d*)$、≤31 位；page≥1 否则「分页参数错误」；pageSize 1..50 否则「每页最多查询50条数据」。"
+							+ "distributor_id/relation_id 非数字 → 400「distributor_id 格式错误」/「relation_id 格式错误」（\"\"/\"0\" 视为不过滤）。"
+							+ "**成功响应非标准 ApiResult：直接 {\"data\":{total_count,list}}，无 code/msg 键**。"
+							+ "行 20 键（id/company_id/operator_id/merchant_id 转 Long；handle_message 移除 errorlog 键，剩 successLine/errorLine）。"
+							+ "副作用：无（只读查询上传记录表）。"
+							+ "@Activated(espier.upload.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.upload.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list}}（**无 code/msg 外层**；行 20 键，handle_message 已移除 errorlog）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：400（分页参数错误 / 每页最多查询50条数据 /"
+								+ " distributor_id 格式错误 / relation_id 格式错误）、422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierUploadFilesListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierUploadFilesListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（total_count + list，行 20 键）",
+											value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,\"operator_id\":1,"
+															+ "\"supplier_id\":0,\"file_name\":\"members.xlsx\",\"file_type\":\"member_info\","
+															+ "\"file_size\":10240,\"file_size_format\":\"10KB\",\"handle_status\":\"finish\","
+															+ "\"handle_line_num\":100,\"finish_time\":1764500100,\"finish_date\":\"2026-12-01 12:01:40\","
+															+ "\"handle_message\":{\"successLine\":98,\"errorLine\":2},\"created\":1764500000,"
+															+ "\"created_date\":\"2026-12-01 12:00:00\",\"updated\":1764500100,\"distributor_id\":0,"
+															+ "\"relation_id\":0,\"left_job_num\":0,\"merchant_id\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（total_count=0，list 空数组）",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非法（嵌入 400，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 缺失/超 50（嵌入 400）",
+											value = "{\"data\":{\"message\":\"每页最多查询50条数据\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.upload.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.upload.list")
 	@GetMapping(value = "/upload_files", name = "获取上传文件列表")
 	public ResponseEntity<Map<String, Object>> getUploadLists(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "file_type", required = false) String fileType,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（**实际必填**，≥1；缺失/空白/非严格整数/超 31 位 → 嵌入 400「分页参数错误」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(description = "每页条数（**实际必填**，1..50；缺失/空白/非法/超界 → 嵌入 400「每页最多查询50条数据」）",
+					required = true, example = "20", schema = @Schema(type = "string"))
+					@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(description = "上传文件类型（可选；trim 后空白缺省 member_info；作为等值过滤条件）",
+					required = false, example = "member_info", schema = @Schema(type = "string"))
+					@RequestParam(value = "file_type", required = false) String fileType,
+			@Parameter(description = "门店 ID 过滤（可选，缺省 \"0\"；Activated 选店属性优先；\"\"/\"0\" 不过滤；非数字 → 嵌入 400「distributor_id 格式错误」）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(description = "关联 ID 过滤（可选，缺省 \"0\"；\"\"/\"0\" 不过滤；非数字 → 嵌入 400「relation_id 格式错误」；列存在时才生效）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> user =
 				(Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
