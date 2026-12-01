@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoSuccessEnvelope
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoValidationFailDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryUpdatePlainFailEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -498,12 +500,137 @@ public class ItemsCategoryController {
 		}
 	}
 
+	@Operation(
+			summary = "更新分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "path 参数 category_id：空白/非数字/<1 → ResourceException「更新的分类不存在」（真实 422）；行不存在同文案。"
+							+ "请求体 @FlexibleBody Map（required，操作级 requestBody 声明，参数 hidden；体缺失 → 真实 400「请求体不能为空」）："
+							+ "JSON body 或 form 双通道；**白名单差量**（键存在才更新）：category_name（trim + 当前语种切片 upsert）/sort（非数字 → 422「排序必须大于等于0」）/"
+							+ "image_url（非 null 才写）/is_show_front（非数字缺省 1）/category_code（空白 → \"\"）/is_main_category（Boolean 归一）/"
+							+ "parent_id（null/非数字/<0 → 422「父级ID必须大于等于0」）/taobao_category_info（JSON 串化）/"
+							+ "category_id_taobao/parent_id_taobao/customize_page_id（非数字 → 0）/goods_spec/goods_params。"
+							+ "goods_spec/goods_params truthy 才处理：JSON 字符串或结构解码，差量移除已关联商品的属性 → 422「分类下存在商品已关联拟移除的属性」；"
+							+ "JSON 非法 → 真实 400「JSON 格式错误」/「{field} JSON 无法解析」/「{field} 序列化失败」。"
+							+ "country_code：query 参数优先、body 键兜底（多语言切片语种）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 为更新后的分类详情对象**（与分类详情接口同一 getCategoryInfo 输出，"
+							+ "结构见 GoodsCategoryInfoDetail；本接口 data 恒对象，空结果会抛 422）。"
+							+ "副作用：UPDATE items_category（局部列）+ 多语言切片 upsert + 数云开放平台分类同步（dispatchIfAuthAllows）。"
+							+ "@Activated(goods.category.update) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.update】」/「未激活」）。",
+			operationId = "goods.category.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新分类入参（@FlexibleBody；白名单差量，键存在才更新；country_code query 优先、body 兜底）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCategoryUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"category_name\":\"服装\",\"sort\":1,\"is_show_front\":1,"
+																			+ "\"is_main_category\":false,\"parent_id\":0,\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后分类详情对象（结构同分类详情接口 GoodsCategoryInfoDetail）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryInfoSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "更新成功（data 为详情对象，字段示意）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{\"category_id\":\"1\",\"company_id\":\"1\","
+																+ "\"category_name\":\"服装\",\"category_code\":\"\",\"parent_id\":\"0\",\"category_level\":1,"
+																+ "\"is_main_category\":false,\"is_show_front\":\"1\",\"path\":\"0\",\"distributor_id\":\"0\","
+																+ "\"sort\":1,\"goods_params\":[],\"goods_spec\":[],\"image_url\":null,"
+																+ "\"crossborder_tax_rate\":null,\"created\":1764500000,\"updated\":1764500100,"
+																+ "\"customize_page_id\":0,\"category_id_taobao\":\"0\",\"parent_id_taobao\":\"0\","
+																+ "\"taobao_category_info\":[],\"invoice_tax_rate_id\":null,\"invoice_tax_rate\":null,"
+																+ "\"regionauth_id\":\"0\",\"id\":\"1\",\"label\":\"服装\"}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——请求体不能为空 / company_id 缺失或无效 /"
+								+ " JSON 格式错误 / goods_spec JSON 无法解析 / goods_params JSON 无法解析 / goods_spec 序列化失败 / goods_params 序列化失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryUpdatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-json",
+											value = "{\"code\":400,\"msg\":\"JSON 格式错误\"}"),
+									@ExampleObject(
+											name = "fail-company",
+											value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryUpdatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——更新的分类不存在 / 排序必须大于等于0 /"
+								+ " 父级ID必须大于等于0 / 分类下存在商品已关联拟移除的属性 / goods 参数序列化失败；"
+								+ "@Activated(goods.category.update) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryUpdatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-not-found",
+											value = "{\"code\":422,\"msg\":\"更新的分类不存在\"}"),
+									@ExampleObject(
+											name = "fail-attr-associated",
+											value = "{\"code\":422,\"msg\":\"分类下存在商品已关联拟移除的属性\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.update】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.update")
 	@PutMapping(value = "/category/{category_id}", name = "更新分类")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateCategory(HttpServletRequest request,
-			@PathVariable("category_id") String categoryIdRaw,
-			@RequestParam(name = "country_code", required = false) String countryCodeParam,
-			@FlexibleBody Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateCategory(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "分类主键 ID（必填；trim 后须为 ≥1 的 long，否则真实 HTTP 422「更新的分类不存在」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("category_id") String categoryIdRaw,
+			@Parameter(description = "语言标签（可选；优先于 body country_code；多语言切片语种，缺省回落请求语种/zh-CN）",
+					required = false, example = "zh-CN", schema = @Schema(type = "string"))
+					@RequestParam(name = "country_code", required = false) String countryCodeParam,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
