@@ -24,9 +24,14 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemAgreementRateLimitDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemAgreementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemChangelogActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemChangelogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeAgreementQueryService;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeExecuteService;
@@ -114,6 +119,96 @@ public class UpgradeController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "更新日志",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。无请求字段，company_id 不参与本方法。"
+							+ "副作用：第三方调用 shopex-usercenter docs 接口（POST form timestamp+sign，MD5 签名）；无写库、无 Redis。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 为远端整个 root 原样透传**（与 agreement 只取 data.agreement 不同）："
+							+ "已证实键 status（闸门：存在且 ≠\"success\" → data 兜底 []）、version_url/question_url（前端 openUrl 链接）、"
+							+ "versions[]（每条 title 展示文本 + url 链接）；root 可能含其它远端键（本地无消费证据，未列入 schema）。"
+							+ "兜底：远端 body 空/非 JSON/root null → []；root 非对象（数组/标量）→ 原样透传；status≠success → []（均仍 code=200）。"
+							+ "本路径不抛业务异常；RestTemplate 网络/HTTP 异常未捕获 → 真实 500 标准 ApiResult。"
+							+ "@Activated(espier.system.changelog) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.system.changelog")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为远端 root 透传（status/version_url/question_url/versions[].title/url）；"
+								+ "远端缺失/解析失败/status≠success → data=[]；root 非对象 → 原样透传（均仍 code=200）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierSystemChangelogSuccessEnvelopeDoc.class,
+													EspierSystemChangelogActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新日志 root 透传（URL/标题为示意值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"success\","
+															+ "\"version_url\":\"https://example.com/versions\","
+															+ "\"question_url\":\"https://example.com/manual\","
+															+ "\"versions\":[{\"title\":\"V5.8.1 更新说明\",\"url\":\"https://example.com/versions/5.8.1\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "远端 body 空/非 JSON/status≠success（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.system.changelog】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；usercenter 网络/HTTP 异常（RestClientException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@AdminAuth
 	@Activated(routeAlias = "espier.system.changelog")
 	@ShopLog
