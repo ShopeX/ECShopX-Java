@@ -63,6 +63,7 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeD
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadeImageBodyDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
@@ -587,15 +588,119 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "上传图片",
+			description =
+					"遗留拼写路由（/uploade_image），与 /upload_localimage **共用 @Activated(espier.localimage.upload) 与全部处理逻辑**（respondEspierImageUrl）。"
+							+ "鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
+							+ "multipart/form-data：images 文件 part + query/form 字段 filetype/group（toObjectMap 读取，无 JSON body 通道）；"
+							+ "**绑定参数 newfilename 从未被读取（遗留参数，忽略）**。filetype trim 后 null/\"0\" → image。"
+							+ "校验全部 ResourceException → HTTP 仍 200 + data.status_code=422：images 缺失 →「请上传图片」；"
+							+ "filetype 不在 {file,image,videos} →「不支持的文件存储类型{t}」；file 盘恒拒 →「不支持的文件存储类型file」；"
+							+ "Content-Type 缺失/非法 →「不支持的图片存储类型」；image 盘仅 image/jpeg|jpg|png|gif、videos 盘仅 video/mp4；"
+							+ ">50MB → i18n「图片上传最大为50M」；存储写入失败（含 qiniu/cosv5 put 未实现）/token.key 缺失 →「上传失败」；未知驱动 →「请选择正确的存储系统！」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 image_url = 对象键 token.key（非完整 URL）。"
+							+ "副作用：文件字节写入存储（local/oss/aws）；无写库。"
+							+ "@Activated(espier.localimage.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.uploade_image",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "上传图片 multipart 入参（遗留路由；images 文件 part 必填；filetype/group 可选；newfilename 被忽略）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierUploadeImageBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 image_url（对象键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请上传图片 / 未登录 / 无法获取公司ID /"
+								+ " 不支持的文件存储类型{t} / 不支持的文件存储类型file / 不支持的图片存储类型{mime} / 图片上传最大为50M / 上传失败 / 请选择正确的存储系统！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierLocalImageUploadSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierLocalImageUploadActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上传成功（data.image_url 为对象键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"image_url\":\"image/1/2026/12/01/abc123test.png\"}}"),
+									@ExampleObject(
+											name = "fail-no-file",
+											summary = "images 缺失（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"请上传图片\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-storage",
+											summary = "存储写入失败（含 qiniu/cosv5 驱动；嵌入 422）",
+											value = "{\"data\":{\"message\":\"上传失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.localimage.upload】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；multipart 解析异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.localimage.upload")
 	@PostMapping(value = "/uploade_image", name = "上传图片")
 	@SuppressWarnings("unused")
 	public ResponseEntity<ApiResult<Map<String, Object>>> uploadeImage(
-			HttpServletRequest request,
-			@RequestParam(value = "images", required = false) MultipartFile images,
-			@RequestParam(value = "filetype", required = false) String fileType,
-			@RequestParam(value = "group", required = false) String group,
-			@RequestParam(value = "newfilename", required = false) String newFilename) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "images", required = false) MultipartFile images,
+			@Parameter(hidden = true) @RequestParam(value = "filetype", required = false) String fileType,
+			@Parameter(hidden = true) @RequestParam(value = "group", required = false) String group,
+			@Parameter(hidden = true) @RequestParam(value = "newfilename", required = false) String newFilename) {
 		Map<String, Object> map = FlexibleHttpServletParameterMap.toObjectMap(request);
 		String effectiveFileType = resolveEspierFileTypeForUploade(map);
 		String effectiveGroup = resolveEspierGroup(map);
