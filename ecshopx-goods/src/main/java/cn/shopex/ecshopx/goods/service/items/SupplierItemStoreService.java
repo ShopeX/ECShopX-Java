@@ -16,10 +16,14 @@
 
 package cn.shopex.ecshopx.goods.service.items;
 
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -30,14 +34,23 @@ public class SupplierItemStoreService {
 	private final StringRedisTemplate redisTemplate;
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final SupplierItemsMapper supplierItemsMapper;
+	private final ItemsRepository itemsRepository;
+	private final ItemsMapper itemsMapper;
+	private final ItemStoreService itemStoreService;
 
 	public SupplierItemStoreService(
 			@Qualifier("companysRedisTemplate") StringRedisTemplate redisTemplate,
 			SupplierItemsRepository supplierItemsRepository,
-			SupplierItemsMapper supplierItemsMapper) {
+			SupplierItemsMapper supplierItemsMapper,
+			ItemsRepository itemsRepository,
+			ItemsMapper itemsMapper,
+			ItemStoreService itemStoreService) {
 		this.redisTemplate = redisTemplate;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.supplierItemsMapper = supplierItemsMapper;
+		this.itemsRepository = itemsRepository;
+		this.itemsMapper = itemsMapper;
+		this.itemStoreService = itemStoreService;
 	}
 
 	public void saveSupplierItemStore(long supplierItemId, int store) {
@@ -76,7 +89,36 @@ public class SupplierItemStoreService {
 						.eq(SupplierItems::getCompanyId, companyId)
 						.eq(SupplierItems::getItemId, supplierItemId)
 						.set(SupplierItems::getStore, storeInt));
+		mirrorPlatformItemsStore(companyId, supplierItemId, storeInt);
 		return true;
+	}
+
+	/**
+	 * 供应商池扣/还后，把平台 SKU {@code items.store} 与 Redis {@code item_store:{itemId}} 镜像为剩余量，
+	 * 与 C 端/平台商品池/门店 {@code platform_store} 展示口径对齐（真扣仍仅在供应商池）。
+	 */
+	void mirrorPlatformItemsStore(long companyId, long supplierItemId, int storeInt) {
+		if (companyId <= 0L || supplierItemId <= 0L) {
+			return;
+		}
+		List<Items> platformRows =
+				itemsRepository.listByCompanyIdAndSupplierItemIds(companyId, List.of(supplierItemId));
+		if (platformRows.isEmpty()) {
+			return;
+		}
+		for (Items row : platformRows) {
+			if (row.getItemId() == null || row.getItemId() <= 0L) {
+				continue;
+			}
+			long platformItemId = row.getItemId();
+			itemsMapper.update(
+					null,
+					new LambdaUpdateWrapper<Items>()
+							.eq(Items::getCompanyId, companyId)
+							.eq(Items::getItemId, platformItemId)
+							.set(Items::getStore, storeInt));
+			itemStoreService.overwriteItemStore(platformItemId, storeInt, 0L);
+		}
 	}
 
 	public int getStoreFromDb(long companyId, long supplierItemId) {
