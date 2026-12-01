@@ -33,6 +33,9 @@ import cn.shopex.ecshopx.goods.service.ItemsAttributesUpdateService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesDeletePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesUpdateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesUpdatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesUpdateSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -234,10 +237,130 @@ public class ItemsAttributesController {
 		}
 	}
 
+	@Operation(
+			summary = "更新属性",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "path 参数 attribute_id 非数字 → 真实 400「attribute_id 无效」。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：JSON 时 query/form + body 合并（body 覆盖），非 JSON 取 form 映射；"
+							+ "**白名单差量**：attribute_type/attribute_name/attribute_memo/attribute_sort/is_show/image_url/is_image + attribute_values（其余键忽略）。"
+							+ "attribute_name 必填非空白 → 否则真实 400「请填写名称」；attribute_values 可为 JSON 字符串（须对象数组）或数组，"
+							+ "格式非法 → 真实 400「attribute_values 格式无效」。"
+							+ "业务失败（真实 422）：行不存在「更新的数据不存在」；brand 名称重复「品牌名称不能重复」（brand 跳过属性值处理）；"
+							+ "非 brand 已有旧值但缺 attribute_values 键 → 真实 400「attribute_values 不能为空」；>60 行「参数或规格值不能超过60个」；"
+							+ "空列表且 is_show=\"true\"「请添加参数或者规格值」；行值空白「参数值不能为空」；删除旧值有关联商品「数值有关联商品，请先处理关联的商品」；"
+							+ "新增无 id「创建属性值失败」。属性值差量：带 attribute_value_id 更新、无则新增、旧值不在列表删除；trim 重复跳过。"
+							+ "country_code 可选（多语言切片同步，缺省回落请求语种/zh-CN）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用：UPDATE items_attributes + 多语言同步；属性值 DELETE/UPDATE/INSERT（TransactionTemplate）+ 多语言。"
+							+ "@Activated(goods.attributes.update) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.attributes.update】」/「未激活」）。",
+			operationId = "goods.attributes.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新属性入参（@FlexibleBody；attribute_name 必填；白名单 7 键 + attribute_values 差量；country_code 可选；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsAttributesUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"attribute_name\":\"颜色\",\"attribute_type\":\"spec\",\"is_show\":\"true\","
+																			+ "\"attribute_values\":[{\"attribute_value_id\":1,\"attribute_value\":\"红色\"},"
+																			+ "{\"attribute_value\":\"蓝色\"}],\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesUpdateSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "更新成功（data.status=true）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / attribute_id 无效 /"
+								+ " attribute_values 格式无效 / 请填写名称 / attribute_values 不能为空。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesUpdatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-name",
+											value = "{\"code\":400,\"msg\":\"请填写名称\"}"),
+									@ExampleObject(
+											name = "fail-values-required",
+											value = "{\"code\":400,\"msg\":\"attribute_values 不能为空\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesUpdatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——更新的数据不存在 / 品牌名称不能重复 /"
+								+ " 参数或规格值不能超过60个 / 请添加参数或者规格值 / 数值有关联商品，请先处理关联的商品 / 参数值不能为空 / 创建属性值失败；"
+								+ "@Activated(goods.attributes.update) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesUpdatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-not-found",
+											value = "{\"code\":422,\"msg\":\"更新的数据不存在\"}"),
+									@ExampleObject(
+											name = "fail-brand-duplicate",
+											value = "{\"code\":422,\"msg\":\"品牌名称不能重复\"}"),
+									@ExampleObject(
+											name = "fail-value-associated",
+											value = "{\"code\":422,\"msg\":\"数值有关联商品，请先处理关联的商品\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.attributes.update】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.attributes.update")
 	@PutMapping(value = "/{attribute_id}", name = "更新属性")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemsAttributes(HttpServletRequest request,
-			@PathVariable("attribute_id") String attributeIdStr, @FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemsAttributes(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "属性主键 ID（必填；trim 后须可解析为 long，否则真实 HTTP 400「attribute_id 无效」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("attribute_id") String attributeIdStr,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
