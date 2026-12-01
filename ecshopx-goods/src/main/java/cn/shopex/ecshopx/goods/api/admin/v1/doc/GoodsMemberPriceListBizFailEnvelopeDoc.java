@@ -24,8 +24,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * HIGHEST_PRECEDENCE，先于 LOWEST_PRECEDENCE 的 GlobalExceptionHandler）处理 BadRequestException/ResourceException：
  * 无嵌入码时 status_code=422，写出 {"data":{message,status_code}}（类级 @DingoResponse resource=DINGO/badRequest=DINGO_422
  * 的 GlobalExceptionHandler 分支同形态，但 Advice 优先；无真实 400/422）。
- * 文案：商品ID无效（路径 item_id 空白/非数字/<1）；company_id 缺失或无效（JWT readRequiredLong）；
- * 商品获取失败（本公司行不存在）。本条上述异常均不带 fieldErrors，故无 errors 键。
+ * 文案：商品ID无效（路径 item_id 空白/非数字/<1）；商品获取失败（本公司行不存在）。
+ * 注意：JWT company_id 缺失/非数字走真实 401 包装（AdminGoodsUploadRequestMerge.readRequiredLong 抛 UnauthorizedException），不走本形态。
+ * 本条上述异常均不带 fieldErrors，故无 errors 键。
  */
 @Schema(
 		name = "GoodsMemberPriceListBizFailEnvelope",
@@ -38,7 +39,7 @@ public class GoodsMemberPriceListBizFailEnvelopeDoc {
 	@Schema(name = "GoodsMemberPriceListBizFailData")
 	public static class GoodsMemberPriceListBizFailDataDoc {
 
-		@Schema(description = "错误文案：商品ID无效 / company_id 缺失或无效 / 商品获取失败", example = "商品ID无效")
+		@Schema(description = "错误文案：商品ID无效 / 商品获取失败", example = "商品ID无效")
 		public String message;
 
 		@Schema(description = "嵌入状态码，固定 422（HTTP 仍为 200）", example = "422")
