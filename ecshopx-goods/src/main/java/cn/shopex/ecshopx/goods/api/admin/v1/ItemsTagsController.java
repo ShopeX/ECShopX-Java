@@ -26,13 +26,29 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.locale.RequestCountryCode;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.ItemsTagsCreateService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsDeleteService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsQueryService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsRelService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsUpdateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -51,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品标签", description = "商品标签增删改查与商品关联标签（goods tag）")
 @RestController("goodsAdminV1ItemsTags")
 @RequestMapping("/api/v1/goods")
 public class ItemsTagsController {
@@ -346,10 +363,151 @@ public class ItemsTagsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品关联标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 真实 401 plain {code:401,msg}（本 Controller 无 @DingoResponse）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "item_ids 必填（多形态：数字 → 单值；逗号串 → 拆分（空白段跳过）；数组 → 批量；空 → 包装 422「请选择商品」；非数字段/非法元素 → 包装 422「参数格式错误」）；"
+							+ "tag_ids 可选（多形态同 item_ids；缺省/空 → 清空关联）。"
+							+ "写入分支：双数组 → 逐商品差量同步（增缺失/删多余）；item_ids 单值（非数组须恰 1 个，否则 参数格式错误）→ 先删该商品全部关联再插 tag_ids；"
+							+ "item_ids 数组 + tag_ids 单值（非数组且 >1 → 参数格式错误；空 → 0 清空）→ 逐商品先删全部再插单标签。"
+							+ "tag_ids 非空且商品存在 → 活动冲突校验，失败 → 包装 422「商品标签导致活动冲突」或活动侧动态文案。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**；"
+							+ "@Activated(goods.tag.rel) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：items_rel_tags 差量同步/先删后插；提交后派发 ItemTagEditEvent（{company_id}，异步）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.tag.rel",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "商品关联标签入参（@FlexibleBody；item_ids 必填；tag_ids 可选空清空；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsTagsRelItemBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch-sync",
+														summary = "双数组差量同步",
+														value = "{\"item_ids\":[101,102],\"tag_ids\":[1,2]}"),
+												@ExampleObject(
+														name = "single-item",
+														summary = "单商品设置标签（先删后插）",
+														value = "{\"item_ids\":101,\"tag_ids\":[1,2]}"),
+												@ExampleObject(
+														name = "clear",
+														summary = "清空标签（tag_ids 缺省）",
+														value = "{\"item_ids\":[101,102]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsRelItemSuccessEnvelopeDoc.class,
+													GoodsTagsRelItemBizFailEnvelopeDoc.class,
+													GoodsTagsRelItemActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "关联成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-items-required",
+											summary = "item_ids 空（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-format",
+											summary = "ID 非数字/形态非法（包装 422）",
+											value = "{\"data\":{\"message\":\"参数格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-activity-conflict",
+											summary = "活动冲突（包装 422）",
+											value = "{\"data\":{\"message\":\"商品标签导致活动冲突\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.rel】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，本 Controller 无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsRelItemPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.rel")
 	@PostMapping(value = "/reltag", name = "商品关联标签")
-	public ResponseEntity<ApiResult<Map<String, Object>>> tagsRelItem(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> tagsRelItem(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
