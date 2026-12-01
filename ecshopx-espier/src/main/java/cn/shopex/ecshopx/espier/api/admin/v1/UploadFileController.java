@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFilesListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFilesListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadTemplateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadTemplateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadFileService;
 import cn.shopex.ecshopx.espier.service.upload.EspierUploadShouldQueueParser;
@@ -578,13 +580,122 @@ public class UploadFileController {
 				.body(Map.of("data", payload));
 	}
 
+	@Operation(
+			summary = "获取上传文件模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_type 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」）。"
+							+ "query 参数 file_type/file_name **实际必填**（null/空串/\"0\" 均视为未设置 → ResourceException，HTTP 仍 200 + 嵌入 422："
+							+ "「文件类型不能为空！」/「文件名称不能为空！」）；relation_id 缺省 \"0\"（非数字按 0）。"
+							+ "supplier 操作员请求 normal_goods 归一为 supplier_goods；file_type 须为注册的表格类处理器（EspierUploadTableHandler），"
+							+ "否则 BadRequestException「不支持的文件类型」（类级 DINGO_400 → 嵌入 400）；"
+							+ "employee_purchase 两类型 relation_id 必填 >0（「关联id不能为空」/「内购活动不存在」，400），表头随活动 if_share_store 动态。"
+							+ "模板按处理器表头/必填列 + 可选示例行/文本列内存生成（distributor_info 缺省文本列「经营开始时间/经营结束时间」）；"
+							+ "生成失败 → 422「模板生成失败」。"
+							+ "**成功响应非标准 ApiResult：直接 {\"data\":{name,file}}，无 code/msg 键**：name=file_name+\".xlsx\"；file 为 xlsx data URL（base64）。"
+							+ "副作用：无写库（只读处理器表头/活动信息；xlsx 内存生成）。"
+							+ "@Activated(espier.upload.template.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.upload.template.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{name,file}}（**无 code/msg 外层**；name=file_name+\".xlsx\"，file 为 xlsx data URL）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（文件类型不能为空！ / 文件名称不能为空！ /"
+								+ " 未登录 / 无法获取公司ID / 模板生成失败）、400（不支持的文件类型 / 关联id不能为空 / 内购活动不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierUploadTemplateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierUploadTemplateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "模板生成成功（base64 截断示意）",
+											value =
+													"{\"data\":{\"name\":\"goods_template.xlsx\",\"file\":"
+															+ "\"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBBQ...\"}}"),
+									@ExampleObject(
+											name = "fail-file-type",
+											summary = "file_type 缺失/\"0\"（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"文件类型不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unsupported",
+											summary = "非表格类处理器（嵌入 400）",
+											value = "{\"data\":{\"message\":\"不支持的文件类型\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-build",
+											summary = "模板生成失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模板生成失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.upload.template.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.upload.template.export")
 	@GetMapping(value = "/upload_template", name = "获取上传文件模版")
 	public ResponseEntity<Map<String, Object>> exportUploadTemplate(
-			HttpServletRequest request,
-			@RequestParam(value = "file_type", required = false) String fileTypeRaw,
-			@RequestParam(value = "file_name", required = false) String fileNameRaw,
-			@RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "上传文件类型（**实际必填**；null/空串/\"0\" → 嵌入 422「文件类型不能为空！」；"
+					+ "supplier 操作员 normal_goods 归一为 supplier_goods；须为表格类处理器，否则嵌入 400「不支持的文件类型」）",
+					required = true, example = "normal_goods", schema = @Schema(type = "string"))
+					@RequestParam(value = "file_type", required = false) String fileTypeRaw,
+			@Parameter(description = "模板文件名（**实际必填**；null/空串/\"0\" → 嵌入 422「文件名称不能为空！」；响应 name 为本值 + \".xlsx\"）",
+					required = true, example = "goods_template", schema = @Schema(type = "string"))
+					@RequestParam(value = "file_name", required = false) String fileNameRaw,
+			@Parameter(description = "关联 ID（可选，缺省 \"0\"；非数字按 0；employee_purchase 两类型必填 >0 且活动须存在；影响动态表头）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> user =
 				(Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
