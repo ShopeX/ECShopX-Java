@@ -25,12 +25,23 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.EpidemicItemsListService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterExportFacadeService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterListService;
 import cn.shopex.ecshopx.goods.web.DatapassBlockResolver;
 import cn.shopex.ecshopx.orders.repository.OrderEpidemicRegisterListFilter;
 import cn.shopex.ecshopx.orders.repository.OrderEpidemicRegisterQueryRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-疫情商品", description = "疫情商品列表与疫情登记列表/导出（goods epidemic）")
 @RestController("goodsAdminV1EpidemicItems")
 @RequestMapping("/api/v1/goods")
 public class EpidemicItemsController {
@@ -63,13 +75,113 @@ public class EpidemicItemsController {
 		this.epidemicRegisterExportFacadeService = epidemicRegisterExportFacadeService;
 	}
 
+	@Operation(
+			summary = "疫情商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "company_id 缺失/非数字 → 真实 400「company_id 缺失或无效」；page/page_size 非数字或 <1 → 真实 400「分页参数错误」；"
+							+ "page_size>1000 → 真实 400「每页最多查询1000条数据」。"
+							+ "过滤：company_id + is_epidemic=1；distributor_id 空白/非数字 → 不过滤（-1），≥0 → 精确匹配（0 为有效过滤值）。"
+							+ "country_code 缺省 zh-CN（多语言覆盖 item_name，itemName 镜像随之更新）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）+ list（行恒 14 键，见 schema）；"
+							+ "total=0 → {total_count:0,list:[]}。只读，无写库。"
+							+ "@Activated(goods.epidemicItems.list) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.epidemicItems.list】」/「未激活」）。",
+			operationId = "goods.epidemicItems.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}；行恒 14 键"
+								+ "（item_id/company_id/store/item_bn/barcode/item_name + 驼峰镜像 itemId/itemName/itemBn/companyId + 常量"
+								+ " consumeType=\"\"/item_main_cat_id=\"\"/nospec=false/is_medicine=0）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicItemsListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"item_id\":101,\"company_id\":1,\"store\":100,\"item_bn\":\"BN001\","
+															+ "\"barcode\":\"\",\"item_name\":\"口罩\",\"itemId\":101,\"consumeType\":\"\","
+															+ "\"itemName\":\"口罩\",\"itemBn\":\"BN001\",\"companyId\":1,"
+															+ "\"item_main_cat_id\":\"\",\"nospec\":false,\"is_medicine\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 分页参数错误 / 每页最多查询1000条数据。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicItemsListPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-paging",
+											value = "{\"code\":400,\"msg\":\"分页参数错误\"}"),
+									@ExampleObject(
+											name = "fail-page-size",
+											value = "{\"code\":400,\"msg\":\"每页最多查询1000条数据\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicItemsListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——@Activated(goods.epidemicItems.list) 失败"
+								+ "（您没有操作权限【goods.epidemicItems.list】 / 未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 / 帐号没有绑定角色，请联系管理员添加）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicItemsListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.epidemicItems.list】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.epidemicItems.list")
 	@GetMapping(value = "/epidemicItems/list", name = "疫情商品列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicItemsList(HttpServletRequest request,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "page_size", required = false, defaultValue = "10") String pageSizeRaw,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicItemsList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "店铺 ID 过滤（可选；空白/非数字 → 不过滤；≥0 精确匹配，0 为有效值）", required = false, example = "0")
+					@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(description = "页码（可选，缺省 1；须 ≥1 整数，否则真实 400「分页参数错误」）", required = false, example = "1")
+					@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(description = "每页条数（可选，缺省 10；须 1..1000 整数，否则真实 400「分页参数错误」/「每页最多查询1000条数据」）",
+					required = false, example = "10")
+					@RequestParam(name = "page_size", required = false, defaultValue = "10") String pageSizeRaw,
+			@Parameter(description = "语言标签（可选，缺省 zh-CN；多语言覆盖 item_name/itemName）", required = false, example = "zh-CN")
+					@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
