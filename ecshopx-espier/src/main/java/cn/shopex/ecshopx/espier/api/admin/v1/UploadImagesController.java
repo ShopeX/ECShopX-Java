@@ -27,9 +27,24 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,6 +66,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-图片管理", description = "图片上传凭证、图片记录保存/列表/分类管理（espier upload images）")
 @RestController("espierAdminV1UploadImages")
 @RequestMapping("/api/v1/espier")
 public class UploadImagesController {
@@ -272,11 +288,123 @@ public class UploadImagesController {
 				.body(ApiResult.ok(resultMap));
 	}
 
+	@Operation(
+			summary = "保存图片",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_type/operator_id/merchant_id 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」；supplier → supplier_id=operator_id，merchant → merchant_id=JWT merchant_id）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（body 覆盖；company_id 键被忽略）："
+							+ "image_name 必填 ≤100 字符；storage 必填（image/videos）；image_url 必填（不含域名的存储 key，由上传接口预先返回）；"
+							+ "image_type 可选 ≤20 字符（item/aftersales，缺省输出 item）；image_cat_id 可选 long（非法 → 422「图片分类ID格式不正确」）；"
+							+ "image_full_url 可选原样入库；distributor_id 宽松解析（非法 → 0）。多条校验错误以「，」拼接 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为新建图片记录（16 键；brief 固定空串、disabled 固定 0；"
+							+ "image_full_url 与 url 均为服务端按 image_url 解析的公网 URL，非入参原值）。"
+							+ "副作用：INSERT espier_uploadimages（仅保存记录，不上传文件）。"
+							+ "@Activated(espier.image.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.image.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "保存图片入参（@FlexibleBody；image_name/storage/image_url 必填，其余可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierImageSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"image_name\":\"商品主图\",\"storage\":\"image\","
+																			+ "\"image_url\":\"1/2026/12/01/abc123.jpg\",\"image_type\":\"item\","
+																			+ "\"image_cat_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为新建图片记录（16 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 图片名称不能为空 /"
+								+ " 图片名称不能超过100个字符 / 存储引擎不能为空 / 图片地址不能为空 / 图片类型不能超过20个字符 / 图片分类ID格式不正确；多条以「，」拼接）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierImageSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 为新建图片记录 16 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"image_id\":1,\"company_id\":1,"
+															+ "\"storage\":\"image\",\"image_name\":\"商品主图\",\"brief\":\"\","
+															+ "\"image_cat_id\":1,\"image_type\":\"item\",\"image_url\":\"1/2026/12/01/abc123.jpg\","
+															+ "\"disabled\":0,\"distributor_id\":0,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"supplier_id\":0,\"merchant_id\":0,"
+															+ "\"image_full_url\":\"https://cdn.example.com/1/2026/12/01/abc123.jpg\","
+															+ "\"url\":\"https://cdn.example.com/1/2026/12/01/abc123.jpg\"}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "校验失败（嵌入 422，多条以「，」拼接）",
+											value = "{\"data\":{\"message\":\"图片名称不能为空，图片地址不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/存储异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.image.save")
 	@PostMapping(value = "/image", name = "保存图片")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveImage(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
