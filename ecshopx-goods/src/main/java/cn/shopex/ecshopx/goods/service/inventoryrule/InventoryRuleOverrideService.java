@@ -756,10 +756,7 @@ public class InventoryRuleOverrideService {
 	}
 
 	private void lockCompanyOverrides(long companyId) {
-		overrideMapper.selectList(
-				new LambdaQueryWrapper<InventoryRuleOverride>()
-						.eq(InventoryRuleOverride::getCompanyId, companyId)
-						.last("FOR UPDATE"));
+		overrideMapper.selectAnyIdForCompanyUpdate(companyId);
 	}
 
 	private Long goodsIdForItem(long companyId, long itemId) {

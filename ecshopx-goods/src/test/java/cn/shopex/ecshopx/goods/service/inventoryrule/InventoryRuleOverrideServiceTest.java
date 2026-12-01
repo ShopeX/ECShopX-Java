@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doNothing;
@@ -92,6 +93,7 @@ class InventoryRuleOverrideServiceTest {
 
 	@BeforeEach
 	void setUp() {
+		when(overrideMapper.selectAnyIdForCompanyUpdate(anyLong())).thenReturn(1L);
 		doNothing().when(saveDebounceGuard).assertDebounced(any(Long.class), any(), any());
 		GlobalInventoryRuleService globalService =
 				new GlobalInventoryRuleService(inventoryRuleGlobalMapper, messageSource);
@@ -214,6 +216,7 @@ class InventoryRuleOverrideServiceTest {
 	@Test
 	@DisplayName("全商品规则不可批量移出产品")
 	void batchRemoveGoods_allItemsRule_rejected() {
+		when(overrideMapper.selectAnyIdForCompanyUpdate(100L)).thenReturn(1L);
 		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, true));
 		Map<String, Object> input = new HashMap<>();
 		input.put("rule_id", 5L);
@@ -227,8 +230,26 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
+	@DisplayName("批量移出产品后至少保留一个 SPU")
+	void batchRemoveGoods_lastOne_rejected() {
+		when(overrideMapper.selectAnyIdForCompanyUpdate(100L)).thenReturn(1L);
+		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, false));
+		when(overrideGoodsMapper.selectCount(any())).thenReturn(1L);
+
+		Map<String, Object> input = new HashMap<>();
+		input.put("rule_id", 5L);
+		input.put("config_version", 2L);
+		input.put("goods_ids", List.of(501L));
+
+		BadRequestException ex =
+				assertThrows(BadRequestException.class, () -> service.batchRemoveRuleGoods(100L, input));
+		assertTrue(ex.getMessage().contains("保留"));
+	}
+
+	@Test
 	@DisplayName("批量移出门店后至少保留一家")
 	void batchRemoveDistributors_lastOne_rejected() {
+		when(overrideMapper.selectAnyIdForCompanyUpdate(100L)).thenReturn(1L);
 		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, false));
 		when(overrideDistributorMapper.selectCount(any())).thenReturn(1L);
 
@@ -246,6 +267,7 @@ class InventoryRuleOverrideServiceTest {
 	@Test
 	@DisplayName("批量移出门店成功并升版本")
 	void batchRemoveDistributors_ok() {
+		when(overrideMapper.selectAnyIdForCompanyUpdate(100L)).thenReturn(1L);
 		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, false));
 		when(overrideDistributorMapper.selectCount(any())).thenReturn(2L, 1L);
 		when(overrideMapper.update(isNull(), any())).thenReturn(1);
