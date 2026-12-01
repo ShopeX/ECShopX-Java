@@ -35,9 +35,20 @@ import cn.shopex.ecshopx.goods.service.ItemsCategorySaleableFilterService;
 import cn.shopex.ecshopx.goods.service.ItemsCategorySaveService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryUpdateService;
 import cn.shopex.ecshopx.goods.service.dto.CategoryTreeNode;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品分类", description = "商品分类列表/详情/保存/更新/删除与可售过滤开关（goods category）")
 @RestController("goodsAdminV1ItemsCategory")
 @RequestMapping("/api/v1/goods")
 public class ItemsCategoryController {
@@ -198,15 +210,127 @@ public class ItemsCategoryController {
 		}
 	}
 
+	@Operation(
+			summary = "分类列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → BadRequest「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**；"
+							+ "distributor_id 非数字（Long 绑定失败）→ 真实 400「参数类型错误: distributor_id」。"
+							+ "query 参数：is_main_category（1/true/yes → 主类目，缺省/0/false/no → 非主类目，其它非零整数 → 主）；"
+							+ "category_level/parent_id 任一传入 → **单层模式**（树根=parent_id，起始层=category_level-1）；"
+							+ "distributor_id（standard 产品模型强制按 0 过滤，否则参数优先、缺省 JWT distributor_id）；"
+							+ "is_show 缺省 \"true\"（仅字面 \"false\" 为 false，控制非主类目空 children 的移除）；country_code 缺省 zh-CN（多语言覆盖 category_name）；"
+							+ "ignore_none（1/true/yes/非零整数 → true，移除 0/1/2 级无子节点分类）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 为分类树数组**（非分页对象；sort 倒序 + created 升序全量）："
+							+ "节点 25 平铺键（多数字符串化）+ level/children（category_level=3 无 children）；顶层另有 customize_page_name 且 sort 为数值；"
+							+ "is_main_category=1 时三级节点有分润配置行则附加 profit_type/profit_conf_profit/profit_conf_popularize_profit。"
+							+ "副作用：无（只读；多语言/分润/自定义页面名均为查询 enrichment）。"
+							+ "@Activated(goods.category.lists) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.lists】」/「未激活」）。",
+			operationId = "goods.category.lists")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为分类树数组（节点结构见 GoodsCategoryListNode；无匹配 → []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryListSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "顶层节点示例（children 递归同构，此处为空；三级主类目节点另含分润 3 键）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":[{\"category_id\":\"1\",\"company_id\":\"1\","
+																+ "\"category_name\":\"服装\",\"category_code\":null,\"parent_id\":\"0\",\"category_level\":\"1\","
+																+ "\"is_main_category\":\"0\",\"is_show_front\":\"1\",\"path\":\"0\",\"distributor_id\":\"0\","
+																+ "\"sort\":0,\"goods_params\":null,\"goods_spec\":null,\"image_url\":null,"
+																+ "\"crossborder_tax_rate\":null,\"created\":\"1764500000\",\"updated\":\"1764500000\","
+																+ "\"customize_page_id\":\"0\",\"commission_ratio\":\"0\",\"category_id_taobao\":null,"
+																+ "\"parent_id_taobao\":null,\"taobao_category_info\":null,\"invoice_tax_rate_id\":null,"
+																+ "\"invoice_tax_rate\":null,\"regionauth_id\":\"0\",\"level\":0,\"children\":[],"
+																+ "\"customize_page_name\":\"\"}]}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 参数类型错误: distributor_id。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryListPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-company",
+											value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"),
+									@ExampleObject(
+											name = "fail-distributor-type",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：@Activated(goods.category.lists) 失败的 ResourceException 走默认分支 →"
+								+ " 标准 ApiResult（无 data），msg 如「您没有操作权限【goods.category.lists】」/「未激活」（嵌入 500+业务码不体现）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.lists】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(name = "ignore_none", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+			description = "忽略无子节点分类（可选；1/true/yes/非零整数 → true，移除 0/1/2 级无子节点分类；缺省 false；经 request.getParameter 读取）",
+			required = false, example = "0", schema = @Schema(type = "string"))
 	@Activated(routeAlias = "goods.category.lists")
 	@GetMapping(value = "/category", name = "分类列表")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getCategory(HttpServletRequest request,
-			@RequestParam(name = "is_main_category", required = false) String isMainCategory,
-			@RequestParam(name = "category_level", required = false) String categoryLevel,
-			@RequestParam(name = "parent_id", required = false) String parentId,
-			@RequestParam(name = "distributor_id", required = false) Long distributorId,
-			@RequestParam(name = "is_show", required = false, defaultValue = "true") String isShow,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getCategory(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "是否主类目（可选；1/true/yes → 主类目；缺省/0/false/no → 非主类目；其它非零整数 → 主类目）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(name = "is_main_category", required = false) String isMainCategory,
+			@Parameter(description = "分类层级（可选；传入即单层模式，树起始层=本值-1；前导整数解析）",
+					required = false, example = "1", schema = @Schema(type = "string"))
+					@RequestParam(name = "category_level", required = false) String categoryLevel,
+			@Parameter(description = "父分类 ID（可选；传入即单层模式，树根=本值；前导整数解析）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(name = "parent_id", required = false) String parentId,
+			@Parameter(description = "门店 ID（可选，Long；standard 产品模型强制按 0 过滤；否则本参数优先，缺省 JWT distributor_id；非数字 → 真实 400）",
+					required = false, example = "0", schema = @Schema(type = "integer", format = "int64"))
+					@RequestParam(name = "distributor_id", required = false) Long distributorId,
+			@Parameter(description = "是否展示子分类（可选，缺省 \"true\"；仅字面 \"false\" 为 false → 非主类目空 children 移除）",
+					required = false, example = "true", schema = @Schema(type = "string"))
+					@RequestParam(name = "is_show", required = false, defaultValue = "true") String isShow,
+			@Parameter(description = "语言标签（可选，缺省 zh-CN；多语言覆盖 category_name）",
+					required = false, example = "zh-CN", schema = @Schema(type = "string"))
+					@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
