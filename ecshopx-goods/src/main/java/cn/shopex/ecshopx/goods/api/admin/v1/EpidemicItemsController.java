@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListPlainFailE
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterExportPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.EpidemicItemsListService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterExportFacadeService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterListService;
@@ -275,15 +277,144 @@ public class EpidemicItemsController {
 		}
 	}
 
+	@Operation(
+			summary = "疫情登记列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "company_id 缺失/非数字 → 真实 400「company_id 缺失或无效」；distributor_id 非数字 → 真实 400「店铺参数错误」"
+							+ "（空白串 → 0 为有效过滤值；不传 → staff 回落 JWT distributor_ids，非 staff 不过滤）；"
+							+ "page/page_size 非数字或 <1 → 「分页参数错误」；page_size>1000 → 「每页最多查询1000条数据」。"
+							+ "店铺范围：operator_type=staff 时 distributor_id 优先，否则 JWT distributor_ids IN；非 staff 仅 distributor_id 精确匹配。"
+							+ "order_time_start/end 须**同时非空白**才生效；接受 Unix 秒（钳制 int 范围）/ yyyy-MM-dd HH:mm:ss / yyyy-MM-dd（Asia/Shanghai）；"
+							+ "解析失败 → 真实 400「下单时间参数格式错误」（列表路径 strict=true，区别于导出）。"
+							+ "脱敏：X-Datapass-Block 头或 x-datapass-block query 真值（非空且非 0/false）→ name 保留末字其余 *、mobile 前 3 位+******+第 10 位起。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）+ list"
+							+ "（行 8 固定键 + 条件键 distributor_name，见 schema）；total=0 → {total_count:0,list:[]}。只读，无写库。"
+							+ "@Activated(goods.epidemicRegister.list) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.epidemicRegister.list】」/「未激活」）。",
+			operationId = "goods.epidemicRegister.list",
+			parameters = {
+				@Parameter(
+						name = "x-datapass-block",
+						in = ParameterIn.QUERY,
+						description = "数据脱敏开关（可选；非空且非 0/false 视为开启；与 X-Datapass-Block 头任一真值即脱敏 name/mobile）",
+						required = false,
+						example = "1"),
+				@Parameter(
+						name = "X-Datapass-Block",
+						in = ParameterIn.HEADER,
+						description = "数据脱敏开关（可选；非空且非 0/false 视为开启；与 x-datapass-block query 任一真值即脱敏 name/mobile）",
+						required = false,
+						example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}；"
+								+ "行 8 固定键（id/order_id/user_id/company_id/distributor_id/name/mobile/created）+ 条件键 distributor_name；"
+								+ "created 为 yyyy-MM-dd HH:mm:ss（Asia/Shanghai）字符串；datapass 开启时 name/mobile 脱敏。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"order_id\":1001,\"user_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":0,\"name\":\"张三\",\"mobile\":\"13800000000\","
+															+ "\"created\":\"2026-01-01 10:00:00\",\"distributor_name\":\"旗舰店\"}]}}"),
+									@ExampleObject(
+											name = "success-masked",
+											summary = "datapass 开启（name/mobile 脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"order_id\":1001,\"user_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":0,\"name\":\"*三\",\"mobile\":\"138******00\","
+															+ "\"created\":\"2026-01-01 10:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 店铺参数错误 / 分页参数错误 /"
+								+ " 每页最多查询1000条数据 / 下单时间参数格式错误。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterListPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-paging",
+											value = "{\"code\":400,\"msg\":\"分页参数错误\"}"),
+									@ExampleObject(
+											name = "fail-order-time",
+											value = "{\"code\":400,\"msg\":\"下单时间参数格式错误\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——@Activated(goods.epidemicRegister.list) 失败"
+								+ "（您没有操作权限【goods.epidemicRegister.list】 / 未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 / 帐号没有绑定角色，请联系管理员添加）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.epidemicRegister.list】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "goods.epidemicRegister.list")
 	@GetMapping(value = "/epidemicRegister/list", name = "疫情登记列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicRegisterList(HttpServletRequest request,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "page_size", required = false, defaultValue = "10") String pageSizeRaw,
-			@RequestParam(name = "order_time_start", required = false) String orderTimeStart,
-			@RequestParam(name = "order_time_end", required = false) String orderTimeEnd,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicRegisterList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（可选，缺省 1；须 ≥1 整数，否则真实 400「分页参数错误」）", required = false, example = "1")
+					@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(description = "每页条数（可选，缺省 10；须 1..1000 整数，否则真实 400「分页参数错误」/「每页最多查询1000条数据」）",
+					required = false, example = "10")
+					@RequestParam(name = "page_size", required = false, defaultValue = "10") String pageSizeRaw,
+			@Parameter(description = "下单时间起（可选；须与 order_time_end 同时非空白才生效；Unix 秒 / yyyy-MM-dd HH:mm:ss / yyyy-MM-dd，Asia/Shanghai；解析失败 → 真实 400）",
+					required = false, example = "2026-01-01 00:00:00")
+					@RequestParam(name = "order_time_start", required = false) String orderTimeStart,
+			@Parameter(description = "下单时间止（可选；须与 order_time_start 同时非空白才生效；格式同 order_time_start）",
+					required = false, example = "2026-01-31")
+					@RequestParam(name = "order_time_end", required = false) String orderTimeEnd,
+			@Parameter(description = "店铺 ID（可选；不传 → staff 回落 JWT distributor_ids、非 staff 不过滤；空白串 → 0 精确匹配；非数字 → 真实 400「店铺参数错误」）",
+					required = false, example = "0")
+					@RequestParam(name = "distributor_id", required = false) String distributorIdRaw) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
