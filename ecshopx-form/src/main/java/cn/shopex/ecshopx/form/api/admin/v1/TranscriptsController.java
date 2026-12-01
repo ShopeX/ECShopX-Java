@@ -33,6 +33,9 @@ import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateActivatedFail
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateBodyDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreatePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptDeletePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.service.FormRoutePermissionService;
 import cn.shopex.ecshopx.form.service.TranscriptCreateService;
 import cn.shopex.ecshopx.form.service.TranscriptDeleteService;
@@ -368,11 +371,108 @@ public class TranscriptsController {
 		}
 	}
 
+	@Operation(
+			summary = "删除成绩单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内再校验 JWT 属性：缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → **真实 HTTP 401** 标准 ApiResult {code:401,msg}）；"
+							+ "company_id 缺失/≤0 → ForbiddenException「未激活」；公司不存在/禁用 → 「未激活或者被禁止登入」；"
+							+ "路由权限 assertTranscriptDelete → 「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」"
+							+ "（ForbiddenException 经类级 resource=DINGO → **HTTP 仍 200** + data.status_code=403）。"
+							+ "path 参数 transcript_id：空白/非数字 → BadRequestException「transcript_id 无效」（类级 badRequest=NONE → **真实 HTTP 400** {code:400,msg}）。"
+							+ "按 company_id + transcript_id 查主行，不存在 → ResourceException「transcriptId为{X}的成绩单不存在」（200+422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（boolean）= **考评项目子行删除数 >0**"
+							+ "（无子行的成绩单删除成功亦返回 false，仍 code=200）。"
+							+ "副作用（事务）：先 DELETE transcript_properties 子行，再 DELETE transcripts 主行。"
+							+ "@Activated(transcript.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "transcript.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（子行删除数 >0 → true；无子行亦成功但 false）。"
+								+ "部分失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、422（transcriptId为{X}的成绩单不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													FormTranscriptDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													FormTranscriptDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（含考评项目子行，status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-no-children",
+											summary = "无子行的成绩单删除成功（status=false，仍 code=200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "成绩单不存在/跨租户（嵌入 422）",
+											value = "{\"data\":{\"message\":\"transcriptId为1的成绩单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活/禁用（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【transcript.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（类级 badRequest=NONE）：transcript_id 空白/非数字 → 标准 ApiResult（无 data），msg=「transcript_id 无效」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-id",
+												value = "{\"code\":400,\"msg\":\"transcript_id 无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → 标准 ApiResult {code:401,msg}，无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "transcript.delete")
 	@DeleteMapping(value = "/transcript/{transcript_id}", name = "删除成绩单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTranscript(
-			HttpServletRequest request,
-			@PathVariable("transcript_id") String transcriptIdPath) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "成绩单主键 ID（必填；trim 后须可解析为 long，否则真实 HTTP 400「transcript_id 无效」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("transcript_id") String transcriptIdPath) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
