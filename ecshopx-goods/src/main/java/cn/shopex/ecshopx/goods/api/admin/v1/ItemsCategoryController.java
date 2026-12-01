@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoSuccessEnvelope
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoValidationFailDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterGetPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategorySaleableFilterSetSuccessEnvelopeDoc;
@@ -111,9 +113,91 @@ public class ItemsCategoryController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取分类可售过滤开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "无请求字段。**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 enabled（boolean）："
+							+ "Redis GET goods:category:saleable_filter:{companyId} 值 \"1\" → true，未设置/其它 → false。"
+							+ "副作用：无（只读 Redis）。"
+							+ "@Activated(goods.category.saleable_filter.get) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.saleable_filter.get】」/「未激活」）。",
+			operationId = "goods.category.saleable_filter.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 enabled（Redis 值 \"1\" → true，否则 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-on",
+											summary = "开关开启",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":true}}"),
+									@ExampleObject(
+											name = "success-off",
+											summary = "开关关闭/未设置",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterGetPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterGetPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：@Activated(goods.category.saleable_filter.get) 失败的 ResourceException 走默认分支 →"
+								+ " 标准 ApiResult（无 data），msg 如「您没有操作权限【goods.category.saleable_filter.get】」/「未激活」（嵌入 500+业务码不体现）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategorySaleableFilterGetPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.saleable_filter.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.saleable_filter.get")
 	@GetMapping(value = "/category/saleable-filter/get", name = "获取分类可售过滤开关")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSaleableCategoryFilterStatus(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSaleableCategoryFilterStatus(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
