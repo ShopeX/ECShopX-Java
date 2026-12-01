@@ -62,6 +62,8 @@ import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsWriteService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsByCouponPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsByCouponSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsDistributionWxaCodeStreamActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditPlainFailEnvelopeDoc;
@@ -69,6 +71,7 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditSuccessEnvelopeDo
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -1394,10 +1397,116 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "优惠券商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → BadRequest「company_id 缺失或无效」。"
+							+ "**本方法无 @DingoResponse（类级亦无）：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "路径 coupon_id：空白/\"0\"/非数字 → **成功空列表形态** {total_count:0,list:[]}（不报错）。"
+							+ "查询 rel_items（kaquan）company_id+card_id，item_id 升序取前 1000 行：无关联 → 空形态；"
+							+ "关联行 item_id 全 ≤0/null → 公司全量前 1000（item_id 升序，total_count 为公司商品总数）；"
+							+ "否则关联 ID 去重保序，total_count 为命中 ID 计数，list 按关联顺序。"
+							+ "行 = GoodsItemsListRowMapper.toRow 标准行（全量键见 GoodsItemsListRow）+ 多语言覆盖 item_name/brief/intro"
+							+ "（query country_code / Accept-Language）+ type_labels（items_rel_type，created 倒序，11 键 camelCase）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}**。只读，无写库。"
+							+ "@Activated(getGoodsByCoupon.get) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【getGoodsByCoupon.get】」/「未激活」）。",
+			operationId = "getGoodsByCoupon.get",
+			parameters = {
+				@Parameter(
+						name = "country_code",
+						in = ParameterIn.QUERY,
+						description = "语言标签（可选；多语言覆盖 item_name/brief/intro；缺省回落 Accept-Language/zh-CN）",
+						required = false,
+						example = "zh-CN"),
+				@Parameter(
+						name = "Accept-Language",
+						in = ParameterIn.HEADER,
+						description = "语言回落（可选；query country_code 缺失时生效；支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU 及别名）",
+						required = false,
+						example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}；"
+								+ "list 为商品标准行（toRow 全量键 + 多语言 + type_labels，见 GoodsItemsListRow）；"
+								+ "coupon_id 非法/无关联 → {total_count:0,list:[]}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsByCouponSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（行仅示意部分键，全量见 GoodsItemsListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"price\":10000,"
+															+ "\"store\":100,\"nospec\":true,\"item_type\":\"normal\","
+															+ "\"approve_status\":\"onsale\",\"type_labels\":[],\"itemId\":101,"
+															+ "\"itemName\":\"口罩\",\"companyId\":1}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "coupon_id 非法/无关联",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsByCouponPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsByCouponPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——@Activated(getGoodsByCoupon.get) 失败"
+								+ "（您没有操作权限【getGoodsByCoupon.get】 / 未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 / 帐号没有绑定角色，请联系管理员添加）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsByCouponPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【getGoodsByCoupon.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "getGoodsByCoupon.get")
 	@GetMapping(value = "/goodsbycoupon/{coupon_id}", name = "优惠券商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getGoodsByCoupon(HttpServletRequest request,
-			@PathVariable("coupon_id") String couponId) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getGoodsByCoupon(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "优惠券 ID（card_id；空白/\"0\"/非数字 → 成功空列表形态，不报错）", example = "1")
+					@PathVariable("coupon_id") String couponId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
