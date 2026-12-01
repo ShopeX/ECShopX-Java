@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatChildrenActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatChildrenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditActivatedFailEnvelopeDoc;
@@ -469,12 +471,108 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(resultMap));
 	}
 
+	@Operation(
+			summary = "获取分类的子类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_type/operator_id/merchant_id 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」；supplier → supplier_id=operator_id，merchant → merchant_id=JWT merchant_id）。"
+							+ "query 参数：image_cat_id 父分类过滤（缺失/空/\"0\" → 顶级 parent_id=0；数字按 BigDecimal 截断小数；非数字原样 SQL 匹配，不报错）；"
+							+ "distributor_id 店铺过滤（**缺失/空白 → 回退 JWT distributor_id**；宽松 long 解析，非法 → 0）。"
+							+ "Accept-Language 决定 image_cat_name 多语言切片。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count + list（分类行 12 键；"
+							+ "**list 固定取 created DESC 第 1 页 100 条**，total_count 可大于 list 长度）。"
+							+ "副作用：只读查询 + 多语言读合并。"
+							+ "@Activated(espier.image.cat.children) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.image.cat.children")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（分类行 12 键，前 100 条）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierImageCatChildrenSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageCatChildrenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "子类列表成功（data.total_count + list）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"image_cat_id\":2,\"company_id\":1,\"image_cat_name\":\"子分类\",\"parent_id\":1,"
+															+ "\"image_type\":\"item\",\"path\":\",1,\",\"sort\":0,\"created\":1700000000,"
+															+ "\"updated\":1700000000,\"supplier_id\":0,\"distributor_id\":0,\"merchant_id\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无子分类（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.cat.children】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.image.cat.children")
 	@GetMapping(value = "/image/cat/children", name = "获取分类的子类")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCatChildren(
-			HttpServletRequest request,
-			@RequestParam(value = "image_cat_id", required = false) String imageCatId,
-			@RequestParam(value = "distributor_id", required = false) String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "父分类 ID 过滤（缺失/空/\"0\" → 顶级 parent_id=0；数字截断小数；非数字原样 SQL 匹配）",
+					example = "1", schema = @Schema(type = "string"))
+					@RequestParam(value = "image_cat_id", required = false) String imageCatId,
+			@Parameter(description = "店铺 ID 过滤（缺失/空白 → 回退 JWT distributor_id；宽松 long 解析，非法 → 0）",
+					example = "0", schema = @Schema(type = "string"))
+					@RequestParam(value = "distributor_id", required = false) String distributorId) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 
 		@SuppressWarnings("unchecked")
