@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreatePlainFailEnve
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryDeletePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryInfoValidationFailDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -149,13 +152,140 @@ public class ItemsCategoryController {
 		return "1".equals(s) || "true".equalsIgnoreCase(s);
 	}
 
+	@Operation(
+			summary = "分类详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：上述失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**；"
+							+ "category_id 非数字（long 绑定失败）→ 真实 400「参数类型错误: category_id」。"
+							+ "query：item_id 可选（空白/\"0\" → 不叠加商品自定义值；非整数 → **HTTP 200 校验错误体** {data:{message:\"参数错误.\","
+							+ "errors:{item_id:[\"validation.integer\"]},status_code:422}}；<1 → validation.min.numeric）；"
+							+ "is_point 缺省 \"0\"（仅 0/1，其它 → 同形态校验错误体 errors:{is_point:[\"validation.in\"]}）；country_code 缺省 zh-CN（多语言）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：分类不存在 → **空数组 []**；"
+							+ "存在 → 详情对象（24 键 + id/label；is_main_category 为 Boolean、sort 为 Long、created/updated 为 Integer，与列表字符串化不同；"
+							+ "taobao_category_info JSON 解码，空/非法 → []）。"
+							+ "goods_params/goods_spec 双形态：未引用属性 ID → 客户端自定义原始 JSON 数组透传；引用 → 属性行数组（15 键 + attribute_values{total_count,list≤100}，"
+							+ "goods_spec 按 attribute_id 倒序；item_params 类型进 goods_params，其余进 goods_spec）；传 item_id 时叠加 custom_attribute_value/attribute_value 条件键。"
+							+ "副作用：无（只读；多语言/属性/自定义值均为查询 enrichment）。"
+							+ "@Activated(goods.category.get) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.get】」/「未激活」）。",
+			operationId = "goods.category.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为详情对象或空数组 []（分类不存在）。"
+								+ "**item_id/is_point 校验失败也走 HTTP 200**：直接 {data:{message:\"参数错误.\",errors,status_code:422}}（无 code/msg 外层）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsCategoryInfoSuccessEnvelopeDoc.class,
+													GoodsCategoryInfoValidationFailDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "分类详情（goods_params/goods_spec 未引用属性时为原始 JSON 数组，此处示意富化形态见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"category_id\":\"1\",\"company_id\":\"1\","
+															+ "\"category_name\":\"服装\",\"category_code\":null,\"parent_id\":\"0\",\"category_level\":1,"
+															+ "\"is_main_category\":false,\"is_show_front\":\"1\",\"path\":\"0\",\"distributor_id\":\"0\","
+															+ "\"sort\":0,\"goods_params\":[],\"goods_spec\":[],\"image_url\":null,"
+															+ "\"crossborder_tax_rate\":null,\"created\":1764500000,\"updated\":1764500000,"
+															+ "\"customize_page_id\":0,\"category_id_taobao\":\"0\",\"parent_id_taobao\":\"0\","
+															+ "\"taobao_category_info\":[],\"invoice_tax_rate_id\":null,\"invoice_tax_rate\":null,"
+															+ "\"regionauth_id\":\"0\",\"id\":\"1\",\"label\":\"服装\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "分类不存在/跨租户（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-item-id",
+											summary = "item_id 非整数（HTTP 200 校验错误体，无 code/msg）",
+											value =
+													"{\"data\":{\"message\":\"参数错误.\",\"errors\":{\"item_id\":[\"validation.integer\"]},"
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-is-point",
+											summary = "is_point 非 0/1（HTTP 200 校验错误体）",
+											value =
+													"{\"data\":{\"message\":\"参数错误.\",\"errors\":{\"is_point\":[\"validation.in\"]},"
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 参数类型错误: category_id。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryInfoPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-company",
+											value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"),
+									@ExampleObject(
+											name = "fail-category-type",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: category_id\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryInfoPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：@Activated(goods.category.get) 失败的 ResourceException 走默认分支 →"
+								+ " 标准 ApiResult（无 data），msg 如「您没有操作权限【goods.category.get】」/「未激活」（嵌入 500+业务码不体现）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryInfoPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.get】\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.get")
 	@GetMapping(value = "/category/{category_id}", name = "分类详情")
-	public ResponseEntity<?> getCategoryInfo(HttpServletRequest request,
-			@PathVariable("category_id") long categoryId,
-			@RequestParam(name = "item_id", required = false) String itemIdRaw,
-			@RequestParam(name = "is_point", required = false, defaultValue = "0") String isPointRaw,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<?> getCategoryInfo(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "分类主键 ID（必填，long；非数字 → 真实 400「参数类型错误: category_id」；不存在 → data=[]）",
+					required = true, example = "1", schema = @Schema(type = "integer", format = "int64"))
+					@PathVariable("category_id") long categoryId,
+			@Parameter(description = "商品 ID（可选；空白/\"0\" → 不叠加自定义值；非整数/<1 → HTTP 200 校验错误体；命中时叠加 custom_attribute_value）",
+					required = false, example = "0", schema = @Schema(type = "string"))
+					@RequestParam(name = "item_id", required = false) String itemIdRaw,
+			@Parameter(description = "是否积分商城（可选，缺省 \"0\"；仅 0/1，其它 → HTTP 200 校验错误体 validation.in）",
+					required = false, example = "0", schema = @Schema(type = "string", allowableValues = {"0", "1"}))
+					@RequestParam(name = "is_point", required = false, defaultValue = "0") String isPointRaw,
+			@Parameter(description = "语言标签（可选，缺省 zh-CN；多语言覆盖 category_name 并同步 label）",
+					required = false, example = "zh-CN", schema = @Schema(type = "string"))
+					@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
