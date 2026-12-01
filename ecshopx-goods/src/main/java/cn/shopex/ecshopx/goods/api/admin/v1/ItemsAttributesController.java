@@ -30,10 +30,21 @@ import cn.shopex.ecshopx.goods.service.ItemsAttributesCreateService;
 import cn.shopex.ecshopx.goods.service.ItemsAttributesDeleteService;
 import cn.shopex.ecshopx.goods.service.ItemsAttributesQueryService;
 import cn.shopex.ecshopx.goods.service.ItemsAttributesUpdateService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesDeletePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsAttributesDeleteSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,6 +64,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品属性", description = "商品属性新增/列表/更新/删除（goods items attributes）")
 @RestController("goodsAdminV1ItemsAttributes")
 @RequestMapping("/api/v1/goods/attributes")
 public class ItemsAttributesController {
@@ -310,10 +322,101 @@ public class ItemsAttributesController {
 		return out.isEmpty() ? null : out;
 	}
 
+	@Operation(
+			summary = "删除属性",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → BadRequestException「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：上述失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（401/400，无 data）**。"
+							+ "path 参数 attribute_id：Long.parseLong 失败 → 按 0 处理（不报错）。"
+							+ "删除前校验关联：存在关联普通商品 → ResourceException「有关联商品，请先处理关联的商品」；"
+							+ "存在关联积分商城商品 → 「有关联积分商城商品，请先处理关联的积分商城商品」；删除运行时异常 → 「删除失败」"
+							+ "（均**真实 HTTP 422** 标准 ApiResult）。**无行数检查，幂等**：无匹配行也返回 status:true。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用（事务）：DELETE items_attributes 与 items_attribute_values（company_id + attribute_id）。"
+							+ "@Activated(goods.attributes.delete) 失败 → ResourceException 走默认分支 → **真实 HTTP 422 plain**"
+							+ "（msg 如「您没有操作权限【goods.attributes.delete】」/「未激活」；嵌入 500+业务码不体现在 HTTP/信封）。",
+			operationId = "goods.attributes.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（无匹配行也幂等 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesDeleteSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "删除成功（data.status=true）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：JWT company_id 缺失/非数字 → 标准 ApiResult（无 data），msg=「company_id 缺失或无效」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——有关联商品，请先处理关联的商品 /"
+								+ " 有关联积分商城商品，请先处理关联的积分商城商品 / 删除失败；"
+								+ "@Activated(goods.attributes.delete) 失败亦走此形态（msg 如「您没有操作权限【goods.attributes.delete】」/「未激活」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsAttributesDeletePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-associated-items",
+											value = "{\"code\":422,\"msg\":\"有关联商品，请先处理关联的商品\"}"),
+									@ExampleObject(
+											name = "fail-pointsmall",
+											value = "{\"code\":422,\"msg\":\"有关联积分商城商品，请先处理关联的积分商城商品\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.attributes.delete】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.attributes.delete")
 	@DeleteMapping(value = "/{attribute_id}", name = "删除属性")
-	public ResponseEntity<ApiResult<Map<String, Object>>> deleteItemsAttributes(HttpServletRequest request,
-			@PathVariable("attribute_id") String attributeIdStr) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> deleteItemsAttributes(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "属性主键 ID（非数字按 0 处理，不报错；无匹配行幂等返回 status:true）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("attribute_id") String attributeIdStr) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
