@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatInfoSuccessEnvelo
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageDeleteBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageMoveCatActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageMoveCatBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageMoveCatSuccessEnvelopeDoc;
@@ -57,6 +59,7 @@ import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -960,9 +963,127 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(resultMap));
 	}
 
+	@Operation(
+			summary = "获取图片列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_type/operator_id/merchant_id 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」；supplier → supplier_id=operator_id，merchant → merchant_id=JWT merchant_id）。"
+							+ "query 参数（经 request 读取，均可选）：storage 存储引擎过滤（缺省 image；videos 走视频盘 URL）；"
+							+ "distributor_id 店铺过滤（宽松解析非法 → 0）；disabled truthy（非 0/非空/true）→ 仅失效行，否则仅未失效行；"
+							+ "image_name truthy 时精确匹配；image_cat_id 分类过滤（\"0\" → 未分类；数字精确匹配；小数/非法 → 忽略条件；Boolean/0/空白 → 不过滤）；"
+							+ "page 缺省 1、pageSize 缺省 20（整数字面量，非法/小数回退缺省；**pageSize=0 → list=[] 但 total_count 仍计数**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count + list（图片行 16 键；created DESC, image_id DESC；"
+							+ "image_full_url/url 为按 storage 盘解析的公网 URL）。"
+							+ "副作用：只读分页查询。"
+							+ "@Activated(espier.image.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.image.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（图片行 16 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierImageListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.total_count + list）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"image_id\":1,\"company_id\":1,\"storage\":\"image\",\"image_name\":\"商品主图\",\"brief\":\"\","
+															+ "\"image_cat_id\":1,\"image_type\":\"item\",\"image_url\":\"1/2026/12/01/abc123.jpg\","
+															+ "\"disabled\":0,\"distributor_id\":0,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"supplier_id\":0,\"merchant_id\":0,"
+															+ "\"image_full_url\":\"https://cdn.example.com/1/2026/12/01/abc123.jpg\","
+															+ "\"url\":\"https://cdn.example.com/1/2026/12/01/abc123.jpg\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "storage", required = false,
+			description = "存储引擎过滤（缺省 image；videos 走视频盘 URL）",
+			schema = @Schema(type = "string", defaultValue = "image"), example = "image")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID 过滤（宽松 long 解析：null/空白/非法 → 0）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "disabled", required = false,
+			description = "失效过滤（truthy：非 0 数字/非空非\"0\"字符串/true → 仅失效行；否则仅未失效行）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "image_name", required = false,
+			description = "图片名称过滤（truthy 时按原值精确匹配）",
+			schema = @Schema(type = "string"), example = "商品主图")
+	@Parameter(in = ParameterIn.QUERY, name = "image_cat_id", required = false,
+			description = "分类 ID 过滤（\"0\" → 未分类；数字精确匹配；小数/非法 → 忽略条件；Boolean/数字 0/空白 → 不过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（整数字面量；缺失/非法/小数 → 缺省 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（整数字面量；缺失/非法/小数 → 缺省 20；0 → list=[] 但 total_count 仍计数）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@Activated(routeAlias = "espier.image.list")
 	@GetMapping(value = "/images", name = "获取图片列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getImageList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getImageList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		Map<String, Object> queryMap = FlexibleHttpServletParameterMap.toObjectMap(request);
 
