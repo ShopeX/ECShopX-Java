@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreatePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryDeletePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -384,10 +386,103 @@ public class ItemsCategoryController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删除分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "path 参数 category_id：空白/非数字/<1 → BadRequest「删除分类出错.」（真实 400）。"
+							+ "删除前校验：子树（自身+子+孙）关联商品存在 → ResourceException「分类下存在商品」；"
+							+ "主类目路径后代（含自身）存在商品 → 「类目下存在商品」（均真实 422）。"
+							+ "**无行数检查，幂等**：无匹配行也返回 status:true。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用（事务）：DELETE items_rel_cats 关联 + 本分类 + 直接子分类 + 孙分类（三层级联）。"
+							+ "@Activated(goods.category.delete) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.delete】」/「未激活」）。",
+			operationId = "goods.category.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（无匹配行也幂等 true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryDeleteSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "删除成功（data.status=true）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 删除分类出错.（category_id 空白/非数字/<1）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryDeletePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-id",
+											value = "{\"code\":400,\"msg\":\"删除分类出错.\"}"),
+									@ExampleObject(
+											name = "fail-company",
+											value = "{\"code\":400,\"msg\":\"company_id 缺失或无效\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryDeletePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——分类下存在商品 / 类目下存在商品 / 删除失败；"
+								+ "@Activated(goods.category.delete) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryDeletePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-items-under",
+											value = "{\"code\":422,\"msg\":\"分类下存在商品\"}"),
+									@ExampleObject(
+											name = "fail-main-items",
+											value = "{\"code\":422,\"msg\":\"类目下存在商品\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.delete】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.delete")
 	@DeleteMapping(value = "/category/{category_id}", name = "删除分类")
-	public ResponseEntity<ApiResult<Map<String, Object>>> deleteCategory(HttpServletRequest request,
-			@PathVariable("category_id") String categoryIdRaw) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> deleteCategory(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "分类主键 ID（必填；trim 后须为 ≥1 的 long，否则真实 HTTP 400「删除分类出错.」；无匹配行幂等成功）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("category_id") String categoryIdRaw) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
