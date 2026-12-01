@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountCreateBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOfflineBankAccountInfoActivatedFailEnvelopeDoc;
@@ -355,10 +358,123 @@ public class OfflineBankAccountController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "创建线下收款账户",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query/form 双通道（同名键 body 覆盖）："
+							+ "bank_account_name/bank_account_no/bank_name/china_ums_no 必填非空白（缺失 → BadRequestException，类级 badRequest=DINGO_400 → **HTTP 仍 200** + data.status_code=400，"
+							+ "文案「收款账户名称必填」/「银行账号必填」/「开户银行必填」/「银联号必填」）；pic/remark 可选空白归一 \"\"；"
+							+ "is_default 仅字符串 \"true\" 记为默认（布尔 true、数字 1、\"1\" 均按非默认）；country_code 可选语言标签缺省 zh-CN。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用（事务）：is_default 记为默认时先清本公司现有默认账户；INSERT offline_bank_account（created/updated=Unix 秒）；"
+							+ "向多语言切片表 outside_item_multi_lang_mod_lang_<lang> 写入 bank_account_name/bank_name/remark 3 行；insert 后无 id → 422「创建失败」。"
+							+ "@Activated(espier.offline.backaccount.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.offline.backaccount.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "创建线下收款账户入参（@FlexibleBody；bank_account_name/bank_account_no/bank_name/china_ums_no 必填，其余可选；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierOfflineBankAccountCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"bank_account_name\":\"户名1\",\"bank_account_no\":\"12313123123\","
+																			+ "\"bank_name\":\"中国工商银行\",\"china_ums_no\":\"102100000013\","
+																			+ "\"pic\":\"\",\"remark\":\"\",\"is_default\":\"true\",\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：400（收款账户名称必填 / 银行账号必填 / 开户银行必填 / 银联号必填，DINGO_400 嵌入码）、"
+								+ "422（未登录 / 无法获取公司ID / 创建失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierOfflineBankAccountCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierOfflineBankAccountCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填字段缺失（嵌入 400，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"收款账户名称必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT 公司 ID 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-insert",
+											summary = "insert 后无 id（嵌入 422）",
+											value = "{\"data\":{\"message\":\"创建失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.offline.backaccount.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.offline.backaccount.create")
 	@PostMapping(value = "/create", name = "创建线下收款账户")
 	public ResponseEntity<ApiResult<Map<String, Object>>> create(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
