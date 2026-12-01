@@ -25,9 +25,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemSaveBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemsGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemsGetPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsGroupItemsGetSuccessEnvelopeDoc;
@@ -76,10 +82,150 @@ public class ItemsGroupController {
 		this.itemsGroupGetGroupItemsService = itemsGroupGetGroupItemsService;
 	}
 
+	@Operation(
+			summary = "保存分组商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失或 company_id 缺失/非数字"
+							+ "（AdminGoodsUploadRequestMerge.readRequiredLong 抛 UnauthorizedException「未登录」），类级 @DingoResponse(unauthorized=true) → "
+							+ "真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），"
+							+ "非 JSON 有 body 取 body、无 body 取 query；Activated 选店 distributor_id 注入 merged（本端点不读取）。"
+							+ "rel_goods_ids 必填（逗号串/数组/数字；键缺省/null/空白串/空集合 → 包装 422「商品ID不能为空」；非法令牌跳过、≤0 过滤、去重）；"
+							+ "regionauth_id 必填（缺失/null/空白/非数字 → 包装 422「区域ID不能为空」）；"
+							+ "group_id 缺省/null/空白/\"0\"/0 → 新建分组（group_key=widget-{pages_template_id 或时间戳}，remark=\"\"），"
+							+ "否则须数字且本公司存在（非数字/不存在/他公司 → 包装 422「group_id错误」）；插入失败 → 包装 422「分组创建失败，请稍后重试」。"
+							+ "BadRequest 经控制器局部 @ExceptionHandler、Resource 经 GoodsAdminV1ExceptionAdvice，均包装 HTTP 200 {data:{message,status_code:422}}，无真实 400/422；"
+							+ "@Activated(goods.items.save_group_item) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{items_group}}**，items_group 恒 7 键 id/company_id/regionauth_id/group_key/remark/created/updated。"
+							+ "副作用（事务）：新建 INSERT items_group；items_group_rel_item 差量同步（删移除/插新增，group_type=widget，item_id=0）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.items.save_group_item",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存分组商品入参（@FlexibleBody；rel_goods_ids/regionauth_id 必填；group_id 缺省新建；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsGroupItemSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "create",
+														summary = "新建分组（group_id 缺省）",
+														value =
+																"{\"rel_goods_ids\":[11,12],\"regionauth_id\":1,\"pages_template_id\":100}"),
+												@ExampleObject(
+														name = "update",
+														summary = "既有分组差量同步",
+														value =
+																"{\"group_id\":1,\"rel_goods_ids\":\"11,13\",\"regionauth_id\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={items_group}（7 键）；业务/参数失败 → {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsGroupItemSaveSuccessEnvelopeDoc.class,
+													GoodsGroupItemSaveBizFailEnvelopeDoc.class,
+													GoodsGroupItemSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（新建/既有分组行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"items_group\":{\"id\":1,\"company_id\":1,"
+															+ "\"regionauth_id\":1,\"group_key\":\"widget-100\",\"remark\":\"\","
+															+ "\"created\":1700000000,\"updated\":1700000000}}}"),
+									@ExampleObject(
+											name = "biz-goods-required",
+											summary = "rel_goods_ids 缺省/空（包装 422）",
+											value = "{\"data\":{\"message\":\"商品ID不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-region-required",
+											summary = "regionauth_id 缺失/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"区域ID不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-group-id",
+											summary = "group_id 非法/不存在/他公司（包装 422）",
+											value = "{\"data\":{\"message\":\"group_id错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.save_group_item】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失或 company_id 缺失/非数字 → UnauthorizedException，类级 unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.save_group_item")
 	@PostMapping(value = "/save_group_item", name = "保存分组商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> saveGroupItem(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> saveGroupItem(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
