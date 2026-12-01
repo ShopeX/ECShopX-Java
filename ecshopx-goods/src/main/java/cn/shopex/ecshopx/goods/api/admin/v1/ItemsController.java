@@ -59,7 +59,10 @@ import cn.shopex.ecshopx.goods.service.items.ItemStoreBatchRow;
 import cn.shopex.ecshopx.goods.service.items.ItemsTemplateWriteService;
 import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsQueryService;
 import cn.shopex.ecshopx.goods.service.keywords.GoodsKeywordsWriteService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsDistributionWxaCodeStreamActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditSuccessEnvelopeDoc;
@@ -1086,6 +1089,90 @@ public class ItemsController {
 	 * Query {@code operate_source} is accepted for client compatibility; code generation uses a single path
 	 * regardless of its value.
 	 */
+	@Operation(
+			summary = "分销二维码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（**方法级** @DingoResponse unauthorized=true → 真实 HTTP 401 包装信封 401001）；"
+							+ "company_id 缺失/非数字 → BadRequest「company_id 缺失或无效」（方法级 DINGO_422 → HTTP 仍 200 + data.status_code=422）。"
+							+ "item_id/distributor_id 空白 → BadRequest「获取小程序码参数出错，请检查.」（携带 fieldErrors，但全局处理器不展开 errors 键 → 仅 message+status_code=422）。"
+							+ "未开通 yykweishop 小程序（无授权 appid）→ ResourceException「没有开通此小程序，不能下载.」（嵌入 422）。"
+							+ "微信 getwxacodeunlimit：scene=\"id={item_id}&dtid={distributor_id}\"，width=430，auto_color，env=release；"
+							+ "先试 page=pages/item/espier-detail，任意异常回落 pages/goodsdetail；两次均失败 → ResourceException（嵌入 422）："
+							+ "41030「小程序页面尚未发布或未通过审核」/ 空响应「获取小程序码失败：响应为空」/ JSON 错误体 errmsg 透传（缺省「获取小程序码失败」）/ 其它微信错误原文。"
+							+ "operate_source 仅兼容接收，不影响生成路径。"
+							+ "**成功为 HTTP 200 + Content-Type: image/jpeg 的二进制小程序码图片（非 JSON）**；失败为 JSON Dingo 信封（HTTP 仍 200）。"
+							+ "只读：查授权 appid + 调微信接口，无写库。"
+							+ "@Activated(goods.items.distributiongoodswxacode) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "goods.items.distributiongoodswxacode")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → image/jpeg 二进制小程序码；失败 → application/json Dingo 信封 {data:{message,status_code}}——"
+								+ "422（获取小程序码参数出错，请检查. / company_id 缺失或无效 / 没有开通此小程序，不能下载. / 小程序页面尚未发布或未通过审核 /"
+								+ " 获取小程序码失败：响应为空 / 获取小程序码失败 / 微信 errmsg 透传）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content = {
+					@Content(
+							mediaType = "image/jpeg",
+							schema = @Schema(type = "string", format = "binary", description = "微信小程序码 JPEG 图片字节流")),
+					@Content(
+							mediaType = "application/json",
+							schema =
+									@Schema(
+											oneOf = {
+												CompanysBizFailEnvelopeDoc.class,
+												GoodsDistributionWxaCodeStreamActivatedFailEnvelopeDoc.class
+											}),
+							examples = {
+								@ExampleObject(
+										name = "fail-params",
+										summary = "item_id/distributor_id 缺失（嵌入 422，errors 键不展开）",
+										value = "{\"data\":{\"message\":\"获取小程序码参数出错，请检查.\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-wxa",
+										summary = "未开通小程序（嵌入 422）",
+										value = "{\"data\":{\"message\":\"没有开通此小程序，不能下载.\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-page",
+										summary = "页面未发布/未过审（微信 41030，嵌入 422）",
+										value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-activated",
+										summary = "@Activated 菜单权限失败（status_code=500 + code）",
+										value =
+												"{\"data\":{\"message\":\"您没有操作权限【goods.items.distributiongoodswxacode】\","
+														+ "\"status_code\":500,\"code\":400500}}")
+							})
+				}),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经方法级 unauthorized=true 包装 → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.distributiongoodswxacode")
 	@GetMapping(value = "/distributionGoodsWxaCodeStream", name = "分销二维码")
 	@DingoResponse(
@@ -1096,10 +1183,15 @@ public class ItemsController {
 	)
 	@SuppressWarnings("unused")
 	public ResponseEntity<byte[]> getDistributionGoodsWxaCodeStream(
-			HttpServletRequest request,
-			@RequestParam(value = "item_id", required = false) String itemId,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "operate_source", required = false) String operateSource) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "商品 ID（必填；trim 后非空白，否则嵌入 422「获取小程序码参数出错，请检查.」；写入 scene id=）",
+					required = true, example = "101")
+					@RequestParam(value = "item_id", required = false) String itemId,
+			@Parameter(description = "分销员 ID（必填；trim 后非空白，否则嵌入 422「获取小程序码参数出错，请检查.」；写入 scene dtid=）",
+					required = true, example = "1")
+					@RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(description = "操作来源（可选；仅兼容接收，不影响码生成路径）", required = false)
+					@RequestParam(value = "operate_source", required = false) String operateSource) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
