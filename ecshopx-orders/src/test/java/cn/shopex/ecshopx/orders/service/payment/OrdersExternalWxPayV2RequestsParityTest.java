@@ -142,6 +142,7 @@ class OrdersExternalWxPayV2RequestsParityTest {
 						"leafMch",
 						"wxleafmini",
 						"",
+						"wxcfg",
 						"付款",
 						"OUTMIC01",
 						200,
@@ -156,6 +157,30 @@ class OrdersExternalWxPayV2RequestsParityTest {
 		assertEquals("wxleafmini", p.get("sub_appid"));
 		assertEquals("leafMch", p.get("sub_mch_id"));
 		assertEquals("134567890123456789", p.get("auth_code"));
+	}
+
+	@Test
+	void micropay_nonServicer_fallsBackToConfigAppIdWhenJwtHasNone() throws WxPayException {
+		WxPayMicropayRequest mic =
+				OrdersExternalWxPayV2Requests.micropayRequest(
+						false,
+						"",
+						"",
+						"posMch",
+						"",
+						"",
+						"wxcfg",
+						"付款",
+						"OUTMIC02",
+						200,
+						"192.168.1.1",
+						"134567890123456789",
+						"fedcba9876543210fedcba9876543210");
+		WxPayConfig cfg = OrdersExternalWxPayV2NativeClient.v2Md5Config(TEST_KEY);
+		mic.checkAndSign(cfg);
+		Map<String, String> p = mic.getSignParams();
+		assertEquals("wxcfg", p.get("appid"));
+		assertEquals("posMch", p.get("mch_id"));
 	}
 
 	@Test

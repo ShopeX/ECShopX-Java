@@ -409,6 +409,7 @@ public class OrdersExternalPayParamBuildService {
 							merchantId,
 							wxaAppId,
 							woaAppId,
+							cfgAppId,
 							body,
 							tradeId,
 							payFee,
@@ -416,8 +417,7 @@ public class OrdersExternalPayParamBuildService {
 							authCode,
 							nonceMic);
 			logWxPayMicropayRequest(companyId, orderId, payTypeLc, mic);
-			if (servicer
-					&& (!StringUtils.hasText(mic.getAppid()) || !StringUtils.hasText(mic.getMchId()))) {
+			if (!StringUtils.hasText(mic.getAppid()) || !StringUtils.hasText(mic.getMchId())) {
 				throw new ResourceException("不支持支付服务，请联系商家");
 			}
 			WxPayConfig wxCfgMic = OrdersExternalWxPayV2NativeClient.v2Md5Config(apiKey);

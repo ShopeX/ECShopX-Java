@@ -143,6 +143,7 @@ final class OrdersExternalWxPayV2Requests {
 			String merchantId,
 			String wxaAppId,
 			String woaAppId,
+			String cfgAppId,
 			String body,
 			String tradeId,
 			int payFeeFen,
@@ -156,7 +157,10 @@ final class OrdersExternalWxPayV2Requests {
 			mic.setSubAppId(wxaAppId);
 			mic.setSubMchId(merchantId);
 		} else {
-			mic.setAppid(StringUtils.hasText(wxaAppId) ? wxaAppId : woaAppId);
+			String appId = StringUtils.hasText(wxaAppId)
+					? wxaAppId
+					: StringUtils.hasText(woaAppId) ? woaAppId : cfgAppId;
+			mic.setAppid(appId);
 			mic.setMchId(merchantId);
 		}
 		mic.setNonceStr(nonceStr);
