@@ -25,13 +25,27 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateBodyDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormTranscriptCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.service.FormRoutePermissionService;
 import cn.shopex.ecshopx.form.service.TranscriptCreateService;
 import cn.shopex.ecshopx.form.service.TranscriptDeleteService;
 import cn.shopex.ecshopx.form.service.TranscriptGetService;
 import cn.shopex.ecshopx.form.service.TranscriptUpdateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,6 +62,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
+@Tag(name = "管理端-成绩单", description = "成绩单配置创建/详情/更新/删除（form transcripts）")
 @RestController("formTranscriptsAdminV1")
 @RequestMapping("/api/v1")
 public class TranscriptsController {
@@ -74,11 +89,131 @@ public class TranscriptsController {
 		this.transcriptDeleteService = transcriptDeleteService;
 	}
 
+	@Operation(
+			summary = "创建成绩单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内再校验 JWT 属性：缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → **真实 HTTP 401** 标准 ApiResult {code:401,msg}）；"
+							+ "company_id 缺失/≤0 → ForbiddenException「未激活」；公司不存在/禁用 → 「未激活或者被禁止登入」；"
+							+ "路由权限 assertTranscriptCreate → 「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」"
+							+ "（ForbiddenException 经类级 resource=DINGO → **HTTP 仍 200** + data.status_code=403；salesperson_workwechat 来源与 admin 豁免）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query/form + body 合并（body 覆盖），非 JSON 时取 form 映射。"
+							+ "transcript_name/template_name 必填非空白，否则 BadRequestException「成绩单名称必填！」/「模板必填」"
+							+ "（类级 badRequest=NONE → **真实 HTTP 400** 标准 ApiResult {code:400,msg}；代码嵌入码 411 被忽略）。"
+							+ "transcript_status 可选（未设/null → \"\"；Boolean/Number 归一 on/\"\"；其余原样）；evaluateItems 可选非空数组"
+							+ "（行须含 prop_name，否则跳过；prop_unit 缺省 \"\"；同成绩单 prop_name 重复 → 200+422「考评项目名称不能重复！」）。"
+							+ "company_id 由 JWT 注入并覆盖请求值。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键 transcript_id/transcript_name/company_id/template_name/"
+							+ "transcript_status（归一 false/true/原样字符串）/created/updated（Unix 秒）/evaluate_items（入库行数组，未传 → []）。"
+							+ "副作用（事务）：INSERT transcripts + 逐行 INSERT transcript_properties。"
+							+ "@Activated(transcript.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "transcript.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "创建成绩单入参（@FlexibleBody；transcript_name/template_name 必填；transcript_status/evaluateItems 可选；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = FormTranscriptCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"transcript_name\":\"期末成绩单\",\"template_name\":\"default\","
+																			+ "\"transcript_status\":\"on\","
+																			+ "\"evaluateItems\":[{\"prop_name\":\"语文\",\"prop_unit\":\"分\"}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键（含 evaluate_items）。"
+								+ "部分失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、422（考评项目名称不能重复！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													FormTranscriptCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													FormTranscriptCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 恒 8 键，含考评项目行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"transcript_id\":1,\"transcript_name\":\"期末成绩单\","
+															+ "\"company_id\":1,\"template_name\":\"default\",\"transcript_status\":true,"
+															+ "\"created\":1764500000,\"updated\":1764500000,"
+															+ "\"evaluate_items\":[{\"prop_id\":1,\"transcript_id\":1,\"company_id\":1,"
+															+ "\"prop_name\":\"语文\",\"prop_unit\":\"分\"}]}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活/禁用（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "考评项目名称重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"考评项目名称不能重复！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【transcript.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（类级 badRequest=NONE）：transcript_name/template_name 缺失/空白 → 标准 ApiResult（无 data），"
+								+ "msg=「成绩单名称必填！」/「模板必填」（代码嵌入码 411 被忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-name",
+											value = "{\"code\":400,\"msg\":\"成绩单名称必填！\"}"),
+									@ExampleObject(
+											name = "fail-template",
+											value = "{\"code\":400,\"msg\":\"模板必填\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=false → 标准 ApiResult {code:401,msg}，无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = FormTranscriptCreatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "transcript.create")
 	@PostMapping(value = "/transcript", name = "创建成绩单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createTranscript(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
