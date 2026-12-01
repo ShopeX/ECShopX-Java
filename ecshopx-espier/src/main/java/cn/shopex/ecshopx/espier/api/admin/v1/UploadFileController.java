@@ -21,9 +21,23 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.web.ActivatedRequestAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadErrorFileExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadErrorFileExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadFileService;
 import cn.shopex.ecshopx.espier.service.upload.EspierUploadShouldQueueParser;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.core.env.Environment;
@@ -45,6 +59,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-上传文件管理", description = "批量上传/上传记录列表/模板与错误文件导出（espier upload file）")
 @RestController("espierAdminV1UploadFile")
 @RequestMapping("/api/v1/espier")
 public class UploadFileController {
@@ -181,12 +196,129 @@ public class UploadFileController {
 				|| "employee_purchase_activity_items_sort".equals(fileType);
 	}
 
+	@Operation(
+			summary = "上传文件执行后错误信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），限定租户查询。"
+							+ "path 参数 id 为上传记录 routeId（trim 后按 routeId + company_id 查记录，未命中 → 422「上传记录不存在」）。"
+							+ "query 参数 file_type 必填（trim 后空白 → BadRequestException「file_type 必填」；不在注册处理器集合 → 「不支持的 file_type: {t}」；"
+							+ "类级 badRequest=DINGO_400 → **HTTP 仍 200** + data.status_code=400）。"
+							+ "**成功响应非标准 ApiResult：直接 {\"data\":{name,file}}，无 code/msg 键**。name 固定 error.xlsx；"
+							+ "file 为 data URL（xlsx MIME 前缀 + base64）：handle_message.errorlog 非空时重建 xlsx 并 best-effort 写入 "
+							+ "uploadFileError/{routeId}/error.xlsx 后读取；**存储读取失败/内容为空 → file 为固定 HTML 404 占位内容的 base64（前缀不变，仍 HTTP 200）**。"
+							+ "副作用：读上传记录；可能重建并 PUT 错误 xlsx 到对象存储（失败仅告警不中断）；无写库。"
+							+ "@Activated(espier.upload.error.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.upload.error.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{name:\"error.xlsx\",file:\"data:...;base64,...\"}}（**无 code/msg 外层**）；"
+								+ "存储读取失败/内容为空时 file 为 HTML 404 占位 base64（形态不变）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：400（file_type 必填 / 不支持的 file_type: {t}，DINGO_400 嵌入码）、"
+								+ "422（未登录 / 无法获取公司ID / 上传记录不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierUploadErrorFileExportSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierUploadErrorFileExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "错误 xlsx data URL（base64 截断示意）",
+											value =
+													"{\"data\":{\"name\":\"error.xlsx\",\"file\":"
+															+ "\"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBBQ...\"}}"),
+									@ExampleObject(
+											name = "success-fallback",
+											summary = "存储读取失败/内容为空（file 为固定 HTML 404 占位 base64，前缀不变）",
+											value =
+													"{\"data\":{\"name\":\"error.xlsx\",\"file\":"
+															+ "\"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
+															+ "PCFET0NUWVBFIGh0bWw+PGh0bWw+PGJvZHk+NDA0IE5vdCBGb3VuZDwvYm9keT48L2h0bWw+\"}}"),
+									@ExampleObject(
+											name = "fail-file-type",
+											summary = "file_type 缺失（嵌入 400，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"file_type 必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "上传记录不存在/跨租户（嵌入 422）",
+											value = "{\"data\":{\"message\":\"上传记录不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.upload.error.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.upload.error.export")
 	@GetMapping(value = "/upload_error_file_export/{id}", name = "上传文件执行后错误信息")
 	public ResponseEntity<Map<String, Object>> exportUploadErrorFile(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@RequestParam(value = "file_type", required = false) String fileType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "上传记录 routeId（trim 后按 routeId + company_id 查询；未命中 → 嵌入 422「上传记录不存在」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("id") String id,
+			@Parameter(description = "上传文件类型（必填；须为已注册上传处理器的 supportedFileType 之一，否则嵌入 400）",
+					required = true, example = "normal_goods",
+					schema = @Schema(type = "string", allowableValues = {
+						"adapay_tradedata", "community_chief", "discount_goods", "distributor_info",
+						"employee_purchase_activity_items", "employee_purchase_activity_items_sort",
+						"employee_purchase_employees", "limit_sale_item", "marketing_goods", "member_consume",
+						"member_info", "member_update", "normal_epidemic_goods", "normal_goods",
+						"normal_goods_profit", "normal_goods_store", "normal_goods_tag", "normal_orders",
+						"normal_orders_cancel", "normal_pointsmall_goods", "normal_pointsmall_goods_store",
+						"pos_store_account", "purchase_goods", "search_synonym", "selform_registration_record",
+						"supplier_goods", "update_distribution_item", "upload_distributor_white",
+						"upload_tb_items", "whitelist_create"}))
+					@RequestParam(value = "file_type", required = false) String fileType) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		Map<String, String> payload = uploadFileService.exportUploadErrorFile(companyId, id, fileType);
 		return ResponseEntity.ok()
