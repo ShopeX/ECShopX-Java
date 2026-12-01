@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -34,12 +35,15 @@ public class CheckoutCartDistributorStoreOverlayService {
 
 	private final DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final OnlineRuleInventoryService onlineRuleInventoryService;
 
 	public CheckoutCartDistributorStoreOverlayService(
 			DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			OnlineRuleInventoryService onlineRuleInventoryService) {
 		this.distributorItemSkuInfoForStoreService = distributorItemSkuInfoForStoreService;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.onlineRuleInventoryService = onlineRuleInventoryService;
 	}
 
 	public void applyForLines(
@@ -98,7 +102,8 @@ public class CheckoutCartDistributorStoreOverlayService {
 		}
 		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
 		if (ruleConsumer) {
-			applyRuleConsumerOverlay(target, skuFallback, di, writeLogisticsWhenApproveMissing);
+			applyRuleConsumerOverlay(
+					companyId, distributorId, itemId, target, skuFallback, di, writeLogisticsWhenApproveMissing);
 			return;
 		}
 		if (itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)) {
@@ -139,8 +144,11 @@ public class CheckoutCartDistributorStoreOverlayService {
 		target.remove("is_total_store");
 	}
 
-	/** standard：不写行上 {@code is_total_store}，店价/店存/可补货量仍按关联行覆盖（库存校验走规则）。 */
-	private static void applyRuleConsumerOverlay(
+	/** standard：不写行上 {@code is_total_store}；结算展示库存为规则合并可售（与加购/详情一致）。 */
+	private void applyRuleConsumerOverlay(
+			long companyId,
+			long distributorId,
+			long itemId,
 			Map<String, Object> target,
 			Map<String, Object> skuFallback,
 			DistributorItems di,
@@ -161,9 +169,30 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (writeLogistics) {
 			target.put("logistics_store", platformStore);
 		}
-		if (di.getStore() != null) {
-			target.put("store", di.getStore().intValue());
+		if (isSupplierCtx(target, skuFallback)) {
+			if (di.getStore() != null) {
+				target.put("store", di.getStore().intValue());
+			}
+			return;
 		}
+		int merged =
+				onlineRuleInventoryService.mergedSellable(
+						onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+						companyId,
+						distributorId,
+						itemId);
+		target.put("store", merged);
+	}
+
+	private static boolean isSupplierCtx(Map<String, Object> target, Map<String, Object> skuFallback) {
+		if (longVal(target.get("supplier_id"), 0L) > 0L || longVal(target.get("supplier_item_id"), 0L) > 0L) {
+			return true;
+		}
+		if (skuFallback == null) {
+			return false;
+		}
+		return longVal(skuFallback.get("supplier_id"), 0L) > 0L
+				|| longVal(skuFallback.get("supplier_item_id"), 0L) > 0L;
 	}
 
 	private static String stringVal(Object v) {

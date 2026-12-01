@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import static org.mockito.Mockito.lenient;
 import cn.shopex.ecshopx.goods.service.items.ItemAvailableStoreResolver;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
 import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
 import cn.shopex.ecshopx.goods.service.items.SupplierItemStoreService;
 import java.util.ArrayList;
@@ -42,6 +43,31 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 				new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver),
 				onlineRuleInventoryService,
 				itemsCategoryDistributorIdResolver);
+	}
+
+	@Test
+	void logistics_selfOperated_standard_clampsByMergedSellable() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 200L);
+		line.put("item_name", "自营商品");
+		line.put("num", 5);
+		line.put("distributor_id", 11L);
+		line.put("store", 99);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(141L, 11L, 200L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 141L, 11L, 200L)).thenReturn(2);
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				141L, true, Map.of("receipt_type", "logistics"), valid, new ArrayList<>(), Map.of());
+
+		assertEquals(1, tips.size());
+		assertEquals(5, tips.get(0).get("original_num"));
+		assertEquals(2, tips.get(0).get("available_num"));
+		assertEquals(2, line.get("num"));
+		assertEquals(2, line.get("store"));
 	}
 
 	@Test

@@ -30,8 +30,8 @@ import org.springframework.stereotype.Service;
 /**
  * 结算页按配送方式限制可用库存（仅内存参与计价，不回写购物车）：
  * <ul>
- *   <li>{@code receipt_type=logistics}：供应商商品仅可用供应商库存</li>
- *   <li>其他配送方式：仅可用平台/店铺本地库存</li>
+ *   <li>{@code receipt_type=logistics}：供应商走供应商库存；standard 自营按规则合并可售 clamp</li>
+ *   <li>其他配送方式：自提/同城仅门店池；其余按规则或旧口径</li>
  * </ul>
  */
 @Service
@@ -65,52 +65,19 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		}
 		List<Map<String, Object>> adjustments = new ArrayList<>();
 		String receiptType = stringVal(inputData.get("receipt_type"));
-		if ("logistics".equals(receiptType)) {
-			clampToSupplierStore(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType);
-		} else {
-			clampToLocalStore(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType);
-		}
+		clampCheckoutLines(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType);
 		return adjustments;
 	}
 
-	/** 快递：供应商商品按供应商剩余库存参与计价。 */
-	private void clampToSupplierStore(
+	/** 按配送方式对结算行做库存 clamp（快递含自营合并可售，与详情/加购一致）。 */
+	private void clampCheckoutLines(
 			long companyId,
 			List<Map<String, Object>> validLines,
 			List<Map<String, Object>> invalidLines,
 			Map<Long, Map<String, Object>> skuByItem,
 			List<Map<String, Object>> adjustments,
 			String receiptType) {
-		Iterator<Map<String, Object>> it = validLines.iterator();
-		while (it.hasNext()) {
-			Map<String, Object> line = it.next();
-			long itemId = longVal(line.get("item_id"), 0L);
-			Map<String, Object> sku = skuByItem != null ? skuByItem.get(itemId) : null;
-			if (sku == null) {
-				continue;
-			}
-			long supplierId = longVal(sku.get("supplier_id"), 0L);
-			if (supplierId <= 0L) {
-				continue;
-			}
-			int available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, sku);
-			int logisticsDisplay =
-					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, sku, available);
-			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);
-		}
-	}
 
-	/**
-	 * 非快递：按平台/店铺本地库存参与计价。SKU 的 {@code store} 经前台 enrich 后可能是本地、共享或二者之和；
-	 * 本地库存优先按 {@code store - logistics_store} 估算，若为负则回退为当前 {@code store}。
-	 */
-	private void clampToLocalStore(
-			long companyId,
-			List<Map<String, Object>> validLines,
-			List<Map<String, Object>> invalidLines,
-			Map<Long, Map<String, Object>> skuByItem,
-			List<Map<String, Object>> adjustments,
-			String receiptType) {
 		Iterator<Map<String, Object>> it = validLines.iterator();
 		while (it.hasNext()) {
 			Map<String, Object> line = it.next();
@@ -120,31 +87,43 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 				continue;
 			}
 			Map<String, Object> ctx = mergeLineSkuContext(line, sku);
-				if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
-					ctx.remove("is_total_store");
-				}
-				long distributorId = longVal(line.get("distributor_id"), 0L);
-				int available;
-				if (isSupplierCtx(ctx)) {
-					// 供应商商品不走库存规则（F-234 排除口径）
-					available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
-				} else if (!itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
-					available = itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
-				} else if (isStoreOnlyReceipt(receiptType)) {
-					// 自提/同城：只能扣门店库存——规则未开店仓或门店库存不足 → clamp + tip
-					available = onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
-				} else {
-					// ECX-11188/F-235：其余非快递（兼容）按生效规则合并可售
-					available = onlineRuleInventoryService.mergedSellable(
-							onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
-							companyId,
-							distributorId,
-							itemId);
-				}
+			if (itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
+				ctx.remove("is_total_store");
+			}
+			long distributorId = longVal(line.get("distributor_id"), 0L);
+			if (distributorId <= 0L) {
+				distributorId = longVal(line.get("shop_id"), 0L);
+			}
+			int available = resolveCheckoutAvailable(companyId, receiptType, distributorId, itemId, ctx);
 			int logisticsDisplay =
 					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, ctx, available);
 			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);
 		}
+	}
+
+	/**
+	 * 结算可售：供应商行 / platform 旧口径 / 自提同城门店池 / 快递等合并可售（F-235）。
+	 */
+	private int resolveCheckoutAvailable(
+			long companyId,
+			String receiptType,
+			long distributorId,
+			long itemId,
+			Map<String, Object> ctx) {
+		if (isSupplierCtx(ctx)) {
+			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+		}
+		if (!itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId)) {
+			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
+		}
+		if (isStoreOnlyReceipt(receiptType)) {
+			return onlineRuleInventoryService.storePoolSellable(companyId, distributorId, itemId);
+		}
+		return onlineRuleInventoryService.mergedSellable(
+				onlineRuleInventoryService.effectiveSource(companyId, distributorId, itemId),
+				companyId,
+				distributorId,
+				itemId);
 	}
 
 	/** line 优先（is_total_store / store），其余字段回退 sku。 */

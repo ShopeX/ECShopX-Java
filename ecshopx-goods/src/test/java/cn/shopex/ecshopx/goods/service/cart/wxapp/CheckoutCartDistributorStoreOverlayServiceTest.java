@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemSkuInfoForStoreService;
+import cn.shopex.ecshopx.goods.service.items.OnlineRuleInventoryService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +28,8 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	private DistributorItemSkuInfoForStoreService distributorItemSkuInfoForStoreService;
 	@Mock
 	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	@Mock
+	private OnlineRuleInventoryService onlineRuleInventoryService;
 
 	private CheckoutCartDistributorStoreOverlayService service;
 
@@ -39,7 +43,9 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 				.thenReturn(true);
 		service =
 				new CheckoutCartDistributorStoreOverlayService(
-						distributorItemSkuInfoForStoreService, itemsCategoryDistributorIdResolver);
+						distributorItemSkuInfoForStoreService,
+						itemsCategoryDistributorIdResolver,
+						onlineRuleInventoryService);
 	}
 
 	@Test
@@ -49,6 +55,9 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		di.setStore(901L);
 		di.setPrice(100L);
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
+		EffectiveSource src = new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 8116L)).thenReturn(12);
 
 		Map<String, Object> gift = new LinkedHashMap<>();
 		gift.put("item_id", 8116L);
@@ -61,7 +70,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 
 		assertFalse(gift.containsKey("is_total_store"));
 		assertEquals(0, gift.get("logistics_store"));
-		assertEquals(901, gift.get("store"));
+		assertEquals(12, gift.get("store"));
 	}
 
 	@Test
@@ -71,6 +80,9 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		di.setStore(5L);
 		di.setPrice(19900L);
 		when(distributorItemSkuInfoForStoreService.findRow(38L, 8116L, 129L)).thenReturn(di);
+		EffectiveSource src = new EffectiveSource(true, false, true, EffectiveSource.SOURCE_GLOBAL);
+		when(onlineRuleInventoryService.effectiveSource(38L, 129L, 8116L)).thenReturn(src);
+		when(onlineRuleInventoryService.mergedSellable(src, 38L, 129L, 8116L)).thenReturn(20);
 
 		Map<String, Object> gift = new LinkedHashMap<>();
 		gift.put("item_id", 8116L);
@@ -81,7 +93,7 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 		service.applyForSkuMaps(38L, 129L, maps);
 
 		assertFalse(gift.containsKey("is_total_store"));
-		assertEquals(5, gift.get("store"));
+		assertEquals(20, gift.get("store"));
 		assertEquals(12, gift.get("logistics_store"));
 		assertEquals(19900, gift.get("price"));
 	}
