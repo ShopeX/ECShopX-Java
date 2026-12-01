@@ -27,8 +27,21 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.ItemsCommissionGetService;
 import cn.shopex.ecshopx.goods.service.ItemsCommissionSaveService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -47,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-商品佣金", description = "商品佣金配置获取/保存（goods commission）")
 @RestController("goodsAdminV1ItemsCommission")
 @RequestMapping("/api/v1/goods")
 public class ItemsCommissionController {
@@ -63,10 +77,99 @@ public class ItemsCommissionController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "佣金配置获取",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=true → **真实 HTTP 401 包装信封** 401001）；"
+							+ "company_id 缺失/非数字 → BadRequest「company_id 缺失或无效」（类级 DINGO_422 → HTTP 仍 200 + data.status_code=422）。"
+							+ "路径 item_id 空白/非数字/<1 → BadRequest「商品不存在」（嵌入 422）。"
+							+ "商品详情构建失败（不存在/跨公司）或 goods_id 缺失/非数字 → ResourceException「商品获取失败」"
+							+ "（类级 resource=DINGO → HTTP 仍 200 + data.status_code=422）。"
+							+ "只读：读商品详情（PlatformItemsDetailCoreService）+ items_commission 表（SPU type=goods / SKU type=item），无写库。"
+							+ "commission_type：1 按比例 / 2 按填写金额；type=2 时 commission 分转元（/100，2 位小数）。"
+							+ "SKU 佣金仅当 SPU 配置存在且该 SKU 有配置时回填，否则恒 \"\"。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 固定 5 键（见 schema）。"
+							+ "@Activated(goods.commission.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "goods.commission.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={item_id,goods_id,commission_type,commission,sku_commission}。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（商品不存在 / company_id 缺失或无效 / 商品获取失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsCommissionGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													GoodsCommissionGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-single-spec",
+											summary = "单规格・SPU 未配置佣金（commission 恒空）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":\"101\",\"goods_id\":\"11\","
+															+ "\"commission_type\":\"1\",\"commission\":\"\","
+															+ "\"sku_commission\":[{\"item_id\":101,\"item_spec_desc\":\"单规格\","
+															+ "\"price\":10000,\"cost_price\":5000,\"commission\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-amount-type",
+											summary = "多规格・type=2 按金额（分转元）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":\"101\",\"goods_id\":\"11\","
+															+ "\"commission_type\":\"2\",\"commission\":\"1.50\","
+															+ "\"sku_commission\":[{\"item_id\":102,\"item_spec_desc\":\"红色、XL\","
+															+ "\"price\":10000,\"cost_price\":5000,\"commission\":\"2.00\"}]}}"),
+									@ExampleObject(
+											name = "fail-item-missing",
+											summary = "商品不存在/获取失败（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"商品获取失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.commission.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经类级 unauthorized=true 包装 → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.commission.info")
 	@GetMapping(value = "/commission/{item_id}", name = "佣金配置获取")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsCommission(
-			@PathVariable("item_id") String itemId, HttpServletRequest request) {
+			@Parameter(description = "商品 ID（正整数字符串；空白/非数字/<1 → 嵌入 422「商品不存在」）", example = "101")
+					@PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
