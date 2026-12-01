@@ -98,6 +98,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsParamsCreateActivatedF
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsParamsCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsParamsCreateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsParamsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStatusUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStatusUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStatusUpdateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStatusUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateSuccessEnvelopeDoc;
@@ -1827,6 +1831,171 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "批量状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "方法级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body；"
+							+ "JWT operator_type 注入 merged 覆盖 body 同名键；company_id/operator_id 经 readRequiredLong（缺失/非数字 → 包装 422「{key} 缺失或无效」）；merchant_id 可选（null/空白/非数字 → null）。"
+							+ "items 与 query 二选一：items 为对象数组 [{goods_id}]（SPU ID）或 JSON 串（空白 → [] → 包装 422「未指定商品」；非法 JSON → 包装 422「items 格式错误」）；"
+							+ "非数组/元素非对象/goods_id 缺省/空白/非数字 → 包装 422「商品id必填」。"
+							+ "query 真值（对象/JSON 对象串；null/false/0/\"\"/\"0\"/空集合/空 map → 假；其他类型 → 包装 422「参数类型错误」；非法 JSON/非对象根 → 视为缺省）→ 过滤选品替代 items："
+							+ "支持 item_type（缺省 services）/rebate（仅 0..3）/brand_id/consume_type/templates_id/rebate_type/nospec/item_name/keywords/regions_id/main_cat_id/"
+							+ "approve_status（processing/rejected → audit_status）/special_type（normal/drug）/store_gt/store_lt/price_gt/price_lt/distributor_id（merchant 取有效店铺交集）/"
+							+ "item_id/category/tag_id/item_bn/is_sku；无命中 → no-op 成功；query 数值键非数字 → 真实 500。"
+							+ "status 必填非空白（否则 → 包装 422「状态必填」），**代码不校验枚举，原样写入 items.approve_status**（库值 onsale/offline_sale/instock/only_show）；"
+							+ "onsale 且供应商关联商品不可售 → 包装 422「供应商商品不可售」；非 instock 且处方药未开启医药行业配置 → 包装 422「处方药商品需要开启医药行业配置才能上架」；"
+							+ "非 instock 且处方药待审核（audit_status 1/3）→ 包装 422「处方药商品【{item_name}】审核通过后才能上架」。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
+							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
+							+ "@Activated(goods.status.upate，别名拼写以代码为准) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**（query 无命中 no-op 亦 true）。"
+							+ "副作用（逐 goods_id，无批量事务，中途失败前面已更新）：UPDATE items.approve_status（按 company_id+goods_id，SPU 全部 SKU）"
+							+ "+ 异步 enqueue ItemBatchEditStatusEventJob；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.status.upate",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "批量状态入参（@FlexibleBody；status 必填；items 与 query 二选一；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsItemsStatusUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "items-onsale",
+														summary = "按 SPU 列表上架",
+														value = "{\"items\":[{\"goods_id\":11},{\"goods_id\":12}],\"status\":\"onsale\"}"),
+												@ExampleObject(
+														name = "items-string",
+														summary = "items JSON 串形态",
+														value = "{\"items\":\"[{\\\"goods_id\\\":11}]\",\"status\":\"instock\"}"),
+												@ExampleObject(
+														name = "query-instock",
+														summary = "过滤选品下架（query 替代 items）",
+														value = "{\"query\":{\"item_type\":\"normal\",\"approve_status\":\"onsale\"},\"status\":\"instock\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsItemsStatusUpdateSuccessEnvelopeDoc.class,
+													GoodsItemsStatusUpdateBizFailEnvelopeDoc.class,
+													GoodsItemsStatusUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-items-required",
+											summary = "items/query 均缺省（包装 422）",
+											value = "{\"data\":{\"message\":\"未指定商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-items-format",
+											summary = "items JSON 串非法（包装 422）",
+											value = "{\"data\":{\"message\":\"items 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-goods-id-required",
+											summary = "goods_id 缺省/非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"商品id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-status-required",
+											summary = "status 空白（包装 422）",
+											value = "{\"data\":{\"message\":\"状态必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-query-type",
+											summary = "query 类型错误（包装 422）",
+											value = "{\"data\":{\"message\":\"参数类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-supplier-not-saleable",
+											summary = "上架供应商不可售商品（包装 422）",
+											value = "{\"data\":{\"message\":\"供应商商品不可售\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-pharma-config",
+											summary = "处方药未开启医药配置（包装 422）",
+											value = "{\"data\":{\"message\":\"处方药商品需要开启医药行业配置才能上架\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-pharma-audit",
+											summary = "处方药待审核（包装 422）",
+											value = "{\"data\":{\"message\":\"处方药商品【口罩】审核通过后才能上架\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.status.upate】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；query 数值键（store_gt/store_lt/price_gt/price_lt）非数字等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.status.upate")
 	@PutMapping(value = "/itemstatusupdate", name = "批量状态")
 	@DingoResponse(
@@ -1835,8 +2004,9 @@ public class ItemsController {
 			unauthorized = true,
 			notFound = false
 	)
-	public ResponseEntity<ApiResult<Map<String, Object>>> batchUpdateItemStatus(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> batchUpdateItemStatus(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
