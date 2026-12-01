@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatDeleteSuccessEnve
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveSuccessEnvelopeDoc;
@@ -502,10 +504,102 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取分类详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」）。"
+							+ "path 参数 image_cat_id 定位分类；Accept-Language 决定 image_cat_name 多语言切片。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：命中为分类记录对象（12 键，parent_id null 归 0）；"
+							+ "id 空白/含小数/非数字/溢出/分类不存在 → **[]（空数组，非错误）**。"
+							+ "副作用：只读查询 + 多语言读合并。"
+							+ "@Activated(espier.image.cat.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.image.cat.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为分类记录对象（12 键）或 []（id 无效/不存在）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierImageCatInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageCatInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中分类（data 为记录对象 12 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"image_cat_id\":1,\"company_id\":1,"
+															+ "\"image_cat_name\":\"商品图\",\"parent_id\":0,\"image_type\":\"item\",\"path\":\",\","
+															+ "\"sort\":1,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"supplier_id\":0,\"distributor_id\":0,\"merchant_id\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "id 无效或分类不存在（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.cat.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.image.cat.info")
 	@GetMapping(value = "/image/cat/{image_cat_id}", name = "获取分类详情")
 	public ResponseEntity<ApiResult<Object>> getCatInfo(
-			HttpServletRequest request, @PathVariable("image_cat_id") String imageCatId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "分类主键 ID（整数字面量；空白/含小数/非数字/溢出/不存在 → data=[]）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("image_cat_id") String imageCatId) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		String acceptLang = RequestLangTag.current(langueProperties);
 		Object data = uploadImagesService.getCatInfo(companyId, imageCatId, acceptLang);
