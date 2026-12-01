@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.goods.service.ItemsCategorySaveService;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryUpdateService;
 import cn.shopex.ecshopx.goods.service.dto.CategoryTreeNode;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCategoryListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -428,10 +431,120 @@ public class ItemsCategoryController {
 		return categoryId;
 	}
 
+	@Operation(
+			summary = "添加分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」；company_id 缺失/非数字 → 「company_id 缺失或无效」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "请求体 @FlexibleBody Map（required，操作级 requestBody 声明，参数 hidden；体缺失 → 真实 400「请求体不能为空」）："
+							+ "**仅 form 键生效，须为分类节点数组的 JSON 字符串**（非字符串 → 400「form 须为 JSON 字符串」；解析失败 → 「form JSON 无法解析」；"
+							+ "root null → 「form 须为分类节点数组」；非数组 → 「分类名称必填」）。"
+							+ "节点校验（递归）：category_name 必填非空白（「分类名称必填」）、≤50 UTF-8 字节（「分类名称长度最多16个汉字或50个字符」）；"
+							+ "category_id 键存在须 >0（「category_id 无效」）；customize_page_id 空值归 0。"
+							+ "保存语义：category_code 命中本公司已有分类 → 转更新该 id；category_id>0 更新否则新增；level/parent_id/path 由树结构计算并回写 path；"
+							+ "distributor_id 按节点解析（JWT 缺省）；序列化失败 → 真实 422「goods 参数序列化失败」；无 id 回写/其它异常 → 422「保存失败」或异常原文。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用（事务）：递归 INSERT/UPDATE items_category + path 回写；**提交后**发布分类新增 dispatch + 数云开放平台分类同步（2/3 级）。"
+							+ "@Activated(goods.category.create) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.category.create】」/「未激活」）。",
+			operationId = "goods.category.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "添加分类入参（@FlexibleBody；仅 form 键生效：分类节点数组的 JSON 字符串，节点结构见 GoodsCategoryCreateNode）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCategoryCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"form\":\"[{\\\"category_name\\\":\\\"服装\\\",\\\"is_main_category\\\":false,"
+																			+ "\\\"children\\\":[{\\\"category_name\\\":\\\"男装\\\"}]}]\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryCreateSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "保存成功（data.status=true）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——请求体不能为空 / form 须为 JSON 字符串 /"
+								+ " form JSON 无法解析 / form 须为分类节点数组 / 分类名称必填 / category_id 无效 /"
+								+ " 分类名称长度最多16个汉字或50个字符 / company_id 缺失或无效。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-form",
+											value = "{\"code\":400,\"msg\":\"form 须为 JSON 字符串\"}"),
+									@ExampleObject(
+											name = "fail-name",
+											value = "{\"code\":400,\"msg\":\"分类名称必填\"}"),
+									@ExampleObject(
+											name = "fail-name-length",
+											value = "{\"code\":400,\"msg\":\"分类名称长度最多16个汉字或50个字符\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryCreatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——保存失败 / goods 参数序列化失败 / 其它包装异常原文；"
+								+ "@Activated(goods.category.create) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsCategoryCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-save",
+											value = "{\"code\":422,\"msg\":\"保存失败\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.category.create】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.category.create")
 	@PostMapping(value = "/category", name = "添加分类")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createCategory(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Object formObj = body != null ? body.get("form") : null;
 		if (!(formObj instanceof String formStr)) {
 			throw new BadRequestException("form 须为 JSON 字符串");
