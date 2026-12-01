@@ -4,17 +4,18 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
+import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleGlobal;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverride;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideDistributor;
-import cn.shopex.ecshopx.distribution.domain.Distributor;
-import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideGoods;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleGlobalMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorMapper;
+import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorRow;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsMapper;
+import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsRow;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -46,6 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class InventoryRuleOverrideService {
+
+	/** 详情回显关联行上限（与查看弹窗 list 行字段一致；超大规则请用分页查看接口）。 */
+	private static final int DETAIL_REL_ROW_LIMIT = 5_000;
 
 	private static final String SOURCE_GLOBAL = "global";
 
@@ -363,6 +367,21 @@ public class InventoryRuleOverrideService {
 		out.put("is_all_items", Boolean.TRUE.equals(rule.getIsAllItems()));
 		out.put("goods_ids", goodsIds);
 		out.put("distributor_ids", distributorIds);
+		out.put(
+				"distributors",
+				mapDistributorRows(
+						overrideDistributorMapper.selectRuleDistributors(
+								companyId, ruleId, 0L, DETAIL_REL_ROW_LIMIT)));
+		boolean allItems = Boolean.TRUE.equals(rule.getIsAllItems());
+		if (allItems) {
+			out.put("goods", List.of());
+		} else {
+			out.put(
+					"goods",
+					mapGoodsRows(
+							overrideGoodsMapper.selectRuleGoods(
+									companyId, ruleId, "", "", 0L, DETAIL_REL_ROW_LIMIT)));
+		}
 		out.put("online_store_enabled", Boolean.TRUE.equals(rule.getOnlineStoreEnabled()));
 		out.put("online_warehouse_enabled", Boolean.TRUE.equals(rule.getOnlineWarehouseEnabled()));
 		out.put("online_priority", rule.getOnlinePriority());
@@ -380,52 +399,24 @@ public class InventoryRuleOverrideService {
 	 * 一起删除，返回 {@code deleted=true}。全商品规则只能整条删除（DELETE 接口）。
 	 */
 	/** 规则参与门店分页（查看弹窗）。 */
-	public Map<String, Object> listRuleDistributors(
-			long companyId, long ruleId, int page, int pageSize, String keyword) {
+	public Map<String, Object> listRuleDistributors(long companyId, long ruleId, int page, int pageSize) {
 		requireRule(companyId, ruleId);
 		int p = Math.max(page, 1);
 		int ps = Math.min(Math.max(pageSize, 1), 100);
-		Page<InventoryRuleOverrideDistributor> relPage =
-				overrideDistributorMapper.selectPage(
-						new Page<>(p, ps),
-						new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
-								.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
-								.eq(InventoryRuleOverrideDistributor::getRuleId, ruleId)
-								.orderByAsc(InventoryRuleOverrideDistributor::getDistributorId));
-		String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-		List<Map<String, Object>> list = new ArrayList<>();
-		for (InventoryRuleOverrideDistributor rel : relPage.getRecords()) {
-			Long distributorId = rel.getDistributorId();
-			if (distributorId == null) {
-				continue;
-			}
-			Distributor d = distributorMapper.selectById(distributorId);
-			if (d == null) {
-				continue;
-			}
-			String name = d.getName() == null ? "" : d.getName();
-			String shopCode = d.getShopCode() == null ? "" : d.getShopCode();
-			if (!kw.isEmpty()
-					&& !name.toLowerCase(Locale.ROOT).contains(kw)
-					&& !shopCode.toLowerCase(Locale.ROOT).contains(kw)) {
-				continue;
-			}
-			Map<String, Object> row = new LinkedHashMap<>();
-			row.put("distributor_id", distributorId);
-			row.put("name", name);
-			row.put("shop_code", shopCode);
-			row.put("is_valid", d.getIsValid() == null ? "" : d.getIsValid());
-			list.add(row);
-		}
+		long total = overrideDistributorMapper.countRuleDistributors(companyId, ruleId);
+		long offset = (long) (p - 1) * ps;
+		List<InventoryRuleOverrideDistributorRow> rows =
+				overrideDistributorMapper.selectRuleDistributors(companyId, ruleId, offset, ps);
+		List<Map<String, Object>> list = mapDistributorRows(rows);
 		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("total_count", kw.isEmpty() ? relPage.getTotal() : list.size());
+		out.put("total_count", total);
 		out.put("list", list);
 		return out;
 	}
 
 	/** 规则适用产品分页（SPU；查看弹窗）。 */
 	public Map<String, Object> listRuleGoods(
-			long companyId, long ruleId, int page, int pageSize, String keyword) {
+			long companyId, long ruleId, int page, int pageSize, String itemName, String goodsBn) {
 		InventoryRuleOverride rule = requireRule(companyId, ruleId);
 		if (Boolean.TRUE.equals(rule.getIsAllItems())) {
 			Map<String, Object> out = new LinkedHashMap<>();
@@ -436,37 +427,16 @@ public class InventoryRuleOverrideService {
 		}
 		int p = Math.max(page, 1);
 		int ps = Math.min(Math.max(pageSize, 1), 100);
-		Page<InventoryRuleOverrideGoods> relPage =
-				overrideGoodsMapper.selectPage(
-						new Page<>(p, ps),
-						new LambdaQueryWrapper<InventoryRuleOverrideGoods>()
-								.eq(InventoryRuleOverrideGoods::getCompanyId, companyId)
-								.eq(InventoryRuleOverrideGoods::getRuleId, ruleId)
-								.orderByAsc(InventoryRuleOverrideGoods::getGoodsId));
-		String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-		List<Map<String, Object>> list = new ArrayList<>();
-		for (InventoryRuleOverrideGoods rel : relPage.getRecords()) {
-			Long goodsId = rel.getGoodsId();
-			if (goodsId == null || goodsId <= 0L) {
-				continue;
-			}
-			Items anchor = spuAnchorItem(companyId, goodsId);
-			String itemName = anchor == null || anchor.getItemName() == null ? "" : anchor.getItemName();
-			String goodsBn = anchor == null || anchor.getGoodsBn() == null ? "" : anchor.getGoodsBn();
-			if (!kw.isEmpty()
-					&& !itemName.toLowerCase(Locale.ROOT).contains(kw)
-					&& !goodsBn.toLowerCase(Locale.ROOT).contains(kw)) {
-				continue;
-			}
-			Map<String, Object> row = new LinkedHashMap<>();
-			row.put("goods_id", goodsId);
-			row.put("item_name", itemName);
-			row.put("goods_bn", goodsBn);
-			list.add(row);
-		}
+		String nameKw = itemName == null ? "" : itemName.trim();
+		String bnExact = goodsBn == null ? "" : goodsBn.trim();
+		long total = overrideGoodsMapper.countRuleGoods(companyId, ruleId, nameKw, bnExact);
+		long offset = (long) (p - 1) * ps;
+		List<InventoryRuleOverrideGoodsRow> rows =
+				overrideGoodsMapper.selectRuleGoods(companyId, ruleId, nameKw, bnExact, offset, ps);
+		List<Map<String, Object>> list = mapGoodsRows(rows);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("is_all_items", false);
-		out.put("total_count", kw.isEmpty() ? relPage.getTotal() : list.size());
+		out.put("total_count", total);
 		out.put("list", list);
 		return out;
 	}
@@ -546,6 +516,133 @@ public class InventoryRuleOverrideService {
 		out.put("deleted", Boolean.TRUE);
 		out.put("rule_id", rule.getId());
 		return out;
+	}
+
+	/** 按规则批量移出门店（至少保留 1 家；乐观锁）。 */
+	@Transactional
+	public Map<String, Object> batchRemoveRuleDistributors(long companyId, Map<String, Object> input) {
+		return batchRemoveDistributors(companyId, input);
+	}
+
+	/** 按规则批量移出产品 SPU（至少保留 1 个；全商品规则拒绝）。 */
+	@Transactional
+	public Map<String, Object> batchRemoveRuleGoods(long companyId, Map<String, Object> input) {
+		return batchRemoveGoods(companyId, input);
+	}
+
+	private Map<String, Object> batchRemoveDistributors(long companyId, Map<String, Object> input) {
+		Locale locale = LocaleContextHolder.getLocale();
+		Long ruleId = parsePositiveId(input.get("rule_id"));
+		if (ruleId == null) {
+			throw badRequest(locale, InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND);
+		}
+		lockCompanyOverrides(companyId);
+		InventoryRuleOverride rule = requireRuleWithVersion(companyId, ruleId, input, locale);
+		Set<Long> toRemove = requiredIds(input.get("distributor_ids"));
+		if (toRemove.isEmpty()) {
+			throw badRequest(locale, InventoryRuleErrorCodes.REL_REMOVE_IDS_EMPTY);
+		}
+		long bound = countRuleDistributors(companyId, ruleId);
+		for (Long distributorId : toRemove) {
+			if (!distributorInRule(companyId, ruleId, distributorId)) {
+				throw badRequest(locale, InventoryRuleErrorCodes.REL_NOT_IN_RULE);
+			}
+		}
+		if (bound - toRemove.size() < 1L) {
+			throw badRequest(locale, InventoryRuleErrorCodes.REL_MIN_DISTRIBUTOR);
+		}
+		overrideDistributorMapper.delete(
+				new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+						.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideDistributor::getRuleId, ruleId)
+						.in(InventoryRuleOverrideDistributor::getDistributorId, toRemove));
+		return bumpRuleVersion(rule, companyId, locale);
+	}
+
+	private Map<String, Object> batchRemoveGoods(long companyId, Map<String, Object> input) {
+		Locale locale = LocaleContextHolder.getLocale();
+		Long ruleId = parsePositiveId(input.get("rule_id"));
+		if (ruleId == null) {
+			throw badRequest(locale, InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND);
+		}
+		lockCompanyOverrides(companyId);
+		InventoryRuleOverride rule = requireRuleWithVersion(companyId, ruleId, input, locale);
+		if (Boolean.TRUE.equals(rule.getIsAllItems())) {
+			throw badRequest(locale, InventoryRuleErrorCodes.ALL_ITEMS_GOODS_REMOVE);
+		}
+		Set<Long> toRemove = parseGoodsIds(input.get("goods_ids"));
+		if (toRemove.isEmpty()) {
+			throw badRequest(locale, InventoryRuleErrorCodes.REL_REMOVE_IDS_EMPTY);
+		}
+		long bound = countRuleGoods(companyId, ruleId);
+		for (Long goodsId : toRemove) {
+			if (!goodsInRule(companyId, ruleId, goodsId)) {
+				throw badRequest(locale, InventoryRuleErrorCodes.REL_NOT_IN_RULE);
+			}
+		}
+		if (bound - toRemove.size() < 1L) {
+			throw badRequest(locale, InventoryRuleErrorCodes.REL_MIN_GOODS);
+		}
+		overrideGoodsMapper.delete(
+				new LambdaQueryWrapper<InventoryRuleOverrideGoods>()
+						.eq(InventoryRuleOverrideGoods::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideGoods::getRuleId, ruleId)
+						.in(InventoryRuleOverrideGoods::getGoodsId, toRemove));
+		return bumpRuleVersion(rule, companyId, locale);
+	}
+
+	private InventoryRuleOverride requireRuleWithVersion(
+			long companyId, long ruleId, Map<String, Object> input, Locale locale) {
+		InventoryRuleOverride rule = requireRule(companyId, ruleId);
+		long clientVersion = InventoryRuleSaveRules.parseRequiredConfigVersion(
+				input.get("config_version"), messageSource, locale);
+		long dbVersion = rule.getConfigVersion() == null ? 1L : rule.getConfigVersion();
+		if (clientVersion != dbVersion) {
+			throw conflict(locale);
+		}
+		return rule;
+	}
+
+	private Map<String, Object> bumpRuleVersion(InventoryRuleOverride rule, long companyId, Locale locale) {
+		int now = (int) Instant.now().getEpochSecond();
+		long dbVersion = rule.getConfigVersion() == null ? 1L : rule.getConfigVersion();
+		LambdaUpdateWrapper<InventoryRuleOverride> wrapper = new LambdaUpdateWrapper<>();
+		wrapper
+				.eq(InventoryRuleOverride::getId, rule.getId())
+				.eq(InventoryRuleOverride::getCompanyId, companyId)
+				.eq(InventoryRuleOverride::getConfigVersion, dbVersion)
+				.set(InventoryRuleOverride::getUpdated, now)
+				.set(InventoryRuleOverride::getConfigVersion, dbVersion + 1L);
+		int rows = overrideMapper.update(null, wrapper);
+		if (rows == 0) {
+			throw conflict(locale);
+		}
+		return savedResult(rule.getId(), dbVersion + 1L, now, false);
+	}
+
+	private long countRuleDistributors(long companyId, long ruleId) {
+		Long cnt = overrideDistributorMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverrideDistributor>()
+						.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideDistributor::getRuleId, ruleId));
+		return cnt == null ? 0L : cnt;
+	}
+
+	private long countRuleGoods(long companyId, long ruleId) {
+		Long cnt = overrideGoodsMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverrideGoods>()
+						.eq(InventoryRuleOverrideGoods::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideGoods::getRuleId, ruleId));
+		return cnt == null ? 0L : cnt;
+	}
+
+	private boolean goodsInRule(long companyId, long ruleId, long goodsId) {
+		Long cnt = overrideGoodsMapper.selectCount(
+				new LambdaQueryWrapper<InventoryRuleOverrideGoods>()
+						.eq(InventoryRuleOverrideGoods::getCompanyId, companyId)
+						.eq(InventoryRuleOverrideGoods::getRuleId, ruleId)
+						.eq(InventoryRuleOverrideGoods::getGoodsId, goodsId));
+		return cnt != null && cnt > 0L;
 	}
 
 	private Map<String, Object> insertRule(
@@ -906,6 +1003,31 @@ public class InventoryRuleOverrideService {
 			}
 		}
 		return new ArrayList<>(ids);
+	}
+
+	private static List<Map<String, Object>> mapDistributorRows(List<InventoryRuleOverrideDistributorRow> rows) {
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (InventoryRuleOverrideDistributorRow rel : rows) {
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("distributor_id", rel.getDistributorId());
+			row.put("name", rel.getName() == null ? "" : rel.getName());
+			row.put("shop_code", rel.getShopCode() == null ? "" : rel.getShopCode());
+			row.put("is_valid", rel.getIsValid() == null ? "" : rel.getIsValid());
+			list.add(row);
+		}
+		return list;
+	}
+
+	private static List<Map<String, Object>> mapGoodsRows(List<InventoryRuleOverrideGoodsRow> rows) {
+		List<Map<String, Object>> list = new ArrayList<>();
+		for (InventoryRuleOverrideGoodsRow rel : rows) {
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("goods_id", rel.getGoodsId());
+			row.put("item_name", rel.getItemName() == null ? "" : rel.getItemName());
+			row.put("goods_bn", rel.getGoodsBn() == null ? "" : rel.getGoodsBn());
+			list.add(row);
+		}
+		return list;
 	}
 
 	private static Map<String, Object> savedResult(long ruleId, long configVersion, int updated, boolean deleted) {

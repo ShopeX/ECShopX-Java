@@ -38,6 +38,9 @@ public final class InventoryRuleErrorMessages {
 							InventoryRuleErrorCodes.GOODS_EMPTY,
 							"goods.inventory.rule.goods_empty"),
 					Map.entry(
+							InventoryRuleErrorCodes.ITEM_EMPTY,
+							"goods.inventory.rule.item_empty"),
+					Map.entry(
 							InventoryRuleErrorCodes.SAVE_DEBOUNCED,
 							"goods.inventory.rule.save_debounced"),
 					Map.entry(
@@ -55,6 +58,21 @@ public final class InventoryRuleErrorMessages {
 					Map.entry(
 							InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND,
 							"goods.inventory.rule.override_not_found"),
+					Map.entry(
+							InventoryRuleErrorCodes.ALL_ITEMS_GOODS_REMOVE,
+							"goods.inventory.rule.all_items_goods_remove"),
+					Map.entry(
+							InventoryRuleErrorCodes.REL_REMOVE_IDS_EMPTY,
+							"goods.inventory.rule.rel_remove_ids_empty"),
+					Map.entry(
+							InventoryRuleErrorCodes.REL_MIN_DISTRIBUTOR,
+							"goods.inventory.rule.rel_min_distributor"),
+					Map.entry(
+							InventoryRuleErrorCodes.REL_MIN_GOODS,
+							"goods.inventory.rule.rel_min_goods"),
+					Map.entry(
+							InventoryRuleErrorCodes.REL_NOT_IN_RULE,
+							"goods.inventory.rule.rel_not_in_rule"),
 					Map.entry(
 							InventoryRuleErrorCodes.SERVICE_UNAVAILABLE,
 							"goods.inventory.rule.service_unavailable"));
@@ -75,12 +93,18 @@ public final class InventoryRuleErrorMessages {
 					Map.entry(InventoryRuleErrorCodes.ITEM_CONFLICT, "设置重复"),
 					Map.entry(InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT, "设置重复"),
 					Map.entry(InventoryRuleErrorCodes.GOODS_EMPTY, "请至少选择一个商品"),
+					Map.entry(InventoryRuleErrorCodes.ITEM_EMPTY, "请至少选择一个商品"),
 					Map.entry(InventoryRuleErrorCodes.SAVE_DEBOUNCED, "操作过于频繁，请稍后再试"),
 					Map.entry(InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY, "请至少选择一个门店"),
 					Map.entry(InventoryRuleErrorCodes.NAME_EMPTY, "请填写规则名称"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_NOT_SYNCED, "商品未同步到店铺，无法加入规则"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_SUPPLIER_FORBIDDEN, "供应商商品不支持设置库存规则"),
 					Map.entry(InventoryRuleErrorCodes.OVERRIDE_NOT_FOUND, "规则不存在"),
+					Map.entry(InventoryRuleErrorCodes.ALL_ITEMS_GOODS_REMOVE, "全部商品规则不支持移出商品"),
+					Map.entry(InventoryRuleErrorCodes.REL_REMOVE_IDS_EMPTY, "请选择要移除的门店或商品"),
+					Map.entry(InventoryRuleErrorCodes.REL_MIN_DISTRIBUTOR, "请至少保留一家门店"),
+					Map.entry(InventoryRuleErrorCodes.REL_MIN_GOODS, "请至少保留一个商品"),
+					Map.entry(InventoryRuleErrorCodes.REL_NOT_IN_RULE, "所选门店或商品不在该规则内"),
 					Map.entry(
 							InventoryRuleErrorCodes.SERVICE_UNAVAILABLE, "库存服务暂不可用，请稍后重试"));
 

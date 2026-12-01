@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsMapper">
+
+	<sql id="ruleGoodsFromWhere">
+		FROM inventory_rule_override_goods rel
+		WHERE rel.company_id = #{companyId}
+			AND rel.rule_id = #{ruleId}
+		<if test="itemName != null and itemName != ''">
+			AND EXISTS (
+				SELECT 1
+				FROM items i_name
+				WHERE i_name.company_id = rel.company_id
+					AND i_name.goods_id = rel.goods_id
+					AND i_name.item_name LIKE CONCAT('%', #{itemName}, '%')
+			)
+		</if>
+		<if test="goodsBn != null and goodsBn != ''">
+			AND EXISTS (
+				SELECT 1
+				FROM items i_bn
+				WHERE i_bn.company_id = rel.company_id
+					AND i_bn.goods_id = rel.goods_id
+					AND i_bn.goods_bn = #{goodsBn}
+			)
+		</if>
+	</sql>
+
+	<select id="countRuleGoods" resultType="long">
+		SELECT COUNT(*)
+		<include refid="ruleGoodsFromWhere"/>
+	</select>
+
+	<select id="selectRuleGoods" resultType="cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsRow">
+		SELECT
+			rel.goods_id AS goodsId,
+			IFNULL(
+				(
+					SELECT i.item_name
+					FROM items i
+					WHERE i.company_id = rel.company_id
+						AND i.goods_id = rel.goods_id
+					ORDER BY i.is_default DESC, i.item_id ASC
+					LIMIT 1
+				),
+				''
+			) AS itemName,
+			IFNULL(
+				(
+					SELECT i.goods_bn
+					FROM items i
+					WHERE i.company_id = rel.company_id
+						AND i.goods_id = rel.goods_id
+					ORDER BY i.is_default DESC, i.item_id ASC
+					LIMIT 1
+				),
+				''
+			) AS goodsBn
+		<include refid="ruleGoodsFromWhere"/>
+		ORDER BY rel.goods_id ASC
+		LIMIT #{offset}, #{limit}
+	</select>
+
+</mapper>

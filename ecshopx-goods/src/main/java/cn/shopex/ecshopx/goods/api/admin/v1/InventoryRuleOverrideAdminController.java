@@ -89,11 +89,10 @@ public class InventoryRuleOverrideAdminController {
 			HttpServletRequest request,
 			@RequestParam(value = "rule_id") long ruleId,
 			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "page_size", defaultValue = "20") int pageSize,
-			@RequestParam(value = "keyword", required = false) String keyword) {
+			@RequestParam(value = "page_size", defaultValue = "20") int pageSize) {
 		long companyId = readCompanyId(request);
 		return ResponseEntity.ok(
-				ApiResult.ok(overrideService.listRuleDistributors(companyId, ruleId, page, pageSize, keyword)));
+				ApiResult.ok(overrideService.listRuleDistributors(companyId, ruleId, page, pageSize)));
 	}
 
 	@Activated(routeAlias = "goods.inventory.rule.override.items")
@@ -103,10 +102,29 @@ public class InventoryRuleOverrideAdminController {
 			@RequestParam(value = "rule_id") long ruleId,
 			@RequestParam(value = "page", defaultValue = "1") int page,
 			@RequestParam(value = "page_size", defaultValue = "20") int pageSize,
-			@RequestParam(value = "keyword", required = false) String keyword) {
+			@RequestParam(value = "item_name", required = false) String itemName,
+			@RequestParam(value = "goods_bn", required = false) String goodsBn) {
 		long companyId = readCompanyId(request);
 		return ResponseEntity.ok(
-				ApiResult.ok(overrideService.listRuleGoods(companyId, ruleId, page, pageSize, keyword)));
+				ApiResult.ok(overrideService.listRuleGoods(companyId, ruleId, page, pageSize, itemName, goodsBn)));
+	}
+
+	@Activated(routeAlias = "goods.inventory.rule.override.distributors.remove")
+	@PostMapping(value = "/distributors/remove", name = "库存规则批量移出门店")
+	public ResponseEntity<ApiResult<Map<String, Object>>> batchRemoveRuleDistributors(
+			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+		requestGate.assertCanSaveOverride(request, body);
+		long companyId = readCompanyId(request);
+		return ResponseEntity.ok(ApiResult.ok(overrideService.batchRemoveRuleDistributors(companyId, body)));
+	}
+
+	@Activated(routeAlias = "goods.inventory.rule.override.goods.remove")
+	@PostMapping(value = "/goods/remove", name = "库存规则批量移出产品")
+	public ResponseEntity<ApiResult<Map<String, Object>>> batchRemoveRuleGoods(
+			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+		requestGate.assertCanSaveOverride(request, body);
+		long companyId = readCompanyId(request);
+		return ResponseEntity.ok(ApiResult.ok(overrideService.batchRemoveRuleGoods(companyId, body)));
 	}
 
 	@Activated(routeAlias = "goods.inventory.rule.override.save")

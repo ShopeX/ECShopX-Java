@@ -212,6 +212,55 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
+	@DisplayName("全商品规则不可批量移出产品")
+	void batchRemoveGoods_allItemsRule_rejected() {
+		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, true));
+		Map<String, Object> input = new HashMap<>();
+		input.put("rule_id", 5L);
+		input.put("config_version", 2L);
+		input.put("goods_ids", List.of(501L));
+
+		BadRequestException ex =
+				assertThrows(
+						BadRequestException.class, () -> service.batchRemoveRuleGoods(100L, input));
+		assertTrue(ex.getMessage().contains("全部商品"));
+	}
+
+	@Test
+	@DisplayName("批量移出门店后至少保留一家")
+	void batchRemoveDistributors_lastOne_rejected() {
+		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, false));
+		when(overrideDistributorMapper.selectCount(any())).thenReturn(1L);
+
+		Map<String, Object> input = new HashMap<>();
+		input.put("rule_id", 5L);
+		input.put("config_version", 2L);
+		input.put("distributor_ids", List.of(11L));
+
+		BadRequestException ex =
+				assertThrows(
+						BadRequestException.class, () -> service.batchRemoveRuleDistributors(100L, input));
+		assertTrue(ex.getMessage().contains("保留"));
+	}
+
+	@Test
+	@DisplayName("批量移出门店成功并升版本")
+	void batchRemoveDistributors_ok() {
+		when(overrideMapper.selectOne(any())).thenReturn(rule(5L, 2L, false));
+		when(overrideDistributorMapper.selectCount(any())).thenReturn(2L, 1L);
+		when(overrideMapper.update(isNull(), any())).thenReturn(1);
+
+		Map<String, Object> input = new HashMap<>();
+		input.put("rule_id", 5L);
+		input.put("config_version", 2L);
+		input.put("distributor_ids", List.of(12L));
+
+		Map<String, Object> out = service.batchRemoveRuleDistributors(100L, input);
+		assertEquals(3L, out.get("config_version"));
+		verify(overrideDistributorMapper).delete(any());
+	}
+
+	@Test
 	@DisplayName("编辑移空 goods_ids → 删规则")
 	void save_editRemoveGoods_deletesRule() {
 		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(5L, 2L, false)));

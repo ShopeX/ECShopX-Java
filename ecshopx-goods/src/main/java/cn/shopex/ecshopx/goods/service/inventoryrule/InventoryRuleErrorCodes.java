@@ -49,6 +49,21 @@ public final class InventoryRuleErrorCodes {
 	/** 覆盖规则不存在 */
 	public static final String OVERRIDE_NOT_FOUND = "INVENTORY_RULE_OVERRIDE_NOT_FOUND";
 
+	/** 全部商品规则不支持批量移出商品 */
+	public static final String ALL_ITEMS_GOODS_REMOVE = "INVENTORY_RULE_ALL_ITEMS_GOODS_REMOVE";
+
+	/** 批量移出未选择任何 ID */
+	public static final String REL_REMOVE_IDS_EMPTY = "INVENTORY_RULE_REL_REMOVE_IDS_EMPTY";
+
+	/** 移出后门店不足一条 */
+	public static final String REL_MIN_DISTRIBUTOR = "INVENTORY_RULE_REL_MIN_DISTRIBUTOR";
+
+	/** 移出后产品不足一条 */
+	public static final String REL_MIN_GOODS = "INVENTORY_RULE_REL_MIN_GOODS";
+
+	/** 所选门店/产品不属于该规则 */
+	public static final String REL_NOT_IN_RULE = "INVENTORY_RULE_REL_NOT_IN_RULE";
+
 	/** F-238 AC-003：规则读取或库存服务超时/不可用，禁止用未知库存继续操作 */
 	public static final String SERVICE_UNAVAILABLE = "INVENTORY_RULE_SERVICE_UNAVAILABLE";
 

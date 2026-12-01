@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorMapper">
+
+	<sql id="ruleDistributorFromWhere">
+		FROM inventory_rule_override_distributor rel
+		INNER JOIN distribution_distributor d
+			ON d.distributor_id = rel.distributor_id
+			AND d.company_id = rel.company_id
+		WHERE rel.company_id = #{companyId}
+			AND rel.rule_id = #{ruleId}
+	</sql>
+
+	<select id="countRuleDistributors" resultType="long">
+		SELECT COUNT(*)
+		<include refid="ruleDistributorFromWhere"/>
+	</select>
+
+	<select id="selectRuleDistributors" resultType="cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorRow">
+		SELECT
+			d.distributor_id AS distributorId,
+			IFNULL(d.name, '') AS name,
+			IFNULL(d.shop_code, '') AS shopCode,
+			IFNULL(d.is_valid, '') AS isValid
+		<include refid="ruleDistributorFromWhere"/>
+		ORDER BY rel.distributor_id ASC
+		LIMIT #{offset}, #{limit}
+	</select>
+
+</mapper>
