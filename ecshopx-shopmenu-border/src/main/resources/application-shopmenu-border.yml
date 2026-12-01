@@ -7,6 +7,7 @@ langue:
     - zh-TW
     - ja-JP
     - ru-RU
+    - ko-KR
   default: zh-CN
 shopmenu:
   is-show-audit-log-path: logs/shopmenu_is_show_hidden.log

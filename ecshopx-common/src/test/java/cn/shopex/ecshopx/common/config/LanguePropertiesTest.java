@@ -21,6 +21,13 @@ class LanguePropertiesTest {
 	}
 
 	@Test
+	void resolveToSupportedTag_koKrIsSupported() {
+		LangueProperties p = new LangueProperties();
+		assertThat(p.resolveToSupportedTag("ko-KR")).isEqualTo("ko-KR");
+		assertThat(p.resolveToSupportedTag("ko-kr")).isEqualTo("ko-KR");
+	}
+
+	@Test
 	void resolveToSupportedTag_blankFallsBackToDefault() {
 		LangueProperties p = new LangueProperties();
 		assertThat(p.resolveToSupportedTag(null)).isEqualTo("zh-CN");

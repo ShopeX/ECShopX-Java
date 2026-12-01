@@ -69,16 +69,16 @@ public class CompanysLanguageSettingGetSuccessEnvelopeDoc {
 	public static class CompanysLanguageSettingGetRowDoc {
 
 		@Schema(description = "语言 canonical code", example = "zh-CN",
-				allowableValues = {"zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU"})
+				allowableValues = {"zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR"})
 		public String code;
 
-		@Schema(description = "展示名（中文/English/العربية/中文繁体/日本語/Русский）", example = "中文")
+		@Schema(description = "展示名（中文/English/العربية/中文繁体/日本語/Русский/한국어）", example = "中文")
 		public String displayName;
 
 		@Schema(description = "是否启用", example = "true")
 		public Boolean enabled;
 
-		@Schema(description = "排序（FIXED_ORDER 序号 1..6）", example = "1")
+		@Schema(description = "排序（FIXED_ORDER 序号 1..7）", example = "1")
 		public Integer sort;
 	}
 }

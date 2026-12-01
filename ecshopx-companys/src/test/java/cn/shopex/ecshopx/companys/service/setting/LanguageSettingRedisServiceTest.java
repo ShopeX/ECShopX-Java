@@ -50,7 +50,7 @@ class LanguageSettingRedisServiceTest {
 				.when(messageSource.getMessage(anyString(), eq(null), anyString(), any()))
 				.thenAnswer(inv -> inv.getArgument(2));
 		LangueProperties langueProperties = new LangueProperties();
-		langueProperties.setList(List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU"));
+		langueProperties.setList(List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR"));
 		langueProperties.setDefaultLang("zh-CN");
 		service =
 				new LanguageSettingRedisService(
@@ -70,7 +70,7 @@ class LanguageSettingRedisServiceTest {
 		assertThat(data.get("configValid")).isEqualTo(true);
 		@SuppressWarnings("unchecked")
 		List<Map<String, Object>> languages = (List<Map<String, Object>>) data.get("languages");
-		assertThat(languages).hasSize(6);
+		assertThat(languages).hasSize(7);
 		assertThat(languages.get(0).get("enabled")).isEqualTo(true);
 		assertThat(languages.get(1).get("enabled")).isEqualTo(false);
 	}
@@ -80,7 +80,7 @@ class LanguageSettingRedisServiceTest {
 	void firstSaveWritesVersionOne() {
 		when(valueOperations.get("languageSetting:1001")).thenReturn(null);
 
-		Map<String, Object> body = validSaveBody(null, "zh-CN", true, true, false, false, false, false);
+		Map<String, Object> body = validSaveBody(null, "zh-CN", true, true, false, false, false, false, false);
 		Map<String, Object> out = service.saveSetting(COMPANY_ID, body);
 
 		assertThat(out.get("version")).isEqualTo(1);
@@ -96,7 +96,7 @@ class LanguageSettingRedisServiceTest {
 	void rejectAllDisabled() {
 		when(valueOperations.get("languageSetting:1001")).thenReturn(null);
 
-		Map<String, Object> body = validSaveBody(null, "zh-CN", false, false, false, false, false, false);
+		Map<String, Object> body = validSaveBody(null, "zh-CN", false, false, false, false, false, false, false);
 
 		assertThatThrownBy(() -> service.saveSetting(COMPANY_ID, body))
 				.isInstanceOf(BadRequestException.class)
@@ -117,11 +117,12 @@ class LanguageSettingRedisServiceTest {
 						Map.of("code", "ar-SA", "enabled", false, "sort", 3),
 						Map.of("code", "zh-TW", "enabled", false, "sort", 4),
 						Map.of("code", "ja-JP", "enabled", false, "sort", 5),
-						Map.of("code", "ru-RU", "enabled", false, "sort", 6)));
+						Map.of("code", "ru-RU", "enabled", false, "sort", 6),
+						Map.of("code", "ko-KR", "enabled", false, "sort", 7)));
 		when(valueOperations.get("languageSetting:1001"))
 				.thenReturn(new ObjectMapper().writeValueAsString(stored));
 
-		Map<String, Object> body = validSaveBody(1, "zh-CN", true, false, false, false, false, false);
+		Map<String, Object> body = validSaveBody(1, "zh-CN", true, false, false, false, false, false, false);
 
 		assertThatThrownBy(() -> service.saveSetting(COMPANY_ID, body))
 				.isInstanceOf(BadRequestException.class)
@@ -142,7 +143,8 @@ class LanguageSettingRedisServiceTest {
 						Map.of("code", "ar-SA", "enabled", false, "sort", 3),
 						Map.of("code", "zh-TW", "enabled", false, "sort", 4),
 						Map.of("code", "ja-JP", "enabled", false, "sort", 5),
-						Map.of("code", "ru-RU", "enabled", false, "sort", 6)));
+						Map.of("code", "ru-RU", "enabled", false, "sort", 6),
+						Map.of("code", "ko-KR", "enabled", false, "sort", 7)));
 		when(valueOperations.get("languageSetting:1001"))
 				.thenReturn(new ObjectMapper().writeValueAsString(stored));
 
@@ -165,7 +167,8 @@ class LanguageSettingRedisServiceTest {
 						Map.of("code", "ar-SA", "enabled", false, "sort", 3),
 						Map.of("code", "zh-TW", "enabled", false, "sort", 4),
 						Map.of("code", "ja-JP", "enabled", false, "sort", 5),
-						Map.of("code", "ru-RU", "enabled", false, "sort", 6)));
+						Map.of("code", "ru-RU", "enabled", false, "sort", 6),
+						Map.of("code", "ko-KR", "enabled", false, "sort", 7)));
 		when(valueOperations.get("languageSetting:1001"))
 				.thenReturn(new ObjectMapper().writeValueAsString(stored));
 
@@ -177,6 +180,38 @@ class LanguageSettingRedisServiceTest {
 		assertThat(enabled.get(1).get("code")).isEqualTo("en-CN");
 	}
 
+	@Test
+	@DisplayName("韩语可启用并设为默认语言")
+	void koreanCanBeEnabledAsDefault() {
+		when(valueOperations.get("languageSetting:1001")).thenReturn(null);
+
+		Map<String, Object> body =
+				validSaveBody(null, "ko-KR", true, false, false, false, false, false, true);
+		Map<String, Object> out = service.saveSetting(COMPANY_ID, body);
+
+		assertThat(out.get("version")).isEqualTo(1);
+		assertThat(out.get("defaultLanguage")).isEqualTo("ko-KR");
+		assertThat(out.get("enabledCount")).isEqualTo(2L);
+	}
+
+	@Test
+	@DisplayName("部署 langue.list 未含 ko-KR 时启用韩语被拒绝")
+	void rejectKoreanWhenNotSupportedByDeployment() {
+		LangueProperties sixLanguages = new LangueProperties();
+		sixLanguages.setList(List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU"));
+		sixLanguages.setDefaultLang("zh-CN");
+		LanguageSettingRedisService sixLanguageService = new LanguageSettingRedisService(
+				companysRedisTemplate, new ObjectMapper(), sixLanguages, messageSource);
+		when(valueOperations.get("languageSetting:1001")).thenReturn(null);
+
+		Map<String, Object> body =
+				validSaveBody(null, "zh-CN", true, false, false, false, false, false, true);
+
+		assertThatThrownBy(() -> sixLanguageService.saveSetting(COMPANY_ID, body))
+				.isInstanceOf(BadRequestException.class)
+				.hasMessageContaining("当前部署不支持该语言");
+	}
+
 	private static Map<String, Object> validSaveBody(
 			Integer version,
 			String defaultLanguage,
@@ -185,7 +220,8 @@ class LanguageSettingRedisServiceTest {
 			boolean arEnabled,
 			boolean twEnabled,
 			boolean jaEnabled,
-			boolean ruEnabled) {
+			boolean ruEnabled,
+			boolean koEnabled) {
 		Map<String, Object> body = new LinkedHashMap<>();
 		if (version != null) {
 			body.put("version", version);
@@ -198,6 +234,7 @@ class LanguageSettingRedisServiceTest {
 		languages.add(langRow("zh-TW", twEnabled));
 		languages.add(langRow("ja-JP", jaEnabled));
 		languages.add(langRow("ru-RU", ruEnabled));
+		languages.add(langRow("ko-KR", koEnabled));
 		body.put("languages", languages);
 		return body;
 	}

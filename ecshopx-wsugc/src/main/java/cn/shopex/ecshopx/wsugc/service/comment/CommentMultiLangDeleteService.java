@@ -42,7 +42,7 @@ public class CommentMultiLangDeleteService {
 
 	private static List<String> buildWhitelistedOutsideTables() {
 		List<String> tables = new ArrayList<>();
-		for (String lang : List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU")) {
+		for (String lang : List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR")) {
 			tables.add("outside_item_multi_lang_mod_lang_" + normalizeLangTableSuffix(lang));
 		}
 		return List.copyOf(tables);

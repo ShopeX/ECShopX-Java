@@ -35,7 +35,8 @@ public final class OutsideMultiLangTableSupport {
 			"ar-SA", "arSA",
 			"zh-TW", "zhTW",
 			"ja-JP", "jaJP",
-			"ru-RU", "ruRU");
+			"ru-RU", "ruRU",
+			"ko-KR", "koKR");
 
 	private OutsideMultiLangTableSupport() {}
 

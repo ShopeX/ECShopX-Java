@@ -20,15 +20,17 @@ class LanguageCanonicalCodesTest {
 	}
 
 	@Test
-	@DisplayName("固定六种顺序与展示名")
+	@DisplayName("固定七种顺序与展示名")
 	void fixedOrderAndDisplayNames() {
 		assertThat(LanguageCanonicalCodes.FIXED_ORDER)
-				.containsExactly("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU");
+				.containsExactly("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR");
 		assertThat(LanguageCanonicalCodes.displayName("en-CN")).isEqualTo("English");
 		assertThat(LanguageCanonicalCodes.displayName("ja-JP")).isEqualTo("日本語");
 		assertThat(LanguageCanonicalCodes.displayName("ru-RU")).isEqualTo("Русский");
+		assertThat(LanguageCanonicalCodes.displayName("ko-KR")).isEqualTo("한국어");
 		assertThat(LanguageCanonicalCodes.sortOf("zh-TW")).isEqualTo(4);
 		assertThat(LanguageCanonicalCodes.sortOf("ja-JP")).isEqualTo(5);
 		assertThat(LanguageCanonicalCodes.sortOf("ru-RU")).isEqualTo(6);
+		assertThat(LanguageCanonicalCodes.sortOf("ko-KR")).isEqualTo(7);
 	}
 }

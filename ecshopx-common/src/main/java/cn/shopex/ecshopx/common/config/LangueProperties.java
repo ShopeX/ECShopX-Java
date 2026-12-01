@@ -27,7 +27,7 @@ import org.springframework.util.StringUtils;
 public class LangueProperties {
 
 	private List<String> list =
-			new ArrayList<>(List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU"));
+			new ArrayList<>(List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR"));
 
 	private String defaultLang = "zh-CN";
 

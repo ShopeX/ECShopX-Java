@@ -22,11 +22,11 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.util.StringUtils;
 
-/** 公司语言设置固定 canonical code 与展示名（与 {@code langue.list} 六种对齐）。 */
+/** 公司语言设置固定 canonical code 与展示名（与 {@code langue.list} 七种对齐）。 */
 public final class LanguageCanonicalCodes {
 
 	public static final List<String> FIXED_ORDER =
-			List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU");
+			List.of("zh-CN", "en-CN", "ar-SA", "zh-TW", "ja-JP", "ru-RU", "ko-KR");
 
 	private static final Map<String, String> ALIASES =
 			Map.of(
@@ -37,7 +37,9 @@ public final class LanguageCanonicalCodes {
 					"ja", "ja-JP",
 					"ja-jp", "ja-JP",
 					"ru", "ru-RU",
-					"ru-ru", "ru-RU");
+					"ru-ru", "ru-RU",
+					"ko", "ko-KR",
+					"ko-kr", "ko-KR");
 
 	private static final Map<String, String> DISPLAY_NAMES =
 			new LinkedHashMap<>(
@@ -47,7 +49,8 @@ public final class LanguageCanonicalCodes {
 							"ar-SA", "العربية",
 							"zh-TW", "中文繁体",
 							"ja-JP", "日本語",
-							"ru-RU", "Русский"));
+							"ru-RU", "Русский",
+							"ko-KR", "한국어"));
 
 	private LanguageCanonicalCodes() {}
 

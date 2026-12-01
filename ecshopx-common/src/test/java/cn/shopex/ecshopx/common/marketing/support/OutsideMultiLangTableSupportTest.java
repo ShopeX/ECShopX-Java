@@ -14,6 +14,7 @@ class OutsideMultiLangTableSupportTest {
 		assertThat(OutsideMultiLangTableSupport.normalizeLangTableSuffix("zh-TW")).isEqualTo("zhTW");
 		assertThat(OutsideMultiLangTableSupport.normalizeLangTableSuffix("ja-JP")).isEqualTo("jaJP");
 		assertThat(OutsideMultiLangTableSupport.normalizeLangTableSuffix("ru-RU")).isEqualTo("ruRU");
+		assertThat(OutsideMultiLangTableSupport.normalizeLangTableSuffix("ko-KR")).isEqualTo("koKR");
 	}
 
 	@Test
