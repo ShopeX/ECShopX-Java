@@ -64,6 +64,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenActivatedFa
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadeImageBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierVideoUploadTokenBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierVideoUploadTokenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
@@ -261,11 +263,130 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(token));
 	}
 
+	@Operation(
+			summary = "获取上传视频token",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query/form 双通道（同名键 body 覆盖）：仅 filename 可选"
+							+ "（trim 后空白 → 服务端用 32 位无连字符 UUID；**无 COS 扩展名校验**，与 /upload_token 不同）。"
+							+ "固定 videos 盘、group 恒空生成直传凭证。**成功为标准 ApiResult {code:200,msg:success,data}**，"
+							+ "**data 为 token 本体（不含 driver 键）**，键集随部署存储驱动五形态之一："
+							+ "local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；"
+							+ "aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。"
+							+ "对象键 [projectName/]videos/{companyId}/{yyyy/MM/dd}/{md5(时间)}{filename|UUID}（不追加扩展名）。"
+							+ "token 缺失/非对象 → 422「上传凭证生成失败」；未知驱动 → 422「请选择正确的存储系统！」；qiniu region 空白 → 422「videos配置文件错误」。"
+							+ "副作用：只读生成凭证（oss/aws/cosv5 凭证 1 小时有效）；无写库。"
+							+ "@Activated(espier.image.uploadToken.get，与 /upload_token 共用) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.video_upload_token",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "获取上传视频token入参（@FlexibleBody；仅 filename 可选；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierVideoUploadTokenBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"filename\":\"demo.mp4\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为 token 本体（键集随存储驱动：local/oss/aws/qiniu/cosv5；对象键前缀 videos/）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 上传凭证生成失败 /"
+								+ " 请选择正确的存储系统！ / videos配置文件错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierVideoUploadTokenSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageUploadTokenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-oss",
+											summary = "oss 驱动凭证（token 7 键，dir 为 videos/ 对象键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"accessid\":\"LTAI5tExample\",\"host\":\"https://bucket.oss-cn-hangzhou.aliyuncs.com/\","
+															+ "\"policy\":\"eyJleHBpcmF0aW9uIjoi...\",\"signature\":\"abc123signature=\","
+															+ "\"expire\":1700003600,\"callback-var\":[],"
+															+ "\"dir\":\"videos/1/2026/12/01/abc123demo.mp4\"}}"),
+									@ExampleObject(
+											name = "success-local",
+											summary = "local 驱动凭证（domain + key）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"domain\":\"http://localhost:18080/storage/\","
+															+ "\"key\":\"videos/1/2026/12/01/abc123demo.mp4\"}}"),
+									@ExampleObject(
+											name = "fail-token",
+											summary = "凭证生成失败（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"上传凭证生成失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-qiniu-region",
+											summary = "qiniu 驱动 videos 盘 region 未配置（嵌入 422）",
+											value = "{\"data\":{\"message\":\"videos配置文件错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.uploadToken.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/SDK 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.image.uploadToken.get")
 	@PostMapping(value = "/video_upload_token", name = "获取上传视频token")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getVideoUploadToken(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
