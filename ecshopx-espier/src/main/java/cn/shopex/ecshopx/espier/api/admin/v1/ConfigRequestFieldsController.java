@@ -60,6 +60,9 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteBodyDo
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -601,10 +604,131 @@ public class ConfigRequestFieldsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更新配置的请求字段的内容",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（extractCompanyId 不允许 0："
+							+ "user 缺失 → 422「未登录」，company_id 缺失 → 422「无法获取公司ID」）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（body 覆盖）："
+							+ "id 定位行（缺失/无效 → 0 → 422「操作失败！不存在该数据！」）；label 必填 ≤50 码点；"
+							+ "field_type 必填且在 FIELD_TYPE_MAP（1 文本/2 数字/3 日期/4 单选/5 多选/6 手机号/7 图片）；alert_required_message 必填非空白；"
+							+ "distributor_id 可选（缺省 0，参与行匹配）；alert_validate_message 仅键存在且非 null 时更新；"
+							+ "range 仅 field_type=2/3 读取，radio_list 仅 field_type=4/5 读取（数组，每元素 label/is_checked 非 null）。"
+							+ "不更新 is_open/is_required/is_edit/key_name/module_type（开关走 /request_fields/switch，module_type 取自行数据）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后的字段行对象（24 键，与列表行同形）。"
+							+ "副作用：UPDATE config_request_fields + 多语言同步 + 删 Redis prevention 缓存；"
+							+ "label 同模块重复 → 422「操作失败！该模块下【%s】已存在！」；更新 0 行/回读缺失 → 422「未查询到更新数据」。"
+							+ "@Activated(espier.config.request_fields.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.config.request_fields.info",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新配置的请求字段内容入参（@FlexibleBody；id/label/field_type/alert_required_message 必填，其余可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierRequestFieldsUpdateInfoBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"id\":1,\"label\":\"手机号\",\"field_type\":6,"
+																			+ "\"alert_required_message\":\"请填写手机号\","
+																			+ "\"alert_validate_message\":\"手机号格式不正确\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后的字段行对象（24 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 操作失败！不存在该数据！ /"
+								+ " 字段信息必填且长度不能超过50个字符！ / 字段信息格式有误！ / 提示信息必填 / 操作失败！该模块下【XX】已存在！ /"
+								+ " 操作失败！验证的数据格式有误！ / 未查询到更新数据 / 配置字段校验条件序列化失败 / 配置字段数据解析失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierRequestFieldsUpdateInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierRequestFieldsUpdateInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 为更新后字段行 24 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"module_type\":1,\"label\":\"手机号\","
+															+ "\"key_name\":\"mobile\",\"is_preset\":1,\"is_open\":1,\"is_required\":1,\"is_edit\":1,"
+															+ "\"field_type\":6,\"validate_condition\":[],\"alert_required_message\":\"请填写手机号\","
+															+ "\"alert_validate_message\":\"手机号格式不正确\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"field_type_desc\":\"手机号\",\"range\":[],\"radio_list\":[],\"created_desc\":\"2023-11-15 06:13:20\","
+															+ "\"updated_desc\":\"2023-11-15 06:13:20\",\"is_must_start_required\":1,\"is_default\":1,"
+															+ "\"module_type_desc\":\"会员个人信息\"}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "行不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"操作失败！不存在该数据！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "标识同模块重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"操作失败！该模块下【手机号】已存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.config.request_fields.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.config.request_fields.info")
 	@PutMapping(value = "/request_fields/info", name = "更新配置的请求字段的内容")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateInfo(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
