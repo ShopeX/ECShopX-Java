@@ -28,12 +28,15 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierExportLogFileDownActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierExportLogFileDownSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierExportLogListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierExportLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.ExportLogFileDownResult;
 import cn.shopex.ecshopx.espier.service.ExportLogFileDownService;
 import cn.shopex.ecshopx.espier.service.ExportLogListService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -70,12 +73,118 @@ public class ExportLogController {
 		this.exportLogListService = exportLogListService;
 	}
 
+	@Operation(
+			summary = "获取文件导出列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException（类级 unauthorized=false），故无包装 401001 形态。"
+							+ "company_id/operator_id/operator_type 由 JWT 注入（company_id 缺失 → 422「未登录」/「无法获取公司ID」；"
+							+ "operator_type=supplier 时按 supplier_id=operator_id 过滤，否则 supplier_id=0）。"
+							+ "query 参数：page 页码（严格整数字面量，可带 +，禁小数/科学计数；缺失/非法/<1 → 422「分页参数错误」）；"
+							+ "pageSize 每页条数（同严格解析；缺失/非法/<1/>50 → 422「每页最多查询50条数据」）；"
+							+ "export_type 导出类型过滤（**缺失 → 仅查 export_type IS NULL 的记录**；传入则精确匹配，如 items/member/order/right/bspay_withdraw）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count + list（记录行 15 键，按 created DESC；"
+							+ "finish_date 按 Asia/Shanghai 格式化，未完成为 null）。"
+							+ "副作用：只读分页查询。"
+							+ "@Activated(espier.export.loglist) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.export.loglist")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（记录行 15 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 分页参数错误 / 每页最多查询50条数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierExportLogListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierExportLogListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.total_count + list）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"log_id\":1,\"company_id\":1,\"file_name\":\"items_20261201_1234.csv\","
+															+ "\"file_url\":\"export/csv/items_20261201_1234.csv\",\"export_type\":\"items\","
+															+ "\"handle_status\":\"finish\",\"error_msg\":null,\"finish_time\":1700000000,"
+															+ "\"finish_date\":\"2023-11-15 06:13:20\",\"distributor_id\":0,\"operator_id\":1,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"merchant_id\":0,\"supplier_id\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页参数错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.export.loglist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException（类级 unauthorized=false），无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "export_type", required = false,
+			description = "导出类型过滤（经 request 读取；**缺失 → 仅查 export_type IS NULL 的记录**；传入则精确匹配，如 items/member/order/right/bspay_withdraw）",
+			schema = @Schema(type = "string"), example = "items")
 	@Activated(routeAlias = "espier.export.loglist")
 	@GetMapping(value = "/list", name = "获取文件导出列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getExportLogList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "页码（严格整数字面量，可带 +，禁小数/科学计数；缺失/非法/<1 → 422「分页参数错误」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(description = "每页条数（严格整数字面量；1-50；缺失/非法/<1/>50 → 422「每页最多查询50条数据」）",
+					required = true, example = "10", schema = @Schema(type = "string"))
+					@RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> user =
 				(Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
