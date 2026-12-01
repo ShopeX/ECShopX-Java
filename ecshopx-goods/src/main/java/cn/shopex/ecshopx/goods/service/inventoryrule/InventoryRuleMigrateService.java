@@ -246,7 +246,9 @@ public class InventoryRuleMigrateService {
 		rule.setIsAllItems(false);
 		rule.setOnlineStoreEnabled(onlineStoreOnly);
 		rule.setOnlineWarehouseEnabled(!onlineStoreOnly);
-		rule.setOnlinePriority(InventoryRuleOverride.PRIORITY_STORE_FIRST);
+		// 单来源线上：与 save 口径一致——仅门店清空优先级；仅仓库用 warehouse_first 避免回显误解
+		rule.setOnlinePriority(
+				onlineStoreOnly ? null : InventoryRuleOverride.PRIORITY_WAREHOUSE_FIRST);
 		rule.setOfflineStoreEnabled(true);
 		rule.setOfflineWarehouseEnabled(offlineWarehouse);
 		rule.setConfigVersion(1L);
