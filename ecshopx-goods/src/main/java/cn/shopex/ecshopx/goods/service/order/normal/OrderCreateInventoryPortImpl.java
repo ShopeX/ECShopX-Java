@@ -102,9 +102,14 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 				ok = legacyMinusStore(
 						companyId, itemId, num, distributorId, isTotalStore, supplierId, receiptType);
 			} else if (shopadminOrder) {
-				// ECX-11190/F-236：店务/POS 线下行走线下规则（固定门店→仓库，仓库开关控制）
+				// ECX-11190/F-236：收银仅门店；立即买（fastbuy）仅仓，不跨池
+				boolean shopadminFastBuy = isShopadminFastBuy(pr, od);
 				OnlineRuleInventoryService.DeductResult split =
-						onlineRuleInventoryService.deductByOfflineRule(companyId, itemId, distributorId, num);
+						shopadminFastBuy
+								? onlineRuleInventoryService.deductByOfflineWarehouseOnly(
+										companyId, itemId, distributorId, num)
+								: onlineRuleInventoryService.deductByOfflineStoreOnly(
+										companyId, itemId, distributorId, num);
 				if (split == null || !split.ok()) {
 					ok = false;
 				} else {
@@ -273,6 +278,14 @@ public class OrderCreateInventoryPortImpl implements OrderCreateInventoryPort {
 			seckillUserBuysStoreService.setUserBuysStore(activityId, companyId, userId, itemId, store, price);
 		}
 	}
+
+		/** 店务立即买：与 format 的 uses_platform_item_stock 一致。 */
+		private static boolean isShopadminFastBuy(Map<String, Object> pr, Map<String, Object> od) {
+			if ("fastbuy".equals(stringVal(pr.get("cart_type")))) {
+				return true;
+			}
+			return truthyUsesPlatformItemStock(od.get("uses_platform_item_stock"));
+		}
 
 		/** 店务/POS：params.order_type=normal_shopadmin，或 order_class=shopadmin。 */
 		private static boolean isShopadminOrder(Map<String, Object> pr, Map<String, Object> od) {

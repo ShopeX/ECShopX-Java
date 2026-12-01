@@ -59,8 +59,11 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 				.when(onlineRuleInventoryService.deductByRule(anyLong(), anyLong(), anyLong(), anyInt()))
 				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 1, 0));
 		org.mockito.Mockito.lenient()
-				.when(onlineRuleInventoryService.deductByOfflineRule(anyLong(), anyLong(), anyLong(), anyInt()))
+				.when(onlineRuleInventoryService.deductByOfflineStoreOnly(anyLong(), anyLong(), anyLong(), anyInt()))
 				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 1, 0));
+		org.mockito.Mockito.lenient()
+				.when(onlineRuleInventoryService.deductByOfflineWarehouseOnly(anyLong(), anyLong(), anyLong(), anyInt()))
+				.thenReturn(new OnlineRuleInventoryService.DeductResult(true, 0, 1));
 	}
 
 	@Test
@@ -153,8 +156,33 @@ class OrderCreateInventoryPortImplLimitedBuyTest {
 		p.setOrderData(od);
 		port.minusStores(p);
 
-		verify(onlineRuleInventoryService).deductByOfflineRule(1L, 1L, 10004L, 2);
+		verify(onlineRuleInventoryService).deductByOfflineStoreOnly(1L, 1L, 10004L, 2);
+		verify(onlineRuleInventoryService, never()).deductByOfflineWarehouseOnly(anyLong(), anyLong(), anyLong(), anyInt());
 		verify(onlineRuleInventoryService, never()).deductByRule(anyLong(), anyLong(), anyLong(), anyInt());
+	}
+
+	@Test
+	void minusStores_shopadminFastBuy_usesOfflineWarehouseOnly() {
+		Map<String, Object> item = new LinkedHashMap<>();
+		item.put("item_id", 1L);
+		item.put("num", 2);
+		item.put("distributor_id", 10004L);
+
+		Map<String, Object> od = new LinkedHashMap<>();
+		od.put("company_id", 1L);
+		od.put("order_type", "normal");
+		od.put("order_class", "shopadmin");
+		od.put("receipt_type", "logistics");
+		od.put("uses_platform_item_stock", 1);
+		od.put("items", List.of(item));
+
+		NormalOrderCreateParams p = new NormalOrderCreateParams();
+		p.getParams().put("cart_type", "fastbuy");
+		p.setOrderData(od);
+		port.minusStores(p);
+
+		verify(onlineRuleInventoryService).deductByOfflineWarehouseOnly(1L, 1L, 10004L, 2);
+		verify(onlineRuleInventoryService, never()).deductByOfflineStoreOnly(anyLong(), anyLong(), anyLong(), anyInt());
 	}
 
 	@Test

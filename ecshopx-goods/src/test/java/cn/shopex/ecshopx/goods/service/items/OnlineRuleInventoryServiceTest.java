@@ -367,20 +367,38 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
-	@DisplayName("F-236 AC-001：线下仓库开启、门店不足 → 先门店后仓库跨池分摊")
-	void deduct_offline_dualSource_splitAcrossPools() {
+	@DisplayName("F-236：店务收银仅门店，规则开仓也不跨仓")
+	void deduct_offline_storeOnly_neverTouchesWarehouse() {
 		stock(3L, 10L);
 		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
-		stubIncr(STORE_KEY, -4L, -1L);
-		stubIncr(WAREHOUSE_KEY, -1L, 9L);
+		when(itemStoreService.minusItemStore(ITEM, 3, DISTRIBUTOR, true, COMPANY)).thenReturn(true);
 
-		OnlineRuleInventoryService.DeductResult out = service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 4);
+		OnlineRuleInventoryService.DeductResult out =
+				service.deductByOfflineStoreOnly(COMPANY, ITEM, DISTRIBUTOR, 3);
 
 		assertEquals(true, out.ok());
 		assertEquals(3, out.storePool());
-		assertEquals(1, out.warehousePool());
-		verify(valueOperations).increment(STORE_KEY, 1L);
+		assertEquals(0, out.warehousePool());
+		verify(valueOperations, never()).increment(eq(WAREHOUSE_KEY), anyLong());
+		when(itemStoreService.minusItemStore(ITEM, 4, DISTRIBUTOR, true, COMPANY)).thenReturn(false);
+		assertNull(service.deductByOfflineStoreOnly(COMPANY, ITEM, DISTRIBUTOR, 4));
+	}
+
+	@Test
+	@DisplayName("F-236：店务立即买仅扣总部仓")
+	void deduct_offline_warehouseOnly() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
+		when(itemStoreService.minusItemStore(ITEM, 2, 0L, false, COMPANY)).thenReturn(true);
+
+		OnlineRuleInventoryService.DeductResult out =
+				service.deductByOfflineWarehouseOnly(COMPANY, ITEM, DISTRIBUTOR, 2);
+
+		assertEquals(true, out.ok());
+		assertEquals(0, out.storePool());
+		assertEquals(2, out.warehousePool());
+		verify(itemStoreService, never()).minusItemStore(ITEM, 2, DISTRIBUTOR, true, COMPANY);
 	}
 
 	@Test
@@ -395,16 +413,14 @@ class OnlineRuleInventoryServiceTest {
 	}
 
 	@Test
-	@DisplayName("F-236 AC-004：门店和仓库均为 0 → 双来源两段式失败")
+	@DisplayName("F-236 AC-004：门店 0 → 收银扣减失败（不跨仓）")
 	void deduct_offline_bothZero_fails() {
 		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DISTRIBUTOR, ITEM))
 				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_CUSTOM));
-		stubIncr(STORE_KEY, -1L, -1L);
-		stubIncr(WAREHOUSE_KEY, -1L, -1L);
+		when(itemStoreService.minusItemStore(ITEM, 1, DISTRIBUTOR, true, COMPANY)).thenReturn(false);
 
-		assertNull(service.deductByOfflineRule(COMPANY, ITEM, DISTRIBUTOR, 1));
-		verify(valueOperations).increment(STORE_KEY, 1L);
-		verify(valueOperations).increment(WAREHOUSE_KEY, 1L);
+		assertNull(service.deductByOfflineStoreOnly(COMPANY, ITEM, DISTRIBUTOR, 1));
+		verify(valueOperations, never()).increment(eq(WAREHOUSE_KEY), anyLong());
 	}
 
 	@Test

@@ -345,10 +345,9 @@ public class OnlineRuleInventoryService {
 	}
 
 	/**
-	 * 线下规则感知扣减（ECX-11190/F-236）：门店库存恒开、优先级固定门店→仓库；
-	 * 仓库开关开启时双来源两段式（先门店后仓库），关闭时仅门店池。返回分摊；不足返回 null。
+	 * 店务/POS 收银加购扣减：仅门店池，不跨仓（与加购校验一致）。
 	 */
-	public DeductResult deductByOfflineRule(long companyId, long itemId, long distributorId, int need) {
+	public DeductResult deductByOfflineStoreOnly(long companyId, long itemId, long distributorId, int need) {
 		if (need <= 0) {
 			return new DeductResult(true, 0, 0);
 		}
@@ -357,9 +356,20 @@ public class OnlineRuleInventoryService {
 					companyId, "pos", "store", "no_distributor", distributorId, itemId);
 			return null;
 		}
-		EffectiveSource src;
 		try {
-			src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+			EffectiveSource src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+			if (!src.storeEnabled()) {
+				observability.deductFail(
+						companyId, "pos", "store", "no_source", distributorId, itemId);
+				return null;
+			}
+			boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
+			if (!ok) {
+				observability.deductFail(
+						companyId, "pos", "store", "insufficient", distributorId, itemId);
+				return null;
+			}
+			return new DeductResult(true, need, 0);
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
@@ -367,31 +377,46 @@ public class OnlineRuleInventoryService {
 					companyId, "pos", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
+	}
+
+	/**
+	 * 店务/POS 立即购买扣减：仅总部仓库池（items.store），须线下仓库规则开启（与 fastbuy 校验一致）。
+	 */
+	public DeductResult deductByOfflineWarehouseOnly(long companyId, long itemId, long distributorId, int need) {
+		if (need <= 0) {
+			return new DeductResult(true, 0, 0);
+		}
+		if (distributorId <= 0L) {
+			observability.deductFail(
+					companyId, "pos", "warehouse", "no_distributor", distributorId, itemId);
+			return null;
+		}
 		try {
-			if (!src.storeEnabled()) {
+			EffectiveSource src = inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
+			if (!src.offlineWarehouseSellable()) {
 				observability.deductFail(
-						companyId, "pos", "store", "no_source", distributorId, itemId);
+						companyId, "pos", "warehouse", "no_source", distributorId, itemId);
 				return null;
 			}
-			DeductResult out;
-			if (src.isDualSource()) {
-				out = deductDualSource(companyId, itemId, distributorId, need, true);
-			} else {
-				boolean ok = itemStoreService.minusItemStore(itemId, need, distributorId, true, companyId);
-				out = ok ? new DeductResult(true, need, 0) : null;
-			}
-			if (out == null) {
+			boolean ok = itemStoreService.minusItemStore(itemId, need, 0L, false, companyId);
+			if (!ok) {
 				observability.deductFail(
-						companyId, "pos", "store", "insufficient", distributorId, itemId);
+						companyId, "pos", "warehouse", "insufficient", distributorId, itemId);
+				return null;
 			}
-			return out;
+			return new DeductResult(true, 0, need);
 		} catch (ResourceException ex) {
 			throw ex;
 		} catch (RuntimeException ex) {
-			observability.deductFail(
+			observability.ruleReadFail(
 					companyId, "pos", "unknown", reasonOf(ex), distributorId, itemId);
 			throw unavailable();
 		}
+	}
+
+	/** 兼容旧调用：等价 {@link #deductByOfflineStoreOnly}（店务不再跨池扣仓）。 */
+	public DeductResult deductByOfflineRule(long companyId, long itemId, long distributorId, int need) {
+		return deductByOfflineStoreOnly(companyId, itemId, distributorId, need);
 	}
 
 	private ResourceException unavailable() {

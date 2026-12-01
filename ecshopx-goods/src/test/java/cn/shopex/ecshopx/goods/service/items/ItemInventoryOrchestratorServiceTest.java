@@ -2,6 +2,10 @@ package cn.shopex.ecshopx.goods.service.items;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -88,5 +92,15 @@ class ItemInventoryOrchestratorServiceTest {
 		assertTrue(service.minusItemStore(ctx, 1));
 
 		verify(itemStoreService).minusItemStore(eq(16L), eq(1), eq(0L), eq(false), eq(1L));
+	}
+
+	@Test
+	@DisplayName("立即买取消：store_pool_num=0 且 is_total_store → 分池仅回仓")
+	void restore_warehouseOnlyFastBuy_usesSplit() {
+		ItemInventoryLineContext ctx =
+				ItemInventoryLineContext.of(1L, 16L, 0L, 3008L, true, "logistics", 0L, 0);
+		service.restoreItemStore(ctx, 2);
+		verify(onlineRuleInventoryService).restoreBySplit(1L, 16L, 3008L, 0, 2);
+		verify(itemStoreService, never()).minusItemStore(anyLong(), anyInt(), anyLong(), anyBoolean(), anyLong());
 	}
 }

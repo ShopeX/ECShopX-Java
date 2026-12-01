@@ -62,18 +62,25 @@ public class ItemInventoryOrchestratorService {
 		};
 	}
 
-	/** 返还库存；{@code restoreQty} 为正。规则双来源单（storePoolNum>0）按分池回补，
-	 *  其余按与扣减相同的目标池判定（规则变更不回写历史订单，F-237 AC-004）。 */
+	/** 返还库存；{@code restoreQty} 为正。规则分摊单按 {@code store_pool_num} 分池回补；
+	 *  立即买/总部仓单（store_pool_num=0 且 is_total_store）仅回补 items 池（F-237 AC-004）。 */
 	public void restoreItemStore(ItemInventoryLineContext ctx, int restoreQty) {
 		if (ctx == null || ctx.itemId() <= 0L || restoreQty <= 0) {
 			return;
 		}
-		if (ctx.storePoolNum() > 0) {
+		if (shouldRestoreBySplit(ctx)) {
 			onlineRuleInventoryService.restoreBySplit(
 					ctx.companyId(), ctx.itemId(), ctx.distributorId(), ctx.storePoolNum(), restoreQty);
 			return;
 		}
 		minusItemStore(ctx, -restoreQty);
+	}
+
+	private static boolean shouldRestoreBySplit(ItemInventoryLineContext ctx) {
+		if (ctx.storePoolNum() > 0) {
+			return true;
+		}
+		return ctx.storePoolNum() == 0 && ctx.isTotalStore() && ctx.distributorId() > 0L;
 	}
 
 	private boolean minusSupplier(ItemInventoryLineContext ctx, int num) {
