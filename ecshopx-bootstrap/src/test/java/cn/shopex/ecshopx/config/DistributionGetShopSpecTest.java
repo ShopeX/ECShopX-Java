@@ -39,6 +39,7 @@ import cn.shopex.ecshopx.distribution.service.DistributorMenuPermissionService;
 import cn.shopex.ecshopx.distribution.service.DistributorPaymentSubjectRequestGate;
 import cn.shopex.ecshopx.distribution.service.DistributorPaymentSubjectService;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateOrchestrator;
+import cn.shopex.ecshopx.distribution.service.DistributorBatchStatusService;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateParamNormalizer;
 import cn.shopex.ecshopx.distribution.service.DistributorUpdateRequestGate;
 import cn.shopex.ecshopx.distribution.service.DistributorWxaCodeOrchestrator;
@@ -97,6 +98,7 @@ class DistributionGetShopSpecTest {
 					Mockito.mock(DistributorUpdateRequestGate.class),
 					Mockito.mock(DistributorUpdateParamNormalizer.class),
 					Mockito.mock(DistributorUpdateOrchestrator.class),
+					Mockito.mock(DistributorBatchStatusService.class),
 					Mockito.mock(DistributorPaymentSubjectRequestGate.class),
 					Mockito.mock(DistributorPaymentSubjectService.class),
 					Mockito.mock(DistributorInfoResolveService.class),
