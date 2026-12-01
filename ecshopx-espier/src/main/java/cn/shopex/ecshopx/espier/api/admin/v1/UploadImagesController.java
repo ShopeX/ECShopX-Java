@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageCatEditSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveSuccessEnvelopeDoc;
@@ -321,11 +324,126 @@ public class UploadImagesController {
 		return respondEspierImageUrl(request, images, effectiveFileType, effectiveGroup);
 	}
 
+	@Operation(
+			summary = "添加图片分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_type/operator_id/merchant_id 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」；supplier → supplier_id=operator_id，merchant → merchant_id=JWT merchant_id）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（body 覆盖；company_id 键被忽略）。"
+							+ "**创建或更新双语义**：image_cat_id 非 0 → 更新模式（行按 id+company_id+parent_id 过滤，键缺失按 IS NULL；不存在 → 422「分类Id为{id}不存在」）；"
+							+ "0/缺失 → 新建（非 0 parent_id 的父分类必须存在，否则 422「父分类id为{id}不存在」；path=父path+父id+\",\"，顶级 \",\"）。"
+							+ "image_cat_name 必填 ≤20 字符；parent_id 可选有限整数（禁小数）；sort 可选严格整数（仅非 0 生效，新建缺省 0）；image_type 仅新建读取。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为分类记录（12 键）。"
+							+ "副作用：INSERT 或 UPDATE espier_uploadimages_cat。"
+							+ "@Activated(espier.image.cat.edit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.image.cat.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "添加/更新图片分类入参（@FlexibleBody；image_cat_name 必填；image_cat_id 非 0 走更新）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierImageCatEditBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "create",
+														summary = "新建顶级分类",
+														value = "{\"image_cat_name\":\"商品图\",\"parent_id\":0,\"image_type\":\"item\",\"sort\":1}"),
+												@ExampleObject(
+														name = "update",
+														summary = "更新分类（image_cat_id 非 0）",
+														value = "{\"image_cat_id\":1,\"image_cat_name\":\"商品主图\",\"parent_id\":0}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为分类记录（12 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 文件夹名称必填 /"
+								+ " 文件夹名称不能超过20个字符 / 父级分类格式不正确 / 排序必须是整数 / 分类ID格式不正确 / 分类Id为{id}不存在 / 父分类id为{id}不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierImageCatEditSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierImageCatEditActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 为分类记录 12 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"image_cat_id\":1,\"company_id\":1,"
+															+ "\"image_cat_name\":\"商品图\",\"parent_id\":0,\"image_type\":\"item\",\"path\":\",\","
+															+ "\"sort\":1,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"supplier_id\":0,\"distributor_id\":0,\"merchant_id\":0}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "更新目标分类不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分类Id为1不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "分类名称校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"文件夹名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.image.cat.edit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.image.cat.edit")
 	@PostMapping(value = "/image/cat", name = "添加图片分类")
 	public ResponseEntity<ApiResult<Map<String, Object>>> editImageCat(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
