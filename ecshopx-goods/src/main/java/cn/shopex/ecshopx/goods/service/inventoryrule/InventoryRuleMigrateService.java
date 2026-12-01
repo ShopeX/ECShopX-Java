@@ -28,7 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 库存规则历史数据迁移（按门店聚合；产品维度 SPU goods_id）。 */
+/** 库存规则历史数据迁移（按门店聚合；产品维度 SPU goods_id；供应商 SPU 与 save 一致不迁入）。 */
 @Slf4j
 @Service
 public class InventoryRuleMigrateService {
@@ -169,7 +169,7 @@ public class InventoryRuleMigrateService {
 				if (di.getIsTotalStore() == null) {
 					continue;
 				}
-				Long goodsId = goodsIdForItem(companyId, di.getItemId());
+				Long goodsId = resolveGoodsIdForMigrate(companyId, di.getItemId());
 				if (goodsId == null) {
 					skipped++;
 					continue;
@@ -209,9 +209,11 @@ public class InventoryRuleMigrateService {
 			if (distributorWarehouseOn) {
 				Set<Long> allGoods = new LinkedHashSet<>();
 				for (DistributorItems di : entry.getValue()) {
-					Long goodsId = goodsIdForItem(companyId, di.getItemId());
+					Long goodsId = resolveGoodsIdForMigrate(companyId, di.getItemId());
 					if (goodsId != null) {
 						allGoods.add(goodsId);
+					} else {
+						skipped++;
 					}
 				}
 				if (!allGoods.isEmpty()) {
@@ -259,6 +261,14 @@ public class InventoryRuleMigrateService {
 		int linked = 0;
 		for (Long goodsId : goodsIds) {
 			if (goodsId == null || goodsId <= 0L) {
+				continue;
+			}
+			if (isSupplierGoods(companyId, goodsId)) {
+				log.info(
+						"[inventory-rule-migrate] supplier goods skipped companyId={} distributorId={} goodsId={}",
+						companyId,
+						distributorId,
+						goodsId);
 				continue;
 			}
 			if (scopeConflict(companyId, rule.getId(), distributorId, goodsId)) {
@@ -351,6 +361,25 @@ public class InventoryRuleMigrateService {
 			return null;
 		}
 		return row.getGoodsId();
+	}
+
+	/** 解析可迁入 SPU；缺失或供应商商品返回 null（与 {@link InventoryRuleOverrideService} save 口径一致）。 */
+	private Long resolveGoodsIdForMigrate(long companyId, long itemId) {
+		Long goodsId = goodsIdForItem(companyId, itemId);
+		if (goodsId == null) {
+			return null;
+		}
+		return isSupplierGoods(companyId, goodsId) ? null : goodsId;
+	}
+
+	/** 任一下游 SKU {@code supplier_item_id>0} 视为供应商 SPU。 */
+	private boolean isSupplierGoods(long companyId, long goodsId) {
+		Long supplier = itemsMapper.selectCount(
+				new LambdaQueryWrapper<Items>()
+						.eq(Items::getCompanyId, companyId)
+						.eq(Items::getGoodsId, goodsId)
+						.gt(Items::getSupplierItemId, 0));
+		return supplier != null && supplier > 0L;
 	}
 
 	private void ensureDistributorRel(long companyId, long ruleId, long distributorId, int now) {

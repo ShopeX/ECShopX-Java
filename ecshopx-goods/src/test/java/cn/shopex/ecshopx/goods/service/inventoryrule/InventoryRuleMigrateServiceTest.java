@@ -137,6 +137,7 @@ class InventoryRuleMigrateServiceTest {
 					return 1;
 				});
 		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(itemsMapper.selectCount(any())).thenReturn(0L);
 		when(migrateLogMapper.selectOne(any())).thenReturn(null);
 		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
@@ -181,6 +182,7 @@ class InventoryRuleMigrateServiceTest {
 					return 1;
 				});
 		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(itemsMapper.selectCount(any())).thenReturn(0L);
 		when(migrateLogMapper.selectOne(any())).thenReturn(null);
 		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
@@ -205,6 +207,7 @@ class InventoryRuleMigrateServiceTest {
 		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(di(12L, 1001L, false)));
 		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
 		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(itemsMapper.selectCount(any())).thenReturn(0L);
 		when(migrateLogMapper.selectOne(any())).thenReturn(null);
 		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
@@ -240,6 +243,31 @@ class InventoryRuleMigrateServiceTest {
 	}
 
 	@Test
+	@DisplayName("供应商 SPU 不迁入覆盖规则（与 save 一致）")
+	void migrate_supplierGoods_skipped() {
+		when(distributorMapper.selectList(any())).thenReturn(List.of(distributor(11L, false)));
+		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(di(11L, 1001L, false)));
+		when(distributorMapper.selectById(11L)).thenReturn(distributor(11L, false));
+		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
+		when(inventoryRuleGlobalMapper.insert(any(InventoryRuleGlobal.class)))
+				.thenAnswer(inv -> {
+					inv.getArgument(0, InventoryRuleGlobal.class).setId(7L);
+					return 1;
+				});
+		when(itemsMapper.selectOne(any())).thenReturn(itemSku(1001L, 501L));
+		when(itemsMapper.selectCount(any())).thenReturn(1L);
+		when(migrateLogMapper.selectOne(any())).thenReturn(null);
+		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
+
+		InventoryRuleMigrateLog out = service.migrateCompany(100L);
+
+		assertEquals("success", out.getStatus());
+		assertEquals(1, out.getSkippedCount());
+		verify(overrideMapper, never()).insert(any(InventoryRuleOverride.class));
+		verify(overrideGoodsMapper, never()).insert(any(InventoryRuleOverrideGoods.class));
+	}
+
+	@Test
 	@DisplayName("AC-003：隐式 (门店,SPU) 已被占用 → 跳过该产品不阻断")
 	void migrate_scopeConflict_skips() {
 		when(distributorMapper.selectList(any())).thenReturn(List.of(distributor(11L, false)));
@@ -248,6 +276,7 @@ class InventoryRuleMigrateServiceTest {
 		when(distributorMapper.selectById(11L)).thenReturn(distributor(11L, false));
 		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
 		when(itemsMapper.selectOne(any())).thenReturn(itemSku(1001L, 501L));
+		when(itemsMapper.selectCount(any())).thenReturn(0L);
 		when(migrateLogMapper.selectOne(any())).thenReturn(null);
 		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(20L)));
