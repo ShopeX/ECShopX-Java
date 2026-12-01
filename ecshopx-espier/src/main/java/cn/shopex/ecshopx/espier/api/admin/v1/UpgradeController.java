@@ -24,10 +24,23 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemAgreementRateLimitDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemAgreementSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeAgreementQueryService;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeExecuteService;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeRollbackService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,6 +52,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 		unauthorized = true,
 		notFound = true)
+@Tag(name = "管理端-系统升级", description = "安装协议/版本检测/升级/回滚/更新日志（espier system upgrade）")
 @RestController("espierAdminV1Upgrade")
 @RequestMapping("/api/v1/espier/system")
 public class UpgradeController {
@@ -108,6 +122,74 @@ public class UpgradeController {
 		return ResponseEntity.ok(ApiResult.ok(upgradeAgreementQueryService.changelog()));
 	}
 
+	@Operation(
+			summary = "获取安装协议",
+			description =
+					"**鉴权面：公开/匿名**（安装向导读取）：方法/类均无 @AdminAuth（AdminAuthInterceptor 无注解即放行），"
+							+ "OperatorJwtAuthenticationFilter.shouldNotFilter 显式豁免本路径，无需 Authorization；无 @Activated 菜单校验。"
+							+ "security 置空覆盖 admin 分组默认 AdminBearer（仅文档，不改运行期鉴权）。"
+							+ "**专属 IP 限流**：EspierAgreementRateLimitInterceptor 按 IP（X-Forwarded-For 首段，缺失用 remoteAddr）"
+							+ "Redis 计数 1 分钟窗口，>30 次 → 真实 HTTP 429 扁平 body {message:\"Too Many Attempts.\",status_code:429}。"
+							+ "无请求字段。副作用：第三方调用 shopex-usercenter 协议接口（POST form timestamp+sign，MD5 签名）+ Redis 限流计数；无写库。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：usercenter data.agreement 节点原样透传（8 键："
+							+ "agreement_id/agreement_type/content/intro/name/version/created_at/updated_at；content 为 HTML 实体编码文本，"
+							+ "日期时间为字符串非 epoch）；远端 body 空/非 JSON/data 非对象/agreement 缺失或 null → **空数组 []**（仍 code=200）。"
+							+ "本路径不抛业务异常；RestTemplate 网络/HTTP 异常未捕获 → 真实 500 标准 ApiResult。",
+			operationId = "espier.system.agreement")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为 agreement 透传对象（8 键）；"
+								+ "远端缺失/解析失败 → data=[]（仍 code=200，不报错）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierSystemAgreementSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "协议对象（content 为 HTML 实体编码长文本，此处截断示意）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"agreement_id\":105,\"agreement_type\":1,"
+															+ "\"content\":\"&lt;p class=&quot;MsoNormal&quot;&gt;……&lt;/p&gt;\","
+															+ "\"intro\":\"软件产品协议\",\"name\":\"软件产品协议\",\"version\":\"20220410220432\","
+															+ "\"created_at\":\"2022-03-23 14:48:48\",\"updated_at\":\"2022-04-10 22:04:32\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "远端 body 空/非 JSON/agreement 缺失（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "429",
+				description =
+						"真实 HTTP 429（专属 EspierAgreementRateLimitInterceptor）：同一 IP（X-Forwarded-For 首段或 remoteAddr）"
+								+ "1 分钟内超过 30 次 → 扁平 body（无 data 嵌套），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierSystemAgreementRateLimitDoc.class),
+								examples =
+										@ExampleObject(
+												name = "rate-limit",
+												value = "{\"message\":\"Too Many Attempts.\",\"status_code\":429}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；usercenter 网络/HTTP 异常（RestClientException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(name = "X-Forwarded-For", in = ParameterIn.HEADER,
+			description = "代理链 IP（可选；限流取首段作为计数 IP，缺失时用 remoteAddr）",
+			required = false, example = "203.0.113.10", schema = @Schema(type = "string"))
+	@SecurityRequirements
 	@PostMapping(value = "/agreement", name = "获取安装协议")
 	public ResponseEntity<ApiResult<Object>> getAgreement() {
 		return ResponseEntity.ok(ApiResult.ok(upgradeAgreementQueryService.getAgreement()));
