@@ -26,9 +26,25 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.memberprice.MemberPriceListQueryService;
 import cn.shopex.ecshopx.goods.service.memberprice.MemberPriceSaveService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -47,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-会员价", description = "商品会员价列表与保存（goods memberprice）")
 @RestController("goodsAdminV1MemberPrice")
 @RequestMapping("/api/v1/goods/memberprice")
 public class MemberPriceController {
@@ -79,10 +96,138 @@ public class MemberPriceController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "会员价列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "路径 item_id：空白/非数字/<1 → 包装 422「商品ID无效」；company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "本公司行不存在 → 包装 422「商品获取失败」。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
+							+ "（类级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
+							+ "@Activated(goods.items.detail，与商品详情共用别名) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "多规格（nospec false/0）按 default_item_id=item_id 取全部 SKU；单规格按 item_id；不分页。"
+							+ "行 = toRow 标准行 + default_item_id 归一（缺省/null/0/非数字 → item_id）+ 富化（tagList/distributor_name/operator_name/supplier_name/"
+							+ "commission_ratio/itemMainCatName/item_cat_id/itemCatName/promotion_activity/activity_price/type_labels/多语言 item_name・brief・intro）"
+							+ "+ 药品条件键 + item_spec/item_spec_desc + memberGrade（vipGrade/grade 两桶，动态键为等级 ID 字符串，"
+							+ "cell 键 vip_grade_id/grade_name[/lv_type]/mprice；mprice 缺省 \"\"，已配置会员价由 mprice JSON 回填）；见 GoodsMemberPriceListRow。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}**。只读，无写库。",
+			operationId = "goods.member.price.list",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, description = "语言标签（可选；多语言覆盖 item_name/brief/intro；缺省回落 Accept-Language/zh-CN）", example = "zh-CN"),
+				@Parameter(name = "Accept-Language", in = ParameterIn.HEADER, description = "语言回落（可选；query country_code 缺失时生效）", example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={total_count,list}（行含 memberGrade）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsMemberPriceListSuccessEnvelopeDoc.class,
+													GoodsMemberPriceListBizFailEnvelopeDoc.class,
+													GoodsMemberPriceListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（行仅示意部分键，全量见 GoodsMemberPriceListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,"
+															+ "\"list\":[{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"price\":10000,"
+															+ "\"store\":100,\"nospec\":true,\"default_item_id\":101,\"item_type\":\"normal\","
+															+ "\"item_spec\":[],\"item_spec_desc\":\"\",\"tagList\":[],\"type_labels\":[],"
+															+ "\"memberGrade\":{\"vipGrade\":{\"1\":{\"vip_grade_id\":1,\"grade_name\":\"VIP1\",\"lv_type\":1,\"mprice\":\"9000\"}},"
+															+ "\"grade\":{\"2\":{\"vip_grade_id\":2,\"grade_name\":\"银卡\",\"mprice\":\"\"}}}}]}}"),
+									@ExampleObject(
+											name = "biz-item-id",
+											summary = "item_id 空白/非数字/<1（包装 422）",
+											value = "{\"data\":{\"message\":\"商品ID无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-not-exist",
+											summary = "本公司行不存在（包装 422）",
+											value = "{\"data\":{\"message\":\"商品获取失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，类级 unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.detail")
 	@GetMapping(value = "/{item_id}", name = "会员价列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getMemberPriceList(HttpServletRequest request,
-			@PathVariable("item_id") String itemIdStr) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getMemberPriceList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "商品 ID（必填；≥1 整数；空白/非数字/<1 → 包装 422「商品ID无效」；多规格按 default_item_id 取全部 SKU）", example = "101")
+					@PathVariable("item_id") String itemIdStr) {
 		String t = itemIdStr == null ? "" : itemIdStr.trim();
 		if (!StringUtils.hasText(t)) {
 			throw new BadRequestException("商品ID无效");
