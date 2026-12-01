@@ -55,6 +55,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldSettingSaveSu
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -87,9 +89,119 @@ public class ConfigRequestFieldsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取配置的请求字段列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（extractCompanyIdAllowingZero 允许 0，不抛 403）。"
+							+ "query 参数（经 request 读取）：module_type 选模块（缺省 1=会员个人信息，2=团长信息）；id 可选过滤（缺省 -1 不过滤，空白 → 0）；"
+							+ "page 缺省 1；page_size 缺省 10（>0 分页，否则全部）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count + list（字段行 24 键，按 id DESC，含多语言切片）。"
+							+ "副作用：checkIsNeedInit 可能初始化默认字段（写库）+ 只读分页查询；handleData 解析失败 → 422「配置字段数据解析失败」。"
+							+ "@Activated(espier.config.request_fields.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.config.request_fields.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（字段行 24 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（配置字段数据解析失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierRequestFieldsListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierRequestFieldsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data.total_count + list）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"company_id\":1,\"distributor_id\":0,\"module_type\":1,\"label\":\"手机号\","
+															+ "\"key_name\":\"mobile\",\"is_preset\":1,\"is_open\":1,\"is_required\":1,\"is_edit\":1,"
+															+ "\"field_type\":6,\"validate_condition\":[],\"alert_required_message\":\"请填写手机号\","
+															+ "\"alert_validate_message\":\"手机号格式不正确\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"field_type_desc\":\"手机号\",\"range\":[],\"radio_list\":[],\"created_desc\":\"2023-11-15 06:13:20\","
+															+ "\"updated_desc\":\"2023-11-15 06:13:20\",\"is_must_start_required\":1,\"is_default\":1,"
+															+ "\"module_type_desc\":\"会员个人信息\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-parse",
+											summary = "配置字段数据解析失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"配置字段数据解析失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.config.request_fields.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "module_type", required = false,
+			description = "模块类型（缺省 1=会员个人信息，2=社区团购团长信息）",
+			schema = @Schema(type = "integer", format = "int32", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "id", required = false,
+			description = "字段主键 ID 过滤（可选；缺省不过滤，空白 → 0；钳位 int）",
+			schema = @Schema(type = "integer", format = "int32"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1）",
+			schema = @Schema(type = "integer", format = "int32", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+			description = "每页条数（缺省 10；>0 分页，否则全部）",
+			schema = @Schema(type = "integer", format = "int32", defaultValue = "10"), example = "10")
 	@Activated(routeAlias = "espier.config.request_fields.get")
 	@GetMapping(value = "/request_fields", name = "获取配置的请求字段列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> list(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> list(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 
