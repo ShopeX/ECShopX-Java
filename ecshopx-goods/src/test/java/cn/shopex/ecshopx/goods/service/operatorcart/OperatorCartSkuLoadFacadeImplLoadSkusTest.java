@@ -47,8 +47,7 @@ class OperatorCartSkuLoadFacadeImplLoadSkusTest {
 		existing.setPrice(100);
 		existing.setStore(5);
 		when(itemsMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(existing));
-		when(itemLogisticsStoreEnricher.combineEffectiveStore(eq(1L), eq(2L), eq(5), any(Items.class)))
-				.thenReturn(5);
+		when(itemLogisticsStoreEnricher.resolveLogisticsStore(eq(1L), any(Items.class))).thenReturn(0);
 
 		var rows = sut.loadSkus(1L, 2L, 0L, List.of(10L, 99L));
 

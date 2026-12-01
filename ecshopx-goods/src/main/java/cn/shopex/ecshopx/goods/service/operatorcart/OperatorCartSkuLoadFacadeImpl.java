@@ -83,9 +83,15 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			dto.setDefaultItemId(def);
 			dto.setItemName(it.getItemName());
 			dto.setUnitPriceFen(it.getPrice() != null ? it.getPrice() : 0);
-			dto.setStore(it.getStore() != null ? it.getStore() : 0);
-			dto.setStore(itemLogisticsStoreEnricher.combineEffectiveStore(
-					companyId, distributorId, dto.getStore(), it));
+			int rawStore = it.getStore() != null ? it.getStore() : 0;
+			// 店务 cartdatalist 先 load 再 replace：有门店时展示口径与加购一致，不合并 logistics
+			if (distributorId > 0L) {
+				dto.setStore(Math.max(0, rawStore));
+				dto.setLogisticsStore(Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it)));
+			} else {
+				dto.setStore(itemLogisticsStoreEnricher.combineEffectiveStore(
+						companyId, distributorId, rawStore, it));
+			}
 			dto.setSaleDisabled(false);
 			dto.setItemCategory(it.getItemCategory());
 			dto.setBrandId(it.getBrandId());
@@ -127,9 +133,18 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 				bySku.put(di.getItemId(), di);
 			}
 		}
-		Map<Long, Integer> logisticsByItem =
-				itemLogisticsStoreEnricher.mapLogisticsStoreByPlatformItemIds(companyId, ids);
+		LambdaQueryWrapper<Items> iw = new LambdaQueryWrapper<>();
+		iw.eq(Items::getCompanyId, companyId).in(Items::getItemId, ids);
+		Map<Long, Items> itemsById = itemsMapper.selectList(iw).stream()
+				.filter(it -> it.getItemId() != null)
+				.collect(Collectors.toMap(Items::getItemId, it -> it, (a, b) -> a));
 		for (OperatorCartSkuRowDto r : rows) {
+			Items it = itemsById.get(r.getItemId());
+			if (it != null) {
+				int wh = it.getStore() != null ? Math.max(0, it.getStore().intValue()) : 0;
+				r.setWarehouseStore(wh);
+				r.setLogisticsStore(Math.max(0, itemLogisticsStoreEnricher.resolveLogisticsStore(companyId, it)));
+			}
 			DistributorItems di = bySku.get(r.getItemId());
 			if (di != null && Boolean.FALSE.equals(di.getIsCanSale())) {
 				r.setSaleDisabled(true);
@@ -137,12 +152,18 @@ public class OperatorCartSkuLoadFacadeImpl implements OperatorCartSkuLoadFacade 
 			if (di != null && di.getPrice() != null && di.getPrice() > 0) {
 				r.setUnitPriceFen(di.getPrice().intValue());
 			}
-			if (di != null && di.getStore() != null) {
-				int local = di.getStore().intValue();
-				int logistics = logisticsByItem.getOrDefault(r.getItemId(), 0);
-				r.setStore(itemLogisticsStoreEnricher.combineEffectiveStore(
-						companyId, distributorId, local, logistics));
+			if (di == null) {
+				r.setStore(0);
+				r.setDistributorStore(0);
+				continue;
 			}
+			int shopStore = di.getStore() != null ? Math.max(0, di.getStore().intValue()) : 0;
+			r.setDistributorStore(shopStore);
+			if (Boolean.FALSE.equals(di.getIsCanSale())) {
+				r.setStore(0);
+				continue;
+			}
+			r.setStore(shopStore);
 		}
 		return rows;
 	}
