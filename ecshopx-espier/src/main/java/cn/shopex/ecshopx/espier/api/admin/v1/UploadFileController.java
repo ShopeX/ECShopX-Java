@@ -27,6 +27,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadErrorFileExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadErrorFileExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierUploadFileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadFileService;
 import cn.shopex.ecshopx.espier.service.upload.EspierUploadShouldQueueParser;
@@ -72,18 +75,149 @@ public class UploadFileController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "上传文件",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id/operator_id/operator_type 由 JWT 注入"
+							+ "（company_id 缺失 → 422「未登录」/「无法获取公司ID」）；supplier 操作员的 supplier_id=operator_id。"
+							+ "multipart/form-data：file 文件 part + 字段 file_type（必填，30 个注册类型）/distributor_id（缺省 0，Activated 选店属性优先）/"
+							+ "should_queue（缺省 1，仅 \"0\" 为 false，local profile 强制 false）/relation_id（缺省 0）；字段亦可以 query 传递。"
+							+ "employee_purchase_activity_items/_sort：relation_id 必填 >0（否则 400「关联id不能为空」；活动不存在 → 「内购活动不存在」），"
+							+ "distributor_id 改用 JWT 值。distributor_id 非法 → 400「distributor_id 格式错误」。"
+							+ "校验失败均 BadRequestException（类级 DINGO_400 → **HTTP 仍 200** + data.status_code=400）：file_type 必填 / 上传文件内容必填 /"
+							+ " 不支持的 file_type: {t} / 上传文件大小超出限制 / 文件读取失败 / 各处理器扩展名校验（如「活动商品信息上传只支持Excel文件格式(xlsx)」）/ "
+							+ "头部标题或Excel解析错误 / 每次最多上传500个商品...请减少后再提交 / 货号不能为空...请检查数据；存储写入失败 → 422「上传失败」。"
+							+ "**成功响应非标准 ApiResult：直接 {\"data\":result}，无 code/msg 键**，data 双形态："
+							+ "purchase_goods/discount_goods/marketing_goods 同步解析 {succ,invalid,fail}（不落上传记录；succ=模板列+DB 富化键，fail={item_bn,item_name}，invalid 恒 []）；"
+							+ "其余类型落上传记录行（handle_status=wait 等 21 键 + operator_type），should_queue=true 提交后置异步任务，否则内联异步执行。"
+							+ "副作用（事务）：同步形态只读解析 + 商品查询；异步形态写导入文件到对象存储 + INSERT 上传记录（+relation_id 回写）+ 异步任务/内联处理。"
+							+ "@Activated(espier.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "上传文件 multipart 入参（file 文件 part 与 file_type 必填；distributor_id/should_queue/relation_id 可选；字段亦可以 query 传递）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierUploadFileBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":result}（**无 code/msg 外层**）——同步形态 {succ,invalid,fail} 或上传记录行（handle_status=wait）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：400（file_type 必填 / 关联id不能为空 / 内购活动不存在 /"
+								+ " 上传文件内容必填 / 不支持的 file_type: {t} / distributor_id 格式错误 / 上传文件大小超出限制 / 文件读取失败 / 处理器扩展名校验 /"
+								+ " 头部标题或Excel解析错误 / 每次最多上传500个商品...请减少后再提交 / 货号不能为空...请检查数据）、422（未登录 / 无法获取公司ID / 上传失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierUploadFileSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierUploadFileActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-async-row",
+											summary = "异步/内联形态：上传记录行（normal_goods 等）",
+											value =
+													"{\"data\":{\"id\":\"1\",\"company_id\":\"1\",\"operator_id\":\"1\",\"supplier_id\":0,"
+															+ "\"file_name\":\"goods.xlsx\",\"file_type\":\"normal_goods\",\"file_size\":10240,"
+															+ "\"file_size_format\":\"10KB\",\"handle_status\":\"wait\",\"handle_line_num\":0,"
+															+ "\"finish_time\":null,\"finish_date\":null,\"handle_message\":null,"
+															+ "\"created\":1764500000,\"created_date\":\"2026-12-01 12:00:00\",\"updated\":1764500000,"
+															+ "\"distributor_id\":0,\"relation_id\":0,\"left_job_num\":1,\"merchant_id\":\"0\","
+															+ "\"operator_type\":\"admin\"}}"),
+									@ExampleObject(
+											name = "success-sync",
+											summary = "同步形态：purchase_goods/discount_goods/marketing_goods 解析结果",
+											value =
+													"{\"data\":{\"succ\":[{\"item_bn\":\"BN001\",\"item_name\":\"示例商品\",\"limit_num\":\"2\","
+															+ "\"limit_fee\":\"100\",\"sort\":0,\"item_id\":\"1001\",\"itemId\":\"1001\","
+															+ "\"default_item_id\":\"1001\",\"pics\":[],\"market_price\":\"1990\",\"itemName\":\"示例商品\","
+															+ "\"item_type\":\"normal\",\"nospec\":true,\"store\":100,\"price\":990}],"
+															+ "\"invalid\":[],\"fail\":[{\"item_bn\":\"BN404\",\"item_name\":\"未知商品\"}]}}"),
+									@ExampleObject(
+											name = "fail-file-type",
+											summary = "file_type 缺失（嵌入 400，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"file_type 必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-relation",
+											summary = "内购类型缺 relation_id（嵌入 400）",
+											value = "{\"data\":{\"message\":\"关联id不能为空\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-row-limit",
+											summary = "同步解析超 500 行（嵌入 400）",
+											value = "{\"data\":{\"message\":\"每次最多上传500个商品...请减少后再提交\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-storage",
+											summary = "导入文件存储写入失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"上传失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.upload】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.upload")
 	@PostMapping(
 			value = "/upload_file",
 			produces = MediaType.APPLICATION_JSON_VALUE,
 			name = "上传文件")
 	public ResponseEntity<Map<String, Object>> handleUploadFile(
-			HttpServletRequest request,
-			@RequestParam(value = "file", required = false) MultipartFile file,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(value = "file_type", required = false) String fileType,
-			@RequestParam(value = "should_queue", required = false, defaultValue = "1") String shouldQueueRaw,
-			@RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "file_type", required = false) String fileType,
+			@Parameter(hidden = true) @RequestParam(value = "should_queue", required = false, defaultValue = "1") String shouldQueueRaw,
+			@Parameter(hidden = true) @RequestParam(value = "relation_id", required = false, defaultValue = "0") String relationIdRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> user =
 				(Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
