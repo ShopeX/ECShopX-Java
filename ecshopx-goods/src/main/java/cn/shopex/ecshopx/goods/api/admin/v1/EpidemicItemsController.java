@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterExportPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsEpidemicRegisterExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.EpidemicItemsListService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterExportFacadeService;
 import cn.shopex.ecshopx.goods.service.EpidemicRegisterListService;
@@ -36,6 +38,7 @@ import cn.shopex.ecshopx.orders.repository.OrderEpidemicRegisterListFilter;
 import cn.shopex.ecshopx.orders.repository.OrderEpidemicRegisterQueryRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -313,13 +316,116 @@ public class EpidemicItemsController {
 		}
 	}
 
+	@Operation(
+			summary = "疫情登记导出",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本 Controller 无类级 @DingoResponse：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "company_id 缺失/非数字 → 真实 400「company_id 缺失或无效」；distributor_id 非数字 → 真实 400「店铺参数错误」"
+							+ "（空白串 → 0 为有效过滤值；不传 → 不按店铺过滤）。operator_id 缺失/空白/非数字 → 0（仅异步日志用）。"
+							+ "**无请求体**：过滤仅 query 参数。店铺范围：operator_type=staff 时 distributor_id 优先，否则 JWT distributor_ids IN；"
+							+ "非 staff 仅 distributor_id 精确匹配。"
+							+ "order_time_start/end 须**同时非空白**才生效；接受 Unix 秒（钳制 int 范围）/ yyyy-MM-dd HH:mm:ss / yyyy-MM-dd（Asia/Shanghai）；"
+							+ "解析失败**静默忽略**时间范围（导出路径 strict=false，不报「下单时间参数格式错误」）。"
+							+ "计数校验（真实 422）：count≤0「导出有误,暂无数据导出」；count>15000「导出有误，当前导出数据为 {count} 条，最高导出 15000 条数据」。"
+							+ "x-datapass-block 头（大小写两种拼写均读取）原值传入异步任务 payload（datapass_block），控制导出文件脱敏。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用：派发异步 CSV 导出任务（epidemic_register；payload 键 company_id/distributor_id/distributor_ids/order_time|gte/order_time|lte/datapass_block）；无同步写库。"
+							+ "@Activated(goods.epidemicRegister.export) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.epidemicRegister.export】」/「未激活」）。",
+			operationId = "goods.epidemicRegister.export",
+			parameters =
+					@Parameter(
+							name = "x-datapass-block",
+							in = ParameterIn.HEADER,
+							description = "数据脱敏开关（可选；原值透传异步导出任务；非空且非 0/false 视为开启脱敏）",
+							required = false,
+							example = "1"))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（导出任务已派发）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterExportSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "导出任务已派发",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——company_id 缺失或无效 / 店铺参数错误（distributor_id 非数字）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterExportPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-distributor",
+												value = "{\"code\":400,\"msg\":\"店铺参数错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterExportPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——导出有误,暂无数据导出（count≤0）/"
+								+ " 导出有误，当前导出数据为 {count} 条，最高导出 15000 条数据（count>15000）；"
+								+ "@Activated(goods.epidemicRegister.export) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsEpidemicRegisterExportPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-empty",
+											value = "{\"code\":422,\"msg\":\"导出有误,暂无数据导出\"}"),
+									@ExampleObject(
+											name = "fail-over-limit",
+											value = "{\"code\":422,\"msg\":\"导出有误，当前导出数据为 15001 条，最高导出 15000 条数据\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.epidemicRegister.export】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "goods.epidemicRegister.export")
 	@PostMapping(value = "/epidemicRegister/export", name = "疫情登记导出")
-	public ResponseEntity<ApiResult<Map<String, Object>>> exportEpidemicRegisterData(HttpServletRequest request,
-			@RequestParam(name = "order_time_start", required = false) String orderTimeStart,
-			@RequestParam(name = "order_time_end", required = false) String orderTimeEnd,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> exportEpidemicRegisterData(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "下单时间起（可选；须与 order_time_end 同时非空白才生效；Unix 秒 / yyyy-MM-dd HH:mm:ss / yyyy-MM-dd，Asia/Shanghai；解析失败静默忽略）",
+					required = false, example = "2026-01-01 00:00:00")
+					@RequestParam(name = "order_time_start", required = false) String orderTimeStart,
+			@Parameter(description = "下单时间止（可选；须与 order_time_start 同时非空白才生效；格式同 order_time_start）",
+					required = false, example = "2026-01-31")
+					@RequestParam(name = "order_time_end", required = false) String orderTimeEnd,
+			@Parameter(description = "店铺 ID（可选；不传 → 不按店铺过滤（staff 回落 JWT distributor_ids）；空白串 → 0 精确匹配；非数字 → 真实 400「店铺参数错误」）",
+					required = false, example = "0")
+					@RequestParam(name = "distributor_id", required = false) String distributorIdRaw) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
