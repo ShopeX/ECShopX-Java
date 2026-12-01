@@ -57,6 +57,9 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageUploadTokenSuccessEn
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadTokenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
@@ -281,11 +284,136 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(token));
 	}
 
+	@Operation(
+			summary = "获取云存储上传token",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query/form 双通道（同名键 body 覆盖）："
+							+ "filetype 必填（file/image/videos 之一，缺失/空白 → 422「不支持的文件存储类型」，其它值 → 「不支持的文件存储类型{t}」）；"
+							+ "group 可选（null → \"\"）；filename 可选（空白 → 32 位无连字符 UUID）。均 trim 后空白视为 null。"
+							+ "按部署存储驱动生成直传凭证，**五驱动均可成功**（本端点不写字节，与 /oss_upload 不同）；无 COS 文件名扩展名校验。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 driver/token；token 键集随驱动五形态之一："
+							+ "local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}（无 domain/key）；"
+							+ "aws {domain,key,url}；qiniu {domain,key,host,token,region}；cosv5 {domain,key,url}。"
+							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（不追加扩展名）。"
+							+ "未知存储驱动 → 422「请选择正确的存储系统！」；qiniu region 空白 → 422「{fileType}配置文件错误」。"
+							+ "副作用：无（只读生成凭证，oss/aws/cosv5 凭证 1 小时有效；无写库、无存储写入）。"
+							+ "@Activated(espier.oss.uploadToken.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.oss.uploadToken.get",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "获取云存储上传token入参（@FlexibleBody；filetype 必填，group/filename 可选；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierOssUploadTokenBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"filetype\":\"image\",\"group\":\"goods\",\"filename\":\"test.png\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 driver/token（键集随存储驱动：local/oss/aws/qiniu/cosv5）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 不支持的文件存储类型 /"
+								+ " 不支持的文件存储类型{t} / 请选择正确的存储系统！ / {fileType}配置文件错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierOssUploadTokenSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierOssUploadTokenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-oss",
+											summary = "oss 驱动凭证（token 7 键，无 domain/key）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"oss\",\"token\":{"
+															+ "\"accessid\":\"LTAI5tExample\",\"host\":\"https://bucket.oss-cn-hangzhou.aliyuncs.com/\","
+															+ "\"policy\":\"eyJleHBpcmF0aW9uIjoi...\",\"signature\":\"abc123signature=\","
+															+ "\"expire\":1700003600,\"callback-var\":[],"
+															+ "\"dir\":\"image/1/2026/12/01/goods/abc123test.png\"}}}"),
+									@ExampleObject(
+											name = "success-qiniu",
+											summary = "qiniu 驱动凭证（token 5 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"qiniu\",\"token\":{"
+															+ "\"domain\":\"https://cdn.example.com/\",\"key\":\"image/1/2026/12/01/abc123test.png\","
+															+ "\"host\":\"https://upload.qiniup.com\",\"token\":\"ak:encodedSign:encodedPolicy\","
+															+ "\"region\":\"z0\"}}}"),
+									@ExampleObject(
+											name = "fail-filetype",
+											summary = "filetype 缺失（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"不支持的文件存储类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-filetype-unknown",
+											summary = "filetype 非法值（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不支持的文件存储类型audio\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-qiniu-region",
+											summary = "qiniu 驱动 region 未配置（嵌入 422）",
+											value = "{\"data\":{\"message\":\"image配置文件错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.oss.uploadToken.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/SDK 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.oss.uploadToken.get")
 	@PostMapping(value = "/oss_upload_token", name = "获取云存储上传token")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getUploadToken(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		// 与 Laravel/Dingo $request->input() 一致：query/form/json body 均可；原先仅用 @RequestParam 无法读取 JSON body。
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
