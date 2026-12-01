@@ -23,7 +23,9 @@ import cn.shopex.ecshopx.companys.mapper.CurrencyExchangeRateMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -47,13 +49,25 @@ public class CurrencyExchangeRateUpdateService {
 
 		Object currencyRaw = merged.get("currency");
 		if (currencyRaw == null || stringValue(currencyRaw).trim().isEmpty()) {
-			throw new BadRequestException("货币名称必填");
+			throw new BadRequestException("货币代码必填");
 		}
+		// ECX-11510：与管理端手工录入保持一致，归一为大写后做格式校验
+		String currency = stringValue(currencyRaw).trim().toUpperCase(Locale.ROOT);
+		CurrencyCreateValidator.validateCurrencyCode(currency);
+
+		// 字典命中时可用于补全全称/符号（与新增一致）
+		Optional<CurrencyPresetCatalog.CurrencyPreset> preset =
+				CurrencyPresetCatalog.findByCode(currency);
 
 		Object symbolRaw = merged.get("symbol");
-		if (symbolRaw == null || stringValue(symbolRaw).trim().isEmpty()) {
+		String symbol = symbolRaw == null ? "" : stringValue(symbolRaw).trim();
+		if (symbol.isEmpty()) {
+			symbol = preset.map(CurrencyPresetCatalog.CurrencyPreset::symbol).orElse("");
+		}
+		if (symbol.isEmpty()) {
 			throw new BadRequestException("货币符号必填");
 		}
+		CurrencyCreateValidator.validateSymbol(symbol);
 
 		Object rateRaw = merged.get("rate");
 		if (rateRaw == null || stringValue(rateRaw).trim().isEmpty()) {
@@ -76,13 +90,18 @@ public class CurrencyExchangeRateUpdateService {
 
 		List<Map<String, Object>> result = new ArrayList<>();
 		for (CurrencyExchangeRate entity : rows) {
-			entity.setCurrency(stringValue(merged.get("currency")).trim());
-			entity.setSymbol(stringValue(merged.get("symbol")).trim());
+			entity.setCurrency(currency);
+			entity.setSymbol(symbol);
 			entity.setRate(rate);
 
 			if (merged.containsKey("title")
 					&& StringUtils.hasText(stringValue(merged.get("title")).trim())) {
-				entity.setTitle(stringValue(merged.get("title")).trim());
+				String title = stringValue(merged.get("title")).trim();
+				CurrencyCreateValidator.validateTitle(title);
+				entity.setTitle(title);
+			} else if (preset.isPresent() && !StringUtils.hasText(entity.getTitle())) {
+				// 仅在原本没有全称时补全，避免覆盖运营手填值
+				entity.setTitle(preset.get().title());
 			}
 
 			if (merged.containsKey("use_platform")

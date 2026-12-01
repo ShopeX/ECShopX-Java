@@ -21,25 +21,44 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * 币种字典（ECX-11510 起由「创建白名单」改为「建议值 + 元数据来源」）。
+ *
+ * <p>用途：
+ * <ul>
+ *   <li>{@code GET /currencyOptions} 下发候选清单（管理端币种代码支持“可选可输”）；
+ *   <li>创建/编辑币种时，若只传代码，自动补全全称与符号；
+ *   <li>提供每种币种的小数位（{@code decimals}），供金额格式化使用（如 KRW/JPY 为 0 位）。
+ * </ul>
+ *
+ * <p>创建校验不依赖本字典：未知代码只要符合 2-5 位大写字母格式，且显式传了全称/符号，同样可创建。
+ */
 public final class CurrencyPresetCatalog {
 
-	public record CurrencyPreset(String currency, String title, String label, String symbol) {}
+	/**
+	 * 币种元数据。
+	 *
+	 * @param currency ISO 风格代码（2-5 位大写字母）
+	 * @param title 全称（如「韩国韩元」）
+	 * @param label 简称（如「韩元」）
+	 * @param symbol 货币符号（如「₩」）
+	 * @param decimals 金额小数位（KRW/JPY 为 0，其余通常为 2）
+	 */
+	public record CurrencyPreset(
+			String currency, String title, String label, String symbol, int decimals) {}
 
 	private static final List<CurrencyPreset> PRESETS =
 			List.of(
-					new CurrencyPreset("CNY", "中国人民币", "人民币", "￥"),
-					new CurrencyPreset("HKD", "香港港币", "港币", "HK$"),
-					new CurrencyPreset("USD", "美国美元", "美元", "$"),
-					new CurrencyPreset("TWD", "台湾台币", "台币", "NT$"),
-					new CurrencyPreset("JPY", "日本日元", "日元", "¥"),
-					new CurrencyPreset("RUB", "俄罗斯卢布", "卢布", "₽"),
-					new CurrencyPreset("EGP", "埃及镑", "埃及镑", "E£"));
+					new CurrencyPreset("CNY", "中国人民币", "人民币", "￥", 2),
+					new CurrencyPreset("HKD", "香港港币", "港币", "HK$", 2),
+					new CurrencyPreset("USD", "美国美元", "美元", "$", 2),
+					new CurrencyPreset("TWD", "台湾台币", "台币", "NT$", 2),
+					new CurrencyPreset("JPY", "日本日元", "日元", "¥", 0),
+					new CurrencyPreset("RUB", "俄罗斯卢布", "卢布", "₽", 2),
+					new CurrencyPreset("EGP", "埃及镑", "埃及镑", "E£", 2),
+					new CurrencyPreset("KRW", "韩国韩元", "韩元", "₩", 0));
 
 	private CurrencyPresetCatalog() {}
-
-	public static List<String> allowedCurrencyCodes() {
-		return PRESETS.stream().map(CurrencyPreset::currency).toList();
-	}
 
 	public static Optional<CurrencyPreset> findByCode(String currency) {
 		if (currency == null || currency.isBlank()) {
@@ -59,6 +78,7 @@ public final class CurrencyPresetCatalog {
 		row.put("title", preset.title());
 		row.put("label", preset.label());
 		row.put("symbol", preset.symbol());
+		row.put("decimals", preset.decimals());
 		return row;
 	}
 }

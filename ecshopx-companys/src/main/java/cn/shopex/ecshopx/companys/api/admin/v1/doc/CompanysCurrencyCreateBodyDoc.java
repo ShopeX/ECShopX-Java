@@ -21,25 +21,25 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * 仅 OpenAPI 文档；货币信息新增请求体（{@code @FlexibleBody Map}，required=true，**仅 body 无 query 合并**）。
  * 证据：{@code CurrencyController.createData} → {@code CurrencyExchangeRateCreateService.create}
- * （currency/symbol/rate 必填；currency 白名单 {@code CurrencyPresetCatalog}；title/use_platform/is_default 可选）。
+ * （currency/symbol/rate 必填；currency 自 ECX-11510 起为格式校验 2-5 位大写字母，不再限预设白名单；
+ * title/use_platform/is_default 可选）。
  */
 @Schema(
 		name = "CompanysCurrencyCreateBody",
 		description =
-				"货币新增请求体（6 键；currency/symbol/rate 必填；company_id 由 JWT 注入不可传；"
+				"货币新增请求体（6 键；currency/rate 必填，symbol 在字典未命中时必填；company_id 由 JWT 注入不可传；"
 						+ "同公司同币种唯一）")
 public class CompanysCurrencyCreateBodyDoc {
 
 	@Schema(
-			description = "货币英文缩写（必填：trim 非空且限白名单 CNY/HKD/USD/TWD/JPY/RUB/EGP；"
-					+ "缺失/空白报「货币名称必填」、不在白名单报「不支持的货币类型」、已存在报「该币种已存在」，均 HTTP 200+422）",
+			description = "货币代码（必填：trim 非空后归一为大写，格式 2-5 位大写字母，如 KRW/CNY/USDT；"
+					+ "缺失/空白报「货币代码必填」、格式非法报「货币代码格式不正确」、已存在报「该币种已存在」，均 HTTP 200+422）",
 			requiredMode = Schema.RequiredMode.REQUIRED,
-			allowableValues = {"CNY", "HKD", "USD", "TWD", "JPY", "RUB", "EGP"},
-			example = "USD")
+			example = "KRW")
 	public String currency;
 
 	@Schema(
-			description = "货币符号（必填：toString+trim 非空，缺失/空白报「货币符号必填」）",
+			description = "货币符号（toString+trim；字典命中时可缺省，自动取字典符号；字典未命中必填，缺失报「货币符号必填」；长度 ≤5，超长报「货币符号不能超过 5 个字符」）",
 			requiredMode = Schema.RequiredMode.REQUIRED,
 			example = "$")
 	public String symbol;
@@ -51,7 +51,9 @@ public class CompanysCurrencyCreateBodyDoc {
 			example = "7.2345")
 	public Object rate;
 
-	@Schema(description = "货币描述（可选；trim 非空才写，空串忽略；响应缺失时补 null）", example = "美国美元")
+	@Schema(
+			description = "货币全称（可选；字典命中时缺省自动取字典全称；trim 后长度 ≤20，超长报「货币全称不能超过 20 个字符」；空且字典未命中则不写，响应补 null）",
+			example = "韩元")
 	public String title;
 
 	@Schema(

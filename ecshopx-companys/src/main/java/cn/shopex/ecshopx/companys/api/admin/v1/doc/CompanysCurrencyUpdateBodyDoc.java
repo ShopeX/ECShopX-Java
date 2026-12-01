@@ -28,18 +28,18 @@ import io.swagger.v3.oas.annotations.media.Schema;
 		name = "CompanysCurrencyUpdateBody",
 		description =
 				"更新货币请求体（6 键；currency/symbol/rate 必填；query 同名键优先于 body（含空串）；"
-						+ "currency 无白名单/查重校验（与新增不同））")
+						+ "currency 有格式校验但无查重（与新增不同））")
 public class CompanysCurrencyUpdateBodyDoc {
 
 	@Schema(
-			description = "货币英文缩写（必填：toString+trim 非空，缺失/空白报「货币名称必填」HTTP 200+422；"
-					+ "**不校验白名单、不查重**，任意非空值直写）",
+			description = "货币代码（必填：toString+trim 非空并归一为大写，格式 2-5 位大写字母；缺失/空白报「货币代码必填」、格式非法报「货币代码格式不正确」HTTP 200+422；"
+					+ "**格式校验、无查重**）",
 			requiredMode = Schema.RequiredMode.REQUIRED,
 			example = "USD")
 	public String currency;
 
 	@Schema(
-			description = "货币符号（必填：trim 非空，缺失/空白报「货币符号必填」）",
+			description = "货币符号（必填：trim 非空且长度 ≤5；缺失/空白报「货币符号必填」，超长报「货币符号不能超过 5 个字符」）",
 			requiredMode = Schema.RequiredMode.REQUIRED,
 			example = "$")
 	public String symbol;

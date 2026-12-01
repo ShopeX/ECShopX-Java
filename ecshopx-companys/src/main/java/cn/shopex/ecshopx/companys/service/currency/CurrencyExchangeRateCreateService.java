@@ -21,7 +21,9 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.mapper.CurrencyExchangeRateMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -45,16 +47,25 @@ public class CurrencyExchangeRateCreateService {
 
 		Object currencyRaw = body.get("currency");
 		if (currencyRaw == null || stringValue(currencyRaw).trim().isEmpty()) {
-			throw new BadRequestException("货币名称必填");
+			throw new BadRequestException("货币代码必填");
 		}
-		String currency = stringValue(currencyRaw).trim();
+		// 手工录入允许小写输入，统一归一为大写再校验与落库
+		String currency = stringValue(currencyRaw).trim().toUpperCase(Locale.ROOT);
 		CurrencyCreateValidator.validateCurrencyCode(currency);
 
+		// 字典命中时可用于补全全称/符号；未命中仍允许自由录入（需显式传全称/符号）
+		Optional<CurrencyPresetCatalog.CurrencyPreset> preset =
+				CurrencyPresetCatalog.findByCode(currency);
+
 		Object symbolRaw = body.get("symbol");
-		if (symbolRaw == null || stringValue(symbolRaw).trim().isEmpty()) {
+		String symbol = symbolRaw == null ? "" : stringValue(symbolRaw).trim();
+		if (symbol.isEmpty()) {
+			symbol = preset.map(CurrencyPresetCatalog.CurrencyPreset::symbol).orElse("");
+		}
+		if (symbol.isEmpty()) {
 			throw new BadRequestException("货币符号必填");
 		}
-		String symbol = stringValue(symbolRaw).trim();
+		CurrencyCreateValidator.validateSymbol(symbol);
 
 		Object rateRaw = body.get("rate");
 		if (rateRaw == null || stringValue(rateRaw).trim().isEmpty()) {
@@ -76,11 +87,13 @@ public class CurrencyExchangeRateCreateService {
 		entity.setSymbol(symbol);
 		entity.setRate(rate);
 
-		if (body.containsKey("title")) {
-			String title = stringValue(body.get("title")).trim();
-			if (!title.isEmpty()) {
-				entity.setTitle(title);
-			}
+		String title = body.containsKey("title") ? stringValue(body.get("title")).trim() : "";
+		if (title.isEmpty()) {
+			title = preset.map(CurrencyPresetCatalog.CurrencyPreset::title).orElse("");
+		}
+		CurrencyCreateValidator.validateTitle(title);
+		if (!title.isEmpty()) {
+			entity.setTitle(title);
 		}
 
 		if (body.containsKey("use_platform")) {

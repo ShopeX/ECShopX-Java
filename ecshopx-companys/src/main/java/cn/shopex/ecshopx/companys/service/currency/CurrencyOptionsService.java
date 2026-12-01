@@ -24,6 +24,12 @@ import org.springframework.stereotype.Service;
 @Service
 public class CurrencyOptionsService {
 
+	/**
+	 * {@code GET /currencyOptions} 数据源：币种字典（含 {@code decimals} 小数位元数据）。
+	 *
+	 * <p>ECX-11510 起该接口定位为「候选清单 + 元数据」，管理端币种代码支持“可选可输”：
+	 * 选中字典内代码时自动带出全称/符号；也可自由输入未知代码（需自行填写全称与符号）。
+	 */
 	public Map<String, Object> getOptions() {
 		List<Map<String, Object>> list = CurrencyPresetCatalog.toOptionList();
 		Map<String, Object> data = new LinkedHashMap<>();

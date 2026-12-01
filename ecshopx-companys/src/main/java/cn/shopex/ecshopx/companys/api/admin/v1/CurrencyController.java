@@ -123,11 +123,13 @@ public class CurrencyController {
 					"鉴权面 admin：AdminAuth 拦截器 + 控制器 Operator JWT（缺失/company_id 异常经 unauthorized=true"
 							+ " 包装为 401001）。@FlexibleBody required=true：JSON / form / multipart 均可，"
 							+ "**仅 body，无 query 合并**；空体报「请求体不能为空」；JSON 语法错误 HTTP 500。"
-							+ " 校验链（均 HTTP 200+422）：currency trim 非空（「货币名称必填」）→ 白名单"
-							+ " CNY/HKD/USD/TWD/JPY/RUB/EGP（「不支持的货币类型」）→ symbol 非空（「货币符号必填」）→"
+							+ " 校验链（均 HTTP 200+422）：currency trim 非空（「货币代码必填」）→ 归一为大写 →"
+							+ " 格式校验 2-5 位大写字母（「货币代码格式不正确」；ECX-11510 起手工录入，不再限预设白名单）"
+							+ " → symbol 非空且长度 ≤5（「货币符号必填/不能超过 5 个字符」；字典命中时缺省自动取字典符号）→"
 							+ " rate 必填/数字/非 NaN/非 Infinity（「货币汇率必填/格式错误/无效/超出允许范围」）→"
 							+ " 同公司同币种查重（「该币种已存在」）。"
-							+ " title/use_platform trim 非空才写（use_platform 无枚举校验）；is_default 缺省 false"
+							+ " title 长度 ≤20（「货币全称不能超过 20 个字符」；字典命中时缺省自动取字典全称，"
+							+ "未命中需自行填写）、use_platform 非空才写（无枚举校验）；is_default 缺省 false"
 							+ "（字符串 \"0\"→true），**不取消其他行默认标记**。"
 							+ " 副作用：INSERT companys_currency_exchange_rate（唯一键冲突兜底「该币种已存在」；"
 							+ "**无 @Transactional**，单行插入）。成功 data=新行 8 键（title 恒在可为 null，rate 整数输出）。",
@@ -151,8 +153,9 @@ public class CurrencyController {
 				responseCode = "200",
 				description =
 						"HTTP 200。成功：ApiResult code=200、msg=success、data=新建货币 8 键；"
-								+ "业务失败也走 HTTP 200：data.status_code=422（请求体不能为空 / 货币名称必填 /"
-								+ " 不支持的货币类型 / 货币符号必填 / 货币汇率必填 / 货币汇率格式错误 / 货币汇率无效 /"
+								+ "业务失败也走 HTTP 200：data.status_code=422（请求体不能为空 / 货币代码必填 /"
+								+ " 货币代码格式不正确 / 货币符号必填 / 货币符号不能超过 5 个字符 / 货币全称不能超过 20 个字符 /"
+								+ " 货币汇率必填 / 货币汇率格式错误 / 货币汇率无效 /"
 								+ " 货币汇率超出允许范围 / 该币种已存在）。",
 				content =
 						@Content(
@@ -172,9 +175,11 @@ public class CurrencyController {
 															+ "\"currency\":\"USD\",\"title\":\"美国美元\",\"symbol\":\"$\","
 															+ "\"rate\":7.2345,\"is_default\":false,\"use_platform\":\"normal\"}}"),
 									@ExampleObject(
-											name = "fail-unsupported",
-											summary = "currency 不在白名单（HTTP 仍 200，data.status_code=422）",
-											value = "{\"data\":{\"message\":\"不支持的货币类型\",\"status_code\":422}}"),
+											name = "fail-invalid-code",
+											summary = "currency 格式非法（非 2-5 位大写字母；HTTP 仍 200，data.status_code=422）",
+											value =
+													"{\"data\":{\"message\":\"货币代码格式不正确，需为 2-5 位大写字母\","
+															+ "\"status_code\":422}}"),
 									@ExampleObject(
 											name = "fail-duplicate",
 											summary = "同公司同币种已存在",
@@ -390,7 +395,9 @@ public class CurrencyController {
 							+ "「未查询到更新数据」（不校验 >0，负数同样查无）。"
 							+ " 双通道：6 键白名单（currency/symbol/rate/title/use_platform/is_default），"
 							+ "**query 参数非 null 优先（含空串），否则取 body**。"
-							+ " currency/symbol/rate 必填（「货币名称必填/货币符号必填/货币汇率必填」）；rate 数字/NaN/Infinity"
+							+ " currency/symbol/rate 必填（「货币代码必填/货币符号必填/货币汇率必填」）；currency 归一为大写并做"
+							+ " 2-5 位格式校验（「货币代码格式不正确」）、symbol ≤5（「货币符号不能超过 5 个字符」，"
+							+ "字典命中可缺省自动补全）；rate 数字/NaN/Infinity"
 							+ " 校验同新增；**currency 无白名单、不查重**（与新增不同，任意非空值直写）。"
 							+ " title/use_platform trim 非空才覆盖；is_default 键出现即处理（\"0\"→true）。"
 							+ " 副作用：按 company_id+id 主键定位 UPDATE 单行（**无 @Transactional**）。"
@@ -415,7 +422,7 @@ public class CurrencyController {
 				responseCode = "200",
 				description =
 						"HTTP 200。成功：ApiResult code=200、msg=success、data=[更新后行 8 键]（数组恒 1 元素）；"
-								+ "业务失败也走 HTTP 200：data.status_code=422（id不能为空 / 货币名称必填 / 货币符号必填 /"
+								+ "业务失败也走 HTTP 200：data.status_code=422（id不能为空 / 货币代码必填 / 货币代码格式不正确 / 货币符号必填 /"
 								+ " 货币汇率必填 / 货币汇率格式错误 / 货币汇率无效 / 货币汇率超出允许范围 / 未查询到更新数据）。",
 				content =
 						@Content(
@@ -441,7 +448,7 @@ public class CurrencyController {
 									@ExampleObject(
 											name = "fail-currency",
 											summary = "currency 缺失/空白",
-											value = "{\"data\":{\"message\":\"货币名称必填\",\"status_code\":422}}")
+											value = "{\"data\":{\"message\":\"货币代码必填\",\"status_code\":422}}")
 								})),
 		@ApiResponse(
 				responseCode = "401",
@@ -974,17 +981,19 @@ public class CurrencyController {
 	}
 
 	@Operation(
-			summary = "获取可选货币列表",
+			summary = "获取币种字典（候选清单 + 元数据）",
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（本方法**不读 Operator JWT**，无 company_id 校验）。无显式入参。"
-							+ " data={list:[预置行 4 键 currency/title/label/symbol]}，恒 7 条固定顺序"
-							+ "（CNY/HKD/USD/TWD/JPY/RUB/EGP，CurrencyPresetCatalog 纯内存预置，与新增白名单同源）。"
-							+ " 副作用：无。无业务失败分支。",
+							+ " data={list:[币种行 5 键 currency/title/label/symbol/decimals]}，恒 8 条固定顺序"
+							+ "（CNY/HKD/USD/TWD/JPY/RUB/EGP/KRW）。"
+							+ " 用途（ECX-11510）：管理端币种代码“可选可输”，选中字典代码时自动带出全称与符号；"
+							+ " decimals 为该币种金额小数位（JPY/KRW 为 0），供金额格式化参考。"
+							+ " 字典未命中的代码仍可自由创建（需显式传全称与符号）。副作用：无。无业务失败分支。",
 			operationId = "currency.options")
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
-				description = "HTTP 200。ApiResult code=200、msg=success、data={list:[7 条预置货币行]}。",
+				description = "HTTP 200。ApiResult code=200、msg=success、data={list:[8 条币种字典行]}。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1046,7 +1055,7 @@ public class CurrencyController {
 												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
 	})
 	@Activated(routeAlias = "currency.list")
-	@GetMapping(value = "/currencyOptions", produces = MediaType.APPLICATION_JSON_VALUE, name = "获取可选货币列表")
+	@GetMapping(value = "/currencyOptions", produces = MediaType.APPLICATION_JSON_VALUE, name = "获取币种字典")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCurrencyOptions() {
 		return ResponseEntity.ok(ApiResult.ok(currencyOptionsService.getOptions()));
 	}
