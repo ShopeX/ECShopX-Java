@@ -68,6 +68,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsDistributionWxaCodeStreamAc
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -387,10 +390,155 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "添加商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本方法无 @DingoResponse（类级亦无）：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form + body 合并（body 覆盖；Activated 选店 distributor_id 注入）。"
+							+ "控制器强制：company_id/operator_id/merchant_id/operator_type 取自 JWT；supplier_id=0（supplier 操作员=operator_id）；item_id 移除（恒新建）；"
+							+ "origincountry_id/taxstrategy_id/taxation_num 缺省 0；audit_status supplier→submitting（除非 processing）/其余→approved（店铺/门店商品审核→processing）。"
+							+ "前置门（GoodsItemsCreateRequestGate）：operator_type 空 → 400；company_id 缺失/≤0 → 403「未激活」；公司禁用 → 403「未激活或者被禁止登入」；"
+							+ "distributor 无 distributor_ids → 403「权限信息有误」；越权选店 → 403「您没有权限管理此店铺」；"
+							+ "菜单权限（check-superadmin-permission 开启时）→ 403「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」。"
+							+ "参数校验（400）：item_name/pics/sort 必填；consume_type every/all/notconsume；normal 需 templates_id/brand_id/分类（supplier 需 audit_status）；"
+							+ "other_product_materials ≤20 项且 url 必填。"
+							+ "业务校验（422）：approve_status 四值；非赠品 price>0；金额元转分格式；normal store 0..999999999；rebate≥0；delivery_time 非负整数天；"
+							+ "分类/主类目/品牌/规格/参数/运费模板存在性；item_bn 重复；多规格 spec_items 非空；services type_labels 必填；"
+							+ "赠品活动守卫「无法被设置为赠品」；拼团活动价/会员价高于售价守卫。"
+							+ "nospec=false/0 → 多规格（spec_items）；否则单规格。金额键元转分；item_bn/goods_bn 空自动生成 KC/PC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：INSERT items + 条码/库存/规格关系 + 分类/品牌/参数关联 + 多语言 + 药品 + 默认标记；提交后派发事件/店铺同步/搜索索引；写操作员日志。"
+							+ "@Activated(goods.items.create) 失败 → 真实 HTTP 422 plain（msg 如「您没有操作权限【goods.items.create】」/「未激活」）。",
+			operationId = "goods.items.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加商品入参（@FlexibleBody；item_name/pics/sort 必填；normal 另需 templates_id/brand_id/分类；多规格用 spec_items）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsItemsCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-single-normal",
+														summary = "单规格普通商品",
+														value =
+																"{\"item_name\":\"口罩\",\"item_type\":\"normal\",\"pics\":[\"https://img/1.jpg\"],"
+																		+ "\"sort\":1,\"templates_id\":1,\"brand_id\":1,\"item_main_cat_id\":1,"
+																		+ "\"item_category\":[10],\"approve_status\":\"onsale\",\"price\":100,\"store\":100}"),
+												@ExampleObject(
+														name = "body-multi-spec",
+														summary = "多规格（nospec=false + spec_items）",
+														value =
+																"{\"item_name\":\"服装\",\"item_type\":\"normal\",\"pics\":[\"https://img/1.jpg\"],"
+																		+ "\"sort\":1,\"templates_id\":1,\"brand_id\":1,\"nospec\":false,"
+																		+ "\"spec_items\":[{\"approve_status\":\"onsale\",\"price\":100,\"store\":10,"
+																		+ "\"item_spec\":[{\"spec_id\":1,\"spec_value_id\":2}]}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsCreateSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "创建成功",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——商品名称必填 / 核销类型参数不正确 / 请上传商品图片 / 排序值必须为整数 /"
+								+ " 运费模板必填 / 请选择品牌 / 请选择销售分类 / 审核状态不能为空 / operator_type 不能为空 / 其他产品资料格式不正确 /"
+								+ " 其他产品资料最多上传20个文件 / 其他产品资料文件地址不能为空。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-name",
+											value = "{\"code\":400,\"msg\":\"商品名称必填\"}"),
+									@ExampleObject(
+											name = "fail-pics",
+											value = "{\"code\":400,\"msg\":\"请上传商品图片\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsCreatePlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（无 Dingo 包装）：标准 ApiResult（无 data）——未激活 / 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-inactive",
+											value = "{\"code\":403,\"msg\":\"未激活\"}"),
+									@ExampleObject(
+											name = "fail-shop",
+											value = "{\"code\":403,\"msg\":\"您没有权限管理此店铺\"}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——请填写正确的规格数据 / 请选择正确的商品状态 / 非赠品商品销售价必须大于0 /"
+								+ " 价格格式错误：{值} / 数值格式错误：{值} / 库存为0-999999999的整数 / 请输入正确的分销佣金 / 发货时间格式错误，请填写非负整数天数（如 2） /"
+								+ " 选中的分类不存在 或 错误 / 您选中的主类目不存在 / 您选中的品牌不存在 / 您选中的规格不存在 / 您选中的规格值不存在 /"
+								+ " 您选中的参数不存在 / 您选中的参数值不存在 / 您选中的运费模板不存在 / SKU编码重复: {bn} / SKU编码不能重复: {bn} / 该货号商品已存在: {bn} /"
+								+ " 无法被设置为赠品 / 请选择商品内容 / 缺少参数数值属性ID / 拼团名称【{名}】的活动价格大于商品价格，请检查后再提交！ / 商品会员价大于销售价，请检查后再提交！；"
+								+ "@Activated(goods.items.create) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsCreatePlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-spec",
+											value = "{\"code\":422,\"msg\":\"请填写正确的规格数据\"}"),
+									@ExampleObject(
+											name = "fail-price",
+											value = "{\"code\":422,\"msg\":\"非赠品商品销售价必须大于0\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.items.create】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；未捕获数值解析异常等也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.create")
 	@PostMapping(value = "/items", name = "添加商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> createItems(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> createItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
