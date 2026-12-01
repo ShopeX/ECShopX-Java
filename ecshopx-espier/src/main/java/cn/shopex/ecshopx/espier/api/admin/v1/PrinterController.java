@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopCreateBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
@@ -419,9 +420,97 @@ public class PrinterController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删除商家易联云打印机",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」）。"
+							+ "path 参数 id：trim 后 Long.parseLong 成功 → 按 company_id + id 精确匹配；**空白/非数字/long 溢出 → 静默直接返回（幂等成功）**。"
+							+ "**无行数检查，幂等**：无匹配行也成功。本方法不抛 BadRequestException（类级 badRequest=DINGO_400 对本条不生效）。"
+							+ "**成功为 HTTP 200 空响应体（ResponseEntity<Void>，无 ApiResult 信封）**。"
+							+ "副作用（事务）：先按 500/页分页查出匹配行，对每行清理全部配置语种（langue.list）的多语言切片行，再 DELETE espier_printer 主表行。"
+							+ "@Activated(espier.printer.shop.deleted) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.printer.shop.deleted")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：空响应体**（ResponseEntity<Void>，无 ApiResult 信封；id 空白/非数字/溢出或无匹配行均幂等成功）。"
+								+ "失败有 body（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysBizFailEnvelopeDoc.class,
+													EspierPrinterShopDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（空响应体，无任何 JSON）",
+											value = ""),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT 公司 ID 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.printer.shop.deleted】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.printer.shop.deleted")
 	@DeleteMapping(value = "/shop/{id}", name = "删除商家易联云打印机")
-	public ResponseEntity<Void> deletePrinter(HttpServletRequest request, @PathVariable("id") String id) {
+	public ResponseEntity<Void> deletePrinter(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "打印机主键 ID（数字按 company_id + id 精确匹配；空白/非数字/long 溢出静默幂等成功；无匹配行也幂等成功）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("id") String id) {
 		long companyId = extractCompanyId(request);
 		printerShopApplicationService.deletePrinter(companyId, id);
 		return ResponseEntity.ok().build();
