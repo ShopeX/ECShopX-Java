@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopCreateSuccessE
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopUpdateBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierPrinterShopUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.printer.PrinterCompanyConfigApplicationService;
 import cn.shopex.ecshopx.espier.service.printer.PrinterShopApplicationService;
@@ -398,12 +401,130 @@ public class PrinterController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更新商家易联云打印机",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
+							+ "path 参数 id 定位行：空白/非数字/long 溢出 → 422「非法 id」；行不存在/跨公司/updateById affected≠1 → 422「未查询到更新数据」。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query/form 双通道（同名键 body 覆盖），"
+							+ "合并后**白名单过滤**：仅 name/distributor_id/app_terminal/app_key/type 五键生效（其余键忽略），五键均必填（trim 后非空白；type 仅 yilianyun）。"
+							+ "校验失败均为 ResourceException → **HTTP 仍 200** + data.status_code=422（本路径无 BadRequestException，类级 DINGO_400 不生效）："
+							+ "「打印机名称」/「请选择所属店铺」/「请填写终端号」/「请填写应用密钥」/「打印机配置类型错误」。"
+							+ "唯一性排除自身：同公司 app_terminal 属其它 id → 422「设备已存在，请查看」；distributor_id 绑其它 id → 422「店铺已设置，请查看」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后行恒 7 键 id/name/type/company_id/distributor_id/app_terminal/app_key（无 name_lang）。"
+							+ "副作用（事务）：UPDATE espier_printer 五字段；无多语言同步。"
+							+ "@Activated(espier.printer.shop.updated) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.printer.shop.updated",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新商家易联云打印机入参（@FlexibleBody；name/distributor_id/app_terminal/app_key/type 均必填；白名单外的键被忽略；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierPrinterShopUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"name\":\"前台打印机\",\"distributor_id\":\"101\","
+																			+ "\"app_terminal\":\"4004558888\",\"app_key\":\"abc123secret\","
+																			+ "\"type\":\"yilianyun\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后行恒 7 键。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 非法 id / 打印机名称 /"
+								+ " 请选择所属店铺 / 请填写终端号 / 请填写应用密钥 / 打印机配置类型错误 / 设备已存在，请查看 / 店铺已设置，请查看 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierPrinterShopUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierPrinterShopUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 为更新后行 7 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"name\":\"前台打印机\","
+															+ "\"type\":\"yilianyun\",\"company_id\":1,\"distributor_id\":\"101\","
+															+ "\"app_terminal\":\"4004558888\",\"app_key\":\"abc123secret\"}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "path id 非数字（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"非法 id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "行不存在/跨公司（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop-bound",
+											summary = "店铺已绑其它打印机（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺已设置，请查看\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.printer.shop.updated】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.printer.shop.updated")
 	@PutMapping(value = "/shop/{id}", name = "更新商家易联云打印机")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updatePrinter(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "打印机主键 ID（必填；trim 后须可解析为 long，否则嵌入 422「非法 id」；行不存在/跨公司 → 「未查询到更新数据」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("id") String id,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> raw = new LinkedHashMap<>();
 		raw.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
