@@ -35,8 +35,11 @@ public final class InventoryRuleErrorMessages {
 							InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT,
 							"goods.inventory.rule.all_items_conflict"),
 					Map.entry(
-							InventoryRuleErrorCodes.ITEM_EMPTY,
-							"goods.inventory.rule.item_empty"),
+							InventoryRuleErrorCodes.GOODS_EMPTY,
+							"goods.inventory.rule.goods_empty"),
+					Map.entry(
+							InventoryRuleErrorCodes.SAVE_DEBOUNCED,
+							"goods.inventory.rule.save_debounced"),
 					Map.entry(
 							InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY,
 							"goods.inventory.rule.distributor_empty"),
@@ -71,7 +74,8 @@ public final class InventoryRuleErrorMessages {
 							InventoryRuleErrorCodes.CONFIG_VERSION_REQUIRED, "缺少库存规则版本，请刷新后重试"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_CONFLICT, "设置重复"),
 					Map.entry(InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT, "设置重复"),
-					Map.entry(InventoryRuleErrorCodes.ITEM_EMPTY, "请至少选择一个商品"),
+					Map.entry(InventoryRuleErrorCodes.GOODS_EMPTY, "请至少选择一个商品"),
+					Map.entry(InventoryRuleErrorCodes.SAVE_DEBOUNCED, "操作过于频繁，请稍后再试"),
 					Map.entry(InventoryRuleErrorCodes.DISTRIBUTOR_EMPTY, "请至少选择一个门店"),
 					Map.entry(InventoryRuleErrorCodes.NAME_EMPTY, "请填写规则名称"),
 					Map.entry(InventoryRuleErrorCodes.ITEM_NOT_SYNCED, "商品未同步到店铺，无法加入规则"),

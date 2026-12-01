@@ -17,11 +17,13 @@ import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleGlobal;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleMigrateLog;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverride;
 import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideDistributor;
-import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideItem;
+import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.domain.inventoryrule.InventoryRuleOverrideGoods;
+import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleGlobalMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleMigrateLogMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistributorMapper;
-import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideItemMapper;
+import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -37,8 +39,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.dao.DuplicateKeyException;
-
 /** ECX-11192 / F-237：历史数据迁移（路线A 忠实迁移 + 留痕 + 幂等）。 */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -51,7 +51,7 @@ class InventoryRuleMigrateServiceTest {
 	private InventoryRuleOverrideMapper overrideMapper;
 
 	@Mock
-	private InventoryRuleOverrideItemMapper overrideItemMapper;
+	private InventoryRuleOverrideGoodsMapper overrideGoodsMapper;
 
 	@Mock
 	private InventoryRuleOverrideDistributorMapper overrideDistributorMapper;
@@ -65,6 +65,9 @@ class InventoryRuleMigrateServiceTest {
 	@Mock
 	private DistributorItemsMapper distributorItemsMapper;
 
+	@Mock
+	private ItemsMapper itemsMapper;
+
 	private InventoryRuleMigrateService service;
 
 	@BeforeAll
@@ -73,7 +76,8 @@ class InventoryRuleMigrateServiceTest {
 		MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleGlobal.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverride.class);
-		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverrideItem.class);
+		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverrideGoods.class);
+		TableInfoHelper.initTableInfo(assistant, Items.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleOverrideDistributor.class);
 		TableInfoHelper.initTableInfo(assistant, InventoryRuleMigrateLog.class);
 		TableInfoHelper.initTableInfo(assistant, Distributor.class);
@@ -85,12 +89,15 @@ class InventoryRuleMigrateServiceTest {
 		service = new InventoryRuleMigrateService(
 				inventoryRuleGlobalMapper,
 				overrideMapper,
-				overrideItemMapper,
+				overrideGoodsMapper,
 				overrideDistributorMapper,
 				migrateLogMapper,
 				distributorMapper,
-				distributorItemsMapper);
+				distributorItemsMapper,
+				itemsMapper);
 		when(overrideDistributorMapper.selectCount(any())).thenReturn(0L);
+		when(overrideGoodsMapper.selectCount(any())).thenReturn(0L);
+		when(overrideMapper.selectList(any())).thenReturn(List.of());
 	}
 
 	private static DistributorItems di(long distributorId, long itemId, boolean totalStore) {
@@ -129,7 +136,9 @@ class InventoryRuleMigrateServiceTest {
 					inv.getArgument(0, InventoryRuleGlobal.class).setId(7L);
 					return 1;
 				});
-		when(overrideMapper.selectOne(any())).thenReturn(null);
+		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(migrateLogMapper.selectOne(any())).thenReturn(null);
+		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
 				.thenAnswer(inv -> {
 					inv.getArgument(0, InventoryRuleOverride.class).setId(9L);
@@ -154,11 +163,9 @@ class InventoryRuleMigrateServiceTest {
 		assertEquals(false, oCap.getValue().getOnlineWarehouseEnabled());
 		assertEquals("测试店11-门店库存", oCap.getValue().getName());
 		verify(overrideDistributorMapper).insert(any(InventoryRuleOverrideDistributor.class));
-		// 覆盖规则商品对：仅 is_total_store=false 的 1001
-		ArgumentCaptor<InventoryRuleOverrideItem> iCap = ArgumentCaptor.forClass(InventoryRuleOverrideItem.class);
-		verify(overrideItemMapper, atLeastOnce()).insert(iCap.capture());
-		assertEquals(11L, iCap.getValue().getDistributorId());
-		assertEquals(1001L, iCap.getValue().getItemId());
+		ArgumentCaptor<InventoryRuleOverrideGoods> goodsCap = ArgumentCaptor.forClass(InventoryRuleOverrideGoods.class);
+		verify(overrideGoodsMapper, atLeastOnce()).insert(goodsCap.capture());
+		assertEquals(501L, goodsCap.getValue().getGoodsId());
 	}
 
 	@Test
@@ -173,7 +180,9 @@ class InventoryRuleMigrateServiceTest {
 					inv.getArgument(0, InventoryRuleGlobal.class).setId(7L);
 					return 1;
 				});
-		when(overrideMapper.selectOne(any())).thenReturn(null);
+		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(migrateLogMapper.selectOne(any())).thenReturn(null);
+		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
 				.thenAnswer(inv -> {
 					inv.getArgument(0, InventoryRuleOverride.class).setId(9L);
@@ -195,7 +204,9 @@ class InventoryRuleMigrateServiceTest {
 		when(distributorMapper.selectList(any())).thenReturn(List.of(distributor(12L, false, "false")));
 		when(distributorItemsMapper.selectList(any())).thenReturn(List.of(di(12L, 1001L, false)));
 		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
-		when(overrideMapper.selectOne(any())).thenReturn(null);
+		when(itemsMapper.selectOne(any())).thenAnswer(inv -> itemSku(1001L, 501L));
+		when(migrateLogMapper.selectOne(any())).thenReturn(null);
+		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
 				.thenAnswer(inv -> {
 					inv.getArgument(0, InventoryRuleOverride.class).setId(9L);
@@ -229,27 +240,44 @@ class InventoryRuleMigrateServiceTest {
 	}
 
 	@Test
-	@DisplayName("AC-003：同（门店，商品）对已被占用 → 跳过该对不阻断")
-	void migrate_pairConflict_skips() {
+	@DisplayName("AC-003：隐式 (门店,SPU) 已被占用 → 跳过该产品不阻断")
+	void migrate_scopeConflict_skips() {
 		when(distributorMapper.selectList(any())).thenReturn(List.of(distributor(11L, false)));
 		when(distributorItemsMapper.selectList(any()))
 				.thenReturn(List.of(di(11L, 1001L, false)));
 		when(distributorMapper.selectById(11L)).thenReturn(distributor(11L, false));
 		when(inventoryRuleGlobalMapper.selectOne(any())).thenReturn(null);
-		when(overrideMapper.selectOne(any())).thenReturn(null);
+		when(itemsMapper.selectOne(any())).thenReturn(itemSku(1001L, 501L));
+		when(migrateLogMapper.selectOne(any())).thenReturn(null);
+		when(migrateLogMapper.insert(any(InventoryRuleMigrateLog.class))).thenReturn(1);
+		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(20L)));
+		when(overrideDistributorMapper.selectCount(any())).thenReturn(1L);
+		when(overrideGoodsMapper.selectCount(any())).thenReturn(1L);
 		when(overrideMapper.insert(any(InventoryRuleOverride.class)))
 				.thenAnswer(inv -> {
 					inv.getArgument(0, InventoryRuleOverride.class).setId(9L);
 					return 1;
 				});
-		when(overrideItemMapper.insert(any(InventoryRuleOverrideItem.class)))
-				.thenThrow(new DuplicateKeyException("uk"));
 
 		InventoryRuleMigrateLog out = service.migrateCompany(100L);
 
-		// 配对跳过是预期行为（AC-003 口径），不视为 partial；留痕 skipped 计数
 		assertEquals("success", out.getStatus());
-		assertEquals(1, out.getSkippedCount());
+		verify(overrideGoodsMapper, never()).insert(any(InventoryRuleOverrideGoods.class));
+	}
+
+	private static Items itemSku(long itemId, long goodsId) {
+		Items row = new Items();
+		row.setItemId(itemId);
+		row.setGoodsId(goodsId);
+		return row;
+	}
+
+	private static InventoryRuleOverride rule(long id) {
+		InventoryRuleOverride r = new InventoryRuleOverride();
+		r.setId(id);
+		r.setCompanyId(100L);
+		r.setIsAllItems(false);
+		return r;
 	}
 
 	@Test

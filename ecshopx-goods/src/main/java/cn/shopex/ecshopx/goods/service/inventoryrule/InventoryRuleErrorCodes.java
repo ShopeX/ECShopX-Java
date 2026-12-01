@@ -24,8 +24,15 @@ public final class InventoryRuleErrorCodes {
 	/** F-233 AC-004：「全部商品」规则与任何已有覆盖规则冲突 */
 	public static final String ALL_ITEMS_CONFLICT = "INVENTORY_RULE_ALL_ITEMS_CONFLICT";
 
-	/** 覆盖规则未指定商品 */
-	public static final String ITEM_EMPTY = "INVENTORY_RULE_ITEM_EMPTY";
+	/** 覆盖规则未指定产品(SPU) */
+	public static final String GOODS_EMPTY = "INVENTORY_RULE_GOODS_EMPTY";
+
+	/** 保存防抖：短时间重复提交 */
+	public static final String SAVE_DEBOUNCED = "INVENTORY_RULE_SAVE_DEBOUNCED";
+
+	/** @deprecated 使用 {@link #GOODS_EMPTY} */
+	@Deprecated
+	public static final String ITEM_EMPTY = GOODS_EMPTY;
 
 	/** 覆盖规则未指定门店 */
 	public static final String DISTRIBUTOR_EMPTY = "INVENTORY_RULE_DISTRIBUTOR_EMPTY";

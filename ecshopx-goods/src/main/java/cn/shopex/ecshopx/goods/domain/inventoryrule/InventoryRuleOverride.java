@@ -12,7 +12,7 @@ import lombok.Data;
  *
  * <p>字段语义与 {@link InventoryRuleGlobal} 一致（PRD：选择自定义时复用全局规则字段）。
  * 门店关联见 {@link InventoryRuleOverrideDistributor}（无跨规则唯一约束），商品关联见
- * {@link InventoryRuleOverrideItem}（`uk(company_id, item_id)` 商品维度唯一）。
+ * {@link InventoryRuleOverrideGoods}（SPU）+ {@link InventoryRuleOverrideDistributor}（门店）。
  * 「全部商品」规则与任何已有覆盖规则互斥（AC-004）。
  */
 @Data

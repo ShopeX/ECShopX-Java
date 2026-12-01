@@ -83,6 +83,32 @@ public class InventoryRuleOverrideAdminController {
 		return ResponseEntity.ok(ApiResult.ok(overrideService.getRuleDetail(companyId, ruleId)));
 	}
 
+	@Activated(routeAlias = "goods.inventory.rule.override.distributors")
+	@GetMapping(value = "/distributors", name = "库存规则参与门店分页")
+	public ResponseEntity<ApiResult<Map<String, Object>>> listRuleDistributors(
+			HttpServletRequest request,
+			@RequestParam(value = "rule_id") long ruleId,
+			@RequestParam(value = "page", defaultValue = "1") int page,
+			@RequestParam(value = "page_size", defaultValue = "20") int pageSize,
+			@RequestParam(value = "keyword", required = false) String keyword) {
+		long companyId = readCompanyId(request);
+		return ResponseEntity.ok(
+				ApiResult.ok(overrideService.listRuleDistributors(companyId, ruleId, page, pageSize, keyword)));
+	}
+
+	@Activated(routeAlias = "goods.inventory.rule.override.items")
+	@GetMapping(value = "/items", name = "库存规则适用产品分页")
+	public ResponseEntity<ApiResult<Map<String, Object>>> listRuleGoods(
+			HttpServletRequest request,
+			@RequestParam(value = "rule_id") long ruleId,
+			@RequestParam(value = "page", defaultValue = "1") int page,
+			@RequestParam(value = "page_size", defaultValue = "20") int pageSize,
+			@RequestParam(value = "keyword", required = false) String keyword) {
+		long companyId = readCompanyId(request);
+		return ResponseEntity.ok(
+				ApiResult.ok(overrideService.listRuleGoods(companyId, ruleId, page, pageSize, keyword)));
+	}
+
 	@Activated(routeAlias = "goods.inventory.rule.override.save")
 	@PostMapping(value = "/save", name = "门店商品库存规则保存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveRule(
