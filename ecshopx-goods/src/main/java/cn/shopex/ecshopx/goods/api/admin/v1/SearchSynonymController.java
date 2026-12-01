@@ -22,8 +22,22 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.SearchSynonymListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.SearchSynonymListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.SearchSynonymListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.search.synonym.SearchSynonymService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-搜索同义词", description = "商品搜索同义词组列表/保存/删除（goods search synonyms）")
 @RestController("goodsAdminV1SearchSynonym")
 @RequestMapping("/api/v1/goods")
 public class SearchSynonymController {
@@ -50,8 +65,102 @@ public class SearchSynonymController {
 		this.searchSynonymService = searchSynonymService;
 	}
 
+	@Operation(
+			summary = "商品搜索同义词列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 真实 401 plain {code:401,msg}（本 Controller 无 @DingoResponse）；"
+							+ "company_id 经 readRequiredLong（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "**本方法无 @Activated**，无 Activated 包装 500 形态；业务失败经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422。"
+							+ "查询 goods_search_synonym 本公司分组（按公司缓存）；行 {id,group_key,words}，words 为存储编码解码后的词列表。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:[行]}**（无分组 []）。只读，无写库。",
+			operationId = "goods.search.synonyms.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=[{id,group_key,words}]（无分组 []）；"
+								+ "company_id 缺失/非数字（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SearchSynonymListSuccessEnvelopeDoc.class,
+													SearchSynonymListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有同义词组",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":1,\"group_key\":\"口罩\","
+															+ "\"words\":[\"口罩\",\"面罩\"]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无同义词组",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data，本 Controller 无 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													SearchSynonymListPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/search/synonyms", name = "商品搜索同义词列表")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> list(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> list(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyId(request);
 		List<Map<String, Object>> data = new ArrayList<>();
 		for (SearchSynonymService.SynonymGroupView group : searchSynonymService.list(companyId)) {
