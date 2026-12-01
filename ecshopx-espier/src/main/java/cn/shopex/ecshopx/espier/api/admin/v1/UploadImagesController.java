@@ -54,6 +54,9 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageSaveSuccessEnvelopeD
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageUploadTokenActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageUploadTokenBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierImageUploadTokenSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.UploadImagesService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
@@ -301,11 +304,140 @@ public class UploadImagesController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "OSS直传文件",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），非请求字段。"
+							+ "multipart/form-data：file 文件 part + form/query 字段 filetype（必填）/group/filename（可选，toObjectMap 读取，无 JSON body 通道）。"
+							+ "校验链（类级 badRequest=DINGO_422：BadRequest 无嵌入码 → 422，嵌入 400 → 400，HTTP 均 200）："
+							+ "filetype 空白 → 422「文件类型必填」；file 缺失 → 422「上传文件内容必填」；file 0 字节 → 400「上传文件内容为空」；"
+							+ "filetype 不在 {file,image,videos} → 422「不支持的文件存储类型{t}」；**filetype=file 恒拒绝** → 422「请上传正确格式或标准大小文件」；"
+							+ "Content-Type 缺失/非法 → 400「mineType错误」；image 盘须 image/*、videos 盘须 video/*（否则 400「上传文件只支持image/video格式」，不限子类型）；"
+							+ "大小 >50MB → 400「上传文件大小超出限制」（i18n espier-messages）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 driver/token；**成功仅 local/oss/aws 驱动**"
+							+ "（qiniu/cosv5 驱动 put 未实现 → 422「上传失败」）；token 形态：local {domain,key}；oss {accessid,host,policy,signature,expire,callback-var,dir}；aws {domain,key,url}。"
+							+ "对象键 [projectName/]{fileType}/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}：local 恒追加 .png，其它驱动追加上传文件扩展名（小写，可能为空）。"
+							+ "副作用：文件字节写入存储（local 磁盘 / OSS putObject / AWS S3 putObject）；无写库；未知存储驱动 → 422「请选择正确的存储系统！」。"
+							+ "@Activated(espier.oss.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.oss.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "OSS直传文件 multipart 入参（file 文件 part 与 filetype 必填；group/filename 可选；实际可上传盘为 image/videos）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierOssUploadBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 driver/token（local/oss/aws 三形态）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 文件类型必填 / 上传文件内容必填 /"
+								+ " 不支持的文件存储类型{t} / 请上传正确格式或标准大小文件 / 上传失败 / 请选择正确的存储系统！）、"
+								+ "400（上传文件内容为空 / mineType错误 / 上传文件只支持image格式 / 上传文件只支持video格式 / 上传文件大小超出限制，嵌入码）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierOssUploadSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierOssUploadActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-oss",
+											summary = "oss 驱动上传成功（token 7 键，无 domain/key）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"oss\",\"token\":{"
+															+ "\"accessid\":\"LTAI5tExample\",\"host\":\"https://bucket.oss-cn-hangzhou.aliyuncs.com/\","
+															+ "\"policy\":\"eyJleHBpcmF0aW9uIjoi...\",\"signature\":\"abc123signature=\","
+															+ "\"expire\":1700003600,\"callback-var\":[],"
+															+ "\"dir\":\"image/1/2026/12/01/abc123test.png\"}}}"),
+									@ExampleObject(
+											name = "success-local",
+											summary = "local 驱动上传成功（对象键恒 .png 后缀）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"local\",\"token\":{"
+															+ "\"domain\":\"http://localhost:18080/storage/\","
+															+ "\"key\":\"image/1/2026/12/01/abc123test.png\"}}}"),
+									@ExampleObject(
+											name = "fail-filetype",
+											summary = "filetype 缺失（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"文件类型必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-file-disk",
+											summary = "filetype=file 恒拒绝（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请上传正确格式或标准大小文件\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty-file",
+											summary = "文件 0 字节（嵌入 400）",
+											value = "{\"data\":{\"message\":\"上传文件内容为空\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-mime",
+											summary = "Content-Type 非 image/*（嵌入 400）",
+											value = "{\"data\":{\"message\":\"上传文件只支持image格式\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-storage",
+											summary = "存储写入失败（含 qiniu/cosv5 驱动 put 未实现；嵌入 422）",
+											value = "{\"data\":{\"message\":\"上传失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.oss.upload】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；multipart 解析异常等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.oss.upload")
 	@PostMapping(value = "/oss_upload", name = "OSS直传文件")
 	public ResponseEntity<ApiResult<Map<String, Object>>> ossUpload(
-			HttpServletRequest request,
-			@RequestParam(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file) {
 		long companyId = EspierAdminJwtControllerSupport.extractCompanyId(request);
 		Map<String, Object> map = FlexibleHttpServletParameterMap.toObjectMap(request);
 		String fileType = EspierAdminJwtControllerSupport.optionalTrimmedString(map.get("filetype"));
