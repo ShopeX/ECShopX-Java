@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemDetectVersionActiva
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemDetectVersionSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemRollbackActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemRollbackSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemUpgradeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierSystemUpgradeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeAgreementQueryService;
 import cn.shopex.ecshopx.espier.service.upgrade.UpgradeExecuteService;
@@ -180,11 +182,113 @@ public class UpgradeController {
 		return ResponseEntity.ok(ApiResult.ok(upgradeAgreementQueryService.detectVersion()));
 	}
 
+	@Operation(
+			summary = "升级",
+			description =
+					"鉴权面 admin：方法级 AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（缺失 → 422「未登录」/「无法获取公司ID」），用于查管理员 passport。"
+							+ "无请求字段。流程：storage-root 写权限校验 → 建 upgrade/{files,baks} 与 bak{yyyyMMddHHmm} 备份目录 → 查管理员 passport → "
+							+ "签名拉取 usercenter patch 列表选最新可升级版本（ComparableVersion）→ 签名取 download_url 下载 zip → 解压扫描新文件 → "
+							+ "写权限探测 → 合并（旧文件备份至 bak 目录并追加 oldfiles.txt；新文件覆盖工作区，新增追加 newfiles.txt）→ 清理 zip 与 files 目录。"
+							+ "副作用：第三方 HTTP（patch/download）+ 读 operators 表 + 大量文件系统写入；**无 @Transactional**。"
+							+ "各步失败均 ResourceException → **HTTP 仍 200** + data.status_code=422：创建目录失败，目录没有写权限！ / 备份目录已存在，请稍后再更新 /"
+							+ " 未找到管理员 passport，无法升级 / 获取升级版本列表失败，请联系管理人员 / 已是最新版本，无需升级 / 获取升级版本失败，请联系管理人员 /"
+							+ " 解压失败 / 文件无权限写入（checkAccess 动态多行文案「error message: \\n文件无权限写入，请检查权限: {file}」）/ 合并升级文件失败 / 清理临时升级目录失败。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "@Activated(espier.system.upgrade) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.system.upgrade")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（未登录 / 无法获取公司ID / 创建目录失败，目录没有写权限！ /"
+								+ " 备份目录已存在，请稍后再更新 / 未找到管理员 passport，无法升级 / 获取升级版本列表失败，请联系管理人员 / 已是最新版本，无需升级 /"
+								+ " 获取升级版本失败，请联系管理人员 / 解压失败 / 文件无权限写入动态文案 / 合并升级文件失败 / 清理临时升级目录失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierSystemUpgradeSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierSystemUpgradeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "升级成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-latest",
+											summary = "无更新版本（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"已是最新版本，无需升级\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "写权限探测失败（动态多行文案，嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"error message: \\n文件无权限写入，请检查权限: app/SomeFile.php\\n\","
+															+ "\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bak-exists",
+											summary = "同分钟备份目录已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"备份目录已存在，请稍后再更新\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.system.upgrade】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；其它未捕获运行时异常也走此形态（文件系统操作无事务，已执行的合并不回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@AdminAuth
 	@Activated(routeAlias = "espier.system.upgrade")
 	@ShopLog
 	@PostMapping(value = "/upgrade", name = "升级")
-	public ResponseEntity<ApiResult<Map<String, Boolean>>> upgrade(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Boolean>>> upgrade(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = extractCompanyId(request);
 		upgradeExecuteService.upgrade(companyId);
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
