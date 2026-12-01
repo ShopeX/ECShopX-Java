@@ -27,6 +27,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormUserTranscriptCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormUserTranscriptCreateBodyDoc;
+import cn.shopex.ecshopx.form.api.admin.v1.doc.FormUserTranscriptCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormUserTranscriptListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.form.api.admin.v1.doc.FormUserTranscriptListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.form.service.FormRoutePermissionService;
@@ -92,11 +95,114 @@ public class UserTranscriptsController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "创建用户成绩单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=true、unauthorizedHttpOk=false → "
+							+ "**真实 HTTP 401 包装信封** {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}）；"
+							+ "company_id 缺失/≤0 → ForbiddenException「未激活」；公司不存在/禁用 → 「未激活或者被禁止登入」；"
+							+ "路由权限 assertUserTranscriptCreate → 「您没有此操作的权限」/「帐号没有绑定角色，请联系管理员添加」"
+							+ "（ForbiddenException 经类级 resource=DINGO → HTTP 仍 200 + data.status_code=403）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：JSON 时 query/form + body 合并（body 覆盖），非 JSON 取 form 映射；"
+							+ "company_id 由 JWT 注入覆盖。user_id/transcript_id/transcript_name 必填非空白，否则 BadRequestException"
+							+ "「参数缺失：user_id」/「参数缺失：transcript_id」/「参数缺失：transcript_name」（类级 DINGO_422 → HTTP 仍 200 + 嵌入 422）；"
+							+ "user_id/transcript_id/shop_id 非数字 → NumberFormatException 未捕获 → 真实 500。"
+							+ "shop_id 可选（缺失/null/空白 → null）；indicator_details 可选（客户端自定义 JSON 透传；序列化失败 → 422「指标详情格式错误」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 7 键 record_id/user_id/company_id/shop_id/transcript_id/"
+							+ "transcript_name/indicator_details（**无 created/updated**，与列表行不同）。"
+							+ "副作用（事务）：INSERT user_transcripts（created/updated=Unix 秒入库但不在响应中）。"
+							+ "@Activated(usertranscript.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "usertranscript.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "创建用户成绩单入参（@FlexibleBody；user_id/transcript_id/transcript_name 必填；shop_id/indicator_details 可选；JSON 时同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = FormUserTranscriptCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"user_id\":\"1001\",\"transcript_id\":\"1\",\"transcript_name\":\"期末成绩单\","
+																			+ "\"shop_id\":\"0\",\"indicator_details\":[]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 7 键（无 created/updated）。"
+								+ "部分失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 /"
+								+ " 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、422（参数缺失：user_id / 参数缺失：transcript_id /"
+								+ " 参数缺失：transcript_name / 指标详情格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													FormUserTranscriptCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													FormUserTranscriptCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 恒 7 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_id\":1,\"user_id\":1001,\"company_id\":1,"
+															+ "\"shop_id\":0,\"transcript_id\":1,\"transcript_name\":\"期末成绩单\","
+															+ "\"indicator_details\":[]}}"),
+									@ExampleObject(
+											name = "fail-missing",
+											summary = "必填参数缺失（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"参数缺失：user_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "公司未激活/禁用（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活或者被禁止登入\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【usertranscript.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经类级 unauthorized=true 包装 → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；user_id/transcript_id/shop_id 非数字（NumberFormatException）等未捕获也走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "usertranscript.create")
 	@PostMapping(value = "/usertranscript", name = "创建用户成绩单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createUserTranscript(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
