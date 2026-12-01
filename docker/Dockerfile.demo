@@ -1,7 +1,7 @@
-# Java app image: Maven build + Temurin 17 JRE (Alpine) + OpenResty（反向代理到 Java）。
+# Java app image: Maven build + Temurin 25 JRE (Alpine) + OpenResty（反向代理到 Java）。
 # 与 Dockerfile.app 的区别：不含 Node / Nuxt / 前端静态资源，只跑 Java + OpenResty。
 #
-# 运行底包：reg.ishopex.cn/base-images/eclipse-temurin:17-jre-alpine（私有仓库；
+# 运行底包：reg.ishopex.cn/base-images/eclipse-temurin:25-jre-alpine（私有仓库；
 # CI 无法拉取 Docker Hub 的 jammy 底包）。OpenResty 通过官方 Alpine APK 源安装
 # （仓库最高支持到 v3.18；在当前 Alpine 3.24 底包上实测可用）。
 #
@@ -13,8 +13,8 @@
 #   8080  Spring Boot HTTP API（容器内 SERVER_PORT=8080，覆盖 application.properties）
 #   19999 XXL-Job Executor（xxl.job.executor.port 默认值）
 
-ARG MAVEN_BUILD_IMAGE=reg.ishopex.cn/base-images/maven:3.9-eclipse-temurin-17
-ARG RUNTIME_IMAGE=reg.ishopex.cn/base-images/eclipse-temurin:17-jre-alpine
+ARG MAVEN_BUILD_IMAGE=reg.ishopex.cn/base-images/maven:3.9-eclipse-temurin-25
+ARG RUNTIME_IMAGE=reg.ishopex.cn/base-images/eclipse-temurin:25-jre-alpine
 
 FROM ${MAVEN_BUILD_IMAGE} AS builder
 WORKDIR /build
@@ -41,7 +41,7 @@ RUN apk add --no-cache fontconfig ttf-dejavu tzdata curl wget \
          /var/lib/nginx/tmp/fastcgi /var/lib/nginx/tmp/uwsgi /var/lib/nginx/tmp/scgi \
     && openresty -v
 
-# Alpine 不带 locale 数据，必须显式钉住 UTF-8；否则 JDK 17 按 C locale 推导，
+# Alpine 不带 locale 数据，必须显式钉住 UTF-8；否则 JDK 25 按 C locale 推导，
 # file.encoding 会变成 ANSI_X3.4-1968（ASCII），中文数据读写会乱码。
 # java.awt.headless=true：Alpine 无 X11 库，AWT 只能走 headless。
 ENV LANG=C.UTF-8 \

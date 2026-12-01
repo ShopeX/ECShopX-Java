@@ -13,6 +13,7 @@ import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.distribution.api.admin.v1.DistributorController;
 import cn.shopex.ecshopx.distribution.service.DistributeCountReadService;
 import cn.shopex.ecshopx.distribution.service.DistributorAdminListCoreService;
+import cn.shopex.ecshopx.distribution.service.DistributorBatchStatusService;
 import cn.shopex.ecshopx.distribution.service.DistributorCreateOrchestrator;
 import cn.shopex.ecshopx.distribution.service.DistributorCreateParamNormalizer;
 import cn.shopex.ecshopx.distribution.service.DistributorCreateRequestGate;

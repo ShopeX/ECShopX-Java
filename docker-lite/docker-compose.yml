@@ -98,7 +98,7 @@ services:
 
   ecshopx-app:
     # Runtime base from private registry; jar + entrypoint/nginx from host mounts.
-    image: ${APP_IMAGE:-ecshopx-java:17-node22-openresty}
+    image: ${APP_IMAGE:-ecshopx-java:25-node22-openresty}
     container_name: ecshopx-app
     platform: linux/amd64
     restart: unless-stopped

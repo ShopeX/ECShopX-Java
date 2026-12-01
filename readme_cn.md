@@ -3,7 +3,7 @@
 # 
 <p align="center"><a href="readme.md">English</a> / 简体中文</p>
 
-ECShopX-Java 的 Java 后端工程：一套基于 Spring Boot 3 + Java 17 的多模块（1 Bundle = 1 Maven Module）服务端实现，承载从商品、订单、会员、营销到支付与第三方集成的完整业务能力，配合 ECShopX-Java 前端可快速构建多端、多模式的官方商城基座。
+ECShopX-Java 的 Java 后端工程：一套基于 Spring Boot 3 + Java 25 的多模块（1 Bundle = 1 Maven Module）服务端实现，承载从商品、订单、会员、营销到支付与第三方集成的完整业务能力，配合 ECShopX-Java 前端可快速构建多端、多模式的官方商城基座。
 
 ## 项目介绍
 `ecshopx-java` 是 ECShopX-Java 商城系统的 Java 服务端，与历史 PHP 版（参见仓库根目录readme_cn）业务语义对齐、配置项一一映射，并按现代 Java 工程实践重新组织为高度模块化的多 Bundle 架构。各业务域（商品、订单、营销、会员、支付、第三方对接等）被拆分为独立 Maven Module，统一在父工程 `cn.shopex:ecshopx` 下管理；运行时由 `ecshopx-bootstrap` 作为 Spring Boot 启动入口，按需聚合所有 Bundle。
@@ -44,14 +44,14 @@ curl -fsSL https://oss.shopex.cn/ecx/ECX-Java_install.sh | bash
 * **OpenAPI 与跨境**：开放 API 网关（`ecshopx-openapi`）、跨境业务（`ecshopx-cross-border`）。
 
 ### 工程特性
-* **Spring Boot 3.5 + Java 17**：使用 Jakarta EE 9+ 命名空间、Spring 6 编程模型。
+* **Spring Boot 3.5 + Java 25**：使用 Jakarta EE 9+ 命名空间、Spring 6 编程模型。
 * **MyBatis-Plus 3.5**：搭配自定义 `FqcnMapperBeanNameGenerator`，多 Bundle 下同名 Mapper 不冲突。
 * **Undertow 内嵌容器**：默认开启 `allow-unescaped-characters-in-url`，提升对历史 PHP URL 的兼容性；POST Body 上限 64MB。
 * **XXL-JOB 调度**：所有定时任务统一通过 XXL-JOB Executor 注册，admin 独立部署。
 * **多 Redis 逻辑库**：默认 / companys / prism / datacube / deposit 等按业务隔离。
 
 ## 系统要求
-* **JDK** ≥ 17（推荐 Eclipse Temurin 17）
+* **JDK** 25（Eclipse Temurin 25.0.5.1+2）
 * **Maven** ≥ 3.9（推荐使用根目录自带的 `./mvnw`）
 * **MySQL** ≥ 5.7（建议 8.0，字符集 `utf8mb4`，时区 `Asia/Shanghai`）
 * **Redis** ≥ 4.0
@@ -67,7 +67,7 @@ ECShopX-Java/
 ├── docker-compose.dev.yml       # 全量编排：mysql + redis + xxl + ecshopx-app
 ├── docker/
 │   ├── Dockerfile.app           # 业务镜像（基于 runtime 基础镜像）
-│   ├── Dockerfile.runtime       # 基础镜像：JRE17 + Node20 + OpenResty
+│   ├── Dockerfile.runtime       # 基础镜像：Temurin 25 JRE + Node22 + OpenResty
 │   ├── install-secrets.sh       # 安装时密码 / JWT
 │   ├── ecshopx.sql              # 业务表结构 + 演示数据
 │   └── tables_xxl_job.sql       # XXL-Job 调度库
@@ -212,7 +212,7 @@ docker compose -f docker-compose.dev.yml logs -f ecshopx-app
 1. 拉起 `mysql:8.0`，导入 `docker/tables_xxl_job.sql` 与 `docker/ecshopx.sql`；
 2. 拉起 `redis:7-alpine`；
 3. 拉起 `xuxueli/xxl-job-admin:2.5.0`；
-4. 基于 `docker/Dockerfile.app` 构建 `ecshopx-app:latest`（依赖 CDN 导入的基础镜像 `ecshopx-java:17-node20-openresty`）。
+4. 基于 `docker/Dockerfile.app` 构建 `ecshopx-app:latest`（依赖 CDN 导入的基础镜像 `ecshopx-java:25-node22-openresty`）。
 
 ### 访问地址
 | 服务 | URL / 端口 | 默认账号 |
@@ -239,7 +239,7 @@ docker compose -f docker-compose.dev.yml down -v
 ```bash
 ./docker/build-runtime-base.sh          # 构建并打仓库 tag
 ./docker/build-runtime-base.sh --push   # 推送到阿里云仓库
-./docker/build-runtime-base.sh --save docker/images/ecshopx-java-17-node20-openresty.tar
+./docker/build-runtime-base.sh --save docker/images/ecshopx-java-25-node22-openresty.tar
 ```
 
 ## 自行部署（本地开发）

@@ -16,7 +16,7 @@
 
 	<properties>
 		<mybatis-plus.version>3.5.16</mybatis-plus.version>
-		<lombok.version>1.18.36</lombok.version>
+		<lombok.version>1.18.44</lombok.version>
 	</properties>
 
 	<dependencyManagement>

@@ -3,7 +3,7 @@
 #
 <p align="center">English / <a href="readme_cn.md">简体中文</a></p>
 
-ECShopX Java backend: a Spring Boot 3 + Java 17 server implementation built as a multi-module architecture (1 Bundle = 1 Maven Module). It covers the full business stack—from products, orders, members, and marketing to payments and third-party integrations—and works with the ECShopX frontend to quickly build an official commerce foundation across multiple channels and business models.
+ECShopX Java backend: a Spring Boot 3 + Java 25 server implementation built as a multi-module architecture (1 Bundle = 1 Maven Module). It covers the full business stack—from products, orders, members, and marketing to payments and third-party integrations—and works with the ECShopX frontend to quickly build an official commerce foundation across multiple channels and business models.
 
 ## Project Overview
 `ecshopx-java` is the Java server-side implementation of the ECShopX commerce system. It keeps business semantics aligned with the legacy PHP version (see the repository root README) and maps configuration items one-to-one, while reorganizing the codebase into a highly modular, multi-Bundle architecture following modern Java engineering practices. Each business domain (products, orders, marketing, members, payments, third-party integrations, etc.) is split into an independent Maven module and managed under the parent project `cn.shopex:ecshopx`. At runtime, `ecshopx-bootstrap` serves as the Spring Boot entrypoint and assembles all Bundles on demand.
@@ -43,14 +43,14 @@ The script will automatically:
 * **OpenAPI & cross-border**: an Open API gateway (`ecshopx-openapi`) and cross-border commerce (`ecshopx-cross-border`).
 
 ### Engineering Highlights
-* **Spring Boot 3.5 + Java 17**: uses Jakarta EE 9+ namespaces and the Spring 6 programming model.
+* **Spring Boot 3.5 + Java 25**: uses Jakarta EE 9+ namespaces and the Spring 6 programming model.
 * **MyBatis-Plus 3.5**: ships a custom `FqcnMapperBeanNameGenerator` so mappers with the same name don't collide across Bundles.
 * **Embedded Undertow**: enables `allow-unescaped-characters-in-url` by default for better compatibility with legacy PHP URLs; the POST body limit is 64 MB.
 * **XXL-JOB scheduling**: all scheduled jobs register through the XXL-JOB Executor, with the admin console deployed separately.
 * **Multiple Redis logical databases**: default / companys / prism / datacube / deposit, isolated by business area.
 
 ## System Requirements
-* **JDK** ≥ 17 (Eclipse Temurin 17 recommended)
+* **JDK** 25 (Eclipse Temurin 25.0.5.1+2)
 * **Maven** ≥ 3.9 (use the bundled `./mvnw` wrapper in the repository root)
 * **MySQL** ≥ 5.7 (8.0 recommended, `utf8mb4` charset, `Asia/Shanghai` timezone)
 * **Redis** ≥ 4.0
@@ -174,7 +174,7 @@ docker compose logs -f ecshopx-java
 1. Start `mysql:8.0` and import `docker/tables_xxl_job.sql` followed by `docker/ecshopx.sql` in order (business tables + demo data);
 2. Start `redis:7-alpine` (password `redispassword`, AOF persistence);
 3. Start `xuxueli/xxl-job-admin:2.5.0` and use the `xxl_job` database in the `mysql` service;
-4. Build the `ecshopx-java:latest` image from `docker/Dockerfile` (multi-stage, final image based on `eclipse-temurin:17-jre-alpine`) and wait for dependencies to be ready via `depends_on: condition: service_healthy` before starting.
+4. Build the `ecshopx-java:latest` image from `docker/Dockerfile` (multi-stage, final image based on `eclipse-temurin:25-jre-alpine`) and wait for dependencies to be ready via `depends_on: condition: service_healthy` before starting.
 
 The four containers share a custom bridge network named `ecshopx` and reach each other by service name (`mysql` / `redis` / `xxl-job-admin`). Business parameters are injected in Spring Boot CLI style through `APP_ARGS`, preserving the semantics of case-sensitive properties such as `xxl.job.accessToken`.
 

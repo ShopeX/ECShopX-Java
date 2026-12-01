@@ -78,8 +78,8 @@ release_build_jar_host() {
 
 release_build_jar_docker() {
   local tmpdir jar_src
-  local maven_img="${MAVEN_BUILD_IMAGE:-maven:3.9-eclipse-temurin-17}"
-  local runtime_img="${RUNTIME_BASE_IMAGE:-ecshopx-java:17-node22-openresty}"
+  local maven_img="${MAVEN_BUILD_IMAGE:-maven:3.9-eclipse-temurin-25}"
+  local runtime_img="${RUNTIME_BASE_IMAGE:-ecshopx-java:25-node22-openresty}"
   release_log_info "build jar via docker (docker/Dockerfile.app builder stage)"
   release_require_cmds docker || return 1
   if ! docker image inspect "$maven_img" >/dev/null 2>&1; then

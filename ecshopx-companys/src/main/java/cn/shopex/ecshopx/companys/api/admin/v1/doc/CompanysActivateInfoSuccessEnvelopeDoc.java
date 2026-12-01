@@ -74,8 +74,9 @@ public class CompanysActivateInfoSuccessEnvelopeDoc {
 		public Boolean due_reminder;
 
 		@Schema(
-				description = "展示版本（license 配置 version 优先，其次 info.app.version，均空为 \"-\"）",
-				example = "5.7.0")
+				description = "展示版本（license.gateway.version 优先，其次 info.app.version；"
+						+ "构建期由 Maven 写成根 pom revision；均空或仍是未替换占位符时为 \"-\"）",
+				example = "5.8.1")
 		public String version;
 
 		@Schema(description = "Java 运行时版本（System property java.version；缺失空串）", example = "17.0.10")
@@ -96,7 +97,9 @@ public class CompanysActivateInfoSuccessEnvelopeDoc {
 		@Schema(description = "应用 URL（环境变量 APP_URL，trim；未配置空串）", example = "https://shop.example.com")
 		public String app_url;
 
-		@Schema(description = "存储驱动（环境变量 DISK_DRIVER，trim；未配置空串）", example = "local")
+		@Schema(
+				description = "存储驱动（环境变量 DISK_DRIVER 优先，否则 ecshopx.storage.driver，再缺省 local）",
+				example = "local")
 		public String disk_driver;
 
 		@Schema(description = "Redis 版本（INFO server 的 redis_version；异常/缺失静默归空串）", example = "7.2.4")

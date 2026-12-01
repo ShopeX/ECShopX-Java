@@ -42,7 +42,7 @@ Default publish: HTTP **80** (domains `admin.ecshopx.test` / `h5.ecshopx.test` /
 
 Prerequisites on the build machine:
 
-- **Jar**: `./mvnw` + JDK 17, **or** Docker (uses `docker/Dockerfile.app` builder stage when host Maven/Java unavailable) — jar **is included** in the tarball as `docker-lite/app/ecshopx-bootstrap.jar`
+- **Jar**: `./mvnw` + JDK 25, **or** Docker (uses `docker/Dockerfile.app` builder stage when host Maven/Java unavailable) — jar **is included** in the tarball as `docker-lite/app/ecshopx-bootstrap.jar`
 - **Frontends**: Node **20.19** for admin, mobile, and PC (pnpm **10.13.0** for PC)
 - `tar` (and `rsync` recommended)
 
@@ -78,7 +78,7 @@ Edit `docker-lite/images.env` (see `images.env.example`):
 
 ```bash
 DOCKER_IMAGES_BUNDLE_URL=https://shopex-onex-yundian-image.yuanyuanke.cn/ecx-java-docker-image-base/ecx-java-docker-images.zip
-APP_IMAGE=ecshopx-java:17-node20-openresty
+APP_IMAGE=ecshopx-java:25-node22-openresty
 MYSQL_IMAGE=mysql:8.0
 # ...
 ```

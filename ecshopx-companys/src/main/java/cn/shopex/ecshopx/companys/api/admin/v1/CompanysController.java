@@ -266,7 +266,8 @@ public class CompanysController {
 							+ " 2037-01-01 系统时区 Unix 秒、desc/source/resouce_id（拼写）/license.show_expier_tip=0、"
 							+ "due_reminder 恒 false）+ 运行环境（java/os/web_server/db_version/lumen_version（实为 Spring Boot）/"
 							+ "redis_version/app_url/disk_driver）+ product_model（companys.menu_type 映射，回落 common.product-model"
-							+ " 缺省 platform）+ h5_url（common.h5-base-url 去首尾斜杠 + ?company_id={id}）+ version（license 配置优先）。"
+							+ " 缺省 platform）+ h5_url（common.h5-base-url 去首尾斜杠 + ?company_id={id}）"
+							+ " + version（license.gateway.version 优先，否则 info.app.version，构建期为 pom revision）。"
 							+ " 副作用：无写库；只读 companys.menu_type、SELECT VERSION()、Redis INFO server"
 							+ "（Redis 异常静默归空串；**DB 异常未捕获 → HTTP 500**）。",
 			operationId = "company.activate.get")

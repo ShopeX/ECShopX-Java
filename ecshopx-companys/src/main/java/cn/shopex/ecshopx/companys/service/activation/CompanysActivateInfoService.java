@@ -47,7 +47,8 @@ public class CompanysActivateInfoService {
 	@Value("${APP_URL:}")
 	private String appUrlRaw;
 
-	@Value("${DISK_DRIVER:}")
+	/** 环境变量 DISK_DRIVER 优先；未设置时用 ecshopx.storage.driver，再缺省 local。 */
+	@Value("${DISK_DRIVER:${ecshopx.storage.driver:local}}")
 	private String diskDriverRaw;
 
 	@Value("${info.app.version:}")
@@ -123,14 +124,40 @@ public class CompanysActivateInfoService {
 	}
 
 	private String resolveDisplayVersion() {
-		String fromLicense = licenseActivationProperties.getVersion();
-		if (fromLicense != null && StringUtils.hasText(fromLicense.trim())) {
-			return fromLicense.trim();
+		String fromLicense = usableProductVersion(licenseActivationProperties.getVersion());
+		if (fromLicense != null) {
+			return fromLicense;
 		}
-		if (infoAppVersionRaw != null && StringUtils.hasText(infoAppVersionRaw.trim())) {
-			return infoAppVersionRaw.trim();
+		String fromInfo = usableProductVersion(infoAppVersionRaw);
+		if (fromInfo != null) {
+			return fromInfo;
+		}
+		String fromPackage = usableProductVersion(
+				CompanysActivateInfoService.class.getPackage().getImplementationVersion());
+		if (fromPackage != null) {
+			return fromPackage;
 		}
 		return "-";
+	}
+
+	/**
+	 * 产品版本号。空白，以及 Maven 未替换的 {@code @revision@} / {@code ${revision}} 占位符，视为未配置。
+	 */
+	static String usableProductVersion(String raw) {
+		if (raw == null) {
+			return null;
+		}
+		String trimmed = raw.trim();
+		if (!StringUtils.hasText(trimmed)) {
+			return null;
+		}
+		if (trimmed.startsWith("@") && trimmed.endsWith("@") && trimmed.length() > 2) {
+			return null;
+		}
+		if (trimmed.startsWith("${") && trimmed.endsWith("}") && trimmed.length() > 3) {
+			return null;
+		}
+		return trimmed;
 	}
 
 	private static String blankToEmpty(String raw) {
