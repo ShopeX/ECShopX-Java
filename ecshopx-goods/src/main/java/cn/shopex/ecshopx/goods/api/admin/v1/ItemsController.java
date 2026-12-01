@@ -74,6 +74,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsCreateSuccessEnvelopeD
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeletePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDeleteValidationFailDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -2060,9 +2062,110 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "商品详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」。"
+							+ "**本方法无 @DingoResponse（类级亦无）：失败均为真实 HTTP 状态 + 标准 ApiResult {code,msg}（无 data）**。"
+							+ "路径 item_id：非数字 → **HTTP 200** data={message:\"获取商品详情出错.\",status_code:422,errors:{item_id:[validation.integer]}}；<1 → validation.min.numeric。"
+							+ "query：distributor_id（standard 模式 distributor 操作员 >0 → 店铺合并详情）；operate_source 缺省 platform（supplier 且无 page_from → 供应商详情）；"
+							+ "page_from；attribute_ids（多值 → 参数/规格富化 item_params_list/item_spec_list）；country_code/Accept-Language（多语言，JWT country_code 在 zh-CN 时覆盖）。"
+							+ "商品不存在/跨公司 → **HTTP 200** data={message:\"商品信息不存在，请确认商品ID.\"/\"获取商品信息出错.\",status_code:422}。"
+							+ "buildDetailPayload 任意异常 → 真实 422「商品详情数据不完整」（getDetail try/catch 统一包装）。"
+							+ "详情行 = 基础行（GoodsItemsListRow）+ 详情专属键（spec_items/item_category 数组/item_category_main/item_category_info/attribute_ids/attr_values_custom/"
+							+ "item_params/item_spec_desc/spec_images/spec_pics/videos_url/tencent_vid/distributor_sale_status/item_total_store/item_total_sales/distributor_info/"
+							+ "origincountry_name/origincountry_img_url/templates_name/tagList/item_params_list 等，见 GoodsItemsDetailRow）；intro 可能 JSON 化。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**（data 三形态）。只读，无写库。"
+							+ "@Activated(goods.items.detail，与 MemberPriceController 共用别名) 失败 → 真实 HTTP 422 plain。",
+			operationId = "goods.items.detail",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；standard 模式 distributor 操作员 >0 → 店铺合并详情分支）", example = "0"),
+				@Parameter(name = "operate_source", in = ParameterIn.QUERY, description = "操作来源（可选，缺省 platform；supplier 且无 page_from → 供应商详情）", example = "platform"),
+				@Parameter(name = "page_from", in = ParameterIn.QUERY, description = "来源页（可选；非空时 supplier 不走供应商详情分支）"),
+				@Parameter(name = "attribute_ids", in = ParameterIn.QUERY, description = "属性 ID（可选；attribute_ids[]/多值 → 富化 item_params_list/item_spec_list）"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, description = "语言标签（可选；多语言覆盖 item_name/brief/intro；zh-CN 时 JWT country_code 覆盖；缺省回落 Accept-Language）", example = "zh-CN"),
+				@Parameter(name = "Accept-Language", in = ParameterIn.HEADER, description = "语言回落（可选；query country_code 缺失时生效）", example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 三形态：详情行（GoodsItemsDetailRow）；商品不存在/跨公司错误体 {message,status_code:422}；"
+								+ "item_id 校验错误体 {message:\"获取商品详情出错.\",status_code:422,errors:{item_id:[...]}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（行仅示意部分键，全量见 GoodsItemsDetailRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"goods_id\":11,"
+															+ "\"item_name\":\"口罩\",\"price\":10000,\"item_type\":\"normal\","
+															+ "\"item_category\":[10],\"spec_items\":[],\"item_total_store\":100,"
+															+ "\"item_total_sales\":0,\"distributor_sale_status\":true,\"tagList\":[]}}"),
+									@ExampleObject(
+											name = "not-exist",
+											summary = "商品不存在（HTTP 200 错误体）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"商品信息不存在，请确认商品ID.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-integer",
+											summary = "item_id 非数字（HTTP 200 校验体）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"获取商品详情出错.\","
+															+ "\"status_code\":422,\"errors\":{\"item_id\":[\"validation.integer\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDetailPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（无 Dingo 包装）：标准 ApiResult（无 data）——商品详情数据不完整（构建异常统一包装）；"
+								+ "@Activated(goods.items.detail) 失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsItemsDetailPlainFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-incomplete",
+											value = "{\"code\":422,\"msg\":\"商品详情数据不完整\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【goods.items.detail】\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.detail")
 	@GetMapping(value = "/items/{item_id}", name = "商品详情")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(@PathVariable("item_id") String itemId, HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(
+			@Parameter(description = "商品 ID（正整数字符串；非数字 → HTTP 200 校验体 validation.integer；<1 → validation.min.numeric）", example = "101")
+					@PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtRaw)) {
 			throw new UnauthorizedException("未登录");
