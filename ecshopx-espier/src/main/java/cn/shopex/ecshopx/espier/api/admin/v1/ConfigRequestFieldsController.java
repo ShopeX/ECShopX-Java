@@ -60,6 +60,9 @@ import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteBodyDo
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsSwitchActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsSwitchBodyDoc;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsSwitchSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoBodyDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierRequestFieldsUpdateInfoSuccessEnvelopeDoc;
@@ -580,10 +583,117 @@ public class ConfigRequestFieldsController {
 		return (int) LeadingNumberParser.parseAsLong(asStr);
 	}
 
+	@Operation(
+			summary = "更新配置的请求字段的开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException，故无包装 401001 形态。company_id 由 JWT 注入（extractCompanyIdAllowingZero 允许 0，不抛 403/422）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（body 覆盖）："
+							+ "id 定位行（缺失/null/空白 → 0；≤0 跳过更新幂等返回 status:true）；"
+							+ "type 开关列（仅 id>0 时读取；1 is_open/2 is_required/3 is_edit/4 is_preset，缺失/非法 → 422「操作失败！更新的字段有误！」）；"
+							+ "switch 宽松布尔（null/空白/false/0/数字 0 → 关，其余 → 开）。"
+							+ "行不存在 → 422「无法查询到该数据」；关闭 is_open/is_required 且 key 在「必须开启且必填」列表 → 422「操作失败！该模块下【%s】必须开启且必须是必填！」；"
+							+ "is_preset 最终按默认配置重算（type=4 时 switch 值被配置覆盖）。distributor_id 固定 0。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（boolean）。"
+							+ "副作用：UPDATE 开关列 + updated + 删 Redis prevention 缓存（仅 id>0 且行存在）。"
+							+ "@Activated(espier.config.request_fields.switch) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "espier.config.request_fields.switch",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新配置的请求字段开关入参（@FlexibleBody；id ≤0 幂等无操作，id >0 时 type 必须为 1-4）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EspierRequestFieldsSwitchBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"id\":1,\"type\":1,\"switch\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（id ≤0 幂等无操作也 true）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（无法查询到该数据 / 操作失败！更新的字段有误！ /"
+								+ " 操作失败！该模块下【XX】必须开启且必须是必填！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierRequestFieldsSwitchSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													EspierRequestFieldsSwitchActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开关更新成功（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "行不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无法查询到该数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-must-required",
+											summary = "必须开启且必填字段不可关（嵌入 422）",
+											value = "{\"data\":{\"message\":\"操作失败！该模块下【mobile】必须开启且必须是必填！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【espier.config.request_fields.switch】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "espier.config.request_fields.switch")
 	@PutMapping(value = "/request_fields/switch", name = "更新配置的请求字段的开关")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateSwitch(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
