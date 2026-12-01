@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportActivatedFailEnve
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportApiFileNameBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportApiFileNameSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsApiFileNameService;
@@ -88,10 +90,113 @@ public class ExportItemsController {
 		this.exportItemsApiFileNameService = exportItemsApiFileNameService;
 	}
 
+	@Operation(
+			summary = "导出商品API文件名",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」（类级 unauthorized=true → **真实 HTTP 401 包装信封** 401001）；"
+							+ "company_id/operator_id 缺失/非数字 → BadRequest「{key} 缺失或无效」（类级 DINGO_422 → HTTP 仍 200 + data.status_code=422）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form + body 合并（body 覆盖；Activated 选店 distributor_id 注入）；"
+							+ "全部键可选过滤（28 键，见 schema）；item_holder 归一 item_source（supplier/self/platform），source 兜底；**export_type 被忽略**。"
+							+ "rebate 须 0..3（否则 422「rebate 参数无效」）；"
+							+ "supplier_name/category/tag_id/distributor_id/item_id 过滤无命中 → 对应 422 文案（没有符合条件的供应商商品 / 指定的分类下没有商品 /"
+							+ " 指定的标签下没有商品 / 没有符合条件的商品 / 没有符合条件的店铺 / 不存在店铺商品）；store_gt/store_lt 非数字 → 真实 500；"
+							+ "过滤 JSON 序列化失败 → 422「导出参数序列化失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：**item_bn 模糊无命中 → {list:[],total_count:0}**；"
+							+ "否则过滤 JSON 写 Redis（export_key:{url}，TTL 86400s）→ {url}（Unix 秒 + 3 位随机数 111..999 拼接字符串，供后续导出 API 取回过滤）。"
+							+ "副作用：Redis 写入（24h 过期）；无 dispatch、无同步写库。"
+							+ "@Activated(goods.export，与 /export 共用别名) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "goods.exportApiFileName",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "导出商品 API 文件名入参（@FlexibleBody；全部键可选过滤；export_type 被忽略；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsExportApiFileNameBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-filter",
+														summary = "按上架状态过滤（返回 url 形态）",
+														value = "{\"item_type\":\"normal\",\"approve_status\":\"onsale\"}"),
+												@ExampleObject(
+														name = "body-item-bn",
+														summary = "按货号/条码过滤（无命中返回空列表形态）",
+														value = "{\"item_bn\":\"BN001\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 双形态——过滤已缓存 {url}；item_bn 无命中 {list:[],total_count:0}。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（company_id 缺失或无效 / operator_id 缺失或无效 /"
+								+ " rebate 参数无效 / 没有符合条件的供应商商品 / 指定的分类下没有商品 / 指定的标签下没有商品 /"
+								+ " 没有符合条件的商品 / 没有符合条件的店铺 / 不存在店铺商品 / 导出参数序列化失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsExportApiFileNameSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													GoodsExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-url",
+											summary = "过滤已缓存（data.url 文件名后缀）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"1764567890123\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "item_bn 无命中（空列表形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-rebate",
+											summary = "rebate 非法（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"rebate 参数无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器/Operator JWT 过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException 经类级 unauthorized=true 包装 → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailWrappedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-wrapped",
+												value =
+														"{\"data\":{\"message\":\"Unable to authenticate user.\","
+																+ "\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；store_gt/store_lt 非数字（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.export")
 	@PostMapping(value = "/exportApiFileName", name = "导出商品API文件名")
-	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsDataApiReturn(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsDataApiReturn(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
