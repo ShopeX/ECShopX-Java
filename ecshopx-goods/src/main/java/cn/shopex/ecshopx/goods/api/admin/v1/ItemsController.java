@@ -66,6 +66,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsByCouponPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsByCouponSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionRatioSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionRatioSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionRatioSetBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCommissionRatioSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsDistributionWxaCodeStreamActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsAuditPlainFailEnvelopeDoc;
@@ -267,6 +271,143 @@ public class ItemsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "佣金费率",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "方法级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "goods_id：null/空白 → 0；数字/数字串（非数字 → 包装 422「goods_id 无效」；**无 >0 校验、无商品存在性校验**）。"
+							+ "commission_ratio：百分比，null/空白 → 0；允许 0–100（边界含；<0 或 >100 → 包装 422「佣金比例必须大于0小于100」）；"
+							+ "非数字 → 包装 422「commission_ratio 格式错误」；保留两位小数 HALF_UP ×100 后以 commission_type=\"1\"（比例）存储。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
+							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
+							+ "upsert 更新行数 0 → 包装 422「未查询到更新数据」；@Activated(goods.items.set_commission_ratio) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：items_commission 按 company_id+rel_id(goods_id)+type=goods upsert（commission_conf={\"commission\":scaled}）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.items.set_commission_ratio",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "佣金费率入参（@FlexibleBody；goods_id/commission_ratio；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsCommissionRatioSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "percent",
+														summary = "设置 10% 佣金",
+														value = "{\"goods_id\":11,\"commission_ratio\":\"10.00\"}"),
+												@ExampleObject(
+														name = "zero",
+														summary = "清零佣金（缺省亦 0）",
+														value = "{\"goods_id\":11,\"commission_ratio\":0}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsCommissionRatioSetSuccessEnvelopeDoc.class,
+													GoodsCommissionRatioSetBizFailEnvelopeDoc.class,
+													GoodsCommissionRatioSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-goods-id",
+											summary = "goods_id 非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"goods_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-ratio-format",
+											summary = "commission_ratio 非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"commission_ratio 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-ratio-range",
+											summary = "佣金比例越界（包装 422）",
+											value = "{\"data\":{\"message\":\"佣金比例必须大于0小于100\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.set_commission_ratio】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.set_commission_ratio")
 	@PostMapping(value = "/set_commission_ratio", name = "佣金费率")
 	@DingoResponse(
@@ -275,8 +416,9 @@ public class ItemsController {
 			unauthorized = true,
 			notFound = false
 	)
-	public ResponseEntity<ApiResult<Map<String, Object>>> setCommissionRatio(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> setCommissionRatio(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
