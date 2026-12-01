@@ -85,6 +85,11 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailPlainFailEnvelop
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsOnsaleListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsOnsaleListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsOnsaleListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsOnsaleListRowDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsOnsaleListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateSuccessEnvelopeDoc;
@@ -1356,9 +1361,219 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "可售商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "DualJwtSupport.claims（POS JWT 优先，其次 Operator JWT）均缺失 → UnauthorizedException「未登录」→ 真实 401 plain。"
+							+ "source≠salesperson 时 assertShopOperatorCompanyActive：公司不存在/禁用 → ForbiddenException → 真实 403 plain「未激活或者被禁止登入」。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,errors][,code]}}，无真实 400/422**："
+							+ "page/pageSize 缺失 → 422「获取商品列表出错.」+ errors{page/pageSize:[validation.required]}；非数字/page<1 → 422 同文案无 errors；"
+							+ "distributor_id 非数字（非 all_distributor）→ 422「distributor_id 格式无效」；JWT company_id 缺失 → 422「公司信息缺失」；"
+							+ "@Activated(goods.items.onsale.lists) 失败 → 500 + 业务码（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "固定过滤（query 覆盖无效）：type=0、is_gift=0、approve_status=[onsale,offline_sale]、audit_status=approved、item_type=normal、is_sku=true；operate_source 移除。"
+							+ "page/pageSize 必填；pageSize 上限 2000（≤0 回落 10）。"
+							+ "店铺分支：distributor_id=all_distributor → 全公司店铺（merchant 取有效店铺交集）；逗号列表/单值；缺省回落 Activated/JWT 选店；admin/staff 无店铺 → distributor_id=0；"
+							+ "产品模型 platform 或总部（eq 0 且无 in）→ items 表；否则店铺 onsale SKU 分支（distribution_distributor_items 关联，行附店铺替换键）。"
+							+ "merchant 操作员限有效店铺（空 → 空形态）；keywords/item_name/item_bn/barcode 无命中 → 空形态 {list:[],total_count:0,warning_store,filter}。"
+							+ "行 = toRow 标准行 + 富化（tagList/distributor_name/operator_name/supplier_name/commission_ratio/itemMainCatName/item_cat_id/itemCatName/"
+							+ "promotion_activity/activity_price/type_labels/多语言 item_name・brief・intro）+ 药品条件键 + item_spec/item_spec_desc/logistics_store；"
+							+ "店铺分支另附 item_owner_distributor_id/platform_price/platform_store/distributor_store/goods_can_sale/is_can_sale/is_total_store（价/库存/上架按店铺关系替换）；见 GoodsItemsOnsaleListRow。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,total_count,warning_store,filter}}**；解析店铺>0 时另附 offline_warehouse_enabled（standard 线上库存规则）"
+							+ "或 is_platform_store_buy（非 standard；非 BBC 且平台库存购买门开启 → true）。只读，无写库。"
+							+ "supplier_id/item_source/item_id/tag_id/main_cat_id/category/supplier_name/is_warning/pathSource/from_page 仅回显 filter，不参与本端点查询"
+							+ "（tag_id/main_cat_id/category 非数字仍 → 真实 500）。"
+							+ "数值键非数字（store_gt/store_lt/price_gt/price_lt/rebate/templates_id/is_market/is_medicine/is_prescription/created_time_start/created_time_end/"
+							+ "JWT company_id/operator_id/merchant_id）→ 真实 500。",
+			operationId = "goods.items.onsale.lists",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（必填；≥1 整数；缺失 → 包装 422 + errors.page validation.required；非数字/<1 → 包装 422 无 errors）", required = true, example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, description = "每页条数（必填；整数；上限 2000；≤0 回落 10；缺失 → 包装 422 + errors.pageSize validation.required；非数字 → 包装 422）", required = true, example = "10"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；all_distributor → 全公司店铺（merchant 取交集）；逗号列表/单值；非数字 → 包装 422「distributor_id 格式无效」；缺省回落 Activated/JWT 选店；admin/staff 无店铺 → 0；>0 解析 → 店铺分支与条件键）", example = "0"),
+				@Parameter(name = "item_name", in = ParameterIn.QUERY, description = "商品名称（可选；trim；LIKE 过滤 + 默认商品 ID 交集；无命中 → 空形态）"),
+				@Parameter(name = "keywords", in = ParameterIn.QUERY, description = "关键词（可选；item_name/brief 模糊命中默认商品 ID；无命中 → 空形态；不回显 filter）"),
+				@Parameter(name = "item_bn", in = ParameterIn.QUERY, description = "货号（可选；精确命中默认商品 ID + eq 过滤；无命中 → 空形态；不回显 filter）"),
+				@Parameter(name = "barcode", in = ParameterIn.QUERY, description = "条码（可选；精确命中默认商品 ID；无命中 → 空形态；不回显 filter）"),
+				@Parameter(name = "created_time_start", in = ParameterIn.QUERY, description = "创建时间起（可选；与 created_time_end 同时存在才生效；回显 created|gte；非数字 → 真实 500）"),
+				@Parameter(name = "created_time_end", in = ParameterIn.QUERY, description = "创建时间止（可选；与 created_time_start 同时存在才生效；回显 created|lte；非数字 → 真实 500）"),
+				@Parameter(name = "consume_type", in = ParameterIn.QUERY, description = "核销类型（可选；every/all eq 过滤）"),
+				@Parameter(name = "templates_id", in = ParameterIn.QUERY, description = "运费模板 ID（可选；整数 eq；非数字 → 真实 500）"),
+				@Parameter(name = "is_market", in = ParameterIn.QUERY, description = "供应商控制是否可售（可选；0/1 eq；非数字 → 真实 500）"),
+				@Parameter(name = "goods_bn", in = ParameterIn.QUERY, description = "产品编号（可选；eq 过滤）"),
+				@Parameter(name = "regions_id", in = ParameterIn.QUERY, description = "产地地区 ID（可选；regions_id[]/多值 → 逗号拼接 eq）"),
+				@Parameter(name = "nospec", in = ParameterIn.QUERY, description = "是否单规格（可选；原样串 eq 过滤）"),
+				@Parameter(name = "is_taobao", in = ParameterIn.QUERY, description = "是否淘宝商品（可选；真值 true/1/yes → is_taobao=1）"),
+				@Parameter(name = "rebate", in = ParameterIn.QUERY, description = "推广商品（可选；整数 eq 过滤，无 0..3 限制（区别于商品列表）；非数字 → 真实 500）"),
+				@Parameter(name = "rebate_type", in = ParameterIn.QUERY, description = "分佣计算方式（可选；eq 过滤）"),
+				@Parameter(name = "special_type", in = ParameterIn.QUERY, description = "商品特殊类型（可选；normal/drug eq 过滤）"),
+				@Parameter(name = "brand_id", in = ParameterIn.QUERY, description = "品牌 ID（可选；整数；0/非法忽略）"),
+				@Parameter(name = "is_medicine", in = ParameterIn.QUERY, description = "是否药品（可选；0/1 eq；非数字 → 真实 500）"),
+				@Parameter(name = "is_prescription", in = ParameterIn.QUERY, description = "是否处方药（可选；0/1 eq；非数字 → 真实 500）"),
+				@Parameter(name = "store_status", in = ParameterIn.QUERY, description = "库存状态（可选；真值 → store>0；0 → store<1；不回显 filter）"),
+				@Parameter(name = "store_gt", in = ParameterIn.QUERY, description = "库存大于（可选；整数；回显 store|gt；非数字 → 真实 500）"),
+				@Parameter(name = "store_lt", in = ParameterIn.QUERY, description = "库存小于（可选；整数；回显 store|lt；非数字 → 真实 500）"),
+				@Parameter(name = "price_gt", in = ParameterIn.QUERY, description = "价格大于（可选；元转分；回显 price|gt；非数字 → 真实 500）"),
+				@Parameter(name = "price_lt", in = ParameterIn.QUERY, description = "价格小于（可选；元转分；回显 price|lt；非数字 → 真实 500）"),
+				@Parameter(name = "distributor_approve_status", in = ParameterIn.QUERY, description = "店铺商品上架状态（可选；trim；onsale → onsale+approved；instock → 非 onsale 或非 approved）"),
+				@Parameter(name = "item_type", in = ParameterIn.QUERY, description = "商品类型（**本端点固定 normal，query 覆盖无效**）", example = "normal"),
+				@Parameter(name = "type", in = ParameterIn.QUERY, description = "商品类型（**本端点固定 0 普通，query 覆盖无效**）", example = "0"),
+				@Parameter(name = "is_gift", in = ParameterIn.QUERY, description = "是否赠品（**本端点固定 0 非赠品，query 覆盖无效**）", example = "0"),
+				@Parameter(name = "approve_status", in = ParameterIn.QUERY, description = "上架状态（**本端点固定 [onsale,offline_sale]，query 覆盖无效**）"),
+				@Parameter(name = "audit_status", in = ParameterIn.QUERY, description = "审核状态（**本端点固定 approved，query 覆盖无效**）"),
+				@Parameter(name = "is_sku", in = ParameterIn.QUERY, description = "SKU 模式（**本端点固定 true，query 覆盖无效**；不过滤 is_default、不汇总库存）"),
+				@Parameter(name = "operate_source", in = ParameterIn.QUERY, description = "操作来源（**本端点移除，恒平台/店铺 onsale 分支，无供应商表路径**）"),
+				@Parameter(name = "supplier_id", in = ParameterIn.QUERY, description = "供应商 ID（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "item_source", in = ParameterIn.QUERY, description = "商品来源（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "item_id", in = ParameterIn.QUERY, description = "商品 ID（可选；item_id[]/多值/逗号分隔；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "tag_id", in = ParameterIn.QUERY, description = "标签 ID（可选；tag_id[]/多值；0 忽略；**仅回显跳过，不参与本端点查询**；非数字 → 真实 500）"),
+				@Parameter(name = "main_cat_id", in = ParameterIn.QUERY, description = "主类目 ID（可选；main_cat_id[]/多值取最后非零；**不参与本端点查询**；非数字 → 真实 500）"),
+				@Parameter(name = "category", in = ParameterIn.QUERY, description = "分类 ID（可选；category[]/多值取最后非零；**不参与本端点查询**；非数字 → 真实 500）"),
+				@Parameter(name = "supplier_name", in = ParameterIn.QUERY, description = "供应商名称（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "is_warning", in = ParameterIn.QUERY, description = "仅预警库存（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "pathSource", in = ParameterIn.QUERY, description = "仅店铺商品（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "from_page", in = ParameterIn.QUERY, description = "来源页（可选；**仅回显 filter，不参与本端点查询**）"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, description = "语言标签（可选；多语言覆盖 item_name/brief/intro；缺省回落 Accept-Language/zh-CN）", example = "zh-CN"),
+				@Parameter(name = "Accept-Language", in = ParameterIn.HEADER, description = "语言回落（可选；query country_code 缺失时生效）", example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={list,total_count,warning_store,filter}（解析店铺>0 另附 offline_warehouse_enabled 或 is_platform_store_buy；"
+								+ "空形态 list=[]、total_count=0）；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422[,errors]}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsItemsOnsaleListSuccessEnvelopeDoc.class,
+													GoodsItemsOnsaleListBizFailEnvelopeDoc.class,
+													GoodsItemsOnsaleListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（行仅示意部分键，全量见 GoodsItemsOnsaleListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"item_id\":101,\"goods_id\":11,"
+															+ "\"item_name\":\"口罩\",\"price\":10000,\"store\":100,\"nospec\":true,"
+															+ "\"item_type\":\"normal\",\"approve_status\":\"onsale\",\"audit_status\":\"approved\","
+															+ "\"tagList\":[],\"type_labels\":[],\"item_spec\":[],\"item_spec_desc\":\"\","
+															+ "\"logistics_store\":100,\"commission_ratio\":0,\"promotion_activity\":[],"
+															+ "\"activity_price\":null,\"itemId\":101,\"companyId\":1}],"
+															+ "\"total_count\":1,\"warning_store\":10,"
+															+ "\"filter\":{\"company_id\":1,\"item_type\":\"normal\",\"type\":0,\"is_gift\":\"0\","
+															+ "\"approve_status\":[\"onsale\",\"offline_sale\"],\"audit_status\":\"approved\"}}}"),
+									@ExampleObject(
+											name = "success-shop",
+											summary = "店铺分支（解析店铺>0，行附店铺替换键 + is_platform_store_buy）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"item_id\":101,\"item_name\":\"口罩\","
+															+ "\"price\":9000,\"store\":5,\"platform_price\":10000,\"platform_store\":100,"
+															+ "\"logistics_store\":100,\"distributor_store\":5,\"distributor_id\":7,"
+															+ "\"item_owner_distributor_id\":0,\"goods_can_sale\":true,\"is_can_sale\":true,"
+															+ "\"is_total_store\":false,\"approve_status\":\"onsale\",\"item_spec\":[],"
+															+ "\"item_spec_desc\":\"\",\"tagList\":[]}],\"total_count\":1,\"warning_store\":10,"
+															+ "\"filter\":{\"company_id\":1,\"item_type\":\"normal\",\"type\":0},\"is_platform_store_buy\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "过滤无命中/merchant 无有效店铺（空形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,"
+															+ "\"warning_store\":10,\"filter\":{\"company_id\":1,\"item_type\":\"normal\",\"type\":0,"
+															+ "\"is_gift\":\"0\",\"approve_status\":[\"onsale\",\"offline_sale\"],\"audit_status\":\"approved\"}}}"),
+									@ExampleObject(
+											name = "biz-paging-required",
+											summary = "page/pageSize 缺失（包装 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"page\":[\"validation.required\"],\"pageSize\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "biz-paging-invalid",
+											summary = "page 非数字/<1（包装 422 无 errors）",
+											value = "{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-distributor-format",
+											summary = "distributor_id 格式无效（包装 422）",
+											value = "{\"data\":{\"message\":\"distributor_id 格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"公司信息缺失\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.onsale.lists】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "POS/Operator JWT 均缺失 → UnauthorizedException「未登录」→ 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsItemsOnsaleListPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（标准 ApiResult 无 data）：source≠salesperson 时公司不存在/禁用 → ForbiddenException「未激活或者被禁止登入」；"
+								+ "过滤器/拦截器 checkUserAuth 失败「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "company-disabled",
+											value = "{\"code\":403,\"msg\":\"未激活或者被禁止登入\"}"),
+									@ExampleObject(
+											name = "check-user-auth",
+											value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；数值键非数字（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.onsale.lists")
 	@GetMapping(value = "/items/onsale", name = "可售商品列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getOnsaleItemsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getOnsaleItemsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> ud = DualJwtSupport.claims(request);
 		if (ud == null || ud.isEmpty()) {
 			throw new UnauthorizedException("未登录");
