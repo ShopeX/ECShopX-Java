@@ -132,6 +132,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMedicineSyncActivatedFailEn
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMedicineSyncBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMedicineSyncBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMedicineSyncSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -2423,6 +2427,152 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "返利配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "方法级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "**键名 rebateConf（驼峰）**必填：对象数组或等价 JSON 数组字符串；null/空白串 → 包装 422「rebateConf 不能为空」；"
+							+ "元素非对象 → 包装 422「rebateConf 须为对象数组」；非法 JSON 数组 → 包装 422「rebateConf 不是合法 JSON 数组」；其他类型 → 包装 422「rebateConf 格式错误」。"
+							+ "行固定键 item_id（必填，数字/数字串；缺失/非数字 → 包装 422「每项必须包含有效的 item_id」）；行内其余键动态透传（去除 item_id 后原样序列化写入 items.rebate_conf）。"
+							+ "rebate_type 可选（trim 非空白才生效，缺省 default；原样写入 items.rebate_type，无枚举校验）。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
+							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
+							+ "@Activated(goods.rebateconf) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**（无匹配行 no-op 亦 true）。"
+							+ "副作用（逐行，无批量事务）：UPDATE items.rebate_conf + rebate_type + updated（按 item_id+company_id，无存在性校验）；"
+							+ "类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.rebateconf",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "返利配置入参（@FlexibleBody；rebateConf 必填；rebate_type 可选；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsRebateConfSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "array",
+														summary = "对象数组形态",
+														value =
+																"{\"rebateConf\":[{\"item_id\":101,\"profit\":10,\"popularize_profit\":5}],"
+																		+ "\"rebate_type\":\"default\"}"),
+												@ExampleObject(
+														name = "json-string",
+														summary = "JSON 数组字符串形态",
+														value =
+																"{\"rebateConf\":\"[{\\\"item_id\\\":101,\\\"profit\\\":10}]\",\"rebate_type\":\"default\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsRebateConfSaveSuccessEnvelopeDoc.class,
+													GoodsRebateConfSaveBizFailEnvelopeDoc.class,
+													GoodsRebateConfSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-conf-required",
+											summary = "rebateConf 缺省/空白（包装 422）",
+											value = "{\"data\":{\"message\":\"rebateConf 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-conf-array",
+											summary = "rebateConf 元素非对象（包装 422）",
+											value = "{\"data\":{\"message\":\"rebateConf 须为对象数组\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-conf-json",
+											summary = "rebateConf JSON 串非法（包装 422）",
+											value = "{\"data\":{\"message\":\"rebateConf 不是合法 JSON 数组\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-item-id",
+											summary = "行 item_id 缺失/非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"每项必须包含有效的 item_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-missing",
+											summary = "JWT company_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.rebateconf】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.rebateconf")
 	@PostMapping(value = "/rebateconf", name = "返利配置")
 	@DingoResponse(
@@ -2431,8 +2581,9 @@ public class ItemsController {
 			unauthorized = true,
 			notFound = false
 	)
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemsRebateConf(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateItemsRebateConf(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
