@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyActivatedFai
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyKaiHuService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplySaveService;
@@ -286,10 +289,142 @@ public class HfpayEnterapplyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取店铺入驻列表信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "仅 query 入参（GET，无 body）。page 缺省 1（<1 按 1）；pageSize 缺省 20（>0 → LIMIT/OFFSET 分页；≤0 → 不分页全量）；"
+							+ "page/pageSize/distributor_id 非数字/越界 → 真实 400「参数类型错误: {name}」（Spring 绑定，先于方法体）。"
+							+ "name → 店铺名 LIKE 模糊；province/city/area → 店铺省/市/区 eq；distributor_id → 店铺 eq（平台行 distributor_id NULL 不命中）；"
+							+ "**mobile 仅兼容接收，不参与过滤**。固定过滤：company_id + apply_type IN ('1','2','3')。"
+							+ "行 = JOIN 4 列（hfpay_enterapply_id/distributor_id/status/name=distribution_distributor.name LEFT JOIN）+ status_msg"
+							+ "（1 未提交开户信息/2 审核中/3 审核成功/4 审核失败/其他 \"\"）；distributor_id/name 恒出现（NULL 保留 null）；hfpay_enterapply_id 倒序。"
+							+ "本方法不抛 BadRequest/Resource，无包装 422 业务失败形态；**ecshopx-hfpay 无包级 ExceptionAdvice**，"
+							+ "@Activated(hfpay.enterapply.getlist) 失败 → GlobalExceptionHandler 类级 Dingo(resource=DINGO) 分支包装为 HTTP 200 {data:{message,status_code:500,code}}"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}**（无命中 list=[]、total_count=0）。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "hfpay.enterapply.getlist",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（可选，缺省 1；<1 按 1；int 绑定，非数字/越界 → 真实 400「参数类型错误: page」）", example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, description = "每页条数（可选，缺省 20；>0 分页；≤0 不分页全量；int 绑定，非数字/越界 → 真实 400）", example = "20"),
+				@Parameter(name = "name", in = ParameterIn.QUERY, description = "店铺名关键词（可选；trim；distribution_distributor.name LIKE 模糊）"),
+				@Parameter(name = "province", in = ParameterIn.QUERY, description = "店铺省（可选；trim；eq 过滤）"),
+				@Parameter(name = "city", in = ParameterIn.QUERY, description = "店铺市（可选；trim；eq 过滤）"),
+				@Parameter(name = "area", in = ParameterIn.QUERY, description = "店铺区（可选；trim；eq 过滤）"),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY, description = "手机号（可选；**仅兼容接收，不参与过滤**）"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；Long 绑定，非数字/越界 → 真实 400；eq 过滤，平台行 NULL 不命中）", example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={total_count,list}（行见 HfpayEnterapplyGetListRow；无命中 list=[]、total_count=0）；"
+								+ "@Activated 失败（类级 Dingo 包装）→ {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayEnterapplyGetListSuccessEnvelopeDoc.class,
+													HfpayEnterapplyGetListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"hfpay_enterapply_id\":1,\"distributor_id\":1,\"status\":\"1\","
+															+ "\"name\":\"示例店铺\",\"status_msg\":\"未提交开户信息\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.enterapply.getlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——query page/pageSize/distributor_id 非数字/越界"
+								+ "（MethodArgumentTypeMismatchException，先于方法体执行）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = HfpayEnterapplyGetListPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.enterapply.getlist")
 	@GetMapping(value = "/hfpay/enterapply/getList", name = "获取店铺入驻列表信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getApplyList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") int page,
 			@RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
 			@RequestParam(value = "name", required = false) String name,
