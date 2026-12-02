@@ -135,4 +135,77 @@ class MembersTrustLoginSettingSpecTest {
 		assertTrue(op.path("responses").path("400").isMissingNode(), "无真实 400");
 		assertTrue(op.path("responses").path("422").isMissingNode(), "无真实 422（嵌入 200）");
 	}
+
+	/** #869 PUT 共享方法：与 POST 同契约（注解复用 #868）。 */
+	@Test
+	void membersTrustLoginSettingPutOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/admin"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/members/trustlogin/setting").path("put");
+		assertFalse(op.isMissingNode(), "PUT operation 应存在");
+		assertTrue(op.path("operationId").asText().startsWith("member.trustlogin.setting"),
+				"operationId 应为 member.trustlogin.setting（springdoc 去重可能加后缀）");
+		assertTrue(op.path("tags").toString().contains("管理端-信任登录"), "应有业务子域 Tag");
+
+		JsonNode security = op.path("security");
+		assertTrue(security.isArray() && !security.isEmpty(), "security 应含分组默认");
+		assertTrue(security.toString().contains("AdminBearer"), "应为 AdminBearer");
+
+		// 6 query 参数，均可选
+		JsonNode params = op.path("parameters");
+		assertTrue(params.isArray() && params.size() == 6, "6 个 query 参数");
+		Set<String> names = new HashSet<>();
+		for (JsonNode p : params) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "参数均可选");
+			names.add(p.path("name").asText());
+		}
+		for (String k : new String[] {"type", "name", "app_id", "secret", "loginversion", "status"}) {
+			assertTrue(names.contains(k), "query 含 " + k);
+		}
+
+		// 操作级 requestBody，9 键均可选
+		JsonNode rb = op.path("requestBody");
+		assertFalse(rb.isMissingNode(), "应有操作级 requestBody");
+		assertTrue(rb.path("content").path("application/json").path("schema").path("$ref").asText()
+				.contains("MembersTrustLoginSettingBody"), "body 引用文档 schema");
+		JsonNode schemas = root.path("components").path("schemas");
+		JsonNode body = schemas.path("MembersTrustLoginSettingBody");
+		assertEquals(9, body.path("properties").size(), "body 恒 9 键");
+		assertTrue(body.path("required").isMissingNode() || body.path("required").isEmpty(), "body 无必填键");
+
+		// 成功 data 布尔
+		JsonNode data = schemas.path("MembersTrustLoginSettingSuccessEnvelope").path("properties").path("data");
+		assertEquals("boolean", data.path("type").asText(), "data 为布尔");
+
+		// 200 oneOf 3
+		JsonNode oneOf200 =
+				op.path("responses").path("200").path("content").path("application/json")
+						.path("schema").path("oneOf");
+		assertEquals(3, oneOf200.size(), "200 oneOf 恒 3 形态");
+		assertTrue(oneOf200.toString().contains("MembersTrustLoginSettingSuccessEnvelope"));
+		assertTrue(oneOf200.toString().contains("CompanysBizFailEnvelope"));
+		assertTrue(oneOf200.toString().contains("MembersTrustLoginSettingActivatedFailEnvelope"));
+
+		// 401 双形态
+		JsonNode oneOf401 =
+				op.path("responses").path("401").path("content").path("application/json")
+						.path("schema").path("oneOf");
+		assertEquals(2, oneOf401.size(), "401 oneOf 恒 2 形态");
+		assertTrue(oneOf401.toString().contains("CompanysAuthFailDingoEnvelope"));
+		assertTrue(oneOf401.toString().contains("CompanysAuthFailWrappedEnvelope"));
+
+		// 403 拦截器 + 500；无真实 400/422
+		assertTrue(op.path("responses").path("403").path("content").path("application/json")
+				.path("schema").toString().contains("CompanysForbiddenPlainEnvelope"));
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("responses").path("400").isMissingNode(), "无真实 400");
+		assertTrue(op.path("responses").path("422").isMissingNode(), "无真实 422（嵌入 200）");
+	}
 }
