@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagSuccessEnvelopeDoc
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateSuccessEnvelopeDoc;
@@ -353,10 +355,113 @@ public class MemberTagsController {
 		return v.getClass().isArray();
 	}
 
+	@Operation(
+			summary = "删除会员标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "path 参数 tag_id（字符串 trim 后按 tag_id+company_id 匹配；查无 → 幂等成功）。无 body/query。"
+							+ "命中行先全量过系统标签守卫：任一行为 system 标签 → 422「系统标签不可编辑」（不删除任何行）。"
+							+ "行级分销商过滤：distributor_id 非 null 且 ≠ JWT distributor_id 的行跳过；null distributor 行可删。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "DB 异常 → 422（具体原因或缺省文案「创建失败」）。"
+							+ "副作用（@Transactional）：DELETE members_tags + 6 语言切片表 outside_item_multi_lang_mod_lang_*（失败忽略）；"
+							+ "**不级联删除 members_rel_tags / members_tag_group_rel**。"
+							+ "@Activated(member.tag.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tag.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（标签不存在亦幂等成功）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（系统标签不可编辑 / DB 具体原因或缺省「创建失败」）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberTagDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-system",
+											summary = "系统标签不可编辑（嵌入 422）",
+											value = "{\"data\":{\"message\":\"系统标签不可编辑\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tag.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.tag.delete")
 	@DeleteMapping(value = "/tag/{tag_id}", name = "删除会员标签", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTag(
-			HttpServletRequest request, @PathVariable("tag_id") String tagId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "标签主键 ID（字符串 trim 后按 tag_id+company_id 匹配；查无 → 幂等成功）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("tag_id") String tagId) {
 		long[] ctx = readCompanyAndDistributorFromJwt(request);
 		memberTagsCreateService.deleteTag(ctx[0], ctx[1], tagId);
 		Map<String, Object> data = new LinkedHashMap<>();
