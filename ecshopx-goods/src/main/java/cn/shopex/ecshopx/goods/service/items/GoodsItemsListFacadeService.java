@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.distribution.service.DistributorPlatformStoreBuyGateSer
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsListSkuSpecApplier;
 import cn.shopex.ecshopx.goods.service.distributor.DistributorItemsRelListCoreService;
+import cn.shopex.ecshopx.goods.service.inventoryrule.InventoryRuleOverrideService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsAttrListRepository;
@@ -74,9 +75,10 @@ public class GoodsItemsListFacadeService {
 	private final DistributorOnsaleSkuListRepository distributorOnsaleSkuListRepository;
 	private final DistributorItemsListSkuSpecApplier distributorItemsListSkuSpecApplier;
 	private final ItemLogisticsStoreEnricher itemLogisticsStoreEnricher;
-	private final cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	private final GoodsItemsListPresaleMarkerEnricher goodsItemsListPresaleMarkerEnricher;
 	private final DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService;
 	private final DistributorItemsRelListCoreService distributorItemsRelListCoreService;
+	private final InventoryRuleOverrideService inventoryRuleOverrideService;
 	private final LangueProperties langueProperties;
 
 	public GoodsItemsListFacadeService(ItemsListQueryRepository itemsListQueryRepository,
@@ -91,9 +93,10 @@ public class GoodsItemsListFacadeService {
 			DistributorOnsaleSkuListRepository distributorOnsaleSkuListRepository,
 			DistributorItemsListSkuSpecApplier distributorItemsListSkuSpecApplier,
 			ItemLogisticsStoreEnricher itemLogisticsStoreEnricher,
-			cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository,
+			GoodsItemsListPresaleMarkerEnricher goodsItemsListPresaleMarkerEnricher,
 			DistributorPlatformStoreBuyGateService distributorPlatformStoreBuyGateService,
 			DistributorItemsRelListCoreService distributorItemsRelListCoreService,
+			InventoryRuleOverrideService inventoryRuleOverrideService,
 			LangueProperties langueProperties) {
 		this.itemsListQueryRepository = itemsListQueryRepository;
 		this.supplierItemsListQueryRepository = supplierItemsListQueryRepository;
@@ -113,9 +116,10 @@ public class GoodsItemsListFacadeService {
 		this.distributorOnsaleSkuListRepository = distributorOnsaleSkuListRepository;
 		this.distributorItemsListSkuSpecApplier = distributorItemsListSkuSpecApplier;
 		this.itemLogisticsStoreEnricher = itemLogisticsStoreEnricher;
-		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
+		this.goodsItemsListPresaleMarkerEnricher = goodsItemsListPresaleMarkerEnricher;
 		this.distributorPlatformStoreBuyGateService = distributorPlatformStoreBuyGateService;
 		this.distributorItemsRelListCoreService = distributorItemsRelListCoreService;
+		this.inventoryRuleOverrideService = inventoryRuleOverrideService;
 		this.langueProperties = langueProperties;
 	}
 
@@ -278,11 +282,17 @@ public class GoodsItemsListFacadeService {
 			distributorItemsRelListCoreService.applyDistributorSkuReplace(
 					companyId, onsaleDistributorId, rows, true);
 		}
-		boolean exposePlatformStore =
-				!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
-						&& onsaleDistributorId > 0L
-						&& distributorPlatformStoreBuyGateService.isEnabled(companyId, onsaleDistributorId);
-		OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, exposePlatformStore);
+		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
+		boolean exposePlatformStore = false;
+		if (ruleConsumer && onsaleDistributorId > 0L) {
+			OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
+					companyId, onsaleDistributorId, rows, inventoryRuleOverrideService);
+		} else if (onsaleDistributorId > 0L) {
+			exposePlatformStore =
+					!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
+							&& distributorPlatformStoreBuyGateService.isEnabled(companyId, onsaleDistributorId);
+			OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList(rows, exposePlatformStore);
+		}
 
 		LinkedHashMap<String, Object> filterInternal = new LinkedHashMap<>(p);
 		if (!usePlatformItemsTable) {
@@ -293,7 +303,7 @@ public class GoodsItemsListFacadeService {
 		out.put("total_count", total);
 		out.put("warning_store", warningStore);
 		out.put("filter", GoodsItemsListResponseFilterBuilder.build(querySnap, filterInternal, true));
-		if (onsaleDistributorId > 0L) {
+		if (onsaleDistributorId > 0L && !ruleConsumer) {
 			out.put("is_platform_store_buy", exposePlatformStore);
 		}
 		return out;
@@ -722,6 +732,28 @@ public class GoodsItemsListFacadeService {
 	}
 
 	/**
+	 * ES 已按列表条件分页后的回表：只加载这些商品 ID 的展示行，不再套 {@code item_type}、赠品、默认规格、门店可售等筛选。
+	 *
+	 * @param skipDealListStore 标准店可售列表原先走上架表关联，不改写行内库存；与旧查询保持同一展示口径
+	 */
+	public List<Map<String, Object>> wxappHydrateItemsByIds(
+			long companyId, List<Long> itemIds, boolean skipDealListStore, String acceptLanguageHeader) {
+		List<Items> items = itemsListQueryRepository.selectByCompanyAndItemIds(companyId, itemIds);
+		List<Map<String, Object>> rows = items.stream().map(GoodsItemsListRowMapper::toRow).collect(Collectors.toList());
+		LinkedHashMap<String, Object> enrichment = new LinkedHashMap<>();
+		if (skipDealListStore) {
+			enrichment.put(ItemsListQueryRepository.KEY_DIST_REL_VIRT_JOIN, Boolean.TRUE);
+		}
+		applyWxappDealListStoreIfNeeded(companyId, enrichment, rows);
+		applyWxappFrontDisplayStore(companyId, rows);
+		itemsSkuListAssembler.applyTypeLabels(rows);
+		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
+		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
+		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		return rows;
+	}
+
+	/**
 	 * 微信小程序商品列表（默认商品维度）：查询、聚合库存与规格标签、多语言、药品字段；不执行后台列表用的 {@link GoodsItemsListEnrichmentService#enrichAll}。
 	 */
 	public Map<String, Object> wxappQueryDefaultItemList(long companyId, Map<String, Object> repoParams, int page, int pageSize,
@@ -842,48 +874,8 @@ public class GoodsItemsListFacadeService {
 		return itemStoreService.getPlatformWarningStore(companyId);
 	}
 
-	/** F-100/F-211（ECX-10653）：商品行预售标识（is_presale；进行中另含 presale_type / presale_status）。 */
-	@SuppressWarnings("unchecked")
 	private void enrichPresaleMarkers(long companyId, List<Map<String, Object>> rows) {
-		if (rows == null || rows.isEmpty()) {
-			return;
-		}
-		java.util.Set<Long> goodsIds = new java.util.HashSet<>();
-		for (Map<String, Object> row : rows) {
-			Object g = row.get("goods_id");
-			if (g instanceof Number n && n.longValue() > 0) {
-				goodsIds.add(n.longValue());
-			} else if (g instanceof String s && s.matches("\\d+")) {
-				goodsIds.add(Long.parseLong(s));
-			}
-		}
-		java.util.Map<Long, cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> byGoods = new java.util.HashMap<>();
-		if (!goodsIds.isEmpty()) {
-			List<cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig> configs =
-					goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, goodsIds);
-			for (cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig c : configs) {
-				byGoods.put(c.getGoodsId(), c);
-			}
-		}
-		int now = (int) (System.currentTimeMillis() / 1000L);
-		for (Map<String, Object> row : rows) {
-			Object g = row.get("goods_id");
-			long gid = g instanceof Number n ? n.longValue()
-					: (g instanceof String s && s.matches("\\d+") ? Long.parseLong(s) : 0L);
-			cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig cfg = byGoods.get(gid);
-			if (cfg == null) {
-				row.put("is_presale", false);
-				continue;
-			}
-			boolean deposit = "deposit".equals(cfg.getPresaleType());
-			Integer ws = deposit ? cfg.getDepositStart() : cfg.getFullStart();
-			Integer we = deposit ? cfg.getDepositEnd() : cfg.getFullEnd();
-			long wsl = ws == null ? 0L : ws.longValue();
-			long wel = we == null ? Long.MAX_VALUE : we.longValue();
-			row.put("is_presale", true);
-			row.put("presale_type", cfg.getPresaleType());
-			row.put("presale_status", now < wsl ? "not_started" : (now > wel ? "ended" : "in_progress"));
-		}
+		goodsItemsListPresaleMarkerEnricher.enrichListRows(companyId, rows);
 	}
 
 	public Map<String, Object> list(HttpServletRequest request) {

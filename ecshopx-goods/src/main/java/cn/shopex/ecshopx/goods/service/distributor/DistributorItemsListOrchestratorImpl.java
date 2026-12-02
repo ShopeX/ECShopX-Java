@@ -26,6 +26,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsCategoryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsListQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsListPresaleMarkerEnricher;
 import cn.shopex.ecshopx.goods.service.items.ItemStoreService;
 import cn.shopex.ecshopx.supplier.repository.SupplierOperatorQueryRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -53,6 +54,7 @@ public class DistributorItemsListOrchestratorImpl implements DistributorItemsLis
 	private final SupplierOperatorQueryRepository supplierOperatorQueryRepository;
 	private final ItemsCategoryRepository itemsCategoryRepository;
 	private final DistributorListQueryService distributorListQueryService;
+	private final GoodsItemsListPresaleMarkerEnricher goodsItemsListPresaleMarkerEnricher;
 
 	public DistributorItemsListOrchestratorImpl(
 			DistributorItemsListItemFilterBuilder itemFilterBuilder,
@@ -62,7 +64,8 @@ public class DistributorItemsListOrchestratorImpl implements DistributorItemsLis
 			ItemsTagsRepository itemsTagsRepository,
 			SupplierOperatorQueryRepository supplierOperatorQueryRepository,
 			ItemsCategoryRepository itemsCategoryRepository,
-			DistributorListQueryService distributorListQueryService) {
+			DistributorListQueryService distributorListQueryService,
+			GoodsItemsListPresaleMarkerEnricher goodsItemsListPresaleMarkerEnricher) {
 		this.itemFilterBuilder = itemFilterBuilder;
 		this.relListCore = relListCore;
 		this.itemStoreService = itemStoreService;
@@ -71,6 +74,7 @@ public class DistributorItemsListOrchestratorImpl implements DistributorItemsLis
 		this.supplierOperatorQueryRepository = supplierOperatorQueryRepository;
 		this.itemsCategoryRepository = itemsCategoryRepository;
 		this.distributorListQueryService = distributorListQueryService;
+		this.goodsItemsListPresaleMarkerEnricher = goodsItemsListPresaleMarkerEnricher;
 	}
 
 	@Override
@@ -127,6 +131,7 @@ public class DistributorItemsListOrchestratorImpl implements DistributorItemsLis
 		}
 
 		enrichRows(companyId, list);
+		goodsItemsListPresaleMarkerEnricher.enrichListRows(companyId, list);
 		return data;
 	}
 
