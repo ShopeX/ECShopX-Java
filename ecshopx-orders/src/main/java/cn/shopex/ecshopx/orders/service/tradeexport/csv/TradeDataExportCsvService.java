@@ -40,6 +40,12 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import cn.shopex.ecshopx.payment.support.PaymentSettingRedisKeys;
+import cn.shopex.ecshopx.payment.support.PaymentConfigJsonSupport;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -115,6 +121,8 @@ public class TradeDataExportCsvService {
 		PAY_TYPE_LABELS.put("localpay", "线下支付");
 	}
 
+	private final StringRedisTemplate paymentRedis;
+	private final ObjectMapper objectMapper;
 	private final TradeMapper tradeMapper;
 	private final ExportCsvFileService exportCsvFileService;
 	private final MembersContactByUserIdsLookupService membersContactByUserIdsLookupService;
@@ -128,7 +136,11 @@ public class TradeDataExportCsvService {
 			MembersContactByUserIdsLookupService membersContactByUserIdsLookupService,
 			WxShopsMapper wxShopsMapper,
 			TradeListDistributorRowMapper tradeListDistributorRowMapper,
-			AftersalesRefundMapper aftersalesRefundMapper) {
+			AftersalesRefundMapper aftersalesRefundMapper,
+			@Qualifier("companysRedisTemplate") StringRedisTemplate paymentRedis,
+			ObjectMapper objectMapper) {
+		this.paymentRedis = paymentRedis;
+		this.objectMapper = objectMapper;
 		this.tradeMapper = tradeMapper;
 		this.exportCsvFileService = exportCsvFileService;
 		this.membersContactByUserIdsLookupService = membersContactByUserIdsLookupService;
@@ -149,6 +161,7 @@ public class TradeDataExportCsvService {
 
 		LinkedHashMap<String, String> title = buildTitle();
 		List<Map<String, String>> rows = new ArrayList<>();
+		Map<String, String> paymentIds = new HashMap<>();
 		int pageNum = 1;
 		while (true) {
 			Page<Trade> page = new Page<>(pageNum, PAGE_SIZE, false);
@@ -164,7 +177,9 @@ public class TradeDataExportCsvService {
 			Set<String> refundedTradeIds = loadRefundedTradeIds(companyId, records);
 
 			for (Trade t : records) {
-				rows.add(buildRow(t, contacts, shopIdToName, distributorIdToName, refundedTradeIds, datapassBlock));
+				Map<String, String> row = buildRow(t, contacts, shopIdToName, distributorIdToName, refundedTradeIds, datapassBlock);
+				row.put("paymentMerchantId", formatNumericIdCell(loadPaymentId(companyId, t, paymentIds)));
+				rows.add(row);
 			}
 			if (records.size() < PAGE_SIZE) {
 				break;
@@ -262,6 +277,24 @@ public class TradeDataExportCsvService {
 		return row;
 	}
 
+	private String loadPaymentId(long companyId, Trade trade, Map<String, String> cache) {
+		String type = nz(trade.getPayType()).toLowerCase(Locale.ROOT);
+		boolean wechat = Set.of("wxpay", "wxpayh5", "wxpayjs", "wxpayjsapi", "wxpayapp", "wxpaymini", "wxpaypos", "wxpaypc").contains(type);
+		boolean alipay = Set.of("alipay", "alipayapp", "alipaymini", "alipaypos", "alipayh5").contains(type);
+		if (!wechat && !alipay) {
+			return "";
+		}
+		Long distributorId = parseLongObject(trade.getDistributorId());
+		long id = distributorId == null ? 0L : distributorId;
+		String key = wechat ? PaymentSettingRedisKeys.wxpayRedisKey(companyId, id)
+				: PaymentSettingRedisKeys.alipayRedisKey(companyId, id);
+		return cache.computeIfAbsent(key, ignored -> {
+			Map<String, Object> config = PaymentConfigJsonSupport.parseObjectMap(objectMapper, paymentRedis.opsForValue().get(key));
+			Object value = config.get(wechat ? "merchant_id" : "app_id");
+			return value == null ? "" : String.valueOf(value).trim();
+		});
+	}
+
 	private static LinkedHashMap<String, String> buildTitle() {
 		LinkedHashMap<String, String> t = new LinkedHashMap<>();
 		t.put("orderId", "订单号");
@@ -281,6 +314,7 @@ public class TradeDataExportCsvService {
 		t.put("feeType", "支付货币类型");
 		t.put("tradeState", "交易状态");
 		t.put("payType", "支付方式");
+		t.put("paymentMerchantId", "商户号/PID");
 		t.put("timeStart", "交易开始时间");
 		t.put("timeExpire", "交易结束时间");
 		t.put("tradeSourceType", "交易单来源类型");
