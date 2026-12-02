@@ -34,10 +34,13 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchOperatingActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchOperatingBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchOperatingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberBatchOperatingService;
 import cn.shopex.ecshopx.members.service.export.AdminMemberExportDispatchService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -72,6 +75,139 @@ public class ExportDataController {
 		this.adminMemberExportDispatchService = adminMemberExportDispatchService;
 	}
 
+	@Operation(
+			summary = "导出会员",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（属性非 Map / company_id 缺失 → UnauthorizedException「未登录」；"
+							+ "company_id 非数字 → UnauthorizedException「操作员账号有误」；方法级 unauthorized=true → 真实 401 包装信封 "
+							+ "{data:{message,code:401001,status_code:401}}；过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "**入参仅 query/form**（FlexibleHttpServletParameterMap，不读 JSON body）：distributor_id 缺省 0（柔性 long）；"
+							+ "过滤键复用批量操作 buildFilter（mobile/username 加密等值、remarks 模糊、name 等值、inviter_id/user_card_code、"
+							+ "创建/生日范围、have_consume、point 系多别名、grade_id/vip_grade（notvip 排除）、shop_id/distributor_id/tag_id/user_id 柔性列表）；"
+							+ "x-datapass-block 阻断标记（attr 或 query；0/false → 不阻断）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（异步导出已入队）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）。副作用：异步导出任务入队（slow 队列）；@DataPass 阻断标记传入任务上下文。"
+							+ "@Activated(member.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult code=200、msg=success，data 恒 1 键 status=true；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersExportSuccessEnvelopeDoc.class,
+													MembersExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务已受理（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map/company_id 缺失/非数字 → UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/队列异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员 ID 列表过滤（柔性：标量/逗号串/数组）", schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号过滤（加密等值匹配）", schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "remarks", required = false,
+			description = "备注过滤（模糊匹配）", schema = @Schema(type = "string"), example = "VIP")
+	@Parameter(in = ParameterIn.QUERY, name = "inviter_id", required = false,
+			description = "邀请人 ID 过滤（long）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "user_card_code", required = false,
+			description = "用户卡号过滤（等值）", schema = @Schema(type = "string"))
+	@Parameter(in = ParameterIn.QUERY, name = "username", required = false,
+			description = "用户名过滤（加密等值匹配）", schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+			description = "昵称过滤（等值）", schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "创建时间起（日期表达式；与 time_start_end 成对）", schema = @Schema(type = "string"), example = "2026-01-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "创建时间止（日期表达式）", schema = @Schema(type = "string"), example = "2026-12-31")
+	@Parameter(in = ParameterIn.QUERY, name = "birthday_start", required = false,
+			description = "生日起（日期表达式 → ISO 日期）", schema = @Schema(type = "string"), example = "1990-01-01")
+	@Parameter(in = ParameterIn.QUERY, name = "birthday_end", required = false,
+			description = "生日止（日期表达式 → ISO 日期）", schema = @Schema(type = "string"), example = "1990-12-31")
+	@Parameter(in = ParameterIn.QUERY, name = "have_consume", required = false,
+			description = "是否有消费过滤（true/false）", schema = @Schema(type = "string"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "point", required = false,
+			description = "积分等值过滤（别名 point_eq/pointEq）", schema = @Schema(type = "string"), example = "100")
+	@Parameter(in = ParameterIn.QUERY, name = "point_gte", required = false,
+			description = "积分下限过滤（别名 point|gte/pointGte/point_start）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "point_lte", required = false,
+			description = "积分上限过滤（别名 point|lte/pointLte/point_end）", schema = @Schema(type = "string"), example = "1000")
+	@Parameter(in = ParameterIn.QUERY, name = "grade_id", required = false,
+			description = "会员卡等级过滤（纯数字 → 等级等值且排除付费 VIP；非数字 → 付费等级表达式）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "vip_grade", required = false,
+			description = "付费会员等级表达式（覆盖 grade_id；notvip → 排除付费 VIP）", schema = @Schema(type = "string"), example = "notvip")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "门店 ID 列表（柔性解析，0/非法忽略）", schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_id", required = false,
+			description = "标签 ID 过滤（柔性 ID 列表）", schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "datapass 阻断标记（0/false → 不阻断；其余 truthy → 阻断，导出脱敏）", schema = @Schema(type = "string"), example = "0")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -81,8 +217,10 @@ public class ExportDataController {
 	@Activated(routeAlias = "member.export")
 	@GetMapping(value = "/export", name = "导出会员", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> exportMemberData(
-			HttpServletRequest request,
-			@RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "分销商/门店 ID（缺省 0；柔性 long 解析，非法 → 0）", example = "0",
+					schema = @Schema(type = "string", defaultValue = "0"))
+					@RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdRaw) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		long distributorId = 0L;
 		if (distributorIdRaw != null) {
