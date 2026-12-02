@@ -27,11 +27,14 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.WechatFansInfoService;
 import cn.shopex.ecshopx.members.service.WechatFansListService;
 import cn.shopex.ecshopx.members.service.WechatFansRemarkService;
@@ -85,10 +88,130 @@ public class WechatFansController {
 		this.wechatFansSyncService = wechatFansSyncService;
 	}
 
+	@Operation(
+			summary = "微信用户列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "authorizer_appid/company_id 取 JWT（可 null 透传）。"
+							+ "query 6 键（均可选）：page（缺省 1，非数字回落）、pageSize（缺省 100，非数字回落）、"
+							+ "nickname/remark（模糊，转义）、tag_id（**非 0 数字 → 标签分支：绑定 open_id 集合 + 强制 subscribed=true**；非数字 → 空结果）、"
+							+ "subscribed（0/false → 未订阅，其余含缺省 → 已订阅）。排序 created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int）/list（行恒 19 键："
+							+ "17 基础 + tags〔{tag_id,tag_name,total}〕+ tagids〔匹配 ID 串〕）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；count 超 int → 真实 500。副作用：无（只读）。"
+							+ "@Activated(wxFans.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxFans.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 19 键）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansListSuccessEnvelopeDoc.class,
+													WechatFansListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行 19 键节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"company_id\":1,"
+															+ "\"authorizer_appid\":\"wx123\",\"subscribed\":true,\"open_id\":\"oABC\",\"nickname\":\"微信用户\","
+															+ "\"sex\":1,\"city\":\"\",\"country\":\"\",\"province\":\"\",\"language\":\"zh_CN\",\"headimgurl\":\"\","
+															+ "\"subscribe_time\":1700000000,\"unionid\":\"\",\"remark\":\"\",\"groupid\":0,\"tagpop\":false,"
+															+ "\"remarkpop\":false,\"tags\":[{\"tag_id\":1,\"tag_name\":\"高价值\",\"total\":10}],\"tagids\":[\"1\"]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "tag_id 非数字/无数据（list 恒 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxFans.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；count 超 int（ArithmeticException）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；非数字回落 1）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 100；非数字回落 100）",
+			schema = @Schema(type = "integer", defaultValue = "100"), example = "100")
+	@Parameter(in = ParameterIn.QUERY, name = "nickname", required = false,
+			description = "昵称关键词（模糊，转义）",
+			schema = @Schema(type = "string"), example = "微信用户")
+	@Parameter(in = ParameterIn.QUERY, name = "remark", required = false,
+			description = "备注关键词（模糊，转义）",
+			schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_id", required = false,
+			description = "微信标签 ID（非 0 数字 → 标签分支强制 subscribed=true；非数字 → 空结果；0/空白 → 普通过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "subscribed", required = false,
+			description = "订阅过滤（0/false → 未订阅；1/true/其它/缺省 → 已订阅；标签分支忽略本参数）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "wxFans.list")
 	@GetMapping(value = "/fans/list", name = "微信用户列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getWxFansList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") String pageStr,
 			@RequestParam(value = "pageSize", defaultValue = "100") String pageSizeStr,
 			@RequestParam(value = "nickname", required = false) String nickname,
