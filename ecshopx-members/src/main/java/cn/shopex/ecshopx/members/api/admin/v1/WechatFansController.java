@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoActivatedFailEnvelopeDoc;
@@ -35,6 +36,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoEmptyEnvelopeDoc
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.WechatFansInfoService;
 import cn.shopex.ecshopx.members.service.WechatFansListService;
 import cn.shopex.ecshopx.members.service.WechatFansRemarkService;
@@ -346,10 +350,135 @@ public class WechatFansController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "修改备注",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "authorizer_appid/company_id 取 JWT（可 null）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体 2 键：open_id（**必填**；null/false/0/空串/\"0\" → 嵌入 411「用户标识必填」）、"
+							+ "remark（可选，null→\"\"；**UTF-8 字节 >30 → 嵌入 411「备注长度必须小于30个字符!」**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后粉丝行（恒 18 键，同微信用户基本信息行）。"
+							+ "appid 空/微信 WxErrorException → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」；"
+							+ "本地行查无/update 0 行 → 422「满足条件的用户不存在」；微信 errcode≠0/返回解析失败 → 真实 500。"
+							+ "副作用：**微信公众号 API 设置备注（第三方写）** + UPDATE wechat_fans（remark+updated）；无 @Transactional。"
+							+ "@Activated(wxFans.remark) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxFans.remark",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "修改备注请求体（open_id 必填；remark 可选 ≤30 UTF-8 字节）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFansRemarkBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"open_id\":\"oABC\",\"remark\":\"重点客户\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后粉丝行（恒 18 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（用户标识必填 / 备注长度必须小于30个字符!）、"
+								+ "400（当前账号未绑定公众号或小程序，请先授权绑定）、422（满足条件的用户不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansRemarkSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansRemarkActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（data 粉丝行 18 键节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"authorizer_appid\":\"wx123\","
+															+ "\"subscribed\":true,\"open_id\":\"oABC\",\"nickname\":\"微信用户\",\"sex\":1,\"remark\":\"重点客户\","
+															+ "\"tagpop\":false,\"remarkpop\":false}}"),
+									@ExampleObject(
+											name = "fail-openid",
+											summary = "open_id 无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"用户标识必填\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-bind",
+											summary = "未绑定公众号（嵌入 400）",
+											value = "{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "本地粉丝行查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"满足条件的用户不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxFans.remark】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信 errcode≠0（errmsg）/返回解析失败/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxFans.remark")
 	@PutMapping(value = "/fans/remark", name = "修改备注", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> wxremark(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
