@@ -28,11 +28,25 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistCreateDataService;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistDeleteDataService;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistGetInfoService;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistGetListsService;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistUpdateDataService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
@@ -49,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-会员白名单", description = "会员白名单增删改查（members whitelist）")
 @RestController("membersAdminV1Whitelist")
 @RequestMapping("/api/v1/members/whitelist")
 public class MembersWhitelistController {
@@ -240,6 +255,94 @@ public class MembersWhitelistController {
 				ApiResult.ok(membersWhitelistUpdateDataService.updateData(companyId, id, nameStr)));
 	}
 
+	@Operation(
+			summary = "删除白名单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + **仅 Operator JWT**（OPERATOR_JWT_USER_DATA 属性缺失/非 Map，或 company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "path 参数 id（trim 空白 → 422「缺少id」；LeadingNumberParser 前导数字解析，无数字 → 0）。无 body/query。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true；记录不存在亦幂等成功）。"
+							+ "DB 异常未捕获 → 真实 500。副作用（@Transactional）：DELETE members_whitelist（company_id+whitelist_id）。"
+							+ "**本方法无 @Activated**。",
+			operationId = "member.whitelist.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（幂等）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（缺少id）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersWhitelistDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id null/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -247,8 +350,10 @@ public class MembersWhitelistController {
 			notFound = true)
 	@DeleteMapping(value = "/{id}", name = "删除白名单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteData(
-			HttpServletRequest request,
-			@PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "白名单主键 ID（trim 空白 → 422「缺少id」；LeadingNumberParser 前导数字解析）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("id") String id) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
