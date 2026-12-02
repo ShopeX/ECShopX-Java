@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetSuccessEnv
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleStructureActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleStructureRowDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleStructureSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateSuccessEnvelopeDoc;
@@ -106,10 +109,121 @@ public class MemberTagActionController {
 		this.memberTagSegmentRuleStructureService = memberTagSegmentRuleStructureService;
 	}
 
+	@Operation(
+			summary = "规则结构",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 Authorization → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），类级 unauthorized=true → 另有真实 401 包装形态"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。"
+							+ "**无显式入参**（company_id 由 JWT 注入）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为顶层节点数组（恒 2 个：member/order）；"
+							+ "member.sub=[birthday,grade,point]，order.sub=[perOrder,sumaryOrder,orderItem,hasOrder]；"
+							+ "grade.map_value 为会员等级选项 [{id,name}]（来自 getGradeListByCompanyId），hasOrder.map_value 为 [{id,name,is_default}]，"
+							+ "sumaryOrder/orderItem.map_value 为字符串；键名 lebel 为源码原样拼写。"
+							+ "异常 → 422「获取规则结构失败：{msg}」。副作用：只读查询会员等级，无写库。"
+							+ "@Activated(member.segment.rule.structure) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.segment.rule.structure")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为规则结构树（member/order 两顶层节点）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（获取规则结构失败：{msg}）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberSegmentRuleStructureSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberSegmentRuleStructureActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "规则结构成功（member/order 两顶层节点）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"type\":\"member\",\"total_condition\":[],\"sub\":["
+															+ "{\"type\":\"birthday\",\"lebel\":\"生日\",\"condition_type\":\"timeRange\"},"
+															+ "{\"type\":\"grade\",\"lebel\":\"会员等级\",\"condition_type\":\"mapping\",\"map_value\":[{\"id\":1,\"name\":\"普通会员\"}]},"
+															+ "{\"type\":\"point\",\"lebel\":\"会员积分\",\"condition_type\":\"number_rang\",\"unit\":\"积分\"}]},"
+															+ "{\"type\":\"order\",\"total_condition\":[{\"condition_type\":\"timeRange\",\"lebel\":\"订单时间范围\",\"unit\":\"\"}],\"sub\":["
+															+ "{\"type\":\"perOrder\",\"lebel\":\"单笔金额\",\"condition_type\":\"number_rang\",\"unit\":\"元\"},"
+															+ "{\"type\":\"sumaryOrder\",\"lebel\":\"累计金额\",\"condition_type\":\"number_rang\",\"map_value\":\"元\"},"
+															+ "{\"type\":\"orderItem\",\"lebel\":\"下单商品\",\"condition_type\":\"number_items\",\"map_value\":\"\"},"
+															+ "{\"type\":\"hasOrder\",\"lebel\":\"商城有下单\",\"condition_type\":\"radio\",\"map_value\":[{\"id\":0,\"name\":\"否\",\"is_default\":1},{\"id\":1,\"name\":\"是\",\"is_default\":0}]}]}]}"),
+									@ExampleObject(
+											name = "fail-structure",
+											summary = "获取规则结构失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取规则结构失败：详情\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.segment.rule.structure】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：① AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized（缺失/非法 Authorization）→ Dingo 信封"
+								+ " {data:{message,status_code:401}}（无 code 键）；② 本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），"
+								+ "类级 unauthorized=true → 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "过滤器/拦截器 401（Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 UnauthorizedException 包装 401（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.segment.rule.structure")
 	@GetMapping(value = "/structure", name = "规则结构", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<java.util.List<java.util.Map<String, Object>>>> getRuleStructure(
-			HttpServletRequest request) {
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
