@@ -13,7 +13,7 @@ import lombok.Data;
  * <p>字段语义与 {@link InventoryRuleGlobal} 一致（PRD：选择自定义时复用全局规则字段）。
  * 门店关联见 {@link InventoryRuleOverrideDistributor}（无跨规则唯一约束），商品关联见
  * {@link InventoryRuleOverrideGoods}（SPU）+ {@link InventoryRuleOverrideDistributor}（门店）。
- * 「全部商品」规则与任何已有覆盖规则互斥（AC-004）。
+ * 「全部商品」规则与同门店上其它覆盖规则互斥（AC-004）。
  */
 @Data
 @MpTable(
@@ -36,7 +36,7 @@ public class InventoryRuleOverride {
 	@MpField(value = "name", columnType = "string", length = 64, comment = "规则名称", defaultValue = "")
 	private String name = "";
 
-	/** 是否全部商品规则：与任何已有覆盖规则互斥（AC-004），同公司最多 1 条 */
+	/** 是否全部商品规则：与同门店其它覆盖规则互斥（AC-004） */
 	@MpField(value = "is_all_items", columnType = "boolean", comment = "是否全部商品规则", defaultValue = "False")
 	private Boolean isAllItems = false;
 

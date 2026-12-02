@@ -21,7 +21,7 @@ public final class InventoryRuleErrorCodes {
 	/** F-233 AC-003/005：商品已归属其他规则（跨门店也拦截） */
 	public static final String ITEM_CONFLICT = "INVENTORY_RULE_ITEM_CONFLICT";
 
-	/** F-233 AC-004：「全部商品」规则与任何已有覆盖规则冲突 */
+	/** F-233 AC-004：「全部商品」规则与同门店已有覆盖规则冲突 */
 	public static final String ALL_ITEMS_CONFLICT = "INVENTORY_RULE_ALL_ITEMS_CONFLICT";
 
 	/** 覆盖规则未指定产品(SPU) */

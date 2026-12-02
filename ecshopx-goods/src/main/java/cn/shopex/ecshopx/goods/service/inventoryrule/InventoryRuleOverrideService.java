@@ -217,8 +217,9 @@ public class InventoryRuleOverrideService {
 	}
 
 	/**
-	 * POS onsale 列表级「线下仓库库存」开关：读公司全局规则（行级仍按 {@link #getOfflineEffectiveSource}）。
+	 * @deprecated 列表级开关已废弃；POS 请读每行 {@code offline_warehouse_enabled}（{@link cn.shopex.ecshopx.goods.service.items.OfflineOnsaleStoreSupport}）。
 	 */
+	@Deprecated
 	public boolean offlineWarehouseEnabledForOnsaleList(long companyId) {
 		InventoryRuleGlobal global = inventoryRuleGlobalMapper.selectOne(
 				new LambdaQueryWrapper<InventoryRuleGlobal>()
@@ -472,15 +473,9 @@ public class InventoryRuleOverrideService {
 
 		Set<Long> goodsIds;
 		if (isAllItems) {
-			// F-233 AC-004：全部商品规则与任何已有覆盖规则互斥（同公司最多 1 条）
-			Long otherRules = overrideMapper.selectCount(
-					new LambdaQueryWrapper<InventoryRuleOverride>()
-							.eq(InventoryRuleOverride::getCompanyId, companyId)
-							.ne(ruleId != null, InventoryRuleOverride::getId, ruleId));
-			if (otherRules != null && otherRules > 0L) {
-				throw badRequest(locale, InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT);
-			}
 			goodsIds = Set.of();
+			// F-233 AC-004：同门店内覆盖范围不可重叠（全商品 vs 任意规则 / 双全商品）
+			validateScopeConflict(companyId, ruleId, distributorIds, goodsIds, true, locale);
 		} else {
 			goodsIds = parseGoodsIds(input.get("goods_ids"));
 			if (goodsIds.isEmpty() && existing != null) {
@@ -497,7 +492,7 @@ public class InventoryRuleOverrideService {
 			}
 			validateGoods(companyId, goodsIds);
 			validateGoodsSynced(companyId, distributorIds, goodsIds);
-			validateScopeConflict(companyId, ruleId, distributorIds, goodsIds, locale);
+			validateScopeConflict(companyId, ruleId, distributorIds, goodsIds, false, locale);
 		}
 
 		if (existing == null) {
@@ -841,19 +836,26 @@ public class InventoryRuleOverrideService {
 		}
 	}
 
-	/** 隐式 (门店, SPU) 与别规则交集 → 设置重复。 */
+	/**
+	 * 同门店内覆盖范围冲突校验：部分商品规则 (门店, SPU) 不得重复；全商品规则与同一门店上任意其它规则互斥（AC-004）。
+	 */
 	private void validateScopeConflict(
-			long companyId, Long selfRuleId, Set<Long> distributorIds, Set<Long> goodsIds, Locale locale) {
+			long companyId,
+			Long selfRuleId,
+			Set<Long> distributorIds,
+			Set<Long> goodsIds,
+			boolean isAllItems,
+			Locale locale) {
 		List<InventoryRuleOverride> others =
 				overrideMapper.selectList(
 						new LambdaQueryWrapper<InventoryRuleOverride>()
 								.eq(InventoryRuleOverride::getCompanyId, companyId)
-								.eq(InventoryRuleOverride::getIsAllItems, false)
 								.ne(selfRuleId != null, InventoryRuleOverride::getId, selfRuleId));
 		for (InventoryRuleOverride other : others) {
 			if (other.getId() == null) {
 				continue;
 			}
+			boolean otherAllItems = Boolean.TRUE.equals(other.getIsAllItems());
 			Set<Long> otherDists = new HashSet<>(
 					relIds(
 							overrideDistributorMapper.selectList(
@@ -861,6 +863,19 @@ public class InventoryRuleOverrideService {
 											.eq(InventoryRuleOverrideDistributor::getCompanyId, companyId)
 											.eq(InventoryRuleOverrideDistributor::getRuleId, other.getId())),
 							InventoryRuleOverrideDistributor::getDistributorId));
+			boolean storeOverlap = false;
+			for (Long d : distributorIds) {
+				if (otherDists.contains(d)) {
+					storeOverlap = true;
+					break;
+				}
+			}
+			if (!storeOverlap) {
+				continue;
+			}
+			if (isAllItems || otherAllItems) {
+				throw badRequest(locale, InventoryRuleErrorCodes.ALL_ITEMS_CONFLICT);
+			}
 			Set<Long> otherGoods = new HashSet<>(
 					relIds(
 							overrideGoodsMapper.selectList(

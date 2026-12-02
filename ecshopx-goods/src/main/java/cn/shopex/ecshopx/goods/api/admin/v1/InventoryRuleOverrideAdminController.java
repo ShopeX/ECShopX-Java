@@ -31,7 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>DELETE /override/{id} — 整条删除（含全商品规则），全部关联对恢复读全局（AC-006）
  * </ul>
  *
- * <p>冲突校验（AC-003/004/005）报「设置重复」；版本并发（AC-007）与 11183 全局规则同口径。
+ * <p>冲突校验（AC-003/004/005）按同门店 (门店, SPU) 或全商品覆盖报「设置重复」；版本并发（AC-007）与 11183 全局规则同口径。
  */
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,

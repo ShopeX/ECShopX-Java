@@ -200,6 +200,56 @@ class InventoryRuleOverrideServiceTest {
 	}
 
 	@Test
+	@DisplayName("全商品：与其它规则门店不重叠 → 允许保存")
+	void save_allItems_disjointDistributors_ok() {
+		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(8L, 1L, false)));
+		when(overrideDistributorMapper.selectList(any())).thenReturn(List.of(distRel(8L, 22L)));
+		when(overrideMapper.selectOne(any())).thenReturn(rule(6L, 2L, false));
+		when(overrideMapper.update(isNull(), any())).thenReturn(1);
+
+		Map<String, Object> input = baseInput();
+		input.put("rule_id", 6L);
+		input.put("config_version", 2L);
+		input.put("is_all_items", true);
+		input.put("goods_ids", List.of());
+		input.put("distributor_ids", List.of(11L));
+
+		Map<String, Object> out = service.saveRule(100L, input);
+		assertEquals(false, out.get("deleted"));
+	}
+
+	@Test
+	@DisplayName("全商品：与同门店其它规则 → 设置重复")
+	void save_allItems_sameDistributor_rejected() {
+		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(8L, 1L, false)));
+		when(overrideDistributorMapper.selectList(any())).thenReturn(List.of(distRel(8L, 11L)));
+		when(overrideMapper.selectOne(any())).thenReturn(rule(6L, 2L, false));
+
+		Map<String, Object> input = baseInput();
+		input.put("rule_id", 6L);
+		input.put("config_version", 2L);
+		input.put("is_all_items", true);
+		input.put("goods_ids", List.of());
+		input.put("distributor_ids", List.of(11L));
+
+		BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveRule(100L, input));
+		assertEquals("设置重复", ex.getMessage());
+	}
+
+	@Test
+	@DisplayName("部分商品：门店已有全商品规则 → 设置重复")
+	void save_partial_conflictsAllItemsOnSameStore_rejected() {
+		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(8L, 1L, true)));
+		when(overrideDistributorMapper.selectList(any())).thenReturn(List.of(distRel(8L, 11L)));
+		when(itemsMapper.selectCount(any())).thenReturn(0L);
+		when(itemsMapper.selectList(any())).thenReturn(List.of(sku(1001L, 501L)));
+		when(distributorItemsMapper.selectCount(any())).thenReturn(1L);
+
+		BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveRule(100L, baseInput()));
+		assertEquals("设置重复", ex.getMessage());
+	}
+
+	@Test
 	@DisplayName("隐式 (门店,SPU) 冲突 → 设置重复")
 	void save_scopeConflict_rejected() {
 		when(overrideMapper.selectList(any())).thenReturn(List.of(rule(8L, 1L, false)));
