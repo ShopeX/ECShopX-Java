@@ -25,8 +25,10 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsCodeExportBodyDoc;
@@ -36,6 +38,9 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportApiFileNameBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportApiFileNameSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagExportBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsApiFileNameService;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsCodeDataOrchestratorService;
 import cn.shopex.ecshopx.goods.service.export.ExportItemsDataOrchestratorService;
@@ -347,10 +352,157 @@ public class ExportItemsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "导出标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，类级 @DingoResponse(unauthorized=true)"
+							+ " → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），"
+							+ "非 JSON 取 body（无 body 取 query/form）；Activated 选店 distributor_id 自动注入。"
+							+ "company_id/operator_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「{key} 缺失或无效」）；merchant_id 可选（非数字 → null）。"
+							+ "全部键可选过滤（25 键，见 schema）；item_holder/item_source/source 归一为 item_source 但**本端点过滤不读取**；export_type/is_sku 不读取。"
+							+ "platform/supplier 表仅由 JWT operator_type 决定（≠supplier → items；supplier → supplier_items 货号预查）。"
+							+ "rebate 仅 0..3 生效（非法忽略不报错，与导出商品端点不同）；approve_status=processing/rejected 转 audit_status；"
+							+ "main_cat_id/category/tag_id 非数字忽略；item_id 数组非法元素跳过、逗号串非数字 → 真实 500；"
+							+ "store_gt/store_lt/price_gt/price_lt 非数字 → 真实 500（price 元转分）。"
+							+ "店铺范围：all_distributor → 全公司店铺；数组/正数 → IN；0/缺省/非数字 → admin/staff EQ 0、其余不加店铺过滤；"
+							+ "merchant 操作员与有效店铺求交（空 → 包装 422「导出有误,暂无数据导出」）；distributor 操作员缺省/0 → JWT 当前店补全；"
+							+ "distributor 操作员 standard 模式无店铺商品 → 包装 422「不存在店铺商品」；显式 item_id 且店铺过滤 0/空 → 移除店铺过滤。"
+							+ "category 分类树/tag_id 标签关联/item_bn 货号条码模糊无命中 → **空列表形态 {list:[],total_count:0}**（仍 HTTP 200 成功）。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
+							+ "@Activated(goods.tag.export，与 /code/export 共用别名) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：任务已派发 {status:true}；无命中 {list:[],total_count:0}。"
+							+ "副作用（异步）：EXPORT_FILE_JOB_EXPORT_ITEMS_TAG_DATA 任务（type=TYPE_NORMAL_ITEMS_TAG，filter=解析后参数；merchant 操作员附 merchant_id）"
+							+ " → local profile SYNC，否则 Redis slow 队列（ASYNC、平台默认重试）；文件异步生成，无同步写库；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.tag.export",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "导出标签入参（@FlexibleBody；全部键可选过滤；同名 query/form 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsTagExportBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-tag",
+														summary = "按标签过滤导出",
+														value = "{\"item_type\":\"normal\",\"tag_id\":1,\"approve_status\":\"onsale\"}"),
+												@ExampleObject(
+														name = "body-item-bn",
+														summary = "按货号过滤（无命中返回空列表形态）",
+														value = "{\"item_bn\":\"BN001\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 双形态——任务已派发 {status:true}；"
+								+ "category/tag_id/item_bn 无命中 {list:[],total_count:0}。"
+								+ "失败也走 HTTP 200（GoodsAdminV1ExceptionAdvice {data:{message,status_code}}）：422（company_id 缺失或无效 / operator_id 缺失或无效 /"
+								+ " 导出有误,暂无数据导出 / 不存在店铺商品）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagExportSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													GoodsTagExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-enqueued",
+											summary = "导出任务已派发（data.status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "category/tag_id/item_bn 无命中（空列表形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-merchant-empty",
+											summary = "merchant 有效店铺交集为空（嵌入 422，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-distributor-standard",
+											summary = "distributor 操作员 standard 模式无店铺商品（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不存在店铺商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 缺失/非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，类级 unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "store_gt/store_lt/price_gt/price_lt/item_id 逗号串/distributor_id 数组元素非数字（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.export")
 	@PostMapping(value = "/tag/export", name = "导出标签")
-	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsTagData(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> exportItemsTagData(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
