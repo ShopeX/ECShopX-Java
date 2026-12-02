@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportSuccessDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayCashRecordWithdrawService;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayWithdrawRecordListService;
@@ -40,6 +43,7 @@ import cn.shopex.ecshopx.common.dispatch.HfpayWithdrawRecordExportFileJobDispatc
 import cn.shopex.ecshopx.hfpay.service.export.HfpayWithdrawRecordExportContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -380,10 +384,131 @@ public class HfpayCashRecordController {
 		}
 	}
 
+	@Operation(
+			summary = "汇付提现记录导出",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "仅 query 入参（GET，无 body）；**全部参数 String 绑定，无类型不匹配 400**。"
+							+ "start_date/end_date 必填（trim，ISO yyyy-MM-dd；缺失/空白 → 包装 422「请选择对应的日期范围」；格式非法 → 包装 422「日期格式有误」，均 ResourceException）；"
+							+ "窗口拼接 start 00:00:00 / end 23:59:59。"
+							+ "distributor_id 缺省 \"0\"（parseLong >0 → 加入过滤；非法/≤0 宽松忽略）；order_id 缺省 \"0\"（parseLong >0 → 原串加入过滤；非法/≤0 忽略）；"
+							+ "cash_status 缺省 \"\"（trim 非空 → 原串加入过滤，无数值校验）。operator_id 取 JWT（宽松回落 0）。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 422**（hfpay 无包级 Advice）；"
+							+ "@Activated(hfpay.withdraw.exportData) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功响应恒 {\"data\":{\"status\":true}}（非标准 ApiResult，无 code/msg）**，表示导出任务已派发，文件异步生成。"
+							+ "副作用（异步）：EXPORT_FILE_JOB 任务 {type=TYPE_HFPAY_WITHDRAW_RECORD,company_id,operator_id,"
+							+ "filter={company_id,start_date,end_date[,distributor_id][,order_id][,cash_status]}} → local profile SYNC，否则 Redis slow 队列（ASYNC、平台默认重试）；"
+							+ "无同步写库；GET 不触发 @ShopLog 写入。",
+			operationId = "hfpay.withdraw.exportData",
+			parameters = {
+				@Parameter(name = "start_date", in = ParameterIn.QUERY, description = "起始日期（必填；ISO yyyy-MM-dd；缺失/空白 → 包装 422「请选择对应的日期范围」；格式非法 → 包装 422「日期格式有误」）", required = true, example = "2026-01-01"),
+				@Parameter(name = "end_date", in = ParameterIn.QUERY, description = "结束日期（必填；ISO yyyy-MM-dd；校验同 start_date；窗口含当日 23:59:59）", required = true, example = "2026-01-31"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选，缺省 0；字符串宽松解析，>0 → 加入过滤；非法/≤0 忽略不报错）", example = "0"),
+				@Parameter(name = "order_id", in = ParameterIn.QUERY, description = "订单号（可选，缺省 0；字符串宽松解析，>0 → 原串加入过滤；非法/≤0 忽略不报错）", example = "0"),
+				@Parameter(name = "cash_status", in = ParameterIn.QUERY, description = "提现状态（可选，缺省空；trim 非空 → 原串加入过滤，无数值校验）")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → {data:{status:true}}（无 code/msg；任务已派发）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayWithdrawExportSuccessDoc.class,
+													HfpayWithdrawExportBizFailEnvelopeDoc.class,
+													HfpayWithdrawExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务已派发",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-date-missing",
+											summary = "日期范围缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择对应的日期范围\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-date-format",
+											summary = "日期格式非法（包装 422）",
+											value = "{\"data\":{\"message\":\"日期格式有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.withdraw.exportData】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；任务派发失败（Redis 不可用等）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.withdraw.exportData")
 	@GetMapping(value = "/hfpay/withdraw/exportData", name = "汇付提现记录导出")
 	public ResponseEntity<Map<String, Object>> exportData(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "start_date", required = false) String startDate,
 			@RequestParam(value = "end_date", required = false) String endDate,
 			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
