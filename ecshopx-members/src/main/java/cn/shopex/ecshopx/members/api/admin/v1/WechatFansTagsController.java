@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsSyncActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsSyncSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsUpdateActivatedFailEnvelopeDoc;
@@ -653,9 +655,114 @@ public class WechatFansTagsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "微信标签列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "company_id 取 JWT，null/非数字/≤0 → 嵌入 411「company_id不能为空！」。"
+							+ "**无任何请求参数**（query/body 均不读取；company_id 与 authorizer_appid 全部来自 Operator JWT）。"
+							+ "authorizer_appid 取 JWT **可缺失/空白**：service 归一为 null → SQL authorizer_appid=NULL 永不匹配 → data 恒 []（不报错）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为行数组，每行恒 3 键 tag_id/tag_name/total"
+							+ "（total=LEFT JOIN wechatfans_bind_wechattag 的 COUNT(open_id)，无绑定为 0；GROUP BY tag_id，无显式排序）。"
+							+ "副作用：**无**（纯本地 SELECT wechat_tags，不调微信、不写库）。"
+							+ "@Activated(wxTags.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxTags.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为行数组（每行 3 键 tag_id/tag_name/total；无数据或 JWT 无 appid → []）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（company_id不能为空！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansTagsListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansTagsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 行数组，每行 3 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"tag_id\":100,\"tag_name\":\"高价值\",\"total\":3},"
+															+ "{\"tag_id\":101,\"tag_name\":\"新客\",\"total\":0}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无标签或未绑定公众号（data []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"company_id不能为空！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxTags.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxTags.list")
 	@GetMapping(value = "/tags", name = "微信标签列表")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getWxtagList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getWxtagList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdForWechatTag(request);
 		String authorizerAppid = readAuthorizerAppidFromJwt(request);
 		List<Map<String, Object>> list = wechatFansTagsListService.getWxtagList(authorizerAppid, companyId);
