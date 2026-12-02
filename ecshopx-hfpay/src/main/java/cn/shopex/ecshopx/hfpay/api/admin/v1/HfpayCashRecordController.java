@@ -35,6 +35,9 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawBodyDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawExportSuccessDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawGetListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawGetListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawGetListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayCashRecordWithdrawService;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayWithdrawRecordListService;
@@ -91,10 +94,149 @@ public class HfpayCashRecordController {
 		this.hfpayWithdrawRecordListService = hfpayWithdrawRecordListService;
 	}
 
+	@Operation(
+			summary = "汇付提现记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "仅 query 入参（GET，无 body）；**全部参数 String 绑定，无类型不匹配 400**。"
+							+ "start_date/end_date 必填（trim，ISO yyyy-MM-dd；缺失/空白 → 包装 422「请选择对应的日期范围」；格式非法 → 包装 422「日期格式有误」）；"
+							+ "窗口按 created_at 过滤（start 00:00:00 / end 23:59:59）。"
+							+ "distributor_id 缺省 \"0\"（parseLong >0 → eq 过滤；非法/≤0 忽略）；order_id 缺省 \"0\"（parseLong >0 → 原串 eq 过滤；非法/≤0 忽略）；"
+							+ "cash_status 缺省 \"\"（整数 1 → IN(0,1) 处理中；其他整数 → eq；非数字忽略）；"
+							+ "page 缺省 1、page_size 缺省 20（非法回落缺省值，下限 1）。"
+							+ "**data 恒 2 键 total/list**：total={count（含状态过滤计数）,total_amt/finish_total_amt/total_amting/fail_total_amt（分求和，"
+							+ "**不带 cash_status 过滤**；finish=状态 2、amting=IN(0,1)、fail=状态 3；COALESCE 0）}；"
+							+ "list={total_count（同 count）,data:行数组（21 键：hfpay_cash_record 19 列 + distributor_name LEFT JOIN + login_name 富化"
+							+ "（operator_id null/0 → \"系统操作\"，否则登录名/未命中 \"\"）；created_at 原位格式化字符串、updated_at 不格式化；created_at DESC）}。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 422**（hfpay 无包级 Advice）；"
+							+ "@Activated(hfpay.withdraw.getList) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total,list}}**。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "hfpay.withdraw.getList",
+			parameters = {
+				@Parameter(name = "start_date", in = ParameterIn.QUERY, description = "起始日期（必填；ISO yyyy-MM-dd；缺失/空白 → 包装 422「请选择对应的日期范围」；格式非法 → 包装 422「日期格式有误」）", required = true, example = "2026-01-01"),
+				@Parameter(name = "end_date", in = ParameterIn.QUERY, description = "结束日期（必填；ISO yyyy-MM-dd；校验同 start_date；按 created_at 窗口含当日 23:59:59）", required = true, example = "2026-01-31"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选，缺省 0；字符串宽松解析，>0 → eq 过滤；非法/≤0 忽略不报错）", example = "0"),
+				@Parameter(name = "order_id", in = ParameterIn.QUERY, description = "订单号（可选，缺省 0；字符串宽松解析，>0 → 原串 eq 过滤；非法/≤0 忽略不报错）", example = "0"),
+				@Parameter(name = "cash_status", in = ParameterIn.QUERY, description = "提现状态（可选，缺省空；整数 1 → 处理中 IN(0,1)；其他整数 → eq（0 未提交/2 成功/3 失败）；非数字忽略）", example = "2"),
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（可选，缺省 1；非法回落 1；下限 1）", example = "1"),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY, description = "每页条数（可选，缺省 20；非法回落 20；下限 1）", example = "20")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={total,list}（见 HfpayWithdrawGetListSuccessEnvelope）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayWithdrawGetListSuccessEnvelopeDoc.class,
+													HfpayWithdrawGetListBizFailEnvelopeDoc.class,
+													HfpayWithdrawGetListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（行仅示意部分键，全量 21 键见 HfpayWithdrawGetListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":{\"count\":1,\"total_amt\":10000,"
+															+ "\"finish_total_amt\":10000,\"total_amting\":0,\"fail_total_amt\":0},"
+															+ "\"list\":{\"total_count\":1,\"data\":[{\"hfpay_cash_record_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":1,\"order_id\":\"2026010112000012345\",\"operator_id\":0,"
+															+ "\"trans_amt\":10000,\"cash_type\":\"T1\",\"cash_status\":2,"
+															+ "\"created_at\":\"2026-01-01 12:00:00\",\"distributor_name\":\"示例店铺\","
+															+ "\"login_name\":\"系统操作\"}]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":{\"count\":0,\"total_amt\":0,"
+															+ "\"finish_total_amt\":0,\"total_amting\":0,\"fail_total_amt\":0},"
+															+ "\"list\":{\"total_count\":0,\"data\":[]}}}"),
+									@ExampleObject(
+											name = "biz-date-missing",
+											summary = "日期范围缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择对应的日期范围\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-date-format",
+											summary = "日期格式非法（包装 422）",
+											value = "{\"data\":{\"message\":\"日期格式有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.withdraw.getList】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.withdraw.getList")
 	@GetMapping(value = "/hfpay/withdraw/getList", name = "汇付提现记录")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "start_date", required = false) String startDate,
 			@RequestParam(value = "end_date", required = false) String endDate,
 			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
