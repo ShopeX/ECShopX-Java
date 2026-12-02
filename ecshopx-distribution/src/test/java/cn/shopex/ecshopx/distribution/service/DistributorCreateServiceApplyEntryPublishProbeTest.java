@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.distribution.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.dispatch.DistributorCreateEventDispatchPublisher;
+import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.distribution.domain.Distributor;
 import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.distribution.repository.DistributorWriteRepository;
@@ -130,5 +132,64 @@ class DistributorCreateServiceApplyEntryPublishProbeTest {
 		assertThat(entity).isNotNull();
 		Map<String, Object> expectedRow = DistributorRowMaps.toApiRow(entity, objectMapper);
 		assertThat(published).isEqualTo(expectedRow);
+	}
+
+	@Test
+	void performInsertAndEvents_respectsIsValidOnInsert() {
+		when(distributorWriteRepository.existsOtherWithMobile(eq(COMPANY_ID), anyString(), eq(null))).thenReturn(false);
+		when(distributorMapper.insert(any(Distributor.class))).thenAnswer(inv -> {
+			Distributor d = inv.getArgument(0);
+			insertedHolder[0] = d;
+			d.setDistributorId(1001L);
+			return 1;
+		});
+		doNothing().when(distributorMultiLangWriteService).applyAfterInsert(anyLong(), anyLong(), any(), anyString());
+
+		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.put("company_id", COMPANY_ID);
+		merged.put("mobile", "13800138001");
+		merged.put("name", "Closed Shop");
+		merged.put("is_valid", "closed");
+
+		service.performInsertAndEvents(merged, Map.of(), "zh-CN");
+
+		assertThat(insertedHolder[0]).isNotNull();
+		assertThat(insertedHolder[0].getIsValid()).isEqualTo("closed");
+	}
+
+	@Test
+	void performInsertAndEvents_distributorSelfForcesIsValidTrue() {
+		when(distributorWriteRepository.existsOtherWithMobile(eq(COMPANY_ID), anyString(), eq(null))).thenReturn(false);
+		when(distributorMapper.insert(any(Distributor.class))).thenAnswer(inv -> {
+			Distributor d = inv.getArgument(0);
+			insertedHolder[0] = d;
+			d.setDistributorId(1002L);
+			return 1;
+		});
+		doNothing().when(distributorMultiLangWriteService).applyAfterInsert(anyLong(), anyLong(), any(), anyString());
+
+		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.put("company_id", COMPANY_ID);
+		merged.put("mobile", "13800138002");
+		merged.put("name", "Self Pickup");
+		merged.put("distributor_self", 1);
+		merged.put("is_valid", "false");
+
+		service.performInsertAndEvents(merged, Map.of(), "zh-CN");
+
+		assertThat(insertedHolder[0].getIsValid()).isEqualTo("true");
+	}
+
+	@Test
+	void performInsertAndEvents_rejectsIllegalIsValid() {
+		Map<String, Object> merged = new LinkedHashMap<>();
+		merged.put("company_id", COMPANY_ID);
+		merged.put("mobile", "13800138003");
+		merged.put("name", "Bad Status");
+		merged.put("is_valid", "bogus");
+
+		assertThatThrownBy(() -> service.performInsertAndEvents(merged, Map.of(), "zh-CN"))
+				.isInstanceOf(ResourceException.class)
+				.hasMessageContaining("is_valid");
 	}
 }

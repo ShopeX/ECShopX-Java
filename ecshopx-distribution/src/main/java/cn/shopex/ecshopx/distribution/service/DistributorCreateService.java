@@ -23,11 +23,15 @@ import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.distribution.repository.DistributorWriteRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 @Service
 public class DistributorCreateService {
+
+	private static final Set<String> ALLOWED_IS_VALID =
+			Set.of("true", "false", "closed", "delete");
 
 	private final DistributorMapper distributorMapper;
 	private final DistributorWriteRepository distributorWriteRepository;
@@ -94,7 +98,7 @@ public class DistributorCreateService {
 		e.setContractPhone(StringUtils.hasText(str(merged.get("contract_phone"))) ? str(merged.get("contract_phone")) : "0");
 		e.setBanner(str(merged.get("banner")));
 		e.setContact(str(merged.get("contact")));
-		e.setIsValid(distributorSelf ? "true" : "true");
+		e.setIsValid(resolveIsValidForInsert(merged, distributorSelf));
 		e.setLng(str(merged.get("lng")));
 		e.setLat(str(merged.get("lat")));
 		e.setProvince(str(merged.get("province")));
@@ -255,5 +259,34 @@ public class DistributorCreateService {
 
 	private static String str(Object o) {
 		return o == null ? "" : o.toString().trim();
+	}
+
+	private static String resolveIsValidForInsert(Map<String, Object> merged, boolean distributorSelf) {
+		if (distributorSelf) {
+			return "true";
+		}
+		if (!merged.containsKey("is_valid")) {
+			return "true";
+		}
+		String raw = str(merged.get("is_valid"));
+		if (!StringUtils.hasText(raw)) {
+			return "true";
+		}
+		String normalized = normalizeIsValidInput(raw);
+		if (!ALLOWED_IS_VALID.contains(normalized)) {
+			throw new ResourceException("is_valid 必须是 true、false、closed 或 delete");
+		}
+		return normalized;
+	}
+
+	private static String normalizeIsValidInput(String raw) {
+		String s = raw.trim();
+		if ("1".equals(s)) {
+			return "true";
+		}
+		if ("0".equals(s)) {
+			return "false";
+		}
+		return s;
 	}
 }
