@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDeleteSuccess
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDetailEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.TagsCategoryCreateService;
 import cn.shopex.ecshopx.members.service.TagsCategoryListService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -364,12 +367,137 @@ public class TagsCategoryController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "更新标签分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "path 参数 category_id（trim 空白 → 422「分类Id必填」；严格 Long.parseLong 非数字 → 422「未查询到更新数据」）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体 3 键：category_name（**必填**，空白 → 422「分类名称必填」）、"
+							+ "sort（可选，键存在且非 null 才解析：空白/非数字 → 不更新 sort 列）、"
+							+ "relTagIds（可选，数组/逗号串/数字 → 去重 long>0；显式存在且非空 → 将本公司这些标签的 category_id 批量改为当前分类，不校验标签原分类）。"
+							+ "分类查无 → 422「未查询到更新数据」；company_id≤0 → 422「缺少企业id」（防御分支，requireCompanyId 已先行抛 401）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后回读行（恒 6 键，category_id/company_id 为**字符串**）。"
+							+ "relTagIds 超 int 范围 → 422「未查询到更新数据」；relink DB 异常 → 422（具体原因或缺省「未查询到更新数据」）；回读缺失 → 422 同文案。"
+							+ "副作用：UPDATE members_tags_category（category_name/updated[/sort]）+ 条件 UPDATE members_tags.category_id；"
+							+ "**方法无 @Transactional（两步更新非原子）**；主更新 DB 异常未捕获 → 真实 500。"
+							+ "@Activated(member.tagcategory.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tagcategory.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新标签分类请求体（category_name 必填；sort/relTagIds 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MemberTagCategoryUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"category_name\":\"高价值分类\",\"sort\":1,\"relTagIds\":[1,2]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后回读行（恒 6 键，category_id/company_id 字符串）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（分类名称必填 / 分类Id必填 / 未查询到更新数据"
+								+ "〔非数字 path/查无/超 int/relink DB 缺省/回读缺失〕/ 缺少企业id〔防御分支〕/ relink DB 具体原因）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagCategoryUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberTagCategoryUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 回读行 6 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"category_id\":\"1\",\"category_name\":\"高价值分类\","
+															+ "\"sort\":1,\"company_id\":\"1\",\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "分类名称为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分类名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "分类查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tagcategory.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；主更新 DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.tagcategory.update")
 	@PutMapping(value = "/{category_id}", name = "更新标签分类", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateTagsCategory(
-			HttpServletRequest request,
-			@PathVariable("category_id") String categoryId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "标签分类主键 ID（trim 空白 → 422「分类Id必填」；严格 Long.parseLong 非数字 → 422「未查询到更新数据」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("category_id") String categoryId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
