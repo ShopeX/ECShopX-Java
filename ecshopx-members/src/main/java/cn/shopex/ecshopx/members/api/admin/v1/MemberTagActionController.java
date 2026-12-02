@@ -29,6 +29,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRulePreviewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateSuccessEnvelopeDoc;
@@ -127,10 +130,135 @@ public class MemberTagActionController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "预览人群规则",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 Authorization → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），类级 unauthorized=true → 另有真实 401 包装形态"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体仅 2 键：condition（**必填非空数组**；null/字符串/非数组 → 422「规则配置必填且必须是数组」，空数组 → 422「规则配置不能为空」；"
+							+ "动态嵌套结构 type=member|order + sub + total_condition，不支持的类型 → 422「不支持的规则类型: {type}」）、"
+							+ "distributor_id（可选，宽松 int；operator_type=distributor 时用 JWT distributor_id，否则用本值）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 matched_count（int）/user_ids（long 数组，多顶层条件交集去重升序）。"
+							+ "查询异常 → 422「查询失败：{msg}」。"
+							+ "副作用：只读查询（JdbcTemplate 跨 members/point_member/orders_normal_orders 等表），无写库。"
+							+ "@Activated(member.segment.rule.preview) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.segment.rule.preview",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "预览人群规则请求体（condition 必填非空数组；distributor_id 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MemberSegmentRulePreviewBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"condition\":[{\"type\":\"member\",\"sub\":[{\"type\":\"grade\",\"params\":[1]}]}],\"distributor_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（matched_count int / user_ids long 数组）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（规则配置必填且必须是数组 / 规则配置不能为空 /"
+								+ " 不支持的规则类型: {type} / 查询失败：{msg}）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberSegmentRulePreviewSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberSegmentRulePreviewActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "预览成功",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"matched_count\":2,\"user_ids\":[101,102]}}"),
+									@ExampleObject(
+											name = "fail-condition",
+											summary = "规则配置非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"规则配置必填且必须是数组\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "规则配置为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"规则配置不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.segment.rule.preview】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：① AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized（缺失/非法 Authorization）→ Dingo 信封"
+								+ " {data:{message,status_code:401}}（无 code 键）；② 本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），"
+								+ "类级 unauthorized=true → 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "过滤器/拦截器 401（Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 UnauthorizedException 包装 401（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "分销商/门店 ID（可选；宽松 int；与 body distributor_id 等价、body 覆盖；operator_type=distributor 时用 JWT distributor_id）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "member.segment.rule.preview")
 	@PostMapping(value = "/preview", name = "预览人群规则", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> previewSegmentRule(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
