@@ -52,6 +52,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersUpdateGradeByIdSuccessE
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBindSalespersonActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBindSalespersonBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBindSalespersonSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberBasicUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberBasicUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberBasicUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberCreateSuccessEnvelopeDoc;
@@ -1974,6 +1977,136 @@ public class MembersController {
 		return Boolean.FALSE.equals(v);
 	}
 
+	@Operation(
+			summary = "更新会员基础信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + **仅 Operator JWT**（OPERATOR_JWT_USER_DATA 属性缺失/非 Map，或 company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体 11 键：user_id（**必填**，缺失/null/空白 → 422「用户ID必传」，非数字 → 422「用户ID格式错误」）、"
+							+ "username（hasEffectiveValue 才生效，trim）、sex（键存在即生效：bool→1/0，非数字串→0，空白/null→null）、"
+							+ "birthday（ISO 日期/日期时间/带时区 → yyyy-MM-dd，失败 → 422「生日格式错误」）、"
+							+ "address/email/industry/income/edu_background（键存在且非 null → 原样）、"
+							+ "habbit（选中名称数组/JSON 数组字符串，否则 422「爱好参数格式错误」；按注册设置模板生成全量 {name,ischecked} 行）、"
+							+ "other_params（JSON 对象/对象字符串，否则 422「其他参数格式错误」；浅合并入既有值；**键缺省时既有 other_params 重置为 \"[]\"**）。"
+							+ "postdata 为空 → 422「请填写数据!」；用户不存在 → 422「用户不存在」；更新 0 行/回读缺失 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为 members_info 回读行（恒 20 键，other_params 为 JSON 字符串）。"
+							+ "副作用（@Transactional）：UPDATE members_info；**afterCommit 异步 dispatch**（CRM/数云等同步监听器）。"
+							+ "@Activated(member.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；"
+							+ "alias 与 PATCH /api/v1/member 共享，operationId 用 member.update.put 区分。",
+			operationId = "member.update.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新会员基础信息请求体（user_id 必填；其余 10 键可选，至少一项有效）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersMemberBasicUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"user_id\":1001,\"username\":\"张三\",\"sex\":1,\"birthday\":\"1990-01-01\","
+																			+ "\"address\":\"上海市\",\"email\":\"a@example.com\",\"industry\":\"互联网\",\"income\":\"10000\","
+																			+ "\"edu_background\":\"本科\",\"habbit\":[\"阅读\",\"运动\"],\"other_params\":{\"custom_data\":{}}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为 members_info 回读行（恒 20 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（用户ID必传 / 用户ID格式错误 / 请填写数据! /"
+								+ " 生日格式错误 / 爱好参数格式错误 / 其他参数格式错误 / 用户不存在 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersMemberBasicUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MembersMemberBasicUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data members_info 行 20 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":1001,\"company_id\":1,\"username\":\"张三\","
+															+ "\"name\":\"张三\",\"avatar\":\"\",\"sex\":1,\"birthday\":\"1990-01-01\",\"address\":\"上海市\","
+															+ "\"email\":\"a@example.com\",\"industry\":\"互联网\",\"income\":\"10000\",\"edu_background\":\"本科\","
+															+ "\"habbit\":[{\"name\":\"阅读\",\"ischecked\":\"true\"},{\"name\":\"运动\",\"ischecked\":\"true\"}],"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"have_consume\":false,\"other_params\":\"[]\","
+															+ "\"isGetWxInfo\":false,\"dm_member_id\":\"\",\"dm_card_no\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-userid",
+											summary = "用户ID缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户ID必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无有效更新字段（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写数据!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id null/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1985,7 +2118,8 @@ public class MembersController {
 			name = "更新会员基础信息",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		log.info("updateMember");
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
