@@ -30,6 +30,13 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.AdminBindUserSalespersonRelService;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberBatchUpdateGradeService;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberCreateMemberService;
@@ -47,6 +54,15 @@ import cn.shopex.ecshopx.members.service.admin.AdminMemberUpdateMobileService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -74,6 +90,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-会员", description = "会员信息/列表/创建/更新/等级/导购/短信（members admin）")
 @RestController("membersAdminV1Members")
 @RequestMapping("/api/v1")
 public class MembersController {
@@ -219,6 +236,129 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "会员信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.requireCompanyId：缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。**GET 双通道**：user_id/mobile 可经 query 或 @FlexibleBody body 传入"
+							+ "（body 覆盖 query；OAS 不输出 GET requestBody，按等价 query 表达）。"
+							+ "user_id/mobile 均未提供（null/false/空白/\"0\"/空集合/空映射/数字 0）→ 占位 {username:\"无\",mobile:\"无\",gradeInfo:\"\"}；"
+							+ "user_id 提供但非法（非整数字面量/小数/溢出）或行查无 → data=[]。"
+							+ "命中 → 完整会员行（62 键）：基础 members+members_info；富化配置请求字段（requestFields/datapassRequestFields）、"
+							+ "标签（tagList/operation_tags/system_tags/tag_summary/tag_permissions/tag_data_status）、会员卡（cardInfo/gradeInfo）、"
+							+ "付费等级（vipgrade）、优惠券数（coupon_num）、微信（wechatUserInfo）、营销中心导购（salesperson_info/store_info）、"
+							+ "储值（deposit）、积分（point）；reg_distributor 覆盖为门店名称。"
+							+ "@DataPass 阻断（x-datapass-block=1）时脱敏 mobile/username/birthday/address/sex。"
+							+ "副作用：只读查询 + 配置字段富化（可能初始化默认字段）+ 营销中心签名 HTTP 调用（有 unionid 时）。"
+							+ "@Activated(member.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 三形态（完整行 62 键 / 占位 3 键 / []）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（配置字段数据解析失败 / 参数 company_id 错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersMemberInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MembersMemberInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中会员（完整行，节选关键键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":1,\"company_id\":1,\"grade_id\":1,"
+															+ "\"mobile\":\"13800138000\",\"username\":\"张三\",\"name\":\"张三\",\"sex\":1,"
+															+ "\"reg_distributor\":\"总店\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"requestFields\":{\"mobile\":\"13800138000\"},\"datapassRequestFields\":{\"mobile\":[\"mobile\"]},"
+															+ "\"tagList\":[],\"operation_tags\":[],\"system_tags\":[],"
+															+ "\"tag_summary\":{\"operation_count\":0,\"system_count\":0,\"snapshot_at\":1700000000},"
+															+ "\"tag_permissions\":{\"can_view\":true,\"can_add_operation\":true,\"can_remove_operation\":true,\"can_edit_system\":false},"
+															+ "\"tag_data_status\":\"ready\",\"cardInfo\":[],\"gradeInfo\":null,"
+															+ "\"vipgrade\":{\"is_vip\":false},\"coupon_num\":0,\"wechatUserInfo\":[],"
+															+ "\"salesperson_info\":[],\"store_info\":{\"store_bn\":\"\",\"store_name\":\"\"},"
+															+ "\"deposit\":0,\"point\":0}}"),
+									@ExampleObject(
+											name = "success-placeholder",
+											summary = "未提供查询键（占位 3 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"username\":\"无\",\"mobile\":\"无\",\"gradeInfo\":\"\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "user_id 非法或行查无（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 DualJwtSupport.requireCompanyId 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/营销中心异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员 user_id（整数字面量；与 mobile 均未提供 → 占位；提供但非法 → data=[]；经 query 或 body 传入，body 覆盖）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号（trim 后加密匹配；与 user_id 均未提供 → 占位；经 query 或 body 传入，body 覆盖）",
+			schema = @Schema(type = "string"), example = "13800138000")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -228,7 +368,8 @@ public class MembersController {
 	@Activated(routeAlias = "member.info")
 	@GetMapping(value = "/member", name = "会员信息", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getMemberInfo(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
