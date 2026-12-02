@@ -27,13 +27,30 @@ import cn.shopex.ecshopx.common.hfpay.HfpayEnterapplyOpenSplitPort;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyEmptyEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplyPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyKaiHuService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplySaveService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileFacadeService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileRequestMergeService;
 import cn.shopex.ecshopx.hfpay.service.payment.HfPayPaymentSettingService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -55,6 +72,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-汇付入驻", description = "汇付天下入驻申请信息读写与开户/文件/分账（hfpay enterapply）")
 @RestController("hfpayEnterapplyAdminV1")
 @RequestMapping("/api/v1")
 public class HfpayEnterapplyController {
@@ -87,10 +105,139 @@ public class HfpayEnterapplyController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取入驻信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "仅 query 入参（GET，无 body）。distributor_id 可选（Long 绑定，非数字/越界 → 真实 400「参数类型错误: distributor_id」；"
+							+ "缺省 → 查 distributor_id IS NULL 的平台入驻行）；apply_type 缺省 \"1\"（trim，空白回落 \"1\"；1 企业/2 个体户/3 个人；其他值原样查询）。"
+							+ "查询：company_id + distributor_id（IS NULL/eq）+ apply_type，LIMIT 1。"
+							+ "**data 双形态**（ApiResult<Object>）：命中 → 84 键详情行（72 列键 + 9 图片完整 URL（base=ecshopx.filesystem.import-image-public-base，"
+							+ "local/base 空白 → \"\"）+ 3 控股股东展开键（JSON 数组首元素 custName/idCardType/idCard，空/非法 → \"\"）；见 HfpayEnterapplyApplyRow）；"
+							+ "无命中 → **空形态 data=[]**（仍 HTTP 200 成功）。"
+							+ "本方法不抛 BadRequest/Resource，无包装 422 业务失败形态；**ecshopx-hfpay 无包级 ExceptionAdvice**，"
+							+ "@Activated(hfpay.enterapply.apply) 失败 → GlobalExceptionHandler 类级 Dingo(resource=DINGO) 分支包装为 HTTP 200 {data:{message,status_code:500,code}}"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:行|[]}**。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "hfpay.enterapply.apply",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；Long 绑定，非数字/越界 → 真实 400「参数类型错误: distributor_id」；缺省 → 查平台入驻行 distributor_id IS NULL）", example = "1"),
+				@Parameter(name = "apply_type", in = ParameterIn.QUERY, description = "入驻类型（可选，缺省 1；trim，空白回落 1；1 企业/2 个体户/3 个人；其他值原样查询，无命中 → data=[]）", example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：命中 → 标准 ApiResult data=84 键详情行（见 HfpayEnterapplyApplyRow）；无命中 → 空形态 data=[]；"
+								+ "@Activated 失败（类级 Dingo 包装）→ {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayEnterapplyApplySuccessEnvelopeDoc.class,
+													HfpayEnterapplyApplyEmptyEnvelopeDoc.class,
+													HfpayEnterapplyApplyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行仅示意部分键，全量 84 键见 HfpayEnterapplyApplyRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_enterapply_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":null,\"apply_type\":\"1\",\"corp_name\":\"示例企业\","
+															+ "\"social_credit_code\":\"91310000MA1FL0000X\",\"status\":\"1\","
+															+ "\"business_code_img_full_url\":\"\",\"controlling_shareholder_cust_name\":\"\","
+															+ "\"created_at\":\"2026-01-01 00:00:00\",\"updated_at\":\"2026-01-01 00:00:00\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（空形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.enterapply.apply】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——query distributor_id 非数字/超 Long 范围"
+								+ "（MethodArgumentTypeMismatchException，先于方法体执行）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = HfpayEnterapplyApplyPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.enterapply.apply")
 	@GetMapping(value = "/hfpay/enterapply/apply", name = "获取入驻信息")
 	public ResponseEntity<ApiResult<Object>> apply(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "distributor_id", required = false) Long distributorId,
 			@RequestParam(value = "apply_type", defaultValue = "1") String applyType) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
