@@ -23,10 +23,24 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImEchatGetForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImEchatGetPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImEchatGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.im.service.EChatConfigService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(badRequest = DingoResponse.BadRequestStyle.DINGO_FIXED)
+@Tag(name = "管理端-IM客服", description = "一洽客服配置读写（im echat）")
 @RestController("imEChatAdminV1")
 @RequestMapping("/api/v1")
 public class EChatController {
@@ -57,8 +72,105 @@ public class EChatController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "获取一洽配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse **unauthorized 缺省 false** → 真实 401 plain {code:401,msg:\"未登录\"}。"
+							+ "**无显式入参**（不读取 body/query）；**无 @Activated**（无激活/菜单权限失败形态）。"
+							+ "company_id 取 JWT：null/≤0 → ForbiddenException「未激活」，GlobalExceptionHandler 检测到类级 Dingo 注解存在 → "
+							+ "**HTTP 200 包装 {data:{message:\"未激活\",status_code:403}}**；非数字 → NumberFormatException → 真实 500。"
+							+ "读取：Redis im:echat:{companyId}；空/解析失败/null → 默认 {is_open:false,echat_url:\"\"}；"
+							+ "命中 → 存储 JSON 透传 + is_open 缺失/null 补 Boolean false、echat_url 缺失/null 补 \"\""
+							+ "（保存端点仅写 is_open 归一字符串 \"true\"/\"false\" 与 echat_url 两键）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{is_open,echat_url}}**。只读 Redis，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "im.echat.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={is_open,echat_url}（无配置返回默认值）；"
+								+ "公司未激活（ForbiddenException + 类级 Dingo 存在）→ {data:{message:\"未激活\",status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ImEchatGetSuccessEnvelopeDoc.class,
+													ImEchatGetForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已保存配置（is_open 存储字符串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":\"true\",\"echat_url\":\"https://echat.example.com/chat\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（默认值，is_open 布尔 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":false,\"echat_url\":\"\"}}"),
+									@ExampleObject(
+											name = "forbidden-not-active",
+											summary = "company_id 缺失/≤0（包装 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，unauthorized 缺省 false → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													ImEchatGetPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/im/echat", name = "获取一洽配置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> ud = requireOperatorJwtMap(request);
 		long companyId = requireCompanyId(ud);
 		Map<String, Object> result = eChatConfigService.getInfo(companyId);
