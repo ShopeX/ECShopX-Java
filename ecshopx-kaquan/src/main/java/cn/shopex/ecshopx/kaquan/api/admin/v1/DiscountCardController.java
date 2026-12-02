@@ -57,6 +57,8 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingGetSucc
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
@@ -1063,9 +1065,184 @@ public class DiscountCardController {
 		}
 	}
 
+	@Operation(
+			summary = "获取卡券列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "**入参仅 query/form**（merge(request,null)，不读 JSON body；Activated 选店 distributor_id 最后写回优先）；"
+							+ "status 支持重复 query 键（多值 → 列表）或单值逗号串。"
+							+ "过滤：status → kq_status IN（非整数忽略）；date_status 1 未开始/2 进行中/3 已结束（多值 OR）；"
+							+ "card_type 缺省/all → IN(cash,discount,new_gift,money)，单值等值（小写化）、多值 IN；card_id 正整数等值；title LIKE；"
+							+ "is_guide 缺省 100 不过滤、1 → coupon_type=guide、其他 → mall；store_self=\"true\"（区分大小写）→ distributor_id LIKE \",0,\"，"
+							+ "否则 distributor_id 非空 → LIKE \",id,\"；receive 等值；from 缺省 menu，btn → source_id=请求店铺(>0) 且未过期（end_date>now 或 0/null）。"
+							+ "分页：page_no 缺省 1（<1 归一 1）、page_size 缺省 20（<1 归一 20，无上界钳制）；created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{pagers:{total},total_count,list}}**；行 = snake_case 基础 72 键 + "
+							+ "get_num/use_num/date_status/source_name/operationType/storeValue/storePop/edit_btn，FIX_TERM/LONG 另含 begin_day_type/takeEffect "
+							+ "且 begin_date/end_date 展示层重写；grade_ids/vip_grade_ids 空 → \"\"，tag_ids/brand_ids 空 → null；title/description 多语言覆盖。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；@Activated(card.list) 失败经 GlobalExceptionHandler 类级 Dingo(resource=DINGO)"
+							+ " 包装为 HTTP 200 {data:{message,status_code:500,code}}（400002/42014/400500，后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "副作用：无（只读；GET 不触发类级 @ShopLog 写日志）。",
+			operationId = "card.list",
+			parameters = {
+				@Parameter(in = ParameterIn.QUERY, name = "page_no",
+						description = "页码（整数柔性解析；缺省 1，<1 归一 1）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "page_size",
+						description = "每页条数（整数柔性解析；缺省 20，<1 归一 20；无上界钳制）", example = "20",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "status",
+						description = "卡券状态过滤（kq_status IN：0 正常 / 2 关闭 / 10 初始化；重复 query 键多值或单值逗号串；非整数忽略）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "date_status",
+						description = "日期状态过滤（1 未开始 / 2 进行中 / 3 已结束；数组/逗号串/JSON 数组串多值 OR；其他值忽略）",
+						example = "2", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "card_type",
+						description = "卡券类型过滤（缺省/all → cash,discount,new_gift,money；单值等值（小写化）；数组/逗号串多值 IN）",
+						example = "cash", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "card_id",
+						description = "卡券 ID 等值过滤（long 柔性解析，>0 才生效）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "title",
+						description = "卡券名模糊过滤（LIKE %值%）", example = "满减",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "is_guide",
+						description = "导购券过滤（缺省 100 不过滤；1 → coupon_type=guide；其他值 → coupon_type=mall）",
+						example = "100", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "store_self",
+						description = "自营券过滤（区分大小写 \"true\" → distributor_id LIKE \",0,\"；优先于 distributor_id 过滤）",
+						example = "false", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "receive",
+						description = "前台领取过滤（receive 列等值，原样字符串）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "distributor_id",
+						description = "店铺过滤（LIKE \",id,\"；同时解析为 sourceId 影响 edit_btn/from=btn；Activated 选店注入最后写回优先；非法解析按 0）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(in = ParameterIn.QUERY, name = "from",
+						description = "来源（缺省 menu；btn → 追加 source_id=请求店铺(>0) 且未过期过滤）", example = "menu",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={pagers:{total},total_count,list}（total=0 时 list=[]）；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardListSuccessEnvelopeDoc.class,
+													DiscountCardListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（行字段节选，完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pagers\":{\"total\":1},"
+															+ "\"total_count\":1,\"list\":[{\"card_id\":1,\"company_id\":38,"
+															+ "\"card_type\":\"cash\",\"title\":\"满减券\",\"color\":\"Color010\","
+															+ "\"description\":\"满100减10，全场通用\",\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\","
+															+ "\"begin_date\":1780848000,\"end_date\":1783526400,"
+															+ "\"begin_time\":1780848000,\"end_time\":1783526400,\"fixed_term\":0,"
+															+ "\"quantity\":100,\"kq_status\":0,\"coupon_type\":\"mall\","
+															+ "\"guide_issue_quantity\":0,\"discount\":0,\"least_cost\":10000,"
+															+ "\"reduce_cost\":1000,\"most_cost\":99999900,\"use_bound\":0,"
+															+ "\"tag_ids\":null,\"brand_ids\":null,\"grade_ids\":\"\",\"vip_grade_ids\":\"\","
+															+ "\"time_limit\":null,\"get_num\":10,\"use_num\":3,\"date_status\":2,"
+															+ "\"source_type\":\"admin\",\"source_id\":0,\"source_name\":\"\","
+															+ "\"operationType\":\"increase\",\"storeValue\":1,\"storePop\":false,"
+															+ "\"edit_btn\":\"Y\",\"created\":1780848000,\"updated\":1780848000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total=0，list=[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pagers\":{\"total\":0},"
+															+ "\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "success-fix-term",
+											summary = "FIX_TERM 券行节选（begin_day_type/takeEffect，begin/end_date 展示层重写）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pagers\":{\"total\":1},"
+															+ "\"total_count\":1,\"list\":[{\"card_id\":2,\"card_type\":\"cash\","
+															+ "\"date_type\":\"DATE_TYPE_FIX_TERM\",\"begin_day_type\":0,"
+															+ "\"begin_date\":1780934400,\"end_date\":1783526400,"
+															+ "\"begin_time\":0,\"end_time\":0,\"fixed_term\":30,"
+															+ "\"takeEffect\":\"领取后当天生效,30天有效\",\"date_status\":2,"
+															+ "\"get_num\":0,\"use_num\":0,\"edit_btn\":\"Y\"}]}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【card.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "card.list")
 	@GetMapping(value = "/discountcard/list", name = "获取卡券列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getDiscountCardList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getDiscountCardList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
