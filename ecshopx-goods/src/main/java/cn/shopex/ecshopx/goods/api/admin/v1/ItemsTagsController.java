@@ -30,6 +30,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsRelItemBodyDoc;
@@ -43,6 +47,7 @@ import cn.shopex.ecshopx.goods.service.ItemsTagsUpdateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -274,9 +279,148 @@ public class ItemsTagsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品标签列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "本 Controller 无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。仅 query 入参（GET，无 body）。"
+							+ "page/pageSize 必填（pageSize 仅接受 camelCase 键，page_size 不接受）：缺失 → 包装 422「page 必填」/「pageSize 必填」；"
+							+ "非整数/page<1 → 包装 422「分页参数错误」；pageSize<1 或 >1000 → 包装 422「每页最多查询1000条数据」。"
+							+ "JWT company_id 必填（缺失/非数字 → 包装 422「company_id 缺失或无效」）；JWT distributor_id null→0（非数字 → 包装 422「distributor_id 无效」）。"
+							+ "店铺范围：tag_source=distributor → distributor_id>0；platform → distributor_id=0（忽略大小写；其他值走默认分支）；"
+							+ "默认 q=query distributor_id（非数字 → 包装 422「distributor_id 无效」）或 JWT distributor_id；"
+							+ "isPlatform=true/1 → distributor_id IN(0,q)，否则 EQ q；JWT distributor_id=0 且 query 有值且非 IN 模式 → 强制 EQ query 值；"
+							+ "pageSize=500 → EQ 非零扩为 IN(0,eq)、IN 列表补 0（平台+店铺全集场景）。"
+							+ "tag_name：trim 后先按多语言分片 tag_name LIKE（country_code 语种）与主表 LIKE 合并命中 tag_id IN；无命中 → 主表 tag_name LIKE。"
+							+ "front_show：仅键存在时参与过滤；仅 0/1 有效（整数或字符串），否则 → 包装 422「前台显示类型错误」。"
+							+ "country_code 缺省 zh-CN；多语言分片非空值覆盖行内 tag_name/description。"
+							+ "行 = toTagRowMap 11 键 + distributor_name/is_platform 富化（total>0 时：distributor_id>0 且查到店铺名 → 店铺名/false；否则 \"平台\"/true）；created 倒序。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
+							+ "@Activated(goods.tag.list) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}**。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "goods.tag.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（必填；≥1 整数；缺失 → 包装 422「page 必填」；非整数/<1 → 包装 422「分页参数错误」）", required = true, example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, description = "每页条数（必填；仅 camelCase 键，page_size 不接受；1–1000；缺失 → 包装 422「pageSize 必填」；非整数 → 「分页参数错误」；越界 → 「每页最多查询1000条数据」；=500 时店铺范围扩为平台+店铺全集）", required = true, example = "10"),
+				@Parameter(name = "tag_name", in = ParameterIn.QUERY, description = "标签名关键词（可选；trim；多语言分片 + 主表 LIKE 合并命中 tag_id IN；无命中 → 主表 LIKE）"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, description = "语言标签（可选，缺省 zh-CN；关键词多语言搜索与行内 tag_name/description 覆盖）", example = "zh-CN"),
+				@Parameter(name = "tag_source", in = ParameterIn.QUERY, description = "标签来源（可选；distributor → 仅店铺标签 distributor_id>0；platform → 仅平台标签 distributor_id=0；忽略大小写；其他值走默认店铺范围）", example = "platform"),
+				@Parameter(name = "isPlatform", in = ParameterIn.QUERY, description = "含平台标签（可选；true/1 → distributor_id IN(0,q)；否则 EQ q；tag_source=distributor/platform 时不生效）", example = "true"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；long；非数字 → 包装 422「distributor_id 无效」；缺省回落 JWT distributor_id；JWT distributor_id=0 且本键有值且非 IN 模式 → 强制 EQ 本键值）", example = "0"),
+				@Parameter(name = "front_show", in = ParameterIn.QUERY, description = "前台显示（可选；仅键存在时参与过滤；仅 0/1 有效，否则 → 包装 422「前台显示类型错误」）", example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={total_count,list}（行见 GoodsTagsListRow；无命中 list=[]、total_count=0）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsListSuccessEnvelopeDoc.class,
+													GoodsTagsListBizFailEnvelopeDoc.class,
+													GoodsTagsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"tag_id\":1,"
+															+ "\"company_id\":1,\"distributor_id\":0,\"tag_name\":\"热销\",\"tag_color\":\"#ff1939\","
+															+ "\"font_color\":\"#ffffff\",\"description\":null,\"tag_icon\":null,\"front_show\":1,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"distributor_name\":\"平台\","
+															+ "\"is_platform\":true}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "biz-page-missing",
+											summary = "page 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"page 必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-pagesize-max",
+											summary = "pageSize 越界（包装 422）",
+											value = "{\"data\":{\"message\":\"每页最多查询1000条数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-front-show",
+											summary = "front_show 非 0/1（包装 422）",
+											value = "{\"data\":{\"message\":\"前台显示类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，无 Dingo 包装 → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsListPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.list")
 	@GetMapping(value = "/tag", name = "商品标签列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getTagsList(HttpServletRequest request,
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTagsList(
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "page", required = false) String pageStr,
 			@RequestParam(name = "tag_name", required = false) String tagName,
 			@RequestParam(name = "country_code", required = false) String countryCode,
