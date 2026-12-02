@@ -39,6 +39,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCheckGradeLimitActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCheckGradeLimitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCheckGradeLimitBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCheckGradeLimitSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCheckGradeLimitValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageCreateBodyDoc;
@@ -172,10 +177,158 @@ public class PackageController {
 		}
 	}
 
+	@Operation(
+			summary = "校验卡券包等级限制",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：**直接读取 JSON body，不经 merge，query/form 不读取**。"
+							+ "package_id_list 必填非空数组（元素数值/整数串，否则 BadRequest「卡券包ID列表必填」）；set_type 必填 grade/vip_grade（否则「卡券包ID必填」）；"
+							+ "grade_id 必填 ≥1 Long（否则「等级ID必填」）。"
+							+ "逐包校验：包查无（row_status=1）→ Resource「未找到该卡券包信息」；包内券 grade_ids（set_type=grade）/vip_grade_ids（vip_grade）CSV"
+							+ "（null/空串/\"0\" 视为不限）含 ≠grade_id 的值 → 冲突行 {package_title,title,grade_id(字符串),grade_name}，按 包标题_cardId 去重；"
+							+ "grade_name 取对应等级表名称（查无 → 空串）。"
+							+ "**BadRequest/Resource 均经 GlobalExceptionHandler 类级 Dingo（badRequest=DINGO_422/resource=DINGO）包装为 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键；本控制器不在专属 Advice 范围）**；"
+							+ "@Activated(voucher.package.check_grade_limit) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:[冲突行数组]}**（无冲突时空数组）。"
+							+ "副作用：只读校验；POST 触发类级 @ShopLog 写操作员日志。",
+			operationId = "voucher.package.check_grade_limit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "校验卡券包等级限制入参（@FlexibleBody；仅 JSON body 被读取）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PackageCheckGradeLimitBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "check-grade",
+														summary = "会员等级校验",
+														value = "{\"package_id_list\":[1],\"set_type\":\"grade\",\"grade_id\":1}"),
+												@ExampleObject(
+														name = "check-vip-grade",
+														summary = "付费会员等级校验",
+														value = "{\"package_id_list\":[1,2],\"set_type\":\"vip_grade\",\"grade_id\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data=[冲突行数组]（无冲突时空数组）；"
+								+ "参数校验失败 → {data:{message:\"卡券包ID列表必填\"/\"卡券包ID必填\"/\"等级ID必填\",status_code:422}}；"
+								+ "包查无 → {data:{message:\"未找到该卡券包信息\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PackageCheckGradeLimitSuccessEnvelopeDoc.class,
+													PackageCheckGradeLimitValidationFailDoc.class,
+													PackageCheckGradeLimitBizFailEnvelopeDoc.class,
+													PackageCheckGradeLimitActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-conflict",
+											summary = "存在等级限制冲突",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"package_title\":\"新人券包\","
+															+ "\"title\":\"满减券\",\"grade_id\":\"1\",\"grade_name\":\"普通会员\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无冲突（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "validation-list",
+											summary = "package_id_list 非法（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"卡券包ID列表必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-set-type",
+											summary = "set_type 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"卡券包ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-grade",
+											summary = "grade_id 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"等级ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-not-found",
+											summary = "包查无（包装 422）",
+											value = "{\"data\":{\"message\":\"未找到该卡券包信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【voucher.package.check_grade_limit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "voucher.package.check_grade_limit")
 	@PostMapping(value = "/voucher/package/check_grade_limit", name = "校验卡券包等级限制")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> checkCardPackageGradeLimit(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> checkCardPackageGradeLimit(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
