@@ -28,7 +28,11 @@ public final class UserAuthUrlBuilder {
 	}
 
 	public String buildExternalAuthUrl(String redirect) {
-		String base = properties.getUser().getAuthorizeUrl().trim();
+		String authorizeUrl = properties.getUser().getAuthorizeUrl();
+		if (!StringUtils.hasText(authorizeUrl)) {
+			throw new IllegalStateException("User MCP authorize URL is not configured");
+		}
+		String base = authorizeUrl.trim();
 		String target = StringUtils.hasText(redirect) ? redirect.trim() : DEFAULT_H5_REDIRECT;
 		String encoded = URLEncoder.encode(target, StandardCharsets.UTF_8);
 		return base.contains("?") ? base + "&redirect=" + encoded : base + "?redirect=" + encoded;
