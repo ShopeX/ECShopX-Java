@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoActivatedFail
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.AdminBindUserSalespersonRelService;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberBatchUpdateGradeService;
@@ -728,6 +731,124 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更新会员手机",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（claims 缺失/空 或 requireCompanyId 缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）+ query 双通道（body 覆盖）："
+							+ "newMobile 必填 truthy（null/false/数字 0/空白/\"0\" → 422「请填写正确的手机号」；**无正则格式校验**）；"
+							+ "user_id 必填正整数（非法 → 422「更新的用户不存在！」）；oldMobile 可选（trim 非空 → 附加加密匹配条件）。"
+							+ "目标行查无 → 422「更新的用户不存在！」；新号占用 → 422「用户手机号已经存在」；更新 0 行 → 422「user_id={id}的会员不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为 members 主表行（29 键；**mobile 覆盖为新手机号明文**）。"
+							+ "副作用：UPDATE members（mobile 加密 + updated）+ INSERT member_operate_log（operate_type=mobile，operater 取自 JWT）。"
+							+ "@Activated(member.upate.mobile) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.upate.mobile",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新会员手机入参（@FlexibleBody；newMobile/user_id 必填；oldMobile 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersMemberUpdateMobileBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"user_id\":1,\"newMobile\":\"13900139000\",\"oldMobile\":\"13800138000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为 members 主表行（29 键，mobile 新明文）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（请填写正确的手机号 / 更新的用户不存在！ / 用户手机号已经存在 / user_id={id}的会员不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersMemberUpdateMobileSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MembersMemberUpdateMobileActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 为 members 主表行，mobile 新明文，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":1,\"company_id\":1,\"grade_id\":1,"
+															+ "\"mobile\":\"13900139000\",\"region_mobile\":\"13800138000\",\"source_id\":null,"
+															+ "\"disabled\":false,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "新手机号无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的手机号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-occupied",
+											summary = "新号已被占用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户手机号已经存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.upate.mobile】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 claims 缺失/空 或 requireCompanyId 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -736,7 +857,8 @@ public class MembersController {
 	@Activated(routeAlias = "member.upate.mobile")
 	@PutMapping(value = "/member", name = "更新会员手机", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateMobileById(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
