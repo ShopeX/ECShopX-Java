@@ -39,6 +39,10 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyApplySuccessEnvel
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyGetListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyKaiHuService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplySaveService;
@@ -472,12 +476,145 @@ public class HfpayEnterapplyController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "汇付文件上传",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "**multipart/form-data**（操作级 requestBody 声明，@RequestPart file 与 @FlexibleBody Map 参数 hidden）："
+							+ "file part 必填（null/空 → 包装 422「文件不能为空」；扩展名取原文件名，无类型/大小校验；上传汇付时重命名为 当前Unix秒.ext）；"
+							+ "trans_type/attach_type 必填（form part/query/JSON body 合并：query/form 每键首值 + body 非 null 键覆盖；trim；"
+							+ "缺失 → 包装 422「缺少必填参数: trans_type」/「缺少必填参数: attach_type」）。其余合并键不读取。"
+							+ "校验顺序：先 loadForCompany（storageRoot/Redis 汇付配置缺失・解析失败・证书材料缺失/写入失败 → 包装 422「汇付天下参数未配置」）再文件校验。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO/badRequest=DINGO_422）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**"
+							+ "（ecshopx-hfpay 无包级 ExceptionAdvice）；文案另含：解密错误（文件 IO/汇付 HTTP 4xx・5xx/网络/空响应/验签・PKIX 失败）、"
+							+ "签名错误（PKCS7 签名失败/cfca 配置缺失）、汇付 resp_desc 透传（resp_code 非 C00000/C00001/C00002；desc null → 汇付接口返回失败）。"
+							+ "@Activated(hfpay.enterapply.hffile) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：data = 汇付 file01 解密响应透传（固定键 resp_code/resp_desc）"
+							+ "+ attach_no（本地生成 yyyyMMddHHmmss+5 位随机，后续开户接口引用）；其余键由汇付侧决定。"
+							+ "副作用：同步第三方调用（HTTPS multipart + PKCS7 签名/验签解密）；证书文件 MD5 差异时本地同步写入；无 DB 写；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "hfpay.enterapply.hffile",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "汇付文件上传 multipart 入参（file/trans_type/attach_type 必填）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = HfpayEnterapplyHfFileBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=汇付解密响应透传+attach_no（见 HfpayEnterapplyHfFileSuccessEnvelope）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayEnterapplyHfFileSuccessEnvelopeDoc.class,
+													HfpayEnterapplyHfFileBizFailEnvelopeDoc.class,
+													HfpayEnterapplyHfFileActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上传成功（仅示意代码证实键；其余汇付透传键未列出）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"resp_code\":\"C00000\","
+															+ "\"resp_desc\":\"成功\",\"attach_no\":\"2026010112000012345\"}}"),
+									@ExampleObject(
+											name = "biz-file-empty",
+											summary = "file 缺失/空（包装 422）",
+											value = "{\"data\":{\"message\":\"文件不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-trans-type",
+											summary = "trans_type 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"缺少必填参数: trans_type\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-setting",
+											summary = "汇付配置缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"汇付天下参数未配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-decrypt",
+											summary = "汇付调用/验签失败（包装 422）",
+											value = "{\"data\":{\"message\":\"解密错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.enterapply.hffile】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.enterapply.hffile")
 	@PostMapping(value = "/hfpay/enterapply/hffile", name = "汇付文件上传")
 	public ResponseEntity<ApiResult<Map<String, Object>>> hfFile(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			@RequestPart(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(hidden = true) @RequestPart(value = "file", required = false) MultipartFile file) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
