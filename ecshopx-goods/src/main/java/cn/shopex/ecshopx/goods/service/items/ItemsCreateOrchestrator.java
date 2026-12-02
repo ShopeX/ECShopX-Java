@@ -60,6 +60,9 @@ public class ItemsCreateOrchestrator {
 	}
 
 	private static long toLong(Object o) {
+		if (o == null) {
+			return 0L;
+		}
 		if (o instanceof Number n) {
 			return n.longValue();
 		}
