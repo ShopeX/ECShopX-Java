@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * 仅 OpenAPI 文档；可售商品列表成功信封（标准 ApiResult，ItemsController.getOnsaleItemsList）。
  * 证据：{@code GoodsItemsListFacadeService.listOnsaleItems}——data 恒 4 键 list/total_count/warning_store/filter；
- * 解析店铺 ID>0 时另附条件键 offline_warehouse_enabled（standard 线上库存规则消费）或 is_platform_store_buy（非 standard）。
+ * 解析店铺 ID>0 且非 standard 时另附 is_platform_store_buy；standard 线下仓库开关见 list 行 offline_warehouse_enabled（不再回 data 根）。
  * 空形态（merchant 无有效店铺 / 文本过滤无命中）：list=[]、total_count=0、warning_store、filter 仍回显，无条件键。
  * filter 为解析后查询条件回显（{@code GoodsItemsListResponseFilterBuilder.build}，skuMode=true）：
  * 固定键 company_id/item_type=normal/type=0 + is_gift="0"/approve_status=[onsale,offline_sale]/audit_status=approved（店铺分支 filter 移除 approve_status）
@@ -37,7 +37,7 @@ public class GoodsItemsOnsaleListSuccessEnvelopeDoc {
 	@Schema(description = "提示文案，成功固定 success", example = "success")
 	public String msg;
 
-	@Schema(description = "列表数据（恒 4 键 + 解析店铺>0 条件键）")
+	@Schema(description = "列表数据（恒 4 键；非 standard 且店铺>0 可另附 is_platform_store_buy）")
 	public GoodsItemsOnsaleListDataDoc data;
 
 	@Schema(name = "GoodsItemsOnsaleListData")
@@ -62,12 +62,6 @@ public class GoodsItemsOnsaleListSuccessEnvelopeDoc {
 								+ "main_cat_id_list/category_list/price_gt/price_lt/store_gt/store_lt/store_status 不回显。",
 				example = "{\"company_id\":1,\"item_type\":\"normal\",\"type\":0,\"is_gift\":\"0\",\"approve_status\":[\"onsale\",\"offline_sale\"],\"audit_status\":\"approved\"}")
 		public Object filter;
-
-		@Schema(
-				description = "线下仓库启用（**条件键**：解析店铺>0 且 standard 线上库存规则消费时出现）",
-				example = "false",
-				nullable = true)
-		public Boolean offline_warehouse_enabled;
 
 		@Schema(
 				description = "平台库存购买门（**条件键**：解析店铺>0 且非 standard 时出现；非 BBC menu_type 且门开启 → true）",

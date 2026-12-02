@@ -1,6 +1,8 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.service.inventoryrule.EffectiveSource;
@@ -26,6 +28,8 @@ class OfflineOnsaleStoreSupportTest {
 
 	@Test
 	void shopHasStock_clearsPlatformStore() {
+		when(inventoryRuleOverrideService.getOfflineEffectiveSource(COMPANY, DIST, ITEM))
+				.thenReturn(new EffectiveSource(true, true, true, EffectiveSource.SOURCE_GLOBAL));
 		List<Map<String, Object>> rows = new ArrayList<>();
 		Map<String, Object> row = new HashMap<>();
 		row.put("item_id", ITEM);
@@ -35,6 +39,7 @@ class OfflineOnsaleStoreSupportTest {
 		OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
 				COMPANY, DIST, rows, inventoryRuleOverrideService);
 		assertEquals(0, rows.get(0).get("platform_store"));
+		assertTrue((Boolean) rows.get(0).get("offline_warehouse_enabled"));
 	}
 
 	@Test
@@ -50,6 +55,7 @@ class OfflineOnsaleStoreSupportTest {
 		OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
 				COMPANY, DIST, rows, inventoryRuleOverrideService);
 		assertEquals(7, rows.get(0).get("platform_store"));
+		assertTrue((Boolean) rows.get(0).get("offline_warehouse_enabled"));
 	}
 
 	@Test
@@ -65,5 +71,6 @@ class OfflineOnsaleStoreSupportTest {
 		OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
 				COMPANY, DIST, rows, inventoryRuleOverrideService);
 		assertEquals(0, rows.get(0).get("platform_store"));
+		assertFalse((Boolean) rows.get(0).get("offline_warehouse_enabled"));
 	}
 }

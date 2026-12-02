@@ -280,12 +280,10 @@ public class GoodsItemsListFacadeService {
 					companyId, onsaleDistributorId, rows, true);
 		}
 		boolean ruleConsumer = itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(companyId);
-		boolean offlineWarehouseListEnabled = false;
 		boolean exposePlatformStore = false;
 		if (ruleConsumer && onsaleDistributorId > 0L) {
 			OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList(
 					companyId, onsaleDistributorId, rows, inventoryRuleOverrideService);
-			offlineWarehouseListEnabled = inventoryRuleOverrideService.offlineWarehouseEnabledForOnsaleList(companyId);
 		} else if (onsaleDistributorId > 0L) {
 			exposePlatformStore =
 					!itemsCategoryDistributorIdResolver.isBbcPlatformMenuType(companyId)
@@ -302,12 +300,8 @@ public class GoodsItemsListFacadeService {
 		out.put("total_count", total);
 		out.put("warning_store", warningStore);
 		out.put("filter", GoodsItemsListResponseFilterBuilder.build(querySnap, filterInternal, true));
-		if (onsaleDistributorId > 0L) {
-			if (ruleConsumer) {
-				out.put("offline_warehouse_enabled", offlineWarehouseListEnabled);
-			} else {
-				out.put("is_platform_store_buy", exposePlatformStore);
-			}
+		if (onsaleDistributorId > 0L && !ruleConsumer) {
+			out.put("is_platform_store_buy", exposePlatformStore);
 		}
 		return out;
 	}

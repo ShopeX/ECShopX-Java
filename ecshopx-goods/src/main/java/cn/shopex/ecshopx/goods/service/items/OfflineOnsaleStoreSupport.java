@@ -22,8 +22,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * POS/店务 onsale 双池契约（F-236）：{@code store}=门店池；{@code platform_store}=线下规则允许的仓库池；
- * 门店有库存时不暴露仓库池（立即购买仅门店为 0 时）。
+ * POS/店务 onsale 双池契约（F-236）：{@code store}=门店可售池；{@code offline_warehouse_enabled}=SKU 线下规则是否允许云仓兜底；
+ * {@code platform_store}=本路径可买云仓量（门店有货→0；门店无货且规则允许→仓池）。总部展示用 {@code logistics_store}。
  */
 public final class OfflineOnsaleStoreSupport {
 
@@ -42,17 +42,20 @@ public final class OfflineOnsaleStoreSupport {
 			long itemId = longVal(row.get("item_id"));
 			if (itemId <= 0L) {
 				row.put("platform_store", 0);
-				continue;
-			}
-			int shopStore = Math.max(0, intVal(row.get("store")));
-			int warehousePool = Math.max(0, intVal(row.get("platform_store")));
-			if (shopStore > 0) {
-				row.put("platform_store", 0);
+				row.put("offline_warehouse_enabled", false);
 				continue;
 			}
 			EffectiveSource src =
 					inventoryRuleOverrideService.getOfflineEffectiveSource(companyId, distributorId, itemId);
-			row.put("platform_store", src.offlineWarehouseSellable() ? warehousePool : 0);
+			boolean warehouseSellable = src.offlineWarehouseSellable();
+			row.put("offline_warehouse_enabled", warehouseSellable);
+			int shopStore = Math.max(0, intVal(row.get("store")));
+			if (shopStore > 0) {
+				row.put("platform_store", 0);
+				continue;
+			}
+			int warehousePool = Math.max(0, intVal(row.get("platform_store")));
+			row.put("platform_store", warehouseSellable ? warehousePool : 0);
 		}
 	}
 

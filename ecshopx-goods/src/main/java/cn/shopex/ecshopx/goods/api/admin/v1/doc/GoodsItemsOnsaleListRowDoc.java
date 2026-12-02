@@ -27,7 +27,7 @@ import java.util.List;
  * 店铺分支 {@code DistributorItemsRelListCoreService.applyDistributorSkuReplace}（item_owner_distributor_id/platform_price/
  * platform_store/distributor_store/goods_can_sale/is_can_sale/is_total_store，价/库存/上架按店铺关系替换）、
  * {@code OnsalePlatformStoreSupport.appendPlatformStoreForOnsaleSkuList}（平台表分支门开启时附 platform_store）、
- * {@code OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList}（standard 线下规则修正 platform_store）。
+ * {@code OfflineOnsaleStoreSupport.applyOfflineWarehouseStoreForOnsaleSkuList}（standard：行 offline_warehouse_enabled + 掩码 platform_store）。
  */
 @Schema(name = "GoodsItemsOnsaleListRow", allOf = {GoodsItemsAdminListRowDoc.class})
 public class GoodsItemsOnsaleListRowDoc {
@@ -49,10 +49,18 @@ public class GoodsItemsOnsaleListRowDoc {
 
 	@Schema(
 			description =
-					"平台/仓库池库存（**店铺替换分支条件键**：替换前 store；standard 线下规则按门店库存与规则修正，"
-							+ "门店有库存 → 0；平台表分支仅非 BBC 且平台库存购买门开启时出现）",
+					"云仓可购量（**店铺替换分支**；standard：门店有货→0，门店无货且 offline_warehouse_enabled→仓池；"
+							+ "非 standard：非 BBC 且 is_platform_store_buy 时出现）",
 			example = "100")
 	public Integer platform_store;
+
+	@Schema(
+			description =
+					"线下仓库规则开关（**standard 且店铺>0 条件键**：SKU 门店×SPU 规则是否允许云仓兜底；"
+							+ "与门店是否有货无关；即时购买/云仓入口读此行 + platform_store）",
+			example = "true",
+			nullable = true)
+	public Boolean offline_warehouse_enabled;
 
 	@Schema(description = "门店库存（**店铺替换分支条件键**：店铺关系 store；无店铺关系 -1）", example = "5")
 	public Integer distributor_store;
