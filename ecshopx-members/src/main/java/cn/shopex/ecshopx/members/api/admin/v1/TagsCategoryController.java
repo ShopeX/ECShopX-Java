@@ -27,8 +27,23 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCategoryDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.TagsCategoryCreateService;
 import cn.shopex.ecshopx.members.service.TagsCategoryListService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Arrays;
 import java.util.Collection;
@@ -53,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-会员标签分类", description = "会员标签分类增删改查（members member tag category）")
 @RestController("membersAdminV1TagsCategory")
 @RequestMapping("/api/v1/member/tagcategory")
 public class TagsCategoryController {
@@ -223,13 +239,116 @@ public class TagsCategoryController {
 		return true;
 	}
 
+	@Operation(
+			summary = "删除标签分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "path 参数 category_id（trim 空白 → 422「分类Id必填」；LeadingNumberParser.parseAsLong 取前导数字段：无数字 → 0，超 long → MAX/MIN）。无 body/query。"
+							+ "方法内另有 company_id≤0 → 422「缺少企业id」防御分支（requireCompanyId 已先行抛 401）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true；分类不存在亦幂等成功）。"
+							+ "服务层 @Transactional **先删后查**：DELETE tags_category（company_id+category_id）后，分类下已有标签（members_tags count>0）"
+							+ " → 422「删除失败,该分类下已有标签」并回滚（分类保留）；categoryId 超 int 范围（Math.toIntExact）→ 422「未查询到更新数据」并回滚。"
+							+ "DB 异常未捕获 → 真实 500。副作用：DELETE tags_category；不修改 members_tags。"
+							+ "@Activated(member.tagcategory.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tagcategory.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（分类不存在亦幂等成功）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（分类Id必填 / 缺少企业id〔防御分支〕/"
+								+ " 未查询到更新数据〔超 int 范围〕/ 删除失败,该分类下已有标签〔回滚〕）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagCategoryDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberTagCategoryDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-has-tags",
+											summary = "分类下已有标签（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"删除失败,该分类下已有标签\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tagcategory.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.tagcategory.delete")
 	@DeleteMapping(
 			value = "/{category_id}",
 			name = "删除标签分类",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTagsCategory(
-			HttpServletRequest request, @PathVariable("category_id") String categoryId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "标签分类主键 ID（trim 空白 → 422「分类Id必填」；LeadingNumberParser 取前导数字段，无数字 → 0）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("category_id") String categoryId) {
 		long companyId = readCompanyAndDistributorFromJwt(request)[0];
 		if (companyId <= 0L) {
 			throw new ResourceException("缺少企业id");
