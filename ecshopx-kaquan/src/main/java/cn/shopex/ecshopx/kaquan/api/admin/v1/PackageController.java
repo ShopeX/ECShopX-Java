@@ -43,6 +43,11 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageDeleteActivatedFailEnvel
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageDeleteBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageDeleteValidationFailDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageEditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageEditBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageEditBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageEditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.PackageEditValidationFailDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -323,10 +328,143 @@ public class PackageController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "编辑卡券包",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 package_id/title/package_describe 三键**：package_id 必填 ≥1 Long（否则 BadRequest「卡券包ID必填」）；"
+							+ "title 必填字符串、trim 非空 ≤10 字（否则「券包标题必填且最多10字」）；package_describe 键存在且非 null 时须字符串 ≤20 字"
+							+ "（否则「券包描述最多20字」；null → 空串）。company_id 取 JWT。"
+							+ "查无 row_status=1 行或更新 0 行 → Resource「未找到该卡券包信息」。"
+							+ "**BadRequest/Resource 均经 GlobalExceptionHandler 类级 Dingo（badRequest=DINGO_422/resource=DINGO）包装为 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键；本控制器不在专属 Advice 范围）**；"
+							+ "@Activated(voucher.package.edit) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用：card_package 更新 title/package_describe（row_status=1）；多语言切片同步；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "voucher.package.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "编辑卡券包入参（@FlexibleBody；仅 package_id/title/package_describe 被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PackageEditBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "edit",
+															summary = "修改标题与描述",
+															value =
+																	"{\"package_id\":1,\"title\":\"新人券包\",\"package_describe\":\"注册即送\"}")))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:true}；"
+								+ "参数校验失败 → {data:{message:\"卡券包ID必填\"/\"券包标题必填且最多10字\"/\"券包描述最多20字\",status_code:422}}；"
+								+ "查无/更新 0 行 → {data:{message:\"未找到该卡券包信息\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PackageEditSuccessEnvelopeDoc.class,
+													PackageEditValidationFailDoc.class,
+													PackageEditBizFailEnvelopeDoc.class,
+													PackageEditActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-title",
+											summary = "title 非法（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"券包标题必填且最多10字\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-desc",
+											summary = "package_describe 超 20 字（包装 422）",
+											value = "{\"data\":{\"message\":\"券包描述最多20字\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-not-found",
+											summary = "查无 row_status=1 行（包装 422）",
+											value = "{\"data\":{\"message\":\"未找到该卡券包信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【voucher.package.edit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "voucher.package.edit")
 	@PatchMapping(value = "/voucher/package", name = "编辑卡券包")
-	public ResponseEntity<ApiResult<Map<String, Object>>> editPackage(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> editPackage(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
