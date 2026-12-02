@@ -37,8 +37,12 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelActivatedFailEn
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListRowDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -230,9 +234,132 @@ public class MemberTagsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "会员标签列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "query 参数（经 request.getParameter 读取，均可选）：page（缺省 1，最小 1）、page_size（缺省 -1；>0 分页，否则返回全部）、"
+							+ "tag_name（模糊匹配 tag_name 或 tag_code）、category_id（解析为 long→int 精确匹配）、tag_status（self 仅私有，否则排除 self）、"
+							+ "tag_kind（manual|system；空白时回退 type 参数）、type（tag_kind 别名）、editable（1/true → 强制 tag_kind=manual）。"
+							+ "语言切片由请求 Locale（CountryCodeLocaleFilter）决定，覆盖 tag_name/description。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int）/list（标签行数组，每行 19 键，created 降序）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）。副作用：只读查询 + 实时会员数统计 + 多语言切片。"
+							+ "@Activated(member.tag.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tag.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count + list（每行 19 键）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagListSuccessEnvelopeDoc.class,
+													MemberTagListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "标签列表成功（list 行 19 键，节选一条）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":100,\"list\":["
+															+ "{\"tag_id\":\"1\",\"company_id\":1,\"tag_name\":\"高价值\",\"description\":\"高价值会员\",\"tag_icon\":\"\","
+															+ "\"saleman_id\":0,\"tag_status\":\"self\",\"category_id\":0,\"self_tag_count\":12,\"tag_color\":\"#ff1939\","
+															+ "\"font_color\":\"#ffffff\",\"distributor_id\":0,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"source\":\"self\",\"wechat_tag_id\":\"\",\"type\":\"manual\",\"code\":\"\",\"rule_version\":1}]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tag.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1，最小 1；非数字回落 1）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+			description = "每页条数（缺省 -1；>0 分页，≤0 返回全部；非数字回落 -1）",
+			schema = @Schema(type = "integer", defaultValue = "-1"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_name", required = false,
+			description = "标签名关键词（模糊匹配 tag_name 或 tag_code）",
+			schema = @Schema(type = "string"), example = "高价值")
+	@Parameter(in = ParameterIn.QUERY, name = "category_id", required = false,
+			description = "分类 ID（解析为 long→int 精确匹配）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_status", required = false,
+			description = "标签类型过滤（self 仅私有自定义；其它值排除 self）",
+			schema = @Schema(type = "string"), example = "self")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_kind", required = false,
+			description = "标签种类（manual|system；空白时回退 type 参数）",
+			schema = @Schema(type = "string"), example = "manual")
+	@Parameter(in = ParameterIn.QUERY, name = "type", required = false,
+			description = "tag_kind 别名（仅 tag_kind 空白时生效）",
+			schema = @Schema(type = "string"), example = "manual")
+	@Parameter(in = ParameterIn.QUERY, name = "editable", required = false,
+			description = "仅可编辑（1/true → 强制 tag_kind=manual）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "member.tag.list")
 	@GetMapping(value = "/tag", name = "会员标签列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getTagsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTagsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		int page = parseTagsListPage(request.getParameter("page"));
 		int pageSize = parseTagsListPageSize(request.getParameter("page_size"));
 		String tagNameRaw = request.getParameter("tag_name");
