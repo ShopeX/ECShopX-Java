@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteBizFailEnvelo
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteValidationFailDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
@@ -1038,9 +1040,116 @@ public class DiscountCardController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取优惠券发放管理配置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "**无业务入参**（GET，无 query/path/body 读取；company_id 取 JWT）。"
+							+ "读取 Redis Hash 全量字段（CouponCardGrantSettingWriteService.loadAll：HGETALL key=coupongrantset{company_id}，值一律 String）；"
+							+ "写入方 save（POST 同路径）仅写 coupons/limit_cycle/grant_per_user_total/grant_total 四键，故 data 固定键即此 4 个；"
+							+ "从未保存或 Redis 异常（loadAll 捕获 RuntimeException 返回空 Map）→ data={}（仍成功 200）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{coupons,limit_cycle,grant_per_user_total,grant_total}}**。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；@Activated(couponGrantSetting.list) 失败经 GlobalExceptionHandler 类级 Dingo(resource=DINGO)"
+							+ " 包装为 HTTP 200 {data:{message,status_code:500,code}}（400002/42014/400500，后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "副作用：无（只读 Redis；GET 不触发类级 @ShopLog 写日志）。",
+			operationId = "couponGrantSetting.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=配置 Map（4 固定字符串键；从未保存/Redis 异常时 {}）；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardGrantSettingGetSuccessEnvelopeDoc.class,
+													DiscountCardGrantSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已保存配置（值为 save 端点原样字符串化的存储值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"coupons\":\"1\","
+															+ "\"limit_cycle\":\"1\",\"grant_per_user_total\":\"1\",\"grant_total\":\"100\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "从未保存/Redis 异常（data 为空对象，仍成功）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【couponGrantSetting.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "couponGrantSetting.list")
 	@GetMapping(value = "/discountcard/couponGrantSetting", name = "获取优惠券发放管理配置信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCouponCardGrantSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCouponCardGrantSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
