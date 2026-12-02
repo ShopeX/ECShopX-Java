@@ -41,6 +41,7 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansSyncActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansSyncSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.WechatFansInfoService;
 import cn.shopex.ecshopx.members.service.WechatFansListService;
 import cn.shopex.ecshopx.members.service.WechatFansRemarkService;
@@ -672,6 +673,73 @@ public class WechatFansController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "用户标签列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（**方法内无 JWT 校验**；过滤器缺失/非法 Authorization → 真实 401 Dingo 信封；"
+							+ "checkUserAuth 失败 → 真实 403 plain）。"
+							+ "**空实现端点**：无参数、无服务调用，成功直接返回 **HTTP 200 空 body**（ResponseEntity<Void>，**无 ApiResult 信封**）。"
+							+ "唯一 JSON 响应形态为 @Activated(wxFans.tags) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。"
+							+ "副作用：无。",
+			operationId = "wxFans.tags")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功为空 body**（无 ApiResult 信封）；@Activated 失败时 body 为 Dingo 信封 "
+								+ "{data:{message,status_code:500,code}}（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFansTagsActivatedFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												summary = "@Activated 菜单权限失败（status_code=500 + code）",
+												value =
+														"{\"data\":{\"message\":\"您没有操作权限【wxFans.tags】\","
+																+ "\"status_code\":500,\"code\":400500}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（过滤器/拦截器缺失/非法 Authorization）→ Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内无 UnauthorizedException 路径（无 401001 包装形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxFans.tags")
 	@GetMapping(value = "/fans/tags", name = "用户标签列表")
 	public ResponseEntity<Void> getWxTagsOfUser() {
