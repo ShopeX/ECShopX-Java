@@ -27,10 +27,24 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.im.service.MeiqiaConfigService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 		resource = DingoResponse.ResourceStyle.DINGO_FIXED,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_FIXED,
 		notFound = true)
+@Tag(name = "管理端-美洽客服", description = "美洽客服配置读写与店铺独立客服（im meiqia）")
 @RestController("imMeiqiaAdminV1")
 @RequestMapping("/api/v1")
 public class ImController {
@@ -66,8 +81,113 @@ public class ImController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "获取im配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse **unauthorized 缺省 false** → 真实 401 plain {code:401,msg:\"未登录\"}。"
+							+ "**无显式入参**（不读取 body/query）；**无 @Activated**（无激活/菜单权限失败形态）。"
+							+ "company_id 取 JWT：null/≤0 → ForbiddenException「未激活」，GlobalExceptionHandler 检测到类级 Dingo 注解存在 → "
+							+ "**HTTP 200 包装 {data:{message:\"未激活\",status_code:403}}**；非数字 → NumberFormatException → 真实 500。"
+							+ "读取：Redis im:meiqia:{companyId}；空/解析失败/null → 默认 {channel:\"single\",meiqia_url:6 键空串,is_open:false,is_distributor_open:false}；"
+							+ "命中 → normalizeInfo：meiqia_url 非 map → 默认 6 键（common/wxapp/h5/app/aliapp/pc），map → 固定 6 键（null → \"\"，trim）；"
+							+ "is_open/is_distributor_open 缺失/null → false，否则布尔归一（Boolean TRUE 或字符串严格 \"true\" → true）；channel 存储值透传。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{channel,meiqia_url,is_open,is_distributor_open}}**。只读 Redis，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "im.meiqia.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={channel,meiqia_url,is_open,is_distributor_open}（无配置返回默认值）；"
+								+ "公司未激活（ForbiddenException + 类级 Dingo 存在）→ {data:{message:\"未激活\",status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ImMeiqiaGetSuccessEnvelopeDoc.class,
+													ImMeiqiaGetForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已保存配置",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"channel\":\"single\","
+															+ "\"meiqia_url\":{\"common\":\"https://meiqia.example.com/chat\",\"wxapp\":\"\","
+															+ "\"h5\":\"\",\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"},"
+															+ "\"is_open\":true,\"is_distributor_open\":false}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（默认值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"channel\":\"single\","
+															+ "\"meiqia_url\":{\"common\":\"\",\"wxapp\":\"\",\"h5\":\"\","
+															+ "\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"},"
+															+ "\"is_open\":false,\"is_distributor_open\":false}}"),
+									@ExampleObject(
+											name = "forbidden-not-active",
+											summary = "company_id 缺失/≤0（包装 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，unauthorized 缺省 false → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													ImMeiqiaGetPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/im/meiqia", name = "获取im配置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> meiqiaInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> meiqiaInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> ud = requireOperatorJwtMap(request);
 		long companyId = requireCompanyId(ud);
 		Map<String, Object> result = meiqiaConfigService.getInfo(companyId);
