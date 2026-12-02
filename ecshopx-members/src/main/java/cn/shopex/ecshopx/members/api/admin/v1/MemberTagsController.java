@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDetailEmptyEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagGroupCreateSuccessEnvelopeDoc;
@@ -795,10 +798,116 @@ public class MemberTagsController {
 		return -1;
 	}
 
+	@Operation(
+			summary = "会员标签详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "path 参数 tag_id（Long.parseLong(trim)；非数字/≤0 → 回落 0 → 查无 → data=[]）。无 body。"
+							+ "查询范围：company_id + tag_id AND（distributor_id=JWT distributor_id OR tag_kind=system）——系统标签跨分销商可见。"
+							+ "语言切片由请求 Locale（CountryCodeLocaleFilter：query country_code 优先，回落 Accept-Language）决定，覆盖 tag_name/description。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：命中 → data 为标签行（恒 19 键，self_tag_count 为实时会员数统计）；"
+							+ "查无（含 tag_id 无效、他公司、他分销商非系统标签）→ data 恒 []（空数组，不报错）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；DB 异常未捕获 → 真实 500。副作用：无（只读查询 + 实时会员数统计 + 多语言切片读取）。"
+							+ "@Activated(member.tag.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tag.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为标签行（恒 19 键）或空数组 []（查无/无效 tag_id）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagDetailSuccessEnvelopeDoc.class,
+													MemberTagDetailEmptyEnvelopeDoc.class,
+													MemberTagDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（data 标签行 19 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":\"1\",\"company_id\":1,\"tag_name\":\"高价值\","
+															+ "\"description\":\"高价值会员\",\"tag_icon\":\"\",\"saleman_id\":0,\"tag_status\":\"self\",\"category_id\":0,"
+															+ "\"self_tag_count\":12,\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\",\"distributor_id\":0,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"source\":\"self\",\"wechat_tag_id\":\"\","
+															+ "\"type\":\"manual\",\"code\":\"\",\"rule_version\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无/无效 tag_id（data 恒 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tag.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.tag.get")
 	@GetMapping(value = "/tag/{tag_id}", name = "会员标签详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getTagsInfo(
-			HttpServletRequest request, @PathVariable("tag_id") String tagIdStr) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "标签主键 ID（Long.parseLong(trim)；非数字/≤0 → 回落 0 → 查无 → data=[]）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("tag_id") String tagIdStr) {
 		long tagId;
 		try {
 			tagId = tagIdStr == null ? 0L : Long.parseLong(tagIdStr.trim());
