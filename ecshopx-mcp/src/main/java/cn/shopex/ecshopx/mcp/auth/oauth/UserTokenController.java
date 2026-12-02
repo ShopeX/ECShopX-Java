@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 
 @RestController
-@RequestMapping("/api/mcp-user/oauth")
+@RequestMapping("${ecx.mcp.user.path:/api/mcp-user}/oauth")
 public class UserTokenController {
 
 	private final OAuthClientRegistry clientRegistry;

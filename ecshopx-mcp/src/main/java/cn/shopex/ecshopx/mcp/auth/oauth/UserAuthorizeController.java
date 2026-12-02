@@ -15,7 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/mcp-user/oauth/authorize")
+@RequestMapping("${ecx.mcp.user.path:/api/mcp-user}/oauth/authorize")
 public class UserAuthorizeController {
 
 	private final OAuthClientRegistry clientRegistry;

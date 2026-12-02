@@ -26,6 +26,7 @@ class UserMcpOAuthDiscoveryTest {
 		discoveryMvc = MockMvcBuilders.standaloneSetup(
 						new UserProtectedResourceMetadataController(mcpProperties),
 						new UserAuthorizationServerMetadataController(mcpProperties))
+				.addPlaceholderValue("ecx.mcp.user.path", "/api/mcp-user")
 				.build();
 	}
 
@@ -63,5 +64,24 @@ class UserMcpOAuthDiscoveryTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.token_endpoint")
 						.value("https://mcp.example.com/api/mcp-user/oauth/token"));
+	}
+
+	@Test
+	void discoveryWellKnownRoutesFollowConfiguredUserPath() throws Exception {
+		mcpProperties.getUser().setPath("/api/acme-mcp-user");
+		MockMvc customMvc = MockMvcBuilders.standaloneSetup(
+						new UserProtectedResourceMetadataController(mcpProperties),
+						new UserAuthorizationServerMetadataController(mcpProperties))
+				.addPlaceholderValue("ecx.mcp.user.path", "/api/acme-mcp-user")
+				.build();
+
+		customMvc.perform(get("/.well-known/oauth-protected-resource/api/acme-mcp-user"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.resource").value("https://mcp.example.com/api/acme-mcp-user"));
+
+		customMvc.perform(get("/api/acme-mcp-user/.well-known/oauth-authorization-server"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.authorization_endpoint")
+						.value("https://mcp.example.com/api/acme-mcp-user/oauth/authorize"));
 	}
 }

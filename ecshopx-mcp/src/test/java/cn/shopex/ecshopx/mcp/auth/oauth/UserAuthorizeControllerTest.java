@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.oauth;
 
 import cn.shopex.ecshopx.mcp.auth.TokenKind;
+import cn.shopex.ecshopx.mcp.config.McpProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -49,10 +50,38 @@ class UserAuthorizeControllerTest {
 		clientId = client.clientId();
 		loginBridge = mock(LoginBridgeService.class);
 		codeStore = new AuthorizationCodeStore();
+		McpProperties mcpProperties = new McpProperties();
 		mockMvc = MockMvcBuilders.standaloneSetup(new UserAuthorizeController(
-						registry, loginBridge, codeStore, new UserAuthorizePageRenderer()))
+						registry,
+						loginBridge,
+						codeStore,
+						new UserAuthorizePageRenderer(mcpProperties)))
+				.addPlaceholderValue("ecx.mcp.user.path", "/api/mcp-user")
 				.defaultResponseCharacterEncoding(StandardCharsets.UTF_8)
 				.build();
+	}
+
+	@Test
+	void authorizePageUsesConfiguredUserMcpPathForFormAction() throws Exception {
+		McpProperties customPathProps = new McpProperties();
+		customPathProps.getUser().setPath("api/custom-mcp-user");
+		MockMvc customMvc = MockMvcBuilders.standaloneSetup(new UserAuthorizeController(
+						registry,
+						loginBridge,
+						codeStore,
+						new UserAuthorizePageRenderer(customPathProps)))
+				.addPlaceholderValue("ecx.mcp.user.path", "/api/custom-mcp-user")
+				.defaultResponseCharacterEncoding(StandardCharsets.UTF_8)
+				.build();
+
+		customMvc.perform(get("/api/custom-mcp-user/oauth/authorize")
+						.param("response_type", "code")
+						.param("client_id", clientId)
+						.param("redirect_uri", "http://localhost:5173/callback")
+						.param("code_challenge", "challenge"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString(
+						"action=\"/api/custom-mcp-user/oauth/authorize/login\"")));
 	}
 
 	@Test

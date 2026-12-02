@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.user;
 
 import cn.shopex.ecshopx.mcp.config.McpProperties;
+import cn.shopex.ecshopx.mcp.config.McpPublicUrls;
 import org.springframework.util.StringUtils;
 
 import java.net.URLEncoder;
@@ -39,10 +40,6 @@ public final class UserAuthUrlBuilder {
 	}
 
 	public String selfAuthorizePath() {
-		String path = properties.getUser().getPath();
-		if (!path.startsWith("/")) {
-			path = "/" + path;
-		}
-		return path + "/oauth/authorize";
+		return McpPublicUrls.userMcpPath(properties) + "/oauth/authorize";
 	}
 }

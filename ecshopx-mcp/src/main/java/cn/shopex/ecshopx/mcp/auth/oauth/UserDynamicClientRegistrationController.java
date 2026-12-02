@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/mcp-user/oauth")
+@RequestMapping("${ecx.mcp.user.path:/api/mcp-user}/oauth")
 public class UserDynamicClientRegistrationController {
 
 	private final OAuthClientRegistry clientRegistry;

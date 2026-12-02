@@ -42,7 +42,7 @@ public final class McpPublicUrls {
 		return publicBase(properties) + userMcpPath(properties);
 	}
 
-	private static String userMcpPath(McpProperties properties) {
+	public static String userMcpPath(McpProperties properties) {
 		String path = properties.getUser().getPath();
 		if (!StringUtils.hasText(path)) {
 			path = "/api/mcp-user";

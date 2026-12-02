@@ -1,5 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.oauth;
 
+import cn.shopex.ecshopx.mcp.config.McpProperties;
+import cn.shopex.ecshopx.mcp.config.McpPublicUrls;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -10,6 +12,12 @@ import org.springframework.util.StringUtils;
 public class UserAuthorizePageRenderer {
 
 	private static final String ASSET_BASE = "/api/mcp/oauth/assets";
+
+	private final String loginFormAction;
+
+	public UserAuthorizePageRenderer(McpProperties mcpProperties) {
+		this.loginFormAction = McpPublicUrls.userMcpPath(mcpProperties) + "/oauth/authorize/login";
+	}
 
 	public String render(AuthorizeViewModel model) {
 		String errorBlock = StringUtils.hasText(model.errorMessage())
@@ -31,7 +39,7 @@ public class UserAuthorizePageRenderer {
 				      <div class="auth-card">
 				        <img class="brand-logo" src="%s/logo.png" alt="ECShopX"/>
 				        <h1 class="title">会员登录并授权</h1>
-				        <form method="post" action="/api/mcp-user/oauth/authorize/login" data-testid="user-mcp-login-form" novalidate>
+				        <form method="post" action="%s" data-testid="user-mcp-login-form" novalidate>
 				          <input type="hidden" name="client_id" value="%s"/>
 				          <input type="hidden" name="redirect_uri" value="%s"/>
 				          <input type="hidden" name="state" value="%s"/>
@@ -67,6 +75,7 @@ public class UserAuthorizePageRenderer {
 				.formatted(
 						sharedStyles(),
 						ASSET_BASE,
+						AuthorizePageRenderer.escape(loginFormAction),
 						AuthorizePageRenderer.escape(model.clientId()),
 						AuthorizePageRenderer.escape(model.redirectUri()),
 						AuthorizePageRenderer.escape(nullToEmpty(model.state())),

@@ -21,9 +21,9 @@ public class UserProtectedResourceMetadataController {
 
 	@GetMapping(
 			value = {
-				"/.well-known/oauth-protected-resource/api/mcp-user",
+				"/.well-known/oauth-protected-resource${ecx.mcp.user.path:/api/mcp-user}",
 				"/.well-known/oauth-protected-resource/mcp-user",
-				"/api/mcp-user/.well-known/oauth-protected-resource"
+				"${ecx.mcp.user.path:/api/mcp-user}/.well-known/oauth-protected-resource"
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public Map<String, Object> metadata() {

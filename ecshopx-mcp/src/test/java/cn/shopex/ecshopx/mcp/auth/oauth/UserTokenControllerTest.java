@@ -61,6 +61,7 @@ class UserTokenControllerTest {
 		pkceVerifier = new PkceVerifier();
 		mockMvc = MockMvcBuilders.standaloneSetup(new UserTokenController(
 						registry, codeStore, sessionStore, loginBridge, pkceVerifier))
+				.addPlaceholderValue("ecx.mcp.user.path", "/api/mcp-user")
 				.defaultResponseCharacterEncoding(StandardCharsets.UTF_8)
 				.build();
 	}
