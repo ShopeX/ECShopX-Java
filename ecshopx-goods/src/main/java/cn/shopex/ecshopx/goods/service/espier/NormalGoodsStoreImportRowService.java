@@ -129,12 +129,12 @@ public class NormalGoodsStoreImportRowService {
 			}
 			distributorItemsRepository.updateColumnsByDistributorCompanyItem(
 					did, companyId, itemId, null, null, (long) store, null);
-			itemStoreService.saveItemStore(itemId, store, did);
+			itemStoreService.overwriteItemStore(itemId, store, did);
 			return;
 		}
 
 		itemsRepository.updateSingleItemStoreIfExists(itemId, store);
-		itemStoreService.saveItemStore(itemId, store, 0L);
+		itemStoreService.overwriteItemStore(itemId, store, 0L);
 	}
 
 	private static boolean isStrictIntString(String s) {

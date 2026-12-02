@@ -171,7 +171,7 @@ public class UpdateDistributionItemImportRowService {
 			distributorItemsRepository.insert(created);
 			if (updateStore != null) {
 				int st = updateStore > Integer.MAX_VALUE ? Integer.MAX_VALUE : updateStore.intValue();
-				itemStoreService.saveItemStore(itemId, st, distributorId);
+				itemStoreService.overwriteItemStore(itemId, st, distributorId);
 			}
 			return;
 		}
@@ -191,7 +191,7 @@ public class UpdateDistributionItemImportRowService {
 
 		if (updateStore != null) {
 			int st = updateStore > Integer.MAX_VALUE ? Integer.MAX_VALUE : updateStore.intValue();
-			itemStoreService.saveItemStore(itemId, st, distributorId);
+			itemStoreService.overwriteItemStore(itemId, st, distributorId);
 		}
 	}
 

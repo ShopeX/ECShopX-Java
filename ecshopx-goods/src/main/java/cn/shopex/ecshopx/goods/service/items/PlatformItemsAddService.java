@@ -273,7 +273,8 @@ public class PlatformItemsAddService {
 		itemsBarcodeRepository.saveBarcode(
 				ctx.getCompanyId(), distributorIdForBarcode, itemId, defaultItemIdForBarcode, str(sku.get("barcode")));
 		int store = work.get("store") != null ? toInt(work.get("store")) : 0;
-		itemStoreService.saveItemStore(itemId, store, 0L);
+		// 对齐 PHP ItemsService::saveItemStore（admin 保存为权威库存，直接 SET Redis）
+		itemStoreService.overwriteItemStore(itemId, store, 0L);
 		saveItemSpecRel(ctx.getCompanyId(), itemId, itemSpecSourceParams.get("item_spec"), specImages);
 		Map<String, Object> itemsResult = new LinkedHashMap<>();
 		itemsResult.put("item_id", itemId);

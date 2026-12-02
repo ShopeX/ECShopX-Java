@@ -164,7 +164,7 @@ class PlatformItemsAddServiceItemCreatePublishUpdateParamsWireTest {
 				.thenAnswer(invocation -> invocation.getArgument(0));
 		lenient().doNothing().when(itemsRepository).updateByItemId(anyLong(), anyLong(), any());
 		doNothing().when(itemsBarcodeRepository).saveBarcode(anyLong(), anyLong(), anyLong(), anyLong(), any());
-		doNothing().when(itemStoreService).saveItemStore(anyLong(), anyInt(), anyLong());
+		doNothing().when(itemStoreService).overwriteItemStore(anyLong(), anyInt(), anyLong());
 		doNothing().when(itemsRepository).updateByItemIds(anyLong(), any(), anyLong(), anyLong());
 		doNothing().when(itemsRepository).clearDefaultFlagExcept(anyLong(), anyLong(), anyLong());
 		doNothing().when(itemsRepository).setDefaultItem(anyLong(), anyLong(), anyBoolean());

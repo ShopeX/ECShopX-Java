@@ -313,7 +313,7 @@ public class SupplierItemsAddService {
 			if (itemId == null) {
 				continue;
 			}
-			itemStoreService.saveItemStore(itemId, store, 0L);
+			itemStoreService.overwriteItemStore(itemId, store, 0L);
 		}
 	}
 

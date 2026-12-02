@@ -485,7 +485,7 @@ public class SupplierItemsReviewGoodsService
 			return;
 		}
 		int store = supplierSku.getStore() != null ? supplierSku.getStore() : 0;
-		itemStoreService.saveItemStore(poolItemId, store, 0L);
+		itemStoreService.overwriteItemStore(poolItemId, store, 0L);
 	}
 
 	private Items mapSupplierToNewPoolItem(SupplierItems v, long supplierSkuId, long companyId) {
