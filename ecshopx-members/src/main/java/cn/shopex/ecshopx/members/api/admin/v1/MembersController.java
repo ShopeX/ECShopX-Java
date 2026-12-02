@@ -60,6 +60,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileActivatedFailEnvelopeDoc;
@@ -250,6 +252,221 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "会员列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.requireCompanyId：jwt 缺失/company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」；服务层再校验 Operator claims company_id 一致，不一致 → 401；"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "query 过滤 27 键（均可选，经 FlexibleHttpServletParameterMap 合并）：page（缺省 1）/pageSize（缺省 20，上限 100）、"
+							+ "user_id（单值/逗号串/数组 → IN）、inviter_id、inviter_mobile（按手机号定位邀请人）、mobile（加密精确）、"
+							+ "user_card_code（MC_ 前缀剥离后精确）、username（≤50，加密模糊）、name（≤50 模糊）、remarks（≤255 模糊）、source、"
+							+ "grade_id（纯数字>0 精确）、vip_grade（notvip|vip|svip|vip,svip|svip,vip → 付费会员 user_id 交/差集）、"
+							+ "have_consume（true/false）、tag_id（单值/逗号串/数组 → 标签关联 IN）、birthday_start/end（yyyy-MM-dd）、"
+							+ "time_start_begin/end（Unix 秒）、distributor_id（≥1，团长分支）、shop_id（≥1，单值/逗号串/数组；**输出追加 shop_id/store_name 列**）、"
+							+ "store_bn（精确）、store_name+employee_number（营销中心 getBindMembers 绑定会员交集）、salesman_mobile（绑定导购会员）、"
+							+ "promoter_mobile（CN 手机号正则，下游会员交集）、wechat_nickname（微信昵称模糊 + 行 nickname 取值）。"
+							+ "过滤无命中 → user_id IN(-1) 哨兵 → list=[]。排序 user_id DESC。"
+							+ "**x-datapass-block**（header 优先，query 兜底；@DataPass 拦截器按敏感数据放行授权设置 attr）：非 0 时 mobile/username/inviter 脱敏，"
+							+ "原值回显 data.datapass_block。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 list/total_count/datapass_block；"
+							+ "行 46 基础键 + 富化键（tagList/is_chief/reg_distributor_name/maintain_store/inviter/requestFields/datapassRequestFields/"
+							+ "salesperson_info 等；shop_id/store_name 仅 shop_id 过滤时；is_can_changepid/promoter_info 仅 common.oem-shuyun=true）；"
+							+ "headimgurl/is_had_vip/is_open/is_vip/other_params **不输出**。"
+							+ "参数校验失败 → 422（分页参数错误 / 每页显示数量最大100 / 最多输入255字 / 最多输入50字 / 请填写正确的开始/结束日期 /"
+							+ " 有无购买记录参数不正确 / 请确认您选择的店铺/门店是否存在 / 付费会员类型参数不正确 / 来源推广员请填写正确的手机号 /"
+							+ " 请填写正确的生日开始/结束日期 / 参数 company_id 错误）。"
+							+ "副作用：只读查询 + 营销中心/CRM 第三方只读调用（失败按空处理）+ @DataPass 放行审计。"
+							+ "@Activated(member.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 list/total_count/datapass_block。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（分页参数错误 / 每页显示数量最大100 / 最多输入255字 /"
+								+ " 最多输入50字 / 请填写正确的开始日期 / 请填写正确的结束日期 / 有无购买记录参数不正确 / 请确认您选择的店铺是否存在 /"
+								+ " 请确认您选择的门店是否存在 / 付费会员类型参数不正确 / 来源推广员请填写正确的手机号 / 请填写正确的生日开始日期 /"
+								+ " 请填写正确的生日结束日期 / 参数 company_id 错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersMemberListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MembersMemberListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行键节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"user_id\":1001,\"company_id\":1,\"grade_id\":1,"
+															+ "\"mobile\":\"13800138000\",\"username\":\"张三\",\"name\":\"张三\",\"sex\":1,\"nickname\":\"\","
+															+ "\"vip_grade\":\"svip\",\"tagList\":[{\"user_id\":1001,\"tag_id\":1,\"company_id\":1,\"tag_name\":\"高价值\","
+															+ "\"description\":\"\",\"tag_icon\":\"\",\"saleman_id\":0,\"tag_status\":\"self\",\"category_id\":0,"
+															+ "\"self_tag_count\":0,\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\",\"distributor_id\":0,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"source\":\"self\",\"wechat_tag_id\":\"\"}],"
+															+ "\"is_chief\":0,\"reg_distributor_name\":\"总店\",\"maintain_store\":\"\",\"inviter\":\"-\","
+															+ "\"requestFields\":{},\"datapassRequestFields\":{\"mobile\":[]},\"created\":1700000000,\"updated\":1700000000}],"
+															+ "\"total_count\":1,\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "过滤无命中（list 恒 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页参数错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 requireCompanyId/服务层 company_id 校验抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1，最小 1；非数字/＜1 → 422「分页参数错误」）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20，最小 1，上限 100；超限 → 422「每页显示数量最大100」）",
+			schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员 ID（单值/逗号串/数组 → IN；非法元素忽略）",
+			schema = @Schema(type = "string"), example = "1001,1002")
+	@Parameter(in = ParameterIn.QUERY, name = "inviter_id", required = false,
+			description = "邀请人 ID（精确）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "inviter_mobile", required = false,
+			description = "邀请人手机号（定位邀请人 user_id；查无 → 空结果）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号（加密后精确匹配）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "user_card_code", required = false,
+			description = "用户卡号（MC_ 前缀剥离后精确匹配）",
+			schema = @Schema(type = "string"), example = "MC_0001")
+	@Parameter(in = ParameterIn.QUERY, name = "username", required = false,
+			description = "用户名/真实姓名（≤50 字，加密模糊；超长 → 422「最多输入50字」）",
+			schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+			description = "昵称/姓名（≤50 字模糊；超长 → 422「最多输入50字」）",
+			schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "remarks", required = false,
+			description = "备注（≤255 字模糊；超长 → 422「最多输入255字」）",
+			schema = @Schema(type = "string"), example = "VIP")
+	@Parameter(in = ParameterIn.QUERY, name = "source", required = false,
+			description = "来源 source_from（精确）",
+			schema = @Schema(type = "string"), example = "default")
+	@Parameter(in = ParameterIn.QUERY, name = "grade_id", required = false,
+			description = "会员卡等级 ID（纯数字>0 精确；非纯数字忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "vip_grade", required = false,
+			description = "付费会员类型（notvip|vip|svip|vip,svip|svip,vip；其它 → 422「付费会员类型参数不正确」）",
+			schema = @Schema(type = "string"), example = "svip")
+	@Parameter(in = ParameterIn.QUERY, name = "have_consume", required = false,
+			description = "有无购买记录（true/false；其它 → 422「有无购买记录参数不正确」）",
+			schema = @Schema(type = "string"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_id", required = false,
+			description = "标签 ID（单值/逗号串/数组 → 标签关联 IN，去重排序非 0）",
+			schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "birthday_start", required = false,
+			description = "生日开始（yyyy-MM-dd；格式错 → 422「请填写正确的生日开始日期」）",
+			schema = @Schema(type = "string"), example = "1990-01-01")
+	@Parameter(in = ParameterIn.QUERY, name = "birthday_end", required = false,
+			description = "生日结束（yyyy-MM-dd；格式错 → 422「请填写正确的生日结束日期」）",
+			schema = @Schema(type = "string"), example = "2000-12-31")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "注册开始（Unix 秒；非数字 → 422「请填写正确的开始日期」）",
+			schema = @Schema(type = "string"), example = "1700000000")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "注册结束（Unix 秒；非数字 → 422「请填写正确的结束日期」）",
+			schema = @Schema(type = "string"), example = "1800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "门店 ID（≥1；＜1/非数字 → 422「请确认您选择的店铺是否存在」；团长分支过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "门店 ID（≥1，单值/逗号串/数组；＜1/非数字 → 422「请确认您选择的门店是否存在」；**输出追加 shop_id/store_name 列**）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "store_bn", required = false,
+			description = "门店编号（精确匹配）",
+			schema = @Schema(type = "string"), example = "S001")
+	@Parameter(in = ParameterIn.QUERY, name = "store_name", required = false,
+			description = "门店名（与 employee_number 一起经营销中心 getBindMembers 查绑定会员交集；失败/无 → 空结果）",
+			schema = @Schema(type = "string"), example = "总店")
+	@Parameter(in = ParameterIn.QUERY, name = "employee_number", required = false,
+			description = "导购编号（与 store_name 一起经营销中心 getBindMembers 查绑定会员交集）",
+			schema = @Schema(type = "string"), example = "E001")
+	@Parameter(in = ParameterIn.QUERY, name = "salesman_mobile", required = false,
+			description = "导购手机号（定位绑定会员 user_id；查无 → 空结果）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_mobile", required = false,
+			description = "来源推广员手机号（CN 手机号正则；不符 → 422「来源推广员请填写正确的手机号」；下游会员交集）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "wechat_nickname", required = false,
+			description = "微信昵称（模糊预过滤；行 nickname 取微信昵称，否则恒 \"\"）",
+			schema = @Schema(type = "string"), example = "微信用户")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "datapass 阻断标记（header 优先；非 0/非 false → 脱敏 mobile/username/inviter；原值回显 data.datapass_block）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.HEADER, name = "x-datapass-block", required = false,
+			description = "datapass 阻断标记（优先于 query；@DataPass 拦截器按敏感数据放行授权设置 attr）",
+			schema = @Schema(type = "string"), example = "0")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -258,7 +475,8 @@ public class MembersController {
 	@DataPass
 	@Activated(routeAlias = "member.list")
 	@GetMapping(value = "/members", name = "会员列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Object>> getMemberList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getMemberList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		Object payload = adminMemberGetMemberListService.getMemberList(companyId, merged, request);
