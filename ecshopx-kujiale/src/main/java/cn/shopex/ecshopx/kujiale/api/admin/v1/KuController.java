@@ -32,6 +32,10 @@ import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemBizFailEnvelope
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemBodyDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemSuccessDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemUnauthorizedPlainDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeUnbindItemBindingDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeUnbindItemBindingsArrayDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeUnbindItemBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeUnbindItemSuccessDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksItemsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksListBizFailEnvelopeDoc;
@@ -247,9 +251,160 @@ public class KuController {
 		return ResponseEntity.ok(kujialeDesignerWorksBindItemService.bind(body, companyId));
 	}
 
+	@Operation(
+			summary = "解绑设计师作品与商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性非 Map → UnauthorizedException「未登录」，"
+							+ "**类级 @DingoResponse unauthorized 缺省 false → 真实 401 plain {code:401,msg:\"未登录\"}（无 401001 包装形态）**；"
+							+ "company_id null/空白字符串/非数字/≤0 → Resource「无法获取公司ID」。本路由无 @Activated（无激活/菜单权限中间件）。"
+							+ "请求体 @FlexibleBody JsonNode（required 缺省 true；操作级 requestBody 声明，参数 hidden）：JSON 通道 readValue；"
+							+ "非 JSON Content-Type 走 query/form 参数图等价转换；**multipart/form-data → 视为空对象**（对齐为一个空行 → 行级错误）。"
+							+ "根节点双形态：单对象 {design_id,item_id} 或对象数组（多行）；空数组 [] → 一个空行；标量数组整体视为单行（非对象 → 行级错误）；"
+							+ "JSON null → Resource「参数格式错误，需要传入数组格式」。"
+							+ "逐行校验：design_id/item_id 缺失或 null →「第n条数据缺少 design_id 或 item_id」；item_id 非正整数 →「item_id 格式错误」；"
+							+ "design_id trim 后空/\"0\" →「design_id 不能为空」；绑定不存在或商品查无/外租户（ECX-10894）→「绑定关系不存在」且不删除。"
+							+ "行级失败仅计 fail_count/errors，HTTP 仍 200。空体 → BadRequest「请求体不能为空」，**badRequest 缺省 NONE → 真实 400 plain**。"
+							+ "**成功为裸 Map 外层 {data:inner}（无 ApiResult code/msg 包装）**：inner 固定 5 键 success（恒 true）/message（固定「批量解绑完成」）/"
+							+ "total/success_count/fail_count + 可选 errors（仅行级失败非空时存在）。"
+							+ "**Resource 经类级 Dingo(resource=DINGO_FIXED) 包装为 HTTP 200 {data:{message,status_code:422}}（固定 422，无 code/errors 键）**。"
+							+ "副作用：逐行 DELETE kujiale_designer_works_item_rel（方法无事务注解）；类级 @ShopLog 写操作员日志。",
+			operationId = "kujiale.designer-works.unbind-item",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "解绑请求（单对象 {design_id,item_id} 或对象数组；未知键忽略；query/form 通道等价；multipart 视为空行）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema =
+													@Schema(
+															oneOf = {
+																KujialeUnbindItemBindingDoc.class,
+																KujialeUnbindItemBindingsArrayDoc.class
+															}),
+											examples = {
+												@ExampleObject(
+														name = "array",
+														summary = "批量解绑（对象数组）",
+														value =
+																"[{\"design_id\":\"design-1\",\"item_id\":7},"
+																		+ "{\"design_id\":\"design-1\",\"item_id\":8}]"),
+												@ExampleObject(
+														name = "single",
+														summary = "单行解绑（单对象）",
+														value = "{\"design_id\":\"design-1\",\"item_id\":7}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 外层 {data:{success,message,total,success_count,fail_count[,errors]}}"
+								+ "（行级失败 success 仍 true，errors 列出「第n条数据…」）；"
+								+ "业务失败 → {data:{message:\"参数格式错误，需要传入数组格式\"|\"无法获取公司ID\"|\"解绑失败：{msg}\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeUnbindItemSuccessDoc.class,
+													KujialeUnbindItemBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全部解绑成功",
+											value =
+													"{\"data\":{\"success\":true,\"message\":\"批量解绑完成\",\"total\":1,"
+															+ "\"success_count\":1,\"fail_count\":0}}"),
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分行失败（HTTP 仍 200，success 仍 true，errors 存在）",
+											value =
+													"{\"data\":{\"success\":true,\"message\":\"批量解绑完成\",\"total\":2,"
+															+ "\"success_count\":1,\"fail_count\":1,"
+															+ "\"errors\":[\"第2条数据的绑定关系不存在\"]}}"),
+									@ExampleObject(
+											name = "success-empty-array",
+											summary = "空数组 [] → 一个空行（行级错误）",
+											value =
+													"{\"data\":{\"success\":true,\"message\":\"批量解绑完成\",\"total\":1,"
+															+ "\"success_count\":0,\"fail_count\":1,"
+															+ "\"errors\":[\"第1条数据缺少 design_id 或 item_id\"]}}"),
+									@ExampleObject(
+											name = "biz-format",
+											summary = "JSON null 根节点（包装 422）",
+											value = "{\"data\":{\"message\":\"参数格式错误，需要传入数组格式\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-id",
+											summary = "JWT company_id 缺失/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（badRequest 缺省 NONE，标准 ApiResult 无 data）：空体 →「请求体不能为空」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeBindItemBadRequestPlainDoc.class),
+								examples =
+										@ExampleObject(
+												name = "empty-body",
+												value = "{\"code\":400,\"msg\":\"请求体不能为空\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性非 Map → UnauthorizedException，unauthorized 缺省 false → plain {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													KujialeBindItemUnauthorizedPlainDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；含 required JSON 解析失败异常上抛。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(value = "/kujiale/designer-works/unbind-item", name = "解绑设计师作品与商品")
 	public ResponseEntity<Map<String, Object>> unbindDesignerWorksItem(
-			HttpServletRequest request, @FlexibleBody JsonNode body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody JsonNode body) {
 		// multipart 表单字段与 JSON 的合并方式不同，此路由对齐为一个空行记录
 		JsonNode effective = body;
 		String ct = request.getContentType();
