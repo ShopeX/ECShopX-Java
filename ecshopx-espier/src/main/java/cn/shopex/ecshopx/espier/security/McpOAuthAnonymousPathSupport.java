@@ -34,6 +34,9 @@ public final class McpOAuthAnonymousPathSupport {
 		if ("/api/mcp".equals(servletPath) || servletPath.startsWith("/api/mcp/")) {
 			return true;
 		}
+		if ("/api/mcp-user".equals(servletPath) || servletPath.startsWith("/api/mcp-user/")) {
+			return true;
+		}
 		if (WELL_KNOWN_AUTHORIZATION_SERVER.equals(servletPath)
 				|| servletPath.startsWith(WELL_KNOWN_AUTHORIZATION_SERVER + "/")) {
 			return true;

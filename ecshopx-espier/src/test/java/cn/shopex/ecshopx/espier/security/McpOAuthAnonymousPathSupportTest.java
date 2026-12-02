@@ -12,6 +12,8 @@ class McpOAuthAnonymousPathSupportTest {
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp"));
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp/oauth/token"));
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp/oauth/authorize/login"));
+		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp-user"));
+		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp-user/oauth/authorize"));
 	}
 
 	@Test

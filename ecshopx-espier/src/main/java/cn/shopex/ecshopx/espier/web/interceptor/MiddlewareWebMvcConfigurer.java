@@ -84,7 +84,9 @@ public class MiddlewareWebMvcConfigurer implements WebMvcConfigurer {
 						"/api/third/saascert/cert/validate",
 						"/api/third/saascert/matrix/callback/**",
 						"/api/mcp",
-						"/api/mcp/oauth/**")
+						"/api/mcp/oauth/**",
+						"/api/mcp-user",
+						"/api/mcp-user/oauth/**")
 				.order(10);
 		registry.addInterceptor(frontNoAuthInterceptor)
 				.addPathPatterns("/api/**")

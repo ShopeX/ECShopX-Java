@@ -33,6 +33,26 @@ public final class McpPublicUrls {
 		return publicBase(properties) + path;
 	}
 
+	public static String userResourceMetadataUrl(McpProperties properties) {
+		String path = userMcpPath(properties);
+		return publicBase(properties) + "/.well-known/oauth-protected-resource" + path;
+	}
+
+	public static String userMcpResourceUrl(McpProperties properties) {
+		return publicBase(properties) + userMcpPath(properties);
+	}
+
+	private static String userMcpPath(McpProperties properties) {
+		String path = properties.getUser().getPath();
+		if (!StringUtils.hasText(path)) {
+			path = "/api/mcp-user";
+		}
+		if (!path.startsWith("/")) {
+			path = "/" + path;
+		}
+		return path;
+	}
+
 	private static String stripTrailingSlash(String value) {
 		if (value.endsWith("/")) {
 			return value.substring(0, value.length() - 1);
