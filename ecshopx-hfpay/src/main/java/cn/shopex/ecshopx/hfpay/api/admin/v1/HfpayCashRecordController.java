@@ -24,12 +24,28 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayWithdrawSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayCashRecordWithdrawService;
 import cn.shopex.ecshopx.hfpay.service.cashrecord.HfpayWithdrawRecordListService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileRequestMergeService;
 import cn.shopex.ecshopx.common.dispatch.HfpayWithdrawRecordExportFileJobDispatchPublisher;
 import cn.shopex.ecshopx.hfpay.service.export.HfpayWithdrawRecordExportContext;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -50,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-汇付提现记录", description = "汇付天下提现与提现记录查询/导出（hfpay cash record）")
 @RestController("hfpayCashRecordAdminV1")
 @RequestMapping("/api/v1")
 public class HfpayCashRecordController {
@@ -174,10 +191,159 @@ public class HfpayCashRecordController {
 		}
 	}
 
+	@Operation(
+			summary = "汇付提现",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 每键首值 + JSON body 非 null 键覆盖；operator_id 取 JWT（宽松回落 0）。"
+							+ "distributor_id 必填正整数（null/空白/非数字/≤0 → 包装 422「请选择店铺」）；"
+							+ "withdrawal_amount 必填（元，≥0.01 且最多两位小数；空白 → 包装 422「请输入提现金额」；非法 → 包装 422「提现金额不低于0.01元的数字」）。其余键不读取。"
+							+ "前置链（均包装 422）：业务时区 10:00 前 →「提现操作请在10:00:00-23:59:59进行」；无 status=3 且 apply_type 1/2 入驻行或账户双号空白 →「未查询到汇付账户」；"
+							+ "提现配置 withdraw_method≠2 →「未开启手动提现」；无 is_cash=1 银行卡或 bind_card_id 空白 →「未绑定银行卡」；汇付配置缺失 →「汇付天下参数未配置」；"
+							+ "qry001 resp_code≠C00000 → resp_desc 透传（null → 空串）；余额 ≤0 或金额超余额 →「可提现余额不足」；余额 − 留存金额 <0 →「可提现余额未满足提现限额」。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 422**"
+							+ "（hfpay 无包级 Advice；本端点全部失败为 ResourceException，类级 badRequest=DINGO_400 无可达路径）；"
+							+ "@Activated(hfpay.withdraw) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:新建提现记录行}**（19 键；cash_type=T1、cash_status=0、trans_amt 分；"
+							+ "real_trans_amt/fee_amt/resp_*/hf_* 初始 null 由异步事件回填；created_at/updated_at 格式化字符串；重查 null → 包装 422「提现记录创建失败」）。"
+							+ "副作用：hfpay_cash_record insert；同步汇付 qry001 余额查询；持久化后派发 EVENT_HFPAY_DISTRIBUTOR_WITHDRAW 异步事件"
+							+ "（entities={hfpay_cash_record_id,company_id,distributor_id,trans_amt}，eventDefaults）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "hfpay.withdraw",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "汇付提现入参（@FlexibleBody；distributor_id/withdrawal_amount 必填；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = HfpayWithdrawBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "withdraw",
+														summary = "店铺提现 100 元",
+														value = "{\"distributor_id\":1,\"withdrawal_amount\":\"100.00\"}"),
+												@ExampleObject(
+														name = "withdraw-number",
+														summary = "金额数字形态",
+														value = "{\"distributor_id\":1,\"withdrawal_amount\":100}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=新建提现记录行（19 键，见 HfpayWithdrawRow）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayWithdrawSuccessEnvelopeDoc.class,
+													HfpayWithdrawBizFailEnvelopeDoc.class,
+													HfpayWithdrawActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提现受理（cash_status=0，异步处理）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_cash_record_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":1,\"order_id\":\"2026010112000012345\",\"user_id\":0,"
+															+ "\"operator_id\":1,\"user_cust_id\":\"MC001\",\"trans_amt\":10000,\"cash_type\":\"T1\","
+															+ "\"bind_card_id\":\"BC001\",\"real_trans_amt\":null,\"fee_amt\":null,\"cash_status\":0,"
+															+ "\"resp_code\":null,\"resp_desc\":null,\"hf_order_id\":null,\"hf_order_date\":null,"
+															+ "\"created_at\":\"2026-01-01 12:00:00\",\"updated_at\":\"2026-01-01 12:00:00\"}}"),
+									@ExampleObject(
+											name = "biz-shop",
+											summary = "distributor_id 缺失/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择店铺\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-amount",
+											summary = "金额非法（包装 422）",
+											value = "{\"data\":{\"message\":\"提现金额不低于0.01元的数字\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-balance",
+											summary = "余额不足（包装 422）",
+											value = "{\"data\":{\"message\":\"可提现余额不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-time-window",
+											summary = "10:00 前操作（包装 422）",
+											value = "{\"data\":{\"message\":\"提现操作请在10:00:00-23:59:59进行\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.withdraw】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.withdraw")
 	@PostMapping(value = "/hfpay/withdraw", name = "汇付提现")
 	public ResponseEntity<ApiResult<Map<String, Object>>> withdraw(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
