@@ -28,11 +28,15 @@ import org.springframework.util.StringUtils;
 /** 订单 {@code auto_cancel_time} / {@code auto_cancel_seconds} 与 PHP 口径对齐（Unix 秒截止 + 剩余秒数）。 */
 public final class OrderAutoCancelTimeSupport {
 
-	public static final int OFFLINE_CANCEL_MINUTES = 24 * 60 * 365;
+	/** 历史代码曾用的一年窗口（分钟），仅用于识别并纠偏旧单。 */
+	public static final int LEGACY_OFFLINE_CANCEL_MINUTES = 24 * 60 * 365;
 
-	private static final int DEFAULT_CANCEL_MINUTES = 15;
+	private static final int DEFAULT_ONLINE_CANCEL_MINUTES = 15;
 
-	private static final long OFFLINE_CANCEL_WINDOW_SECONDS = (long) OFFLINE_CANCEL_MINUTES * 60L;
+	/** 未配置线下转账设置时的默认自动取消（小时），与后台常见默认值一致。 */
+	public static final int DEFAULT_OFFLINE_CANCEL_HOURS = 72;
+
+	private static final long LEGACY_OFFLINE_CANCEL_WINDOW_SECONDS = (long) LEGACY_OFFLINE_CANCEL_MINUTES * 60L;
 
 	private static final long OFFLINE_WINDOW_TOLERANCE_SECONDS = 86400L;
 
@@ -51,24 +55,44 @@ public final class OrderAutoCancelTimeSupport {
 		return "offline".equals(t) || "offline_pay".equals(t);
 	}
 
-	public static int resolveCancelMinutes(long companyId, String payType, Map<String, Object> platformSetting) {
+	public static int parseOfflineCancelHours(Map<String, Object> offlinePaySetting) {
+		if (offlinePaySetting == null || offlinePaySetting.isEmpty()) {
+			return DEFAULT_OFFLINE_CANCEL_HOURS;
+		}
+		Object raw = offlinePaySetting.get("auto_cancel_time");
+		if (raw instanceof Number n) {
+			return Math.max(1, n.intValue());
+		}
+		if (raw == null) {
+			return DEFAULT_OFFLINE_CANCEL_HOURS;
+		}
+		try {
+			return Math.max(1, Integer.parseInt(String.valueOf(raw).trim()));
+		} catch (Exception e) {
+			return DEFAULT_OFFLINE_CANCEL_HOURS;
+		}
+	}
+
+	/** 截止时间偏移：在线=分钟；线下=payment/setting 小时×60。 */
+	public static int resolveCancelMinutes(
+			String payType, Map<String, Object> platformSetting, Map<String, Object> offlinePaySetting) {
 		if (isOfflinePayType(payType)) {
-			return OFFLINE_CANCEL_MINUTES;
+			return parseOfflineCancelHours(offlinePaySetting) * 60;
 		}
 		if (platformSetting == null) {
-			return DEFAULT_CANCEL_MINUTES;
+			return DEFAULT_ONLINE_CANCEL_MINUTES;
 		}
 		Object raw = platformSetting.get("order_cancel_time");
 		if (raw instanceof Number n) {
 			return Math.max(1, n.intValue());
 		}
 		if (raw == null) {
-			return DEFAULT_CANCEL_MINUTES;
+			return DEFAULT_ONLINE_CANCEL_MINUTES;
 		}
 		try {
 			return Math.max(1, Integer.parseInt(String.valueOf(raw).trim()));
 		} catch (Exception e) {
-			return DEFAULT_CANCEL_MINUTES;
+			return DEFAULT_ONLINE_CANCEL_MINUTES;
 		}
 	}
 
@@ -115,20 +139,23 @@ public final class OrderAutoCancelTimeSupport {
 
 	/**
 	 * 写入 API 用 {@code auto_cancel_time} / {@code auto_cancel_seconds}。
-	 * 非线下单若仍携带结算阶段预填的「一年窗口」，按创建时间 + 店铺设置分钟数重算（ECX-11587）。
+	 * 在线单误带一年窗口、线下单历史一年窗口时，按各支付方式正确配置重算展示（ECX-11587）。
 	 */
 	public static void putAutoCancelApiFields(
 			Map<String, Object> target,
 			NormalOrders order,
 			Map<String, Object> platformSetting,
+			Map<String, Object> offlinePaySetting,
 			long nowEpochSec) {
 		long createSec = order.getCreateTime() == null || order.getCreateTime() <= 0L ? nowEpochSec : order.getCreateTime();
 		long cancelAt = parseEpochSeconds(order.getAutoCancelTime());
 		String payType = order.getPayType();
-		if (!isOfflinePayType(payType)
-				&& cancelAt > createSec
-				&& cancelAt - createSec >= OFFLINE_CANCEL_WINDOW_SECONDS - OFFLINE_WINDOW_TOLERANCE_SECONDS) {
-			int minutes = resolveCancelMinutes(order.getCompanyId(), payType, platformSetting);
+		boolean legacyYearWindow =
+				cancelAt > createSec
+						&& cancelAt - createSec
+								>= LEGACY_OFFLINE_CANCEL_WINDOW_SECONDS - OFFLINE_WINDOW_TOLERANCE_SECONDS;
+		if (legacyYearWindow) {
+			int minutes = resolveCancelMinutes(payType, platformSetting, offlinePaySetting);
 			cancelAt = computeDeadlineEpochSeconds(createSec, minutes);
 		}
 		long remaining = cancelAt - nowEpochSec;
@@ -137,8 +164,11 @@ public final class OrderAutoCancelTimeSupport {
 	}
 
 	public static long deadlineFromFinalPayType(
-			long companyId, String payType, Map<String, Object> platformSetting, long baseEpochSec) {
-		int minutes = resolveCancelMinutes(companyId, payType, platformSetting);
+			String payType,
+			Map<String, Object> platformSetting,
+			Map<String, Object> offlinePaySetting,
+			long baseEpochSec) {
+		int minutes = resolveCancelMinutes(payType, platformSetting, offlinePaySetting);
 		return computeDeadlineEpochSeconds(baseEpochSec, minutes);
 	}
 

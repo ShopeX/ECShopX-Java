@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrderMemberGetPointsService;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -22,19 +23,25 @@ class NormalOrderCreatePrePersistEnrichmentServiceAutoCancelTimeTest {
 	@Mock
 	private OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 
+	@Mock
+	private OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+
 	private NormalOrderCreatePrePersistEnrichmentService service;
 
 	@BeforeEach
 	void setUp() {
 		service =
 				new NormalOrderCreatePrePersistEnrichmentService(
-						normalOrderMemberGetPointsService, orderValiditySettingRedisReadService);
+						normalOrderMemberGetPointsService,
+						orderValiditySettingRedisReadService,
+						offlinePayAutoCancelSettingReadService);
 	}
 
 	@Test
 	void applyBeforePersist_missingAutoCancel_usesCompanyOrderCancelMinutes() {
 		when(orderValiditySettingRedisReadService.readPlatformSetting(141L))
 				.thenReturn(Map.of("order_cancel_time", 5));
+		when(offlinePayAutoCancelSettingReadService.readSetting(141L)).thenReturn(Map.of());
 
 		NormalOrderCreateState state = new NormalOrderCreateState();
 		Map<String, Object> od = new LinkedHashMap<>();
@@ -58,6 +65,7 @@ class NormalOrderCreatePrePersistEnrichmentServiceAutoCancelTimeTest {
 	void applyBeforePersist_recomputesWhenCheckoutLeftOfflineYearWindow() {
 		when(orderValiditySettingRedisReadService.readPlatformSetting(141L))
 				.thenReturn(Map.of("order_cancel_time", 15));
+		when(offlinePayAutoCancelSettingReadService.readSetting(141L)).thenReturn(Map.of());
 
 		NormalOrderCreateState state = new NormalOrderCreateState();
 		Map<String, Object> od = new LinkedHashMap<>();
@@ -77,5 +85,30 @@ class NormalOrderCreatePrePersistEnrichmentServiceAutoCancelTimeTest {
 		long cancelAt = Long.parseLong(String.valueOf(od.get("auto_cancel_time")));
 		assertTrue(cancelAt >= before + 15 * 60L);
 		assertTrue(cancelAt <= after + 15 * 60L);
+	}
+
+	@Test
+	void applyBeforePersist_offlinePay_usesOfflineCancelHours() {
+		when(orderValiditySettingRedisReadService.readPlatformSetting(141L))
+				.thenReturn(Map.of("order_cancel_time", 5));
+		when(offlinePayAutoCancelSettingReadService.readSetting(141L))
+				.thenReturn(Map.of("auto_cancel_time", 72));
+
+		NormalOrderCreateState state = new NormalOrderCreateState();
+		Map<String, Object> od = new LinkedHashMap<>();
+		od.put("company_id", 141L);
+		od.put("user_id", 1L);
+		od.put("order_type", "normal");
+		od.put("items", java.util.List.of());
+		state.setOrderData(od);
+		state.getParams().put("pay_type", "offline_pay");
+
+		long before = Instant.now().getEpochSecond();
+		service.applyBeforePersist(state);
+		long after = Instant.now().getEpochSecond();
+
+		long cancelAt = Long.parseLong(String.valueOf(od.get("auto_cancel_time")));
+		assertTrue(cancelAt >= before + 72 * 3600L);
+		assertTrue(cancelAt <= after + 72 * 3600L);
 	}
 }

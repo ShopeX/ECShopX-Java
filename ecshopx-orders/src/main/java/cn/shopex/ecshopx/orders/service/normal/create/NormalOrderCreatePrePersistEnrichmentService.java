@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrderMemberGetPointsService;
 import cn.shopex.ecshopx.orders.service.normal.OrderAutoCancelTimeSupport;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import java.util.List;
 import java.util.Map;
@@ -32,14 +33,18 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 	private final NormalOrderMemberGetPointsService normalOrderMemberGetPointsService;
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 
+	private final OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+
 	@Value("${ecshopx.request-field.oem-shuyun:false}")
 	private boolean oemShuyun;
 
 	public NormalOrderCreatePrePersistEnrichmentService(
 			NormalOrderMemberGetPointsService normalOrderMemberGetPointsService,
-			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService) {
+			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService) {
 		this.normalOrderMemberGetPointsService = normalOrderMemberGetPointsService;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
+		this.offlinePayAutoCancelSettingReadService = offlinePayAutoCancelSettingReadService;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -75,12 +80,13 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 			payType = stringVal(od.get("pay_type"));
 		}
 		Map<String, Object> setting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
+		Map<String, Object> offlineSetting = offlinePayAutoCancelSettingReadService.readSetting(companyId);
 		long base = longVal(od.get("create_time"), 0L);
 		if (base <= 0L) {
 			base = OrderAutoCancelTimeSupport.epochNow();
 		}
 		long deadline =
-				OrderAutoCancelTimeSupport.deadlineFromFinalPayType(companyId, payType, setting, base);
+				OrderAutoCancelTimeSupport.deadlineFromFinalPayType(payType, setting, offlineSetting, base);
 		od.put("auto_cancel_time", deadline);
 	}
 

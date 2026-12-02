@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.orders.service.normal;
 
 import cn.shopex.ecshopx.orders.config.OrderAppPayTypeDescHolder;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,13 +45,17 @@ public class NormalOrdersServiceOrderDataAssembler {
 	private final ObjectMapper objectMapper;
 	private final OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
 
+	private final OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+
 	public NormalOrdersServiceOrderDataAssembler(
 			OrderAppPayTypeDescHolder appPayTypeDescHolder,
 			ObjectMapper objectMapper,
-			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService) {
+			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
+			OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService) {
 		this.appPayTypeDescHolder = appPayTypeDescHolder;
 		this.objectMapper = objectMapper;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
+		this.offlinePayAutoCancelSettingReadService = offlinePayAutoCancelSettingReadService;
 	}
 
 	public Map<String, Object> toServiceOrderData(NormalOrders order) {
@@ -85,8 +90,10 @@ public class NormalOrdersServiceOrderDataAssembler {
 		m.put("order_class", order.getOrderClass());
 		Map<String, Object> platformSetting =
 				orderValiditySettingRedisReadService.readPlatformSetting(order.getCompanyId());
+		Map<String, Object> offlineSetting =
+				offlinePayAutoCancelSettingReadService.readSetting(order.getCompanyId());
 		OrderAutoCancelTimeSupport.putAutoCancelApiFields(
-				m, order, platformSetting, System.currentTimeMillis() / 1000L);
+				m, order, platformSetting, offlineSetting, System.currentTimeMillis() / 1000L);
 		m.put("auto_finish_time", order.getAutoFinishTime());
 		m.put("is_distribution", order.getIsDistribution());
 		m.put("source_id", order.getSourceId());

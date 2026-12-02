@@ -22,8 +22,10 @@ import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
 import cn.shopex.ecshopx.orders.service.excard.NormalOrderNumericIdService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.MerchantSelfDeliveryTimeListService;
+import cn.shopex.ecshopx.orders.service.normal.OrderAutoCancelTimeSupport;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCheckoutPointDeductService;
 import cn.shopex.ecshopx.orders.service.normal.create.NormalOrderCreateState;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import cn.shopex.ecshopx.point.service.PointMemberBalanceReadService;
 import cn.shopex.ecshopx.point.service.PointMemberRuleReadService;
@@ -54,6 +56,8 @@ public class ShopadminNormalOrderTempInfoEnrichmentService {
 	private final MarketingActivityCatalogAccess marketingActivityCatalogAccess;
 	private final MerchantSelfDeliveryTimeListService merchantSelfDeliveryTimeListService;
 
+	private final OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+
 	public ShopadminNormalOrderTempInfoEnrichmentService(
 			NormalOrderNumericIdService normalOrderNumericIdService,
 			OrderValiditySettingRedisReadService orderValiditySettingRedisReadService,
@@ -63,7 +67,8 @@ public class ShopadminNormalOrderTempInfoEnrichmentService {
 			DistributorGetInfoSimpleByDistributorIdPort distributorGetInfoSimpleByDistributorIdPort,
 			NormalOrderCheckoutPointDeductService normalOrderCheckoutPointDeductService,
 			MarketingActivityCatalogAccess marketingActivityCatalogAccess,
-			MerchantSelfDeliveryTimeListService merchantSelfDeliveryTimeListService) {
+			MerchantSelfDeliveryTimeListService merchantSelfDeliveryTimeListService,
+			OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService) {
 		this.normalOrderNumericIdService = normalOrderNumericIdService;
 		this.orderValiditySettingRedisReadService = orderValiditySettingRedisReadService;
 		this.pointMemberRuleReadService = pointMemberRuleReadService;
@@ -73,6 +78,7 @@ public class ShopadminNormalOrderTempInfoEnrichmentService {
 		this.normalOrderCheckoutPointDeductService = normalOrderCheckoutPointDeductService;
 		this.marketingActivityCatalogAccess = marketingActivityCatalogAccess;
 		this.merchantSelfDeliveryTimeListService = merchantSelfDeliveryTimeListService;
+		this.offlinePayAutoCancelSettingReadService = offlinePayAutoCancelSettingReadService;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -444,19 +450,9 @@ public class ShopadminNormalOrderTempInfoEnrichmentService {
 
 	private int resolveCancelMinutes(long companyId, Map<String, Object> pr) {
 		String payType = stringVal(pr.get("pay_type"));
-		if ("offline".equals(payType) || "offline_pay".equals(payType)) {
-			return 24 * 60 * 365;
-		}
-		Map<String, Object> setting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
-		Object raw = setting.get("order_cancel_time");
-		if (raw instanceof Number n) {
-			return Math.max(1, n.intValue());
-		}
-		try {
-			return Math.max(1, Integer.parseInt(String.valueOf(raw).trim()));
-		} catch (Exception e) {
-			return 15;
-		}
+		Map<String, Object> platformSetting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
+		Map<String, Object> offlineSetting = offlinePayAutoCancelSettingReadService.readSetting(companyId);
+		return OrderAutoCancelTimeSupport.resolveCancelMinutes(payType, platformSetting, offlineSetting);
 	}
 
 	private static void applyPromotionDiscountFromDiscountInfo(Map<String, Object> od) {
