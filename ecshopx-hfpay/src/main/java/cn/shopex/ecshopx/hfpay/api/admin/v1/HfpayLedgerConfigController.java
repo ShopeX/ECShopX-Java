@@ -31,6 +31,10 @@ import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigIndexActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigIndexEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigIndexSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigSaveBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayLedgerConfigSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileRequestMergeService;
 import cn.shopex.ecshopx.hfpay.service.ledger.HfpayLedgerConfigSaveService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -207,11 +211,158 @@ public class HfpayLedgerConfigController {
 		return ResponseEntity.ok(ApiResult.ok(map));
 	}
 
+	@Operation(
+			summary = "保存分账配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 每键首值 + JSON body 非 null 键覆盖；company_id 强制取 JWT。"
+							+ "rate 必填（百分比数值，×100 HALF_UP 取整存储；缺失/空白/非数字 → 包装 422「费率必填」；存储值 >3000 → 包装 422「服务费率不得超过30」）；"
+							+ "business_type 必填 1/2（其他/缺失 → 包装 422「不支持的业务模式」）；business_type=2 时 agent_number/provider_number/app_id 必填"
+							+ "（「XX必填」/「XX不能为空」）；is_open 键存在且非 null 时 trim 字符串写入。"
+							+ "已有行自动注入 hfpay_ledger_config_id 走更新（客户端传入非空值亦强制更新；非数字 → 包装 422「参数格式错误: hfpay_ledger_config_id」；"
+							+ "行不存在 → 包装 422「未查询到更新数据」）；无行 → insert。其余键不读取。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO/badRequest=DINGO_422）包装为 HTTP 200，无真实 400/422**（hfpay 无包级 Advice）；"
+							+ "@Activated(hfpay.ledgerconfig.save) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:保存后配置行}**（toColumnMap 10 键；**rate 为存储整数**（百分比×100），"
+							+ "与读取端点展示字符串不同；时间嵌套 {date,timezone_type:3,timezone:\"PRC\"}）。"
+							+ "副作用：hfpay_ledger_config insert/update（updated_at 刷新）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "hfpay.ledgerconfig.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存分账配置入参（@FlexibleBody；rate/business_type 必填；business_type=2 时三渠道键必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = HfpayLedgerConfigSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "basic",
+														summary = "基础模式（business_type=1）",
+														value = "{\"rate\":10,\"business_type\":1,\"is_open\":\"true\"}"),
+												@ExampleObject(
+														name = "agent",
+														summary = "代理商模式（business_type=2，三渠道键必填）",
+														value =
+																"{\"rate\":5.5,\"business_type\":2,\"is_open\":\"true\","
+																		+ "\"agent_number\":\"AG001\",\"provider_number\":\"PV001\",\"app_id\":\"wx1234567890\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=保存后配置行（10 键，rate 存储整数，见 HfpayLedgerConfigSaveRow）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayLedgerConfigSaveSuccessEnvelopeDoc.class,
+													HfpayLedgerConfigSaveBizFailEnvelopeDoc.class,
+													HfpayLedgerConfigSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（rate 存储整数）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_ledger_config_id\":1,\"company_id\":1,"
+															+ "\"is_open\":\"true\",\"business_type\":\"1\",\"agent_number\":null,"
+															+ "\"provider_number\":null,\"rate\":1000,\"app_id\":null,"
+															+ "\"created_at\":{\"date\":\"2026-01-01 00:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"},"
+															+ "\"updated_at\":{\"date\":\"2026-01-01 00:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "biz-rate-missing",
+											summary = "rate 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"费率必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-rate-max",
+											summary = "费率超 30%（包装 422）",
+											value = "{\"data\":{\"message\":\"服务费率不得超过30\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-business-type",
+											summary = "business_type 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"不支持的业务模式\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-agent-required",
+											summary = "business_type=2 缺代理商商户号（包装 422）",
+											value = "{\"data\":{\"message\":\"代理商商户号必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.ledgerconfig.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.ledgerconfig.save")
 	@PostMapping(value = "/hfpay/ledgerconfig/save", name = "保存分账配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> save(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
