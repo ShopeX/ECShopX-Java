@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistDeleteSuccessE
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistInfoEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersWhitelistUpdateSuccessEnvelopeDoc;
@@ -47,6 +49,7 @@ import cn.shopex.ecshopx.members.service.admin.MembersWhitelistGetListsService;
 import cn.shopex.ecshopx.members.service.admin.MembersWhitelistUpdateDataService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -93,6 +96,117 @@ public class MembersWhitelistController {
 		this.membersWhitelistDeleteDataService = membersWhitelistDeleteDataService;
 	}
 
+	@Operation(
+			summary = "白名单列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + **仅 Operator JWT**（OPERATOR_JWT_USER_DATA 属性缺失/非 Map，或 company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "query 3 键（均可选）：page（缺省 1，最小 1，否则 422「分页参数错误」）、pageSize（缺省 20，最小 1 上限 100，"
+							+ "否则 422「每页显示数量最大100」）、mobile（**键存在但空白/非 CN 手机号 → 422「请填写正确的手机号」**；有效 → 加密精确匹配）。"
+							+ "排序 created DESC, whitelist_id DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 total_count（long）/list（行 6 键，mobile/name 解密）/"
+							+ "datapass_block（**固定 0**）。"
+							+ "DB 异常未捕获 → 真实 500。副作用：无（只读；@DataPass 拦截器敏感数据放行审计）。"
+							+ "@Activated(member.whitelist.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.whitelist.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 total_count/list/datapass_block(0)。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（分页参数错误 / 每页显示数量最大100 / 请填写正确的手机号）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersWhitelistListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MembersWhitelistListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行 6 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"whitelist_id\":1,"
+															+ "\"company_id\":1,\"mobile\":\"13800138000\",\"name\":\"张三\",\"created\":1700000000,"
+															+ "\"updated\":1700000000}],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "mobile 键存在但空白/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的手机号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.whitelist.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id null/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1，最小 1；非数字/＜1 → 422「分页参数错误」）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20，最小 1，上限 100；超限 → 422「每页显示数量最大100」）",
+			schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号（CN 手机号精确；**键存在但空白/非法 → 422「请填写正确的手机号」**）",
+			schema = @Schema(type = "string"), example = "13800138000")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -101,7 +215,8 @@ public class MembersWhitelistController {
 	@DataPass
 	@Activated(routeAlias = "member.whitelist.list")
 	@GetMapping(value = "/list", name = "白名单列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getLists(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getLists(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (merged.get("page") == null || !StringUtils.hasText(String.valueOf(merged.get("page")).trim())) {
 			merged.put("page", "1");
