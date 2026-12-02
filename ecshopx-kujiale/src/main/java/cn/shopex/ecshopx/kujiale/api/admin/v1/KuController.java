@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemSuccessDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemUnauthorizedPlainDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksItemsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksItemsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeWorksListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.request.KujialeDesignerWorksBindItemRequest;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksBindItemService;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksItemsListService;
@@ -460,13 +462,141 @@ public class KuController {
 		return cid;
 	}
 
+	@Operation(
+			summary = "获取设计师作品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；**方法内无 JWT/company_id 校验（无 HttpServletRequest 参数）**，"
+							+ "SQL 亦无 company_id 过滤（kujiale_designer_works 平台级作品表）。"
+							+ "入参（query）：page 可选整数串（缺省 1；非整数/＜1 → validation.integer/min.numeric）；"
+							+ "pageSize 可选整数串（缺省 20；非整数/＜1/＞100 → validation.integer/min/max.numeric）；"
+							+ "校验失败抛 Resource「422 Unprocessable Content」（fieldErrors 未随异常携带，响应无 errors 键）；"
+							+ "**keyword 非空（原样判断，未 trim）时优先**：design_name OR design_id LIKE %keyword%，忽略 design_name/design_id 参数；"
+							+ "否则 design_name 模糊（trim）+ design_id 精确（trim）；LIKE 通配符 _/% 不转义（源码 javadoc 明示）。"
+							+ "created DESC 分页；total_count：keyword 分支 COUNT(*)，否则 COUNT(id)。"
+							+ "**成功为裸 {data:{success,total_count,page,pageSize,list}}（无 ApiResult code/msg 包装）**；行固定 14 键："
+							+ "view_count/like_count null/非数字 → 0；is_bound=design_id 命中关联表（无 company 过滤，多条取最后一条）；"
+							+ "bound_item 仅绑定且商品查得到时非 null（4 键，goods_bn 优先 rel.goods_bn），否则 null；无记录 list=[]。"
+							+ "**Resource 经类级 Dingo(resource=DINGO_FIXED) 包装为 HTTP 200 {data:{message,status_code:422}}（固定 422，无 code/errors 键）；"
+							+ "@Activated(kujiale.designer.works.list) 失败的嵌入 500+业务码（400002/42014/400500）亦被压平为 422 且无 code 键**。"
+							+ "副作用：无（只读；GET 不触发类级 @ShopLog 写日志）。",
+			operationId = "kujiale.designer.works.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 裸 {data:{success,total_count,page,pageSize,list}}（行 14 键，bound_item 可 null）；"
+								+ "业务失败 → {data:{message,status_code:422}}（分页校验「422 Unprocessable Content」/@Activated 文案，DINGO_FIXED 压平嵌入码）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeWorksListSuccessEnvelopeDoc.class,
+													KujialeWorksListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "查询成功（已绑定商品）",
+											value =
+													"{\"data\":{\"success\":true,\"total_count\":1,\"page\":1,\"pageSize\":20,\"list\":[{"
+															+ "\"id\":1,\"design_id\":\"design-1\",\"design_name\":\"现代客厅\",\"cover_pic\":null,"
+															+ "\"plan_id\":\"plan-1\",\"comm_name\":\"某某小区\",\"city\":\"上海\",\"name\":\"设计师A\","
+															+ "\"view_count\":10,\"like_count\":2,\"created\":1780848000,\"updated\":1780848000,"
+															+ "\"is_bound\":true,\"bound_item\":{\"item_id\":7,\"item_name\":\"北欧沙发\","
+															+ "\"item_bn\":\"IB-7\",\"goods_bn\":\"BN-7\"}}]}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "未绑定商品（is_bound=false，bound_item=null）",
+											value =
+													"{\"data\":{\"success\":true,\"total_count\":1,\"page\":1,\"pageSize\":20,\"list\":[{"
+															+ "\"id\":2,\"design_id\":\"design-2\",\"design_name\":\"北欧卧室\",\"cover_pic\":null,"
+															+ "\"plan_id\":\"plan-2\",\"comm_name\":\"某某小区\",\"city\":\"上海\",\"name\":\"设计师B\","
+															+ "\"view_count\":0,\"like_count\":0,\"created\":1780848000,\"updated\":1780848000,"
+															+ "\"is_bound\":false,\"bound_item\":null}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无符合条件记录（list=[]）",
+											value =
+													"{\"data\":{\"success\":true,\"total_count\":0,\"page\":1,\"pageSize\":20,\"list\":[]}}"),
+									@ExampleObject(
+											name = "biz-paging-invalid",
+											summary = "page/pageSize 非整数或越界（包装 422，无 errors 键）",
+											value = "{\"data\":{\"message\":\"422 Unprocessable Content\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（DINGO_FIXED 压平为 422，无 code 键）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（DINGO_FIXED 压平为 422，无 code 键）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【kujiale.designer.works.list】\","
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（过滤器/拦截器，Dingo 信封）：缺失/非法 Authorization 或过期/黑名单；"
+								+ "本方法内无 UnauthorizedException 路径（无 JWT 属性校验）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "kujiale.designer.works.list")
 	@GetMapping(value = "/kujiale/designer-works/list", name = "获取设计师作品列表")
 	public ResponseEntity<Map<String, Object>> getDesignerWorksList(
+			@Parameter(description = "页码（可选整数串；缺省 1；非整数/＜1 → 包装 422「422 Unprocessable Content」）",
+					example = "1", schema = @Schema(type = "string"))
 			@RequestParam(value = "page", required = false) String page,
+			@Parameter(description = "每页条数（可选整数串；缺省 20，上限 100；非整数/＜1/＞100 → 包装 422「422 Unprocessable Content」）",
+					example = "20", schema = @Schema(type = "string"))
 			@RequestParam(value = "pageSize", required = false) String pageSize,
+			@Parameter(description = "作品名模糊筛选（可选；trim 后空白视为不传；仅 keyword 为空时生效；LIKE 通配符不转义）",
+					example = "现代客厅", schema = @Schema(type = "string"))
 			@RequestParam(value = "design_name", required = false) String designName,
+			@Parameter(description = "作品 ID 精确筛选（可选；trim；仅 keyword 为空时生效）",
+					example = "design-1", schema = @Schema(type = "string"))
 			@RequestParam(value = "design_id", required = false) String designId,
+			@Parameter(description = "关键词（可选；非空即优先：design_name OR design_id LIKE %keyword%，忽略 design_name/design_id；未 trim，纯空格也触发）",
+					example = "客厅", schema = @Schema(type = "string"))
 			@RequestParam(value = "keyword", required = false) String keyword) {
 		Map<String, Object> inner =
 				kujialeDesignerWorksListService.list(page, pageSize, designName, designId, keyword);
