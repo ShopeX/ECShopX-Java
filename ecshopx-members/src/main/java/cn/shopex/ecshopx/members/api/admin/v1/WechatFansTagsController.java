@@ -33,6 +33,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsBatchSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsBatchSetBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsBatchSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateSuccessEnvelopeDoc;
@@ -673,10 +676,125 @@ public class WechatFansTagsController {
 				.body(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "批量打标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "company_id null/非数字/≤0 → 嵌入 411「company_id不能为空！」；authorizer_appid 空 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体 2 键：openIds（**必填**，逗号分隔 open_id；null/false/0/空串/\"0\"/拆分后空 → 嵌入 411「用户标识必填」）、"
+							+ "tagIds（可选，逗号分隔标签 ID；空 → 单用户清空标签；非数字元素 → 嵌入 411「标签参数格式错误」）。"
+							+ "**短路：单 openId 且三元组（openId+company+appid 可空探测）无粉丝行 → 直接返回 {status:true}**（不校验 appid、不调微信）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "UPDATE 0 行 → 422「满足条件的用户不存在」。"
+							+ "副作用（@Transactional）：单用户微信 diff untag/tag + 重建 wechatfans_bind_wechattag + UPDATE wechat_fans.tagids；"
+							+ "多用户逐 tag 微信 tagUsers + subscribed=true 粉丝合并 old+new 标签重建 binds + UPDATE tagids。"
+							+ "@Activated(wxTags.batchSet) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxTags.batchSet",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "批量打标签请求体（openIds 必填；tagIds 可选逗号串）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFansTagsBatchSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"openIds\":\"oABC,oDEF\",\"tagIds\":\"100,101\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（含单用户粉丝不存在短路）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（用户标识必填 / 标签参数格式错误 / company_id不能为空！）、"
+								+ "400（当前账号未绑定公众号或小程序，请先授权绑定）、422（满足条件的用户不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansTagsBatchSetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansTagsBatchSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "打标签成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-openids",
+											summary = "openIds 无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"用户标识必填\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxTags.batchSet】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信 API 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxTags.batchSet")
 	@PatchMapping(value = "/tag/batchSet", name = "批量打标签", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> batchSetUserTags(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
