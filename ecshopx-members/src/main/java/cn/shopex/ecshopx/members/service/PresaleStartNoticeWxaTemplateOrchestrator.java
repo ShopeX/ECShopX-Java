@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.members.service;
 
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeScheduleReadPort;
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
 import cn.shopex.ecshopx.common.port.members.PresaleStartNoticeWxaSubscribeSendPort;
 import cn.shopex.ecshopx.members.domain.SubscribeNotice;
@@ -26,6 +27,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -45,6 +47,7 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 	static final String NOTICE_TEXT = "您预约的商品即将发售～～";
 
 	private final PresaleStartNoticeMatchService matchService;
+	private final PresaleStartNoticeScheduleReadPort scheduleReadPort;
 	private final PresaleSubscribeGoodsPort presaleSubscribeGoodsPort;
 	private final PresaleStartNoticeWxaSubscribeSendPort sendPort;
 	private final WeappAuthorizerAppidRepository weappAuthorizerAppidRepository;
@@ -53,12 +56,14 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 
 	public PresaleStartNoticeWxaTemplateOrchestrator(
 			PresaleStartNoticeMatchService matchService,
+			PresaleStartNoticeScheduleReadPort scheduleReadPort,
 			PresaleSubscribeGoodsPort presaleSubscribeGoodsPort,
 			PresaleStartNoticeWxaSubscribeSendPort sendPort,
 			WeappAuthorizerAppidRepository weappAuthorizerAppidRepository,
 			@Qualifier("sharedStringRedisTemplate") StringRedisTemplate sharedStringRedisTemplate,
 			ObjectMapper objectMapper) {
 		this.matchService = matchService;
+		this.scheduleReadPort = scheduleReadPort;
 		this.presaleSubscribeGoodsPort = presaleSubscribeGoodsPort;
 		this.sendPort = sendPort;
 		this.weappAuthorizerAppidRepository = weappAuthorizerAppidRepository;
@@ -66,15 +71,32 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 		this.objectMapper = objectMapper;
 	}
 
-	public void dispatchIfApplicable(long companyId, long goodsId) {
+	/**
+	 * @param targetEpochSeconds 投递延迟任务时的开售秒（payload {@code target_epoch}），须与当前预售配置一致
+	 */
+	public void dispatchIfApplicable(long companyId, long goodsId, long targetEpochSeconds) {
 		try {
 			if (companyId <= 0L || goodsId <= 0L) {
 				return;
 			}
-			List<SubscribeNotice> pending = matchService.listPending(companyId, goodsId, "wechat");
-			if (pending.isEmpty()) {
+			if (!isScheduleApplicable(companyId, goodsId, targetEpochSeconds)) {
 				return;
 			}
+			List<SubscribeNotice> pending = matchService.listPending(companyId, goodsId, "wechat");
+			if (pending.isEmpty()) {
+				log.info(
+						"[presaleStartNotice] no pending subscribers companyId={} goodsId={} targetEpoch={}",
+						companyId,
+						goodsId,
+						targetEpochSeconds);
+				return;
+			}
+			log.info(
+					"[presaleStartNotice] dispatch start companyId={} goodsId={} targetEpoch={} pending={}",
+					companyId,
+					goodsId,
+					targetEpochSeconds,
+					pending.size());
 			String fallbackAppid =
 					weappAuthorizerAppidRepository.findAuthorizerAppid(companyId, TEMPLATE_YYKWEISHOP).orElse("");
 			String goodsName = presaleSubscribeGoodsPort.resolveGoodsName(companyId, goodsId, "zh-CN");
@@ -83,14 +105,20 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 			dataFields.put("item_name", displayName);
 			dataFields.put("notice", NOTICE_TEXT);
 
+			int skippedNoOpenId = 0;
+			int skippedNoAppid = 0;
+			int sendInvoked = 0;
+			int sendDelivered = 0;
 			for (SubscribeNotice row : pending) {
 				if (!PresaleStartNoticeMatchService.hasOpenId(row)) {
+					skippedNoOpenId++;
 					continue;
 				}
 				String redisKey =
 						PresaleStartNoticeSubscribeRedisKeys.hashKey("wechat", companyId, goodsId);
 				String appid = resolveAppid(redisKey, row.getUserId(), fallbackAppid);
 				if (!StringUtils.hasText(appid)) {
+					skippedNoAppid++;
 					continue;
 				}
 				Map<String, Object> send = new LinkedHashMap<>();
@@ -100,12 +128,54 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 				send.put("openid", row.getOpenId().trim());
 				send.put("data", dataFields);
 				send.put("page_query_str", "goods_id=" + goodsId);
-				sendPort.send(send, true);
+				sendInvoked++;
+				if (sendPort.send(send, true)) {
+					sendDelivered++;
+				}
 			}
+			log.info(
+					"[presaleStartNotice] dispatch done companyId={} goodsId={} targetEpoch={} pending={} sendInvoked={} sendDelivered={} skippedNoOpenId={} skippedNoAppid={}",
+					companyId,
+					goodsId,
+					targetEpochSeconds,
+					pending.size(),
+					sendInvoked,
+					sendDelivered,
+					skippedNoOpenId,
+					skippedNoAppid);
 			matchService.markSuccess(companyId, goodsId);
 		} catch (RuntimeException e) {
-			log.debug("presaleStartNotice wxa send skipped: {}", e.toString());
+			log.warn("[presaleStartNotice] dispatch failed: {}", e.toString(), e);
 		}
+	}
+
+	private boolean isScheduleApplicable(long companyId, long goodsId, long targetEpochSeconds) {
+		if (targetEpochSeconds <= 0L) {
+			log.info(
+					"[presaleStartNotice] skipped reason=missing_target_epoch companyId={} goodsId={}",
+					companyId,
+					goodsId);
+			return false;
+		}
+		OptionalInt current = scheduleReadPort.resolveScheduledSaleStartEpoch(companyId, goodsId);
+		if (current.isEmpty()) {
+			log.info(
+					"[presaleStartNotice] skipped reason=presale_disabled_or_not_running companyId={} goodsId={} targetEpoch={}",
+					companyId,
+					goodsId,
+					targetEpochSeconds);
+			return false;
+		}
+		if (current.getAsInt() != targetEpochSeconds) {
+			log.info(
+					"[presaleStartNotice] skipped reason=stale_schedule companyId={} goodsId={} targetEpoch={} currentSaleStart={}",
+					companyId,
+					goodsId,
+					targetEpochSeconds,
+					current.getAsInt());
+			return false;
+		}
+		return true;
 	}
 
 	private String resolveAppid(String redisKey, Long userId, String fallbackAppid) {

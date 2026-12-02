@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.goods.PresaleStartNoticeScheduleReadPort;
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
 import cn.shopex.ecshopx.common.port.members.PresaleStartNoticeWxaSubscribeSendPort;
 import cn.shopex.ecshopx.members.domain.SubscribeNotice;
@@ -14,6 +15,7 @@ import cn.shopex.ecshopx.wechat.repository.WeappAuthorizerAppidRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +29,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 class PresaleStartNoticeWxaTemplateOrchestratorTest {
 
 	@Mock private PresaleStartNoticeMatchService matchService;
+	@Mock private PresaleStartNoticeScheduleReadPort scheduleReadPort;
 	@Mock private PresaleSubscribeGoodsPort presaleSubscribeGoodsPort;
 	@Mock private PresaleStartNoticeWxaSubscribeSendPort sendPort;
 	@Mock private WeappAuthorizerAppidRepository weappAuthorizerAppidRepository;
@@ -39,7 +42,23 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 	@Test
 	@DisplayName("goodsId<=0 skips")
 	void skipsWhenInvalidGoods() {
-		orchestrator.dispatchIfApplicable(1L, 0L);
+		orchestrator.dispatchIfApplicable(1L, 0L, 1_700_000_000L);
+		verifyNoInteractions(matchService, sendPort);
+	}
+
+	@Test
+	@DisplayName("stale target_epoch skips send")
+	void skipsWhenStaleTarget() {
+		when(scheduleReadPort.resolveScheduledSaleStartEpoch(1L, 88L)).thenReturn(OptionalInt.of(2_000));
+		orchestrator.dispatchIfApplicable(1L, 88L, 1_000);
+		verifyNoInteractions(matchService, sendPort);
+	}
+
+	@Test
+	@DisplayName("disabled presale skips send")
+	void skipsWhenPresaleOff() {
+		when(scheduleReadPort.resolveScheduledSaleStartEpoch(1L, 88L)).thenReturn(OptionalInt.empty());
+		orchestrator.dispatchIfApplicable(1L, 88L, 1_000);
 		verifyNoInteractions(matchService, sendPort);
 	}
 
@@ -49,14 +68,17 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 		SubscribeNotice row = new SubscribeNotice();
 		row.setOpenId("oid");
 		row.setUserId(9L);
+		long saleStart = 1_765_000_000L;
+		when(scheduleReadPort.resolveScheduledSaleStartEpoch(1L, 88L)).thenReturn(OptionalInt.of((int) saleStart));
 		when(matchService.listPending(1L, 88L, "wechat")).thenReturn(List.of(row));
 		when(weappAuthorizerAppidRepository.findAuthorizerAppid(1L, "yykweishop"))
 				.thenReturn(Optional.of("wxapp"));
 		when(presaleSubscribeGoodsPort.resolveGoodsName(1L, 88L, "zh-CN")).thenReturn("预售商品");
 		when(sharedStringRedisTemplate.opsForHash()).thenReturn(hashOperations);
 		when(hashOperations.get(any(), eq("9"))).thenReturn(null);
+		when(sendPort.send(any(), eq(true))).thenReturn(true);
 
-		orchestrator.dispatchIfApplicable(1L, 88L);
+		orchestrator.dispatchIfApplicable(1L, 88L, saleStart);
 
 		verify(sendPort)
 				.send(

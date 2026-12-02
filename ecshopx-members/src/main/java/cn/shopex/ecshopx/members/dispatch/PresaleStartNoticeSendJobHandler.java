@@ -39,8 +39,14 @@ public class PresaleStartNoticeSendJobHandler implements DispatchHandler {
 	public void handle(Map<String, Object> payload) {
 		long companyId = extractLong(payload.get("company_id"));
 		long goodsId = extractLong(payload.get("goods_id"));
+		long targetEpoch = extractTargetEpoch(payload.get("target_epoch"));
+		log.info(
+				"[presale-start-notice] job consumed companyId={} goodsId={} targetEpoch={}",
+				companyId,
+				goodsId,
+				targetEpoch);
 		try {
-			orchestrator.dispatchIfApplicable(companyId, goodsId);
+			orchestrator.dispatchIfApplicable(companyId, goodsId, targetEpoch);
 		} catch (RuntimeException e) {
 			log.warn(
 					"[presale-start-notice] send failed companyId={} goodsId={}", companyId, goodsId, e);
@@ -53,5 +59,23 @@ public class PresaleStartNoticeSendJobHandler implements DispatchHandler {
 			return n.longValue();
 		}
 		return Long.parseLong(String.valueOf(raw).trim());
+	}
+
+	private static long extractTargetEpoch(Object raw) {
+		if (raw == null) {
+			return 0L;
+		}
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		String text = String.valueOf(raw).trim();
+		if (text.isEmpty()) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(text);
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 }

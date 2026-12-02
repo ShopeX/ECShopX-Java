@@ -32,7 +32,7 @@ public class PresaleStartNoticeWxaSubscribeSendAdapter implements PresaleStartNo
 	}
 
 	@Override
-	public void send(Map<String, Object> wxopenTemplatePayload, boolean forceFire) {
-		wxaTemplateMsgActivityRemindSendService.send(wxopenTemplatePayload, forceFire);
+	public boolean send(Map<String, Object> wxopenTemplatePayload, boolean forceFire) {
+		return wxaTemplateMsgActivityRemindSendService.sendPresaleStartNotice(wxopenTemplatePayload, forceFire);
 	}
 }

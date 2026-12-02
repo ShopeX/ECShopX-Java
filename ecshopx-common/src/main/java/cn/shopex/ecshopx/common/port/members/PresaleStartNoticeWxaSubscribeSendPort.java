@@ -21,5 +21,8 @@ import java.util.Map;
 /** Sends we-app subscribe payloads for presaleStartNotice (ECX-11314). */
 public interface PresaleStartNoticeWxaSubscribeSendPort {
 
-	void send(Map<String, Object> wxopenTemplatePayload, boolean forceFire);
+	/**
+	 * @return {@code true} 表示已调用微信且 errcode=0；校验跳过或微信失败为 {@code false}
+	 */
+	boolean send(Map<String, Object> wxopenTemplatePayload, boolean forceFire);
 }

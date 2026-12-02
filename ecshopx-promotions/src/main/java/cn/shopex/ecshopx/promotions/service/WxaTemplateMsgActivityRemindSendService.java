@@ -76,10 +76,27 @@ public class WxaTemplateMsgActivityRemindSendService {
 	 * @return {@code true} when finished without throwing (including validation skips and downstream failures),
 	 *         mirroring tolerant behaviour of the legacy notifier.
 	 */
+	/** 预售开售通知专用：返回是否成功送达微信（errcode=0）。 */
+	public boolean sendPresaleStartNotice(Map<String, Object> wxopenTemplatePayload, boolean forceFire) {
+		return deliverSubscribeMessage(wxopenTemplatePayload, forceFire, true);
+	}
+
 	public boolean send(Map<String, Object> wxopenTemplatePayload, boolean forceFire) {
+		deliverSubscribeMessage(wxopenTemplatePayload, forceFire, false);
+		return true;
+	}
+
+	/**
+	 * @param auditPresaleStartNotice 为 true 时写 {@code [presaleStartNotice]} WARN，并按送达结果返回 boolean
+	 */
+	private boolean deliverSubscribeMessage(
+			Map<String, Object> wxopenTemplatePayload, boolean forceFire, boolean auditPresaleStartNotice) {
 		try {
 			if (!validateRequired(wxopenTemplatePayload)) {
-				return true;
+				if (auditPresaleStartNotice) {
+					logPresaleStartNoticeSkip(wxopenTemplatePayload, "invalid_payload");
+				}
+				return false;
 			}
 			long companyId = extractLong(wxopenTemplatePayload.get("company_id"));
 			String scenesName = String.valueOf(wxopenTemplatePayload.get("scenes_name")).trim();
@@ -91,7 +108,10 @@ public class WxaTemplateMsgActivityRemindSendService {
 					.eq(Weapp::getAuthorizerAppid, authorizerAppid)
 					.last("LIMIT 1"));
 			if (weapp == null || !StringUtils.hasText(weapp.getTemplateName())) {
-				return true;
+				if (auditPresaleStartNotice) {
+					logPresaleStartNoticeSkip(wxopenTemplatePayload, "weapp_or_template_name_missing");
+				}
+				return auditPresaleStartNotice ? false : true;
 			}
 			String templateName = weapp.getTemplateName().trim();
 
@@ -104,23 +124,32 @@ public class WxaTemplateMsgActivityRemindSendService {
 			if (notice == null
 					|| !Boolean.TRUE.equals(notice.getIsOpen())
 					|| !StringUtils.hasText(notice.getTemplateId())) {
-				return true;
+				if (auditPresaleStartNotice) {
+					logPresaleStartNoticeSkip(wxopenTemplatePayload, "notice_template_unavailable");
+				}
+				return auditPresaleStartNotice ? false : true;
 			}
 
 			int delayMinutes = delayMinutesFromSendTimeDesc(notice.getSendTimeDesc());
 			if (!forceFire && delayMinutes > 0) {
 				Map<String, Object> biz = new LinkedHashMap<>(wxopenTemplatePayload);
 				wxopenTemplateSendDispatchPublisher.publish(biz, true, Duration.ofMinutes(delayMinutes));
-				return true;
+				return auditPresaleStartNotice ? false : true;
 			}
 
 			if (!checkSendAllowed(wxopenTemplatePayload, scenesName)) {
-				return true;
+				if (auditPresaleStartNotice) {
+					logPresaleStartNoticeSkip(wxopenTemplatePayload, "send_not_allowed");
+				}
+				return auditPresaleStartNotice ? false : true;
 			}
 
 			List<Map<String, String>> contentRows = resolveContentRows(notice, scenesName);
 			if (contentRows.isEmpty()) {
-				return true;
+				if (auditPresaleStartNotice) {
+					logPresaleStartNoticeSkip(wxopenTemplatePayload, "content_rows_empty");
+				}
+				return auditPresaleStartNotice ? false : true;
 			}
 
 			@SuppressWarnings("unchecked")
@@ -135,17 +164,56 @@ public class WxaTemplateMsgActivityRemindSendService {
 				page = pageBase + "?" + String.valueOf(pageQueryStr).trim();
 			}
 
-			postSubscribeSend(
-					authorizerAppid,
-					openid,
-					notice.getTemplateId().trim(),
-					page,
-					subscribeData);
-			return true;
+			boolean delivered =
+					postSubscribeSend(
+							authorizerAppid,
+							openid,
+							notice.getTemplateId().trim(),
+							page,
+							subscribeData,
+							auditPresaleStartNotice);
+			return auditPresaleStartNotice ? delivered : true;
 		} catch (RuntimeException e) {
+			if (auditPresaleStartNotice) {
+				log.warn(
+						"[presaleStartNotice] send failed companyId={} goodsId={} openidPrefix={} error={}",
+						wxopenTemplatePayload.get("company_id"),
+						goodsIdFromPageQuery(wxopenTemplatePayload.get("page_query_str")),
+						openIdPrefix(stringVal(wxopenTemplatePayload.get("openid"))),
+						e.toString());
+				return false;
+			}
 			log.debug("wxa activity remind subscribe send skipped: {}", e.toString());
 			return true;
 		}
+	}
+
+	private static void logPresaleStartNoticeSkip(Map<String, Object> payload, String reason) {
+		log.warn(
+				"[presaleStartNotice] send skipped reason={} companyId={} goodsId={} openidPrefix={}",
+				reason,
+				payload.get("company_id"),
+				goodsIdFromPageQuery(payload.get("page_query_str")),
+				openIdPrefix(stringVal(payload.get("openid"))));
+	}
+
+	private static String goodsIdFromPageQuery(Object pageQueryStr) {
+		if (pageQueryStr == null) {
+			return "";
+		}
+		String raw = String.valueOf(pageQueryStr).trim();
+		if (raw.startsWith("goods_id=")) {
+			return raw.substring("goods_id=".length());
+		}
+		return raw;
+	}
+
+	private static String openIdPrefix(String openid) {
+		if (!StringUtils.hasText(openid)) {
+			return "";
+		}
+		String trimmed = openid.trim();
+		return trimmed.length() <= 8 ? trimmed : trimmed.substring(0, 8);
 	}
 
 	private static boolean validateRequired(Map<String, Object> payload) {
@@ -322,12 +390,16 @@ public class WxaTemplateMsgActivityRemindSendService {
 		return 0;
 	}
 
-	private void postSubscribeSend(
+	/**
+	 * @return {@code true} 当微信返回 errcode=0
+	 */
+	private boolean postSubscribeSend(
 			String authorizerAppid,
 			String touser,
 			String priTemplateId,
 			String page,
-			Map<String, Map<String, String>> data) {
+			Map<String, Map<String, String>> data,
+			boolean auditPresaleStartNotice) {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("touser", touser);
 		body.put("template_id", priTemplateId);
@@ -347,18 +419,36 @@ public class WxaTemplateMsgActivityRemindSendService {
 							.ma(authorizerAppid)
 							.post(cn.binarywang.wx.miniapp.constant.WxMaApiUrlConstants.Subscribe.SUBSCRIBE_MSG_SEND_URL, json);
 			if (raw == null || raw.isEmpty()) {
-				return;
+				return false;
 			}
 			JsonNode root = objectMapper.readTree(raw);
 			int code = root.path("errcode").asInt(0);
 			if (code != 0) {
-				log.debug(
-						"wxa subscribe send returned errcode={} errmsg={}",
-						code,
-						root.path("errmsg").asText(""));
+				String errmsg = root.path("errmsg").asText("");
+				if (auditPresaleStartNotice) {
+					log.warn(
+							"[presaleStartNotice] wxa errcode={} errmsg={} appid={} openidPrefix={}",
+							code,
+							errmsg,
+							authorizerAppid,
+							openIdPrefix(touser));
+				} else {
+					log.debug("wxa subscribe send returned errcode={} errmsg={}", code, errmsg);
+				}
+				return false;
 			}
+			return true;
 		} catch (Exception e) {
-			log.debug("wxa subscribe send failed: {}", e.toString());
+			if (auditPresaleStartNotice) {
+				log.warn(
+						"[presaleStartNotice] wxa call failed appid={} openidPrefix={} error={}",
+						authorizerAppid,
+						openIdPrefix(touser),
+						e.toString());
+			} else {
+				log.debug("wxa subscribe send failed: {}", e.toString());
+			}
+			return false;
 		}
 	}
 
