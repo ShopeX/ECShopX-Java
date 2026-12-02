@@ -28,11 +28,27 @@ import cn.shopex.ecshopx.common.dispatch.SyncWechatTagsDispatchPublisher;
 import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.WechatFansTagsBatchSetService;
 import cn.shopex.ecshopx.members.service.WechatFansTagsCreateService;
 import cn.shopex.ecshopx.members.service.WechatFansTagsDeleteService;
 import cn.shopex.ecshopx.members.service.WechatFansTagsListService;
 import cn.shopex.ecshopx.members.service.WechatFansTagsUpdateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -57,6 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信标签", description = "微信粉丝标签创建/更新/删除/列表/同步/批量打标签（members wechat tags）")
 @RestController("membersAdminV1WechatFansTags")
 @RequestMapping("/api/v1/wechat")
 public class WechatFansTagsController {
@@ -262,9 +279,116 @@ public class WechatFansTagsController {
 		}
 	}
 
+	@Operation(
+			summary = "删除微信标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "company_id null/非数字/≤0 → 嵌入 411「company_id不能为空！」；authorizer_appid 空 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」。"
+							+ "query 参数 tag_id（LeadingNumberParser 前导数字；**0/1/2 → 嵌入 411「不能修改0/1/2这三个系统默认保留的标签」**；非数字 → 0 同 411）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 tag_id（long 回显）。"
+							+ "本地标签查无 → 422「tag_id={id}的微信标签不存在」；delete ≤0/异常 → 422「删除标签失败」；"
+							+ "微信接口解析失败 → 422「微信接口返回无法解析」；errcode≠0 → 422 errmsg 或「微信删除标签失败」。"
+							+ "副作用：**微信 API 删标签（第三方写，先行）** + TransactionTemplate DELETE wechat_tags + wechatfans_bind_wechattag。"
+							+ "@Activated(wxTags.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxTags.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 tag_id。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（不能修改0/1/2这三个系统默认保留的标签 / company_id不能为空！）、"
+								+ "400（当前账号未绑定公众号或小程序，请先授权绑定）、422（tag_id={id}的微信标签不存在 / 删除标签失败 / 微信接口返回无法解析 / 微信 errmsg）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansTagsDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansTagsDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data tag_id 回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":100}}"),
+									@ExampleObject(
+											name = "fail-reserved",
+											summary = "系统保留标签 0/1/2（嵌入 411）",
+											value = "{\"data\":{\"message\":\"不能修改0/1/2这三个系统默认保留的标签\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "本地标签查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"tag_id=100的微信标签不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxTags.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "tag_id", required = true,
+			description = "微信标签 ID（LeadingNumberParser 前导数字；0/1/2 → 嵌入 411 系统保留标签；非数字 → 0 同 411）",
+			schema = @Schema(type = "string"), example = "100")
 	@Activated(routeAlias = "wxTags.delete")
 	@DeleteMapping(value = "/tag", name = "删除微信标签", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> wxtagDelete(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> wxtagDelete(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		Object rawTagId = merged.get("tag_id");
 		String tagIdText = rawTagId == null ? "" : String.valueOf(rawTagId).trim();
