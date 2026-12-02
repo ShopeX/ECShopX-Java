@@ -58,6 +58,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsUpdateBizFailEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsUpdatePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsearchActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsearchBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsearchPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsearchSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.ItemsTagsCreateService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsDeleteService;
 import cn.shopex.ecshopx.goods.service.ItemsTagsQueryService;
@@ -1205,9 +1209,121 @@ public class ItemsTagsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "按标签查商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "本 Controller 无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。仅 query 入参（GET，无 body）。"
+							+ "tag_id 多值/逗号分隔；逐值 trim：空白/\"0\"/非数字/≤0 跳过（不报错）。"
+							+ "**早退**：tag_id 缺省/空/全无效 → data=[]（此时不读 JWT company_id，company_id 缺失亦成功）。"
+							+ "存在有效 tag_id 时：company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）；"
+							+ "items_rel_tags 按 company_id+tag_id eq/in 查询，item_id 升序去重（null 跳过），逐 ID 字符串化返回。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
+							+ "@Activated(goods.tagsearch) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:商品 ID 字符串数组}**（无命中 []）。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "goods.tagsearch",
+			parameters = {
+				@Parameter(name = "tag_id", in = ParameterIn.QUERY, description = "标签 ID（可选；多值/逗号分隔；trim 后空白/0/非数字/≤0 跳过；缺省/全无效 → data=[]）", example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=商品 ID 字符串数组（升序去重；无命中/标签全无效 []）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsearchSuccessEnvelopeDoc.class,
+													GoodsTagsearchBizFailEnvelopeDoc.class,
+													GoodsTagsearchActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有命中（商品 ID 字符串数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[\"101\",\"102\"]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "tag_id 缺省/全无效或无关联商品",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-company",
+											summary = "JWT company_id 缺失/非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tagsearch】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，无 Dingo 包装 → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsearchPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tagsearch")
 	@GetMapping(value = "/tagsearch", name = "按标签查商品")
-	public ResponseEntity<ApiResult<List<String>>> getItemIdsByTagids(HttpServletRequest request,
+	public ResponseEntity<ApiResult<List<String>>> getItemIdsByTagids(
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "tag_id", required = false) List<String> tagIdParams) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
