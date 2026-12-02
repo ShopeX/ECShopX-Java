@@ -23,6 +23,16 @@ public class McpProperties {
 
 	private Dcr dcr = new Dcr();
 
+	private User user = new User();
+
+	@Data
+	public static class User {
+
+		private String path = "/api/mcp-user";
+
+		private String authorizeUrl = "";
+	}
+
 	@Data
 	public static class Dcr {
 

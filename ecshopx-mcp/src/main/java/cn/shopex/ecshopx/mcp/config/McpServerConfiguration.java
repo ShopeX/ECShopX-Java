@@ -15,6 +15,7 @@ import org.springframework.ai.tool.StaticToolCallbackProvider;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import cn.shopex.ecshopx.mcp.auth.McpBearerAuthFilter;
+import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -30,6 +31,12 @@ import java.util.List;
 @Configuration
 @EnableConfigurationProperties(McpProperties.class)
 public class McpServerConfiguration {
+
+	@Bean
+	@ConditionalOnMissingBean
+	UserAuthUrlBuilder userAuthUrlBuilder(McpProperties properties) {
+		return new UserAuthUrlBuilder(properties);
+	}
 
 	@Bean
 	@ConditionalOnMissingBean
