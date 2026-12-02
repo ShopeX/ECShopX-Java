@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsCompanyActivatedF
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsCompanyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsCompanyPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsCompanySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsDistributorActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayStatisticsDistributorSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.statistics.HfpayCompanyStatisticsFacadeService;
 import cn.shopex.ecshopx.hfpay.service.statistics.HfpayDistributorDayTotalStatisticsService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -82,6 +84,139 @@ public class HfpayStatisticsController {
 		this.hfpayTradeRecordExportFileJobDispatchPublisher = hfpayTradeRecordExportFileJobDispatchPublisher;
 	}
 
+	@Operation(
+			summary = "店铺分账交易统计",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "仅 query 入参（GET，无 body）。**start_date/end_date/order_id/page/page_size 仅兼容接收，不参与查询**（方法 @SuppressWarnings(\"unused\")）；"
+							+ "distributor_id/page/page_size 仍经 Spring 数值绑定（非数字/越界 → 真实 400「参数类型错误: {name}」）。"
+							+ "distributor_id 可选（Integer；0/null → totle 5 键全 \"0.00\"）。"
+							+ "**data 恒 2 键 totle/list（注意拼写 totle）**：totle 为店铺汇总 5 键元字符串（income/refund/withdrawal_balance/unsettled_funds/settlement_funds；"
+							+ "最新店铺日统计 + 当日分账后订单指标合成；withdrawal_balance 调汇付 qry001，需入驻行 status=3 且 apply_type 1/2、user_cust_id+acct_id 非空，否则 \"0.00\"）；"
+							+ "**list 恒 {total_count:0,data:[]}**（固定空包装，本端点不返回明细行）。"
+							+ "本方法不抛 BadRequest/Resource，无包装 422 业务失败形态；**ecshopx-hfpay 无包级 ExceptionAdvice**，"
+							+ "@Activated(hfpay.statistics.distributor) 失败 → GlobalExceptionHandler 类级 Dingo(resource=DINGO) 分支包装为 HTTP 200 {data:{message,status_code:500,code}}"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{totle,list}}**。只读 + 汇付余额第三方查询，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "hfpay.statistics.distributor",
+			parameters = {
+				@Parameter(name = "start_date", in = ParameterIn.QUERY, description = "起始日期（可选；**仅兼容接收，不参与查询**）"),
+				@Parameter(name = "end_date", in = ParameterIn.QUERY, description = "结束日期（可选；**仅兼容接收，不参与查询**）"),
+				@Parameter(name = "order_id", in = ParameterIn.QUERY, description = "订单号（可选；**仅兼容接收，不参与查询**）"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；Integer 绑定，非数字/越界 → 真实 400；0/null → totle 全 \"0.00\"）", example = "1"),
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（可选，缺省 1；int 绑定，非数字 → 真实 400；**仅兼容接收，不参与查询**）"),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY, description = "每页条数（可选，缺省 20；int 绑定，非数字 → 真实 400；**仅兼容接收，不参与查询**）")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={totle,list}（list 恒空包装，见 HfpayStatisticsDistributorSuccessEnvelope）；"
+								+ "@Activated 失败（类级 Dingo 包装）→ {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayStatisticsDistributorSuccessEnvelopeDoc.class,
+													HfpayStatisticsDistributorActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "指定店铺汇总（list 恒空）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"totle\":{\"income\":\"100.00\",\"refund\":\"10.00\","
+															+ "\"withdrawal_balance\":\"500.00\",\"unsettled_funds\":\"20.00\",\"settlement_funds\":\"80.00\"},"
+															+ "\"list\":{\"total_count\":0,\"data\":[]}}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "distributor_id 缺省/0（totle 全 0.00）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"totle\":{\"income\":\"0.00\",\"refund\":\"0.00\","
+															+ "\"withdrawal_balance\":\"0.00\",\"unsettled_funds\":\"0.00\",\"settlement_funds\":\"0.00\"},"
+															+ "\"list\":{\"total_count\":0,\"data\":[]}}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.statistics.distributor】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（无 Dingo 包装）：标准 ApiResult（无 data）——query distributor_id/page/page_size 非数字/越界"
+								+ "（MethodArgumentTypeMismatchException，先于方法体执行）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = HfpayStatisticsCompanyPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.statistics.distributor")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -91,7 +226,7 @@ public class HfpayStatisticsController {
 	@GetMapping(value = "/hfpay/statistics/distributor", name = "店铺分账交易统计")
 	@SuppressWarnings("unused")
 	public ResponseEntity<ApiResult<Map<String, Object>>> distributor(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "start_date", required = false) String startDate,
 			@RequestParam(value = "end_date", required = false) String endDate,
 			@RequestParam(value = "order_id", required = false) String orderId,
