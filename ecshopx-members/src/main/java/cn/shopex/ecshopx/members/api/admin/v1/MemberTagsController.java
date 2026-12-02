@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelActivatedFailEn
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberRelTagSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListRowDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberTagListSuccessEnvelopeDoc;
@@ -111,10 +114,136 @@ public class MemberTagsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "新增会员标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（readCompanyAndDistributorFromJwt：jwt 缺失/空 或 company_id 缺失/≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "入库字段：tag_name（**必填**，trim 非空否则 422「标签名称不能为空」；重复 → 422「标签名称不能重复」）、"
+							+ "tag_color（缺省 #ff1939）、font_color（缺省 #ffffff）、description（空白→null）、category_id（宽松 int 缺省 0）、"
+							+ "group_id（>0 绑定标签组，组不存在/非数字 → 422「标签组不存在或不属于当前公司」）、country_code（多语言语种）。"
+							+ "仅校验不入库：tag_kind/type（system → 422「系统标签不可编辑」）、tag_code/code（保留编码 → 同文案）；新建固定 manual。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为新建标签行（19 键，同列表行）。"
+							+ "插入失败/tagId 缺失 → 422「创建失败」（或 DB 具体原因）。"
+							+ "副作用（@Transactional）：INSERT members_tags + 多语言切片写入 + 可选 INSERT members_tag_group_rel。"
+							+ "@Activated(member.tag.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.tag.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "新增会员标签请求体（tag_name 必填；其余可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MemberTagCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"tag_name\":\"高价值\",\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\","
+																			+ "\"description\":\"高价值会员\",\"category_id\":0,\"group_id\":1,\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为新建标签行（19 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（标签名称不能为空 / 标签名称不能重复 /"
+								+ " 系统标签不可编辑 / 创建失败 / 标签组不存在或不属于当前公司）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberTagCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberTagCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（data 标签行 19 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":\"1\",\"company_id\":1,\"tag_name\":\"高价值\","
+															+ "\"description\":\"高价值会员\",\"tag_icon\":null,\"saleman_id\":0,\"tag_status\":\"online\",\"category_id\":0,"
+															+ "\"self_tag_count\":0,\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\",\"distributor_id\":0,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"source\":\"self\",\"wechat_tag_id\":null,"
+															+ "\"type\":\"manual\",\"code\":null,\"rule_version\":1}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "标签名称为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"标签名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "标签名称重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"标签名称不能重复\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.tag.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 readCompanyAndDistributorFromJwt 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "member.tag.add")
 	@PostMapping(value = "/tag", name = "新增会员标签", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createTags(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
