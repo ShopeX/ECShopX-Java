@@ -61,6 +61,11 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetBody
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardStoreUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardStoreUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardStoreUpdateBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardStoreUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardStoreUpdateValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
@@ -1296,10 +1301,149 @@ public class DiscountCardController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "修改卡券库存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 card_id/type/quantity 三键**；company_id 恒取 JWT。"
+							+ "**幂等空操作**：card_id null/空白/非整数/查无行 → 服务直接返回，仍成功 {status:true}。"
+							+ "type 必须 increase/reduce（trim；否则 BadRequest「type 仅支持 increase 或 reduce」）；"
+							+ "quantity 前置校验可解析 long 且 <0 → BadRequest「修改库存出错,请输入大于0的整数」，null/空白/非整数不拦截（服务层按 0）；"
+							+ "服务层取绝对值（Long.MIN_VALUE → BadRequest 同文案）；increase → 原库存+量；reduce → 原库存-量，结果 ≤ 已领取数时钳制为已领取数；"
+							+ "最终 >2147483647 → Resource「库存字段超出最大值」。"
+							+ "**BadRequest 经专属 DiscountCardControllerExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}（无 errors 键）**；"
+							+ "Resource 经 GlobalExceptionHandler 类级 Dingo(resource=DINGO) 包装为 HTTP 200 {data:{message,status_code:422}}；"
+							+ "@Activated(card.store) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：更新 kaquan_discount_cards.quantity；类级 @ShopLog 于非 GET 完成后写操作员日志；无异步/第三方调用。",
+			operationId = "card.store",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "修改卡券库存入参（@FlexibleBody；仅 card_id/type/quantity 被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DiscountCardStoreUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "increase",
+														summary = "增加库存 10",
+														value = "{\"card_id\":1,\"type\":\"increase\",\"quantity\":10}"),
+												@ExampleObject(
+														name = "reduce",
+														summary = "减少库存 5（低于已领取数时钳制）",
+														value = "{\"card_id\":1,\"type\":\"reduce\",\"quantity\":5}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:true}（含 card_id 缺失/非法/查无行的静默空操作）；"
+								+ "参数校验失败（专属 Advice）→ {data:{message:\"type 仅支持 increase 或 reduce\"/\"修改库存出错,请输入大于0的整数\",status_code:422}}；"
+								+ "库存超上限（全局 Dingo）→ {data:{message:\"库存字段超出最大值\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardStoreUpdateSuccessEnvelopeDoc.class,
+													DiscountCardStoreUpdateValidationFailDoc.class,
+													DiscountCardStoreUpdateBizFailEnvelopeDoc.class,
+													DiscountCardStoreUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（静默空操作亦此形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-type",
+											summary = "type 非法（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"type 仅支持 increase 或 reduce\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-negative",
+											summary = "quantity 负数（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"修改库存出错,请输入大于0的整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-stock-max",
+											summary = "调整后库存超 2147483647（包装 422）",
+											value = "{\"data\":{\"message\":\"库存字段超出最大值\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【card.store】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "card.store")
 	@PostMapping(value = "/discountcard/updatestore", name = "修改卡券库存")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateCardStore(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateCardStore(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
