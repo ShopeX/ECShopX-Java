@@ -58,4 +58,18 @@ class WxaTemplateMsgListServicePresaleSourceTypeTest {
 		WxaTemplateMsgListService service = new WxaTemplateMsgListService(wxaNoticeTemplateMapper);
 		assertThat(service.listTemplateIds(1L, "presale_order", "yykweishop")).isEmpty();
 	}
+
+	@Test
+	void resolveScenes_logisticsFull_excludesTailPayNotice() {
+		assertThat(WxaTemplateMsgListService.resolveScenes("logistics_order", "full"))
+				.doesNotContain("presaleTailPayNotice");
+		assertThat(WxaTemplateMsgListService.resolveScenes("logistics_order", null))
+				.doesNotContain("presaleTailPayNotice");
+	}
+
+	@Test
+	void resolveScenes_logisticsDeposit_includesTailPayNotice() {
+		assertThat(WxaTemplateMsgListService.resolveScenes("logistics_order", "deposit"))
+				.contains("presaleTailPayNotice");
+	}
 }

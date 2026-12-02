@@ -31,4 +31,12 @@ public interface WxaNewTmplListPort {
 	 * @param tempName   请求参数 temp_name，对应库 template_name
 	 */
 	List<String> listTemplateIds(long companyId, String sourceType, String tempName);
+
+	/**
+	 * @param presaleType 下单页预售：{@code deposit} 才含尾款通知模板；{@code full} 或其它不含（ECX-11315）
+	 */
+	default List<String> listTemplateIds(
+			long companyId, String sourceType, String tempName, String presaleType) {
+		return listTemplateIds(companyId, sourceType, tempName);
+	}
 }

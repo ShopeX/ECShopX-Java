@@ -34,13 +34,13 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 
 	static {
 		Map<String, List<String>> m = new LinkedHashMap<>();
-		// 下单页：支付成功/催付/发货 + 预售尾款通知（ECX-11315，与开售订阅分离）
+		// 下单页：支付成功/催付/发货（预售尾款订阅仅定金单且 presale_type=deposit 时追加，见 resolveScenes）
 		m.put(
 				"logistics_order",
-				List.of("paymentSucc", "payOrdersRemind", "orderDeliverySucc", "presaleTailPayNotice"));
+				List.of("paymentSucc", "payOrdersRemind", "orderDeliverySucc"));
 		m.put(
 				"ziti_order",
-				List.of("paymentSucc", "payOrdersRemind", "pickSuccess", "presaleTailPayNotice"));
+				List.of("paymentSucc", "payOrdersRemind", "pickSuccess"));
 		m.put("after_refund", List.of("aftersalesRefuse", "aftersalesSuccess"));
 		m.put(
 				"activity",
@@ -60,12 +60,20 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 		this.wxaNoticeTemplateMapper = wxaNoticeTemplateMapper;
 	}
 
+	private static final String SCENE_PRESALE_TAIL_PAY = "presaleTailPayNotice";
+
 	@Override
 	public List<String> listTemplateIds(long companyId, String sourceType, String tempName) {
+		return listTemplateIds(companyId, sourceType, tempName, null);
+	}
+
+	@Override
+	public List<String> listTemplateIds(
+			long companyId, String sourceType, String tempName, String presaleType) {
 		if (sourceType == null || tempName == null) {
 			return List.of();
 		}
-		List<String> scenes = SOURCE_TYPE_TO_SCENES.getOrDefault(sourceType, List.of());
+		List<String> scenes = resolveScenes(sourceType, presaleType);
 		if (scenes.isEmpty()) {
 			return List.of();
 		}
@@ -82,5 +90,28 @@ public class WxaTemplateMsgListService implements WxaNewTmplListPort {
 			result.add(row.getTemplateId());
 		}
 		return result;
+	}
+
+	static List<String> resolveScenes(String sourceType, String presaleType) {
+		List<String> base = SOURCE_TYPE_TO_SCENES.getOrDefault(sourceType, List.of());
+		if (base.isEmpty()) {
+			return base;
+		}
+		if (!"deposit".equals(normalizePresaleType(presaleType))) {
+			return base;
+		}
+		if (!"logistics_order".equals(sourceType) && !"ziti_order".equals(sourceType)) {
+			return base;
+		}
+		List<String> withTail = new ArrayList<>(base.size() + 1);
+		withTail.addAll(base);
+		if (!withTail.contains(SCENE_PRESALE_TAIL_PAY)) {
+			withTail.add(SCENE_PRESALE_TAIL_PAY);
+		}
+		return withTail;
+	}
+
+	private static String normalizePresaleType(String presaleType) {
+		return presaleType == null ? "" : presaleType.trim();
 	}
 }
