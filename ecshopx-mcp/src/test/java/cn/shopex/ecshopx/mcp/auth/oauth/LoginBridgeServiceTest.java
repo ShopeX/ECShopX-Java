@@ -84,11 +84,32 @@ class LoginBridgeServiceTest {
 	}
 
 	@Test
-	void rejectsNonOperatorIdentity() {
+	void memberLoginPostsToH5LoginAndReadsDataToken() throws Exception {
+		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
+		LoginBridgeService.LoginResult result = loginBridge.login(
+				TokenKind.MEMBER, Map.of("mobile", "13800000000", "password", "secret"));
+		assertTrue(result.success());
+		assertEquals("mem.jwt", result.jwt());
+		RecordedRequest req = server.takeRequest();
+		assertEquals("/api/v1/h5app/wxapp/login", req.getPath());
+	}
+
+	@Test
+	void memberRefreshReadsAuthorizationHeader() throws Exception {
+		server.enqueue(new MockResponse()
+				.setResponseCode(200)
+				.setHeader("Authorization", "Bearer mem.refreshed")
+				.setBody("{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true}}"));
+		var result = loginBridge.refresh(TokenKind.MEMBER, "mem.jwt");
+		assertTrue(result.success());
+		assertEquals("mem.refreshed", result.jwt());
+		assertEquals("/api/v1/h5app/wxapp/token/refresh", server.takeRequest().getPath());
+	}
+
+	@Test
+	void stillRejectsPosIdentity() {
 		assertThrows(IllegalArgumentException.class,
 				() -> loginBridge.login(TokenKind.POS, Map.of("employee_no", "E001", "password", "pwd")));
-		assertThrows(IllegalArgumentException.class,
-				() -> loginBridge.refresh(TokenKind.MEMBER, "mem.jwt"));
 		assertEquals(0, server.getRequestCount());
 	}
 

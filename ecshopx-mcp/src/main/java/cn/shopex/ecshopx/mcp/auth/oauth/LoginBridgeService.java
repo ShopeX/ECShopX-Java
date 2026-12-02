@@ -15,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Bridges MCP OAuth to admin Operator login/refresh only (ecshopx-admin scope).
+ * Bridges MCP OAuth login/refresh: Admin {@link TokenKind#OPERATOR}, User {@link TokenKind#MEMBER}.
  */
 @Service
 public class LoginBridgeService {
@@ -23,6 +23,10 @@ public class LoginBridgeService {
 	private static final String OPERATOR_LOGIN_PATH = "/api/v1/operator/login";
 
 	private static final String OPERATOR_REFRESH_PATH = "/api/v1/token/refresh";
+
+	private static final String MEMBER_LOGIN_PATH = "/api/v1/h5app/wxapp/login";
+
+	private static final String MEMBER_REFRESH_PATH = "/api/v1/h5app/wxapp/token/refresh";
 
 	private final ApiLoopbackClient loopbackClient;
 
@@ -34,32 +38,57 @@ public class LoginBridgeService {
 	}
 
 	public LoginResult login(TokenKind tokenKind, Map<String, String> credentials) {
-		requireOperator(tokenKind);
-		String body = buildOperatorLoginBody(credentials);
-		LoopbackResponse response = loopbackClient.execute(
-				new LoopbackRequest("POST", OPERATOR_LOGIN_PATH, null, null, body));
-		return parseLoginResponse(response);
+		if (tokenKind == TokenKind.OPERATOR) {
+			String body = buildOperatorLoginBody(credentials);
+			LoopbackResponse response = loopbackClient.execute(
+					new LoopbackRequest("POST", OPERATOR_LOGIN_PATH, null, null, body));
+			return parseLoginResponse(response);
+		}
+		if (tokenKind == TokenKind.MEMBER) {
+			String body = buildMemberLoginBody(credentials);
+			LoopbackResponse response = loopbackClient.execute(
+					new LoopbackRequest("POST", MEMBER_LOGIN_PATH, null, null, body));
+			return parseLoginResponse(response);
+		}
+		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
 	}
 
 	public RefreshResult refresh(TokenKind tokenKind, String bearerJwt) {
-		requireOperator(tokenKind);
 		if (!StringUtils.hasText(bearerJwt)) {
 			return RefreshResult.failure("refresh_token is empty");
 		}
 		Map<String, String> headers = Map.of(HttpHeaders.AUTHORIZATION, "Bearer " + bearerJwt.trim());
-		LoopbackResponse response = loopbackClient.execute(
-				new LoopbackRequest("GET", OPERATOR_REFRESH_PATH, null, headers, null));
-		return parseRefreshResponse(response);
+		if (tokenKind == TokenKind.OPERATOR) {
+			LoopbackResponse response = loopbackClient.execute(
+					new LoopbackRequest("GET", OPERATOR_REFRESH_PATH, null, headers, null));
+			return parseRefreshResponse(response);
+		}
+		if (tokenKind == TokenKind.MEMBER) {
+			LoopbackResponse response = loopbackClient.execute(
+					new LoopbackRequest("GET", MEMBER_REFRESH_PATH, null, headers, null));
+			return parseRefreshResponse(response);
+		}
+		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
 	}
 
 	static String refreshPath(TokenKind tokenKind) {
-		requireOperator(tokenKind);
-		return OPERATOR_REFRESH_PATH;
+		if (tokenKind == TokenKind.OPERATOR) {
+			return OPERATOR_REFRESH_PATH;
+		}
+		if (tokenKind == TokenKind.MEMBER) {
+			return MEMBER_REFRESH_PATH;
+		}
+		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
 	}
 
 	static String loginPath(TokenKind tokenKind) {
-		requireOperator(tokenKind);
-		return OPERATOR_LOGIN_PATH;
+		if (tokenKind == TokenKind.OPERATOR) {
+			return OPERATOR_LOGIN_PATH;
+		}
+		if (tokenKind == TokenKind.MEMBER) {
+			return MEMBER_LOGIN_PATH;
+		}
+		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
 	}
 
 	private String buildOperatorLoginBody(Map<String, String> credentials) {
@@ -76,9 +105,18 @@ public class LoginBridgeService {
 		}
 	}
 
-	private static void requireOperator(TokenKind tokenKind) {
-		if (tokenKind != TokenKind.OPERATOR) {
-			throw new IllegalArgumentException("ecshopx-admin MCP only supports OPERATOR identity");
+	private String buildMemberLoginBody(Map<String, String> credentials) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		putIfPresent(body, "mobile", credentials.get("mobile"));
+		putIfPresent(body, "username", credentials.get("username"));
+		putIfPresent(body, "password", credentials.get("password"));
+		putIfPresent(body, "auth_type", credentials.get("auth_type"));
+		putIfPresent(body, "user_type", credentials.get("user_type"));
+		try {
+			return objectMapper.writeValueAsString(body);
+		}
+		catch (JsonProcessingException ex) {
+			throw new IllegalArgumentException("unable to serialize login body", ex);
 		}
 	}
 
