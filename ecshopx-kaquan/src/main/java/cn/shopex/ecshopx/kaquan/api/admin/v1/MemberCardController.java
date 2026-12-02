@@ -38,6 +38,11 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardDefaultGradeEmptyEnve
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardDefaultGradeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGradeUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGradeUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGradeUpdateBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGradeUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardGradeUpdateValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardSetBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.MemberCardSetSuccessEnvelopeDoc;
@@ -371,11 +376,162 @@ public class MemberCardController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "更新会员卡等级",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 grade_info**（对象数组或 JSON 数组串；缺失/null → BadRequest「grade_info 无效」，非数组/非法 →「grade_info 格式无效」）；"
+							+ "query 参数 card_id 已声明但被忽略。company_id 恒取 JWT 覆盖每元素。"
+							+ "**全量替换语义**：未出现在 grade_info（按 grade_id）的既有等级被删除（删除目标不存在 → Resource「要删除的等级不存在或已变更」）；"
+							+ "元素含 grade_id → 更新（不存在/非本公司 →「要更新的等级不存在」），否则新建；写入后无有效 grade_id →「等级保存失败」。"
+							+ "privileges.discount 归一：数值且 ≠10 → 100-折扣×10 + discount_desc=原值；否则 discount=0、discount_desc=\"10\"。"
+							+ "**BadRequest/Resource 均经 GlobalExceptionHandler 类级 Dingo（badRequest=DINGO_422/resource=DINGO）包装为 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键；本控制器不在专属 Advice 范围）**；"
+							+ "@Activated(membercard.grade.add) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：membercard_grade 删除+逐条 insert/update；每等级同步多语言默认语言切片；"
+							+ "事务外重建券包 grade 触发绑定（voucher_package 非空时）并清空对应领取记录；类级 @ShopLog 写操作员日志。",
+			operationId = "membercard.grade.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新会员卡等级入参（@FlexibleBody；仅 grade_info 被读取；全量替换语义）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MemberCardGradeUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "grade-array",
+														summary = "对象数组（保留等级 1 + 新建银卡）",
+														value =
+																"{\"grade_info\":[{\"grade_id\":1,\"grade_name\":\"普通会员\","
+																		+ "\"default_grade\":true,\"promotion_condition\":{\"total_consumption\":0},"
+																		+ "\"privileges\":{\"discount\":10},\"voucher_package\":[1]},"
+																		+ "{\"grade_name\":\"银卡\",\"default_grade\":false,"
+																		+ "\"promotion_condition\":{\"total_consumption\":1000},"
+																		+ "\"privileges\":{\"discount\":9.5}}]}"),
+												@ExampleObject(
+														name = "grade-json-string",
+														summary = "JSON 数组串形态",
+														value =
+																"{\"grade_info\":\"[{\\\"grade_name\\\":\\\"金卡\\\",\\\"default_grade\\\":false}]\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:true}；"
+								+ "grade_info 校验失败 → {data:{message:\"grade_info 无效\"/\"grade_info 格式无效\",status_code:422}}；"
+								+ "业务失败 → {data:{message:\"要删除的等级不存在或已变更\"/\"要更新的等级不存在\"/\"等级保存失败\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberCardGradeUpdateSuccessEnvelopeDoc.class,
+													MemberCardGradeUpdateValidationFailDoc.class,
+													MemberCardGradeUpdateBizFailEnvelopeDoc.class,
+													MemberCardGradeUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全量替换成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-missing",
+											summary = "grade_info 缺失/null（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"grade_info 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-format",
+											summary = "grade_info 非数组/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"grade_info 格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-update-missing",
+											summary = "要更新的等级不存在（包装 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"要更新的等级不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-delete-missing",
+											summary = "要删除的等级不存在或已变更（包装 422）",
+											value = "{\"data\":{\"message\":\"要删除的等级不存在或已变更\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【membercard.grade.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "membercard.grade.add")
 	@PutMapping(value = "/membercard/grade", name = "更新会员卡等级")
 	@SuppressWarnings("unused")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateMembercardGrade(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateMembercardGrade(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(description = "已声明但被忽略的 query 参数（不影响任何逻辑）", schema = @Schema(type = "string"))
 			@RequestParam(name = "card_id", required = false) String ignoredCardId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
