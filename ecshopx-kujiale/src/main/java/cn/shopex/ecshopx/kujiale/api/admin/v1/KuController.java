@@ -23,7 +23,15 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemBadRequestPlainDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemBodyDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemSuccessDoc;
+import cn.shopex.ecshopx.kujiale.api.admin.v1.doc.KujialeBindItemUnauthorizedPlainDoc;
 import cn.shopex.ecshopx.kujiale.api.admin.v1.request.KujialeDesignerWorksBindItemRequest;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksBindItemService;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksItemsListService;
@@ -31,6 +39,14 @@ import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksListService;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksUnbindItemService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -45,6 +61,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO_FIXED)
+@Tag(name = "管理端-酷家乐", description = "酷家乐设计师作品与商品绑定/解绑/关联商品列表/作品列表（kujiale designer works）")
 @RestController("kujialeKuAdminV1")
 @RequestMapping("/api/v1")
 public class KuController {
@@ -65,9 +82,162 @@ public class KuController {
 		this.kujialeDesignerWorksListService = kujialeDesignerWorksListService;
 	}
 
+	@Operation(
+			summary = "绑定设计师作品与商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性非 Map → UnauthorizedException「未登录」，"
+							+ "**类级 @DingoResponse unauthorized 缺省 false → 真实 401 plain {code:401,msg:\"未登录\"}（无 401001 包装形态）**；"
+							+ "company_id null/空白字符串/非数字/≤0 → Resource「无法获取公司ID」。本路由无 @Activated（无激活/菜单权限中间件）。"
+							+ "请求体 @FlexibleBody KujialeDesignerWorksBindItemRequest（required 缺省 true；操作级 requestBody 声明，参数 hidden）："
+							+ "JSON 通道 readValue；非 JSON Content-Type 走 query/form 参数图等价转换（重复键/[]/下标键折叠为数组）。"
+							+ "item_id 必填：正整数或数组（整数 >0；整数值浮点；数字字符串 BigDecimal 正整数），非法元素静默丢弃、去重保序；"
+							+ "design_id 必填非空字符串。缺失/null/design_id 非字符串或空串 → Resource「422 Unprocessable Content」"
+							+ "（fieldErrors 构造但未随异常携带，响应无 errors 键）；归一化后无有效 ID → Resource「item_id 参数无效」。"
+							+ "空体 → BadRequest「请求体不能为空」，**badRequest 缺省 NONE → 真实 400 plain {code:400,msg}**；JSON 解析失败异常上抛 → 500。"
+							+ "**成功为裸 Map（无 ApiResult code/msg 包装）{success,message,success_count,skipped_count,data,errors}**："
+							+ "逐商品查 Items（查无或 company_id 不符即外租户 → errors「商品不存在: {id}」，ECX-10893）；"
+							+ "已存在 (item_id,design_id) 关联 → skipped_count++（existsRel 无 company 过滤）；插入失败 → errors「商品 {id} 绑定失败：{msg}」；"
+							+ "success=errors.isEmpty()，message 固定「绑定完成」（部分/全部失败不变，HTTP 仍 200）；data 仅含新建行（6 键）。"
+							+ "**Resource 经类级 Dingo(resource=DINGO_FIXED) 包装为 HTTP 200 {data:{message,status_code:422}}（固定 422，无 code/errors 键）**。"
+							+ "副作用：逐商品插入 kujiale_designer_works_item_rel（方法无事务注解）；类级 @ShopLog 写操作员日志。",
+			operationId = "kujiale.designer-works.bind-item",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "绑定请求（item_id + design_id；未知键忽略；query/form 通道等价）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = KujialeBindItemBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "array",
+														summary = "批量绑定",
+														value = "{\"item_id\":[7,8],\"design_id\":\"design-1\"}"),
+												@ExampleObject(
+														name = "single",
+														summary = "单个商品（标量）",
+														value = "{\"item_id\":7,\"design_id\":\"design-1\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 裸 Map {success,message,success_count,skipped_count,data,errors}"
+								+ "（部分/全部失败 success=false，message 仍「绑定完成」）；"
+								+ "业务失败 → {data:{message:\"422 Unprocessable Content\"|\"item_id 参数无效\"|\"无法获取公司ID\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeBindItemSuccessDoc.class,
+													KujialeBindItemBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全部绑定成功",
+											value =
+													"{\"success\":true,\"message\":\"绑定完成\",\"success_count\":1,\"skipped_count\":0,"
+															+ "\"data\":[{\"id\":1,\"item_id\":7,\"design_id\":\"design-1\","
+															+ "\"goods_bn\":\"BN-7\",\"created\":1780848000,\"updated\":1780848000}],\"errors\":[]}"),
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分失败（商品查无/外租户；HTTP 仍 200，success=false）",
+											value =
+													"{\"success\":false,\"message\":\"绑定完成\",\"success_count\":1,\"skipped_count\":0,"
+															+ "\"data\":[{\"id\":1,\"item_id\":7,\"design_id\":\"design-1\","
+															+ "\"goods_bn\":\"BN-7\",\"created\":1780848000,\"updated\":1780848000}],"
+															+ "\"errors\":[\"商品不存在: 8\"]}"),
+									@ExampleObject(
+											name = "success-skipped",
+											summary = "关联已存在全部跳过",
+											value =
+													"{\"success\":true,\"message\":\"绑定完成\",\"success_count\":0,\"skipped_count\":1,"
+															+ "\"data\":[],\"errors\":[]}"),
+									@ExampleObject(
+											name = "biz-validation-missing",
+											summary = "item_id/design_id 缺失或 design_id 非法（包装 422，无 errors 键）",
+											value = "{\"data\":{\"message\":\"422 Unprocessable Content\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-invalid-item-id",
+											summary = "item_id 归一化后无有效正整数（包装 422）",
+											value = "{\"data\":{\"message\":\"item_id 参数无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-company-id",
+											summary = "JWT company_id 缺失/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"无法获取公司ID\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（badRequest 缺省 NONE，标准 ApiResult 无 data）：空体 →「请求体不能为空」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeBindItemBadRequestPlainDoc.class),
+								examples =
+										@ExampleObject(
+												name = "empty-body",
+												value = "{\"code\":400,\"msg\":\"请求体不能为空\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性非 Map → UnauthorizedException，unauthorized 缺省 false → plain {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													KujialeBindItemUnauthorizedPlainDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；含 required JSON 解析失败异常上抛。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/kujiale/designer-works/bind-item", name = "绑定设计师作品与商品")
 	public ResponseEntity<Map<String, Object>> bindDesignerWorksItem(
-			HttpServletRequest request, @FlexibleBody KujialeDesignerWorksBindItemRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody KujialeDesignerWorksBindItemRequest body) {
 		long companyId = readCompanyIdForDesignerWorks(request);
 		return ResponseEntity.ok(kujialeDesignerWorksBindItemService.bind(body, companyId));
 	}
