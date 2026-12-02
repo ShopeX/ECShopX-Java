@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListSuccessEnvelopeD
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansSyncActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansSyncSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.WechatFansInfoService;
 import cn.shopex.ecshopx.members.service.WechatFansListService;
 import cn.shopex.ecshopx.members.service.WechatFansRemarkService;
@@ -545,9 +547,112 @@ public class WechatFansController {
 		}
 	}
 
+	@Operation(
+			summary = "同步粉丝",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "JWT company_id null/非数字 → 嵌入 400「登录上下文无效」；authorizer_appid 空 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」。"
+							+ "无显式 query/body 参数。"
+							+ "Redis 日限频：当日 ≥3 次 → 422「一天只能同步三次粉丝」；10 分钟内重复 → 422「十分钟内只能同步一次」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true；粉丝持久化异步进行）。"
+							+ "副作用：Redis 限频列表写（rightPush + 当日过期）+ 微信 API 分页拉取 open_id（每页 10000）+ 每页异步 dispatch 粉丝持久化。"
+							+ "@Activated(wxFans.sync) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxFans.sync")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：400（登录上下文无效 / 当前账号未绑定公众号或小程序，请先授权绑定）、"
+								+ "422（一天只能同步三次粉丝 / 十分钟内只能同步一次）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansSyncSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansSyncActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "同步触发成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-daily-limit",
+											summary = "当日次数超限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"一天只能同步三次粉丝\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-interval",
+											summary = "10 分钟内重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"十分钟内只能同步一次\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxFans.sync】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信 API/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxFans.sync")
 	@GetMapping(value = "/fans/sync", name = "同步粉丝")
-	public ResponseEntity<ApiResult<Map<String, Object>>> syncWechatFans(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> syncWechatFans(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Long companyId = readNullableCompanyIdFromJwt(request);
 		if (companyId == null) {
 			throw new BadRequestException("登录上下文无效");
