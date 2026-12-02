@@ -23,11 +23,15 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -296,12 +300,139 @@ public class MemberTagActionController {
 		}
 	}
 
+	@Operation(
+			summary = "编辑人群规则",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 Authorization → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），类级 unauthorized=true → 另有真实 401 包装形态"
+							+ " {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。"
+							+ "path 参数 rule_id（须 ^-?\\d+$ 且 >0，否则 422「规则不存在或无权限编辑」）；"
+							+ "query distributor_id 可选（分销商范围：键存在与否 + 原始值分别传入 service；operator_type=distributor 时用 JWT distributor_id）。"
+							+ "body 为 @FlexibleBody Map，merged=query+body（body 覆盖），双通道同名 query 与 body 等价。"
+							+ "请求体 5 键均可选：rule_name（字符串 ≤100）/description（字符串 ≤255）/condition（须 Map/List 非空）/tag_ids（数组）/status（宽松 int），"
+							+ "**至少提交一项否则 422「没有需要更新的数据」**；各键 submitted（存在且非 null）才更新。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 4 键 rule_id/rule_name/description/status（均字符串；description null→空串；status 固定字符串 success）。"
+							+ "行查无 → 422「规则不存在或无权限编辑」；更新 0 行/回读缺失 → 422「更新规则失败：未查询到更新数据」。"
+							+ "副作用：UPDATE member_segment_rule（rule_name/description/rule_config/tag_ids/status/updated）。"
+							+ "@Activated(member.segment.rule.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.segment.rule.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "编辑人群规则请求体（rule_name/description/condition/tag_ids/status 均可选，至少一项）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MemberSegmentRuleUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"rule_name\":\"高价值人群\",\"description\":\"近30天消费≥1000\",\"condition\":[],\"tag_ids\":[1,2],\"status\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键（rule_id/rule_name/description/status，均字符串；status=success）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（规则不存在或无权限编辑 / 没有需要更新的数据 /"
+								+ " 规则名称不能超过100个字符 / 人群说明不能超过255个字符 / 规则配置不能为空 / 标签ID数组必须是数组 / 更新规则失败：未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberSegmentRuleUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberSegmentRuleUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rule_id\":\"1\",\"rule_name\":\"高价值人群\",\"description\":\"\",\"status\":\"success\"}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "规则不存在或无权限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"规则不存在或无权限编辑\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "没有需要更新的数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有需要更新的数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.segment.rule.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：① AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized（缺失/非法 Authorization）→ Dingo 信封"
+								+ " {data:{message,status_code:401}}（无 code 键）；② 本方法抛 UnauthorizedException（JWT attr 非 Map / company_id 缺失 / 非数字），"
+								+ "类级 unauthorized=true → 包装信封 {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											summary = "过滤器/拦截器 401（Dingo）",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											summary = "控制器 UnauthorizedException 包装 401（code=401001）",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "分销商/门店 ID 范围（键存在与否 + 原始值分别传入 service；operator_type=distributor 时用 JWT distributor_id）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "member.segment.rule.update")
 	@PutMapping(value = "/{rule_id}", name = "编辑人群规则", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateSegmentRule(
-			HttpServletRequest request,
-			@PathVariable("rule_id") String ruleId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "规则主键 ID（须 ^-?\\d+$ 且 >0；非法 → 422「规则不存在或无权限编辑」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("rule_id") String ruleId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String t = ruleId == null ? "" : ruleId.trim();
 		if (!StringUtils.hasText(t) || !t.matches("^-?\\d+$")) {
 			throw new ResourceException("规则不存在或无权限编辑");
