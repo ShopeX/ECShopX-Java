@@ -122,6 +122,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStoreUpdateActivatedFa
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStoreUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStoreUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsStoreUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsTemplateSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsTemplateSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsTemplateSetBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsTemplateSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsItemsUpdateSuccessEnvelopeDoc;
@@ -1342,6 +1346,145 @@ public class ItemsController {
 		return LeadingNumberParser.parseAsLong(rawId == null ? "" : rawId.trim());
 	}
 
+	@Operation(
+			summary = "运费模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "方法级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）；supplierOperator 取 JWT operator_type==\"supplier\"。"
+							+ "templates_id 必填（1–2147483647 整数；null/空白/非数字/越界 → 包装 422「请选择运费模板」）；"
+							+ "item_id 必填（数字/数字串/数组；null/空白/空数组/非法元素 → 包装 422「请选择商品」）。"
+							+ "平台：逐 ID 校验本公司行（不存在/他公司 → 包装 422「请确认您的商品信息后再提交」），按 default_item_id 更新同 SPU 全部 SKU 的 templates_id；"
+							+ "supplier：按 default_item_id 查 supplier_items（空 → 请确认您的商品信息后再提交；他公司 → 包装 422「没有权限修改该商品」），"
+							+ "更新 templates_id + audit_status=processing，关联平台商品存在时同步 templates_id；持久化异常 → 包装 422「运费模板更新失败，请稍后重试」。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,code]}}，无真实 400/422**"
+							+ "（方法级 Dingo resource=DINGO/badRequest=DINGO_422 的 GlobalExceptionHandler 分支同形态，但 Advice 优先）；"
+							+ "@Activated(goods.items.templates_change) 失败 → 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：items/supplier_items.templates_id 更新（supplier 另置 audit_status=processing 并同步关联平台行）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.items.templates_change",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "运费模板入参（@FlexibleBody；templates_id/item_id 必填；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsItemsTemplateSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "batch",
+														summary = "批量商品设置运费模板",
+														value = "{\"templates_id\":1,\"item_id\":[101,102]}"),
+												@ExampleObject(
+														name = "single",
+														summary = "单商品（标量形态）",
+														value = "{\"templates_id\":1,\"item_id\":101}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}；业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsItemsTemplateSetSuccessEnvelopeDoc.class,
+													GoodsItemsTemplateSetBizFailEnvelopeDoc.class,
+													GoodsItemsTemplateSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-template",
+											summary = "templates_id 缺省/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择运费模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-items",
+											summary = "item_id 缺省/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"请选择商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-item-not-found",
+											summary = "行不存在/他公司（包装 422）",
+											value = "{\"data\":{\"message\":\"请确认您的商品信息后再提交\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-supplier-forbidden",
+											summary = "supplier 他公司（包装 422）",
+											value = "{\"data\":{\"message\":\"没有权限修改该商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.items.templates_change】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException，unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.items.templates_change")
 	@PostMapping(value = "/setItemsTemplate", name = "运费模板")
 	@DingoResponse(
@@ -1350,8 +1493,9 @@ public class ItemsController {
 			unauthorized = true,
 			notFound = false
 	)
-	public ResponseEntity<ApiResult<Map<String, Object>>> setItemsTemplate(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> setItemsTemplate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
