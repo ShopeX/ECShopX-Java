@@ -929,7 +929,7 @@ public class PackageController {
 															summary = "创建含 1 张券的券包",
 															value =
 																	"{\"title\":\"新人券包\",\"package_describe\":\"注册即送\",\"limit_count\":1,"
-																			+ "\"package_content\":[{\"card_id\":1,\"give_num\":1}]}")))
+																			+ "\"package_content\":[{\"card_id\":1,\"give_num\":1}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
@@ -1094,7 +1094,7 @@ public class PackageController {
 															name = "edit",
 															summary = "修改标题与描述",
 															value =
-																	"{\"package_id\":1,\"title\":\"新人券包\",\"package_describe\":\"注册即送\"}")))
+																	"{\"package_id\":1,\"title\":\"新人券包\",\"package_describe\":\"注册即送\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",

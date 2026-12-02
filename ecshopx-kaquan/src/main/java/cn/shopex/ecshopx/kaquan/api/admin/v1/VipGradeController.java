@@ -161,7 +161,7 @@ public class VipGradeController {
 																			+ "\"price_list\":[{\"price\":100,\"days\":30}],"
 																			+ "\"privileges\":{\"discount\":10},\"voucher_package\":[1]},"
 																			+ "{\"grade_name\":\"年度会员\","
-																			+ "\"price_list\":[{\"price\":900,\"days\":365}]}]}")))
+																			+ "\"price_list\":[{\"price\":900,\"days\":365}]}]}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",

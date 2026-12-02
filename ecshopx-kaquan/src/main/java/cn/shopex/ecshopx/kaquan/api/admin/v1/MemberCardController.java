@@ -134,7 +134,7 @@ public class MemberCardController {
 																	"{\"brand_name\":\"商户\",\"logo_url\":\"https://cdn.example.com/logo.png\","
 																			+ "\"title\":\"会员卡\",\"color\":\"Color010\","
 																			+ "\"code_type\":\"CODE_TYPE_QRCODE\","
-																			+ "\"background_pic_url\":\"https://cdn.example.com/bg.png\"}")))
+																			+ "\"background_pic_url\":\"https://cdn.example.com/bg.png\"}"))))
 	@ApiResponses({
 		@ApiResponse(
 				responseCode = "200",
