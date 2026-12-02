@@ -41,6 +41,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeActiveDelayActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeActiveDelayBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeActiveDelayBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeActiveDelaySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeActiveDelayValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeOrderListActivatedFailEnvelopeDoc;
@@ -674,10 +679,155 @@ public class VipGradeController {
 		return 0L;
 	}
 
+	@Operation(
+			summary = "主动延期付费会员",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 user_id/mobile/vipGradeAddDay 三键**：user_id 必填（null/非 Long → BadRequest「user_id 无效」）；mobile 可选（null → 空串，非空 trim 加密存订单）；"
+							+ "vipGradeAddDay 必填（null/空白/非法 JSON/非数组对象 → BadRequest「vipGradeAddDay 格式错误」；字符串原样、其他类型 JSON 序列化）。"
+							+ "**vipGradeAddDay 形态**：JSON 数组 → 逐对象元素；JSON 对象 → 键名任意、逐对象值；每行 {day, vip_grade_id}——"
+							+ "day ≤0/缺失/非法 → 静默跳过该行；vip_grade_id 超 int → BadRequest「vip_grade_id 超出允许范围」；等级查无 → Resource「没有该会员卡」；已禁用 →「会员卡已禁用」。"
+							+ "**BadRequest/Resource 均经 GlobalExceptionHandler 类级 Dingo（badRequest=DINGO_422/resource=DINGO）包装为 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键；本控制器不在专属 Advice 范围）**；"
+							+ "@Activated(vipgrade.use.active.delay) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（逐行，无事务注解）：插入 vip_grade_order（price=0、DONE、source_type=admin、card_type={day,desc:\"后台手动赠送N天\",name:\"custom\",price:0}）；"
+							+ "应用会员付费等级关系；Redis Set MemberCard:{companyId}:{vip_type}:{yyyyMMdd(Asia/Shanghai)} 加入 userId；类级 @ShopLog 写操作员日志。",
+			operationId = "vipgrade.use.active.delay",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "主动延期付费会员入参（@FlexibleBody；仅 user_id/mobile/vipGradeAddDay 被读取）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = VipGradeActiveDelayBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "delay-array",
+														summary = "数组形态（等级 1 延期 30 天）",
+														value =
+																"{\"user_id\":10,\"mobile\":\"13800000000\","
+																		+ "\"vipGradeAddDay\":[{\"vip_grade_id\":1,\"day\":30}]}"),
+												@ExampleObject(
+														name = "delay-object",
+														summary = "对象形态（键名任意，逐对象值处理）",
+														value =
+																"{\"user_id\":10,\"vipGradeAddDay\":{\"1\":{\"vip_grade_id\":1,\"day\":30}}}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:true}；"
+								+ "参数校验失败 → {data:{message:\"user_id 无效\"/\"vipGradeAddDay 格式错误\"/\"vip_grade_id 超出允许范围\",status_code:422}}；"
+								+ "业务失败 → {data:{message:\"没有该会员卡\"/\"会员卡已禁用\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													VipGradeActiveDelaySuccessEnvelopeDoc.class,
+													VipGradeActiveDelayValidationFailDoc.class,
+													VipGradeActiveDelayBizFailEnvelopeDoc.class,
+													VipGradeActiveDelayActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "延期成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-user-id",
+											summary = "user_id 缺失/非 Long（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"user_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-format",
+											summary = "vipGradeAddDay 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"vipGradeAddDay 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-no-card",
+											summary = "等级查无（包装 422）",
+											value = "{\"data\":{\"message\":\"没有该会员卡\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-disabled",
+											summary = "会员卡已禁用（包装 422）",
+											value = "{\"data\":{\"message\":\"会员卡已禁用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【vipgrade.use.active.delay】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "vipgrade.use.active.delay")
 	@PutMapping(value = "/vipgrades/active_delay", name = "主动延期付费会员")
-	public ResponseEntity<ApiResult<Map<String, Object>>> receiveMemberCard(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> receiveMemberCard(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
