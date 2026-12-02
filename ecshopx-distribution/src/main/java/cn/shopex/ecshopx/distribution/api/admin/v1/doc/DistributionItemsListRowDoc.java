@@ -23,7 +23,8 @@ import java.util.List;
 /**
  * 仅 OpenAPI 文档；店铺关联商品列表行。基础键来自 {@code GoodsItemsListRowMapper.toRow}（95 键 + 5 camelCase 镜像），
  * 经 {@code DistributorItemsRelListCoreService.query}（v_store/origincountry_name/origincountry_img_url、多语言覆盖 item_name/brief/intro、
- * dealListStore 汇总 store）与 {@code DistributorItemsListOrchestratorImpl.enrichRows}（tagList/item_holder/supplier_name/gross_profit_rate/is_default(0/1)/itemMainCatName/itemCatName/distributor_name）增补。
+ * dealListStore 汇总 store）与 {@code DistributorItemsListOrchestratorImpl.enrichRows}（tagList/item_holder/supplier_name/gross_profit_rate/is_default(0/1)/itemMainCatName/itemCatName/distributor_name）及
+ * {@code GoodsItemsListPresaleMarkerEnricher.enrichListRows}（is_presale/presale_type/presale_status，与 {@code GET /goods/items} 列表一致）增补。
  * 条件键：standard 模式 {@code DistributorItemsListSkuSpecApplier} 增补 item_spec/item_spec_desc；platform 模式 {@code ItemsMedicineService} 增补 17 药品键、
  * {@code ItemsSkuListAssembler.applyTypeLabels} 填充 type_labels。类型证据：goods {@code Items}/{@code ItemsMedicine} 域 + 上述映射/增补服务。
  */
@@ -35,6 +36,18 @@ public class DistributionItemsListRowDoc {
 
 	@Schema(description = "货品（SPU）ID", example = "1")
 	public Long goods_id;
+
+	@Schema(description = "是否预售 SPU（goods_presale_config 有效配置）", example = "false")
+	public Boolean is_presale;
+
+	@Schema(description = "预售类型（仅 is_presale=true）", example = "deposit")
+	public String presale_type;
+
+	@Schema(
+			description = "预售阶段（仅 is_presale=true；订金/全款窗口）",
+			example = "in_progress",
+			allowableValues = {"not_started", "in_progress", "ended"})
+	public String presale_status;
 
 	@Schema(description = "商品名称（多语言可覆盖）", nullable = true, example = "商品A")
 	public String item_name;
