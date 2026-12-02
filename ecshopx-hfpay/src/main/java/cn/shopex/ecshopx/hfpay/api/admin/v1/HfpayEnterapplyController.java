@@ -47,6 +47,10 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuActivatedF
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuBodyDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyOpenSplitActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyOpenSplitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyOpenSplitBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyOpenSplitSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyKaiHuService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplySaveService;
@@ -807,11 +811,147 @@ public class HfpayEnterapplyController {
 		return s.isEmpty() ? null : s;
 	}
 
+	@Operation(
+			summary = "店铺分账开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 每键首值 + JSON body 非 null 键覆盖。"
+							+ "**仅读取 distributor_id/is_open 两键**：distributor_id null/空白/非数字 → 0 宽松回落（不报错）；"
+							+ "is_open **仅字符串 \"true\"/\"false\"（大小写敏感）写入店铺补丁**（boolean/其他值忽略）；"
+							+ "字符串 \"true\" 且 company_id+distributor_id 无 hfpay_enterapply 行 → 插入初始行（apply_type=1/status=1）。其余请求键不读取。"
+							+ "前置：公司分账基础配置 hfpay_ledger_config.is_open=true（否则包装 422「请先在分账及结算-基础配置中开启分账」）。"
+							+ "更新经 DistributorUpdateOrchestrator.update（事务，distribution 实现）：店铺行不存在 → 包装 422「请确认修改数据是否正确」；"
+							+ "仅更新 distribution_distributor.is_open 列；afterCommit 异步派发 distributionEditEvent/distributorUpdateEvent。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO/badRequest=DINGO_422）包装为 HTTP 200，无真实 400/422**（hfpay 无包级 Advice）；"
+							+ "@Activated(hfpay.enterapply.opensplit) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:更新后店铺行}**（DistributorRowMaps.toApiRow 73 键，见 HfpayEnterapplyOpenSplitRow；仅 is_open 变化）。"
+							+ "副作用（事务）：条件插入 hfpay_enterapply 初始行；店铺 is_open 更新；afterCommit 异步事件 ×2；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "hfpay.enterapply.opensplit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "店铺分账开关入参（@FlexibleBody；仅 distributor_id/is_open 被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = HfpayEnterapplyOpenSplitBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "open",
+														summary = "开启店铺分账（字符串 true）",
+														value = "{\"distributor_id\":1,\"is_open\":\"true\"}"),
+												@ExampleObject(
+														name = "close",
+														summary = "关闭店铺分账（字符串 false）",
+														value = "{\"distributor_id\":1,\"is_open\":\"false\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=更新后店铺行（73 键，见 HfpayEnterapplyOpenSplitRow）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayEnterapplyOpenSplitSuccessEnvelopeDoc.class,
+													HfpayEnterapplyOpenSplitBizFailEnvelopeDoc.class,
+													HfpayEnterapplyOpenSplitActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开关更新成功（行仅示意部分键，全量 73 键见 HfpayEnterapplyOpenSplitRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"company_id\":1,"
+															+ "\"name\":\"示例店铺\",\"is_valid\":\"true\",\"is_open\":\"true\","
+															+ "\"merchant_id\":0,\"merchant_name\":\"\",\"regionauth_id\":0,"
+															+ "\"distributor_category_id\":0,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "biz-ledger-closed",
+											summary = "公司分账基础配置未开启（包装 422）",
+											value = "{\"data\":{\"message\":\"请先在分账及结算-基础配置中开启分账\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-shop-missing",
+											summary = "店铺行不存在（包装 422）",
+											value = "{\"data\":{\"message\":\"请确认修改数据是否正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.enterapply.opensplit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.enterapply.opensplit")
 	@PostMapping(value = "/hfpay/enterapply/opensplit", name = "店铺分账开关")
 	public ResponseEntity<ApiResult<Map<String, Object>>> openSplit(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
