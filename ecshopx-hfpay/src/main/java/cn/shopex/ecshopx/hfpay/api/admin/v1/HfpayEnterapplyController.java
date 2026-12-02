@@ -43,6 +43,10 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileActivatedFa
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileBodyDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfFileSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.HfpayEnterapplyHfKaiHuSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyKaiHuService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplySaveService;
@@ -454,11 +458,158 @@ public class HfpayEnterapplyController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "企业个体户开户",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 每键首值 + JSON body 非 null 键覆盖。"
+							+ "**仅读取 distributor_id**（null/空白 → 包装 422「缺少 distributor_id」；非数字 → 包装 422「distributor_id 格式错误」；无正数校验）；"
+							+ "开户 payload 全部取自已保存的 hfpay_enterapply 行与汇付配置，其余请求键不读取。"
+							+ "流程：company_id+distributor_id 查资质行（无 → 包装 422「请先提交资质信息」）；status=2/3 → 包装 422「请勿重复开户」；"
+							+ "operate_type=hf_order_id 空 ? A : M；loadForCompany（配置/证书缺失 → 包装 422「汇付天下参数未配置」）；"
+							+ "按行 apply_type 调汇付：1 → corp01 企业（corp_license_type 非 1/2 → 包装 422「未知的企业证照类型」）；2 → solo01 个体户；"
+							+ "3 → bind01 绑卡（card_num=bank_acct_num，card_type 缺省 1）；其他 → 包装 422「该类型暂不支持开户」。"
+							+ "汇付 resp_code 非 C00000/C00001/C00002 → 包装 422（resp_desc 透传，null → 空串）；调用/签名验签失败 → 包装 422「解密错误」/「签名错误」。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（resource=DINGO/badRequest=DINGO_422）包装为 HTTP 200，无真实 400/422**（hfpay 无包级 Advice）；"
+							+ "@Activated(hfpay.enterapply.hfkaihu) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:开户后入驻行}**（columnNamesData 72 列键，无详情扩展键；"
+							+ "汇付返回 order_id/order_date 时写 hf_order_id/hf_order_date/hf_apply_id；C00001/C00002 → status=2；C00000 → user_cust_id/acct_id/status=3；"
+							+ "行不存在/重查失败 → 包装 422「未查询到更新数据」）。"
+							+ "副作用：同步第三方汇付开户调用；DB 更新 hfpay_enterapply；证书文件 MD5 差异时本地同步写入；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "hfpay.enterapply.hfkaihu",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "企业个体户开户入参（@FlexibleBody；仅 distributor_id 被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = HfpayEnterapplyHfKaiHuBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "kaihu",
+														summary = "按店铺发起开户",
+														value = "{\"distributor_id\":1}"),
+												@ExampleObject(
+														name = "platform",
+														summary = "平台入驻开户（distributor_id=0）",
+														value = "{\"distributor_id\":0}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=开户后入驻行（72 列键，见 HfpayEnterapplyHfKaiHuRow）；"
+								+ "业务/参数失败（类级 Dingo 包装）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayEnterapplyHfKaiHuSuccessEnvelopeDoc.class,
+													HfpayEnterapplyHfKaiHuBizFailEnvelopeDoc.class,
+													HfpayEnterapplyHfKaiHuActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开户受理（行仅示意部分键，全量 72 键见 HfpayEnterapplyHfKaiHuRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_enterapply_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":1,\"apply_type\":\"1\",\"status\":\"2\","
+															+ "\"hf_order_id\":\"2026010112000012345\",\"hf_apply_id\":\"A20260101120000\","
+															+ "\"created_at\":\"2026-01-01 00:00:00\",\"updated_at\":\"2026-01-01 00:00:00\"}}"),
+									@ExampleObject(
+											name = "biz-distributor-missing",
+											summary = "distributor_id 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"缺少 distributor_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-no-qualification",
+											summary = "无资质行（包装 422）",
+											value = "{\"data\":{\"message\":\"请先提交资质信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-duplicate",
+											summary = "status=2/3 重复开户（包装 422）",
+											value = "{\"data\":{\"message\":\"请勿重复开户\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-setting",
+											summary = "汇付配置缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"汇付天下参数未配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.enterapply.hfkaihu】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.enterapply.hfkaihu")
 	@PostMapping(value = "/hfpay/enterapply/hfkaihu", name = "企业个体户开户")
 	public ResponseEntity<ApiResult<Map<String, Object>>> hfKaiHu(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
