@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsSyncActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsSyncSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansTagsUpdateSuccessEnvelopeDoc;
@@ -662,9 +664,121 @@ public class WechatFansTagsController {
 				.body(ApiResult.ok(list));
 	}
 
+	@Operation(
+			summary = "同步标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "company_id 取 JWT，null/非数字/≤0 → 嵌入 411「company_id不能为空！」；authorizer_appid 取 JWT，空 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」。"
+							+ "**无任何请求参数**（query/body 均不读取；company_id 与 authorizer_appid 全部来自 Operator JWT）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：**请求内同步执行**——publishEvent(EVENT_SYNC_WECHAT_TAGS, {company_id,authorizer_appid}, eventDefaults=SYNC) "
+							+ "→ SyncWechatTagsDispatchListener → WechatFansTagsSyncService.syncWechatTags：**微信 tags/get 拉取标签（第三方读）** + "
+							+ "TransactionTemplate 内 wechat_tags 按（tag_id,authorizer_appid,company_id）upsert，远端已删的本地标签 DELETE；监听器异常原样上抛。"
+							+ "微信调用 WxErrorException/未绑定 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」；解析失败 → 422「微信接口返回无法解析」；"
+							+ "errcode≠0 → 422 errmsg 或「微信获取标签失败」；tags 非数组 → 422「微信获取标签失败」；"
+							+ "待删本地行查无 → 422「待删除的微信标签不存在」；事务内持久化异常 → 422「保存标签失败」。"
+							+ "@Activated(wxTags.sync) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxTags.sync")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（company_id不能为空！）、"
+								+ "400（当前账号未绑定公众号或小程序，请先授权绑定）、"
+								+ "422（微信接口返回无法解析 / 微信获取标签失败 / 待删除的微信标签不存在 / 保存标签失败 / 微信 errmsg）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansTagsSyncSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansTagsSyncActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "同步成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 411）",
+											value = "{\"data\":{\"message\":\"company_id不能为空！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "未绑定公众号（嵌入 400）",
+											value = "{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-wechat",
+											summary = "微信接口失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"微信获取标签失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxTags.sync】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信 SDK 未包装异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wxTags.sync")
 	@GetMapping(value = "/tag/sync", name = "同步标签")
-	public ResponseEntity<ApiResult<Map<String, Object>>> syncWechatTags(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> syncWechatTags(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdForWechatTag(request);
 		String authorizerAppid = requireAuthorizerAppidForWechat(request);
 		Map<String, Object> payload = new HashMap<>();
