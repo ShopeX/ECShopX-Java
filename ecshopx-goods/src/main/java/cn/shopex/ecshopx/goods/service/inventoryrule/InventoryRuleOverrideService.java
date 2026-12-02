@@ -17,6 +17,7 @@ import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideDistrib
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsMapper;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsRow;
 import cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideMapper;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -1038,7 +1039,7 @@ public class InventoryRuleOverrideService {
 			row.put("item_id", rel.getItemId());
 			row.put("item_name", rel.getItemName() == null ? "" : rel.getItemName());
 			row.put("goods_bn", rel.getGoodsBn() == null ? "" : rel.getGoodsBn());
-			row.put("pics", rel.getPics() == null || rel.getPics().isBlank() ? "[]" : rel.getPics());
+			row.put("pics", GoodsItemsListRowMapper.resolvePicsForListRow(rel.getPics()));
 			list.add(row);
 		}
 		return list;

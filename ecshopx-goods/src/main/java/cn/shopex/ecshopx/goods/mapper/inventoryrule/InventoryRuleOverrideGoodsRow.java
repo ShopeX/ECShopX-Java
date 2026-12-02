@@ -15,6 +15,6 @@ public class InventoryRuleOverrideGoodsRow {
 
 	private String goodsBn;
 
-	/** items.pics 原始 JSON 串（与自营商品列表 goodsListPic 一致）。 */
+	/** items.pics JSON 列原始串；出参经 {@link cn.shopex.ecshopx.goods.service.items.GoodsItemsListRowMapper#resolvePicsForListRow} 转数组。 */
 	private String pics;
 }
