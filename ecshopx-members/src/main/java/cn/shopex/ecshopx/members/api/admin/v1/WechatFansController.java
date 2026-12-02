@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoEmptyEnvelopeDoc
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansOfTagActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansOfTagSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.WechatFansRemarkSuccessEnvelopeDoc;
@@ -746,10 +748,121 @@ public class WechatFansController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "标签下用户列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "authorizer_appid/company_id 取 JWT（可 null 透传）。"
+							+ "query 3 键：page（缺省 1，非数字回落）、pageSize（缺省 100，非数字回落）、"
+							+ "tag_id（**必填**；null/blank/\"0\" → 嵌入 411「tag_id必填！」；非数字 → 空结果 total_count=0/list=[]）。"
+							+ "查询：标签绑定 open_id 集合 + **强制 subscribed=true** + company/appid 过滤；created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int）/list（行恒 18 键；"
+							+ "tagids 原始 CSV、tagpop/remarkpop 库内原值，无 tags 富化）。"
+							+ "本方法无其它 BadRequest/Resource 路径（无 422 形态）；DB 异常未捕获 → 真实 500。副作用：无（只读）。"
+							+ "@Activated(wxTags.fans) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wxTags.fans")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 18 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：411（tag_id必填！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatFansOfTagSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													WechatFansOfTagActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行 18 键节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"company_id\":1,"
+															+ "\"authorizer_appid\":\"wx123\",\"subscribed\":true,\"open_id\":\"oABC\",\"nickname\":\"微信用户\","
+															+ "\"sex\":1,\"subscribe_time\":1700000000,\"tagids\":\"100\",\"tagpop\":false,\"remarkpop\":false}]}}"),
+									@ExampleObject(
+											name = "fail-tagid",
+											summary = "tag_id 缺失/0（嵌入 411）",
+											value = "{\"data\":{\"message\":\"tag_id必填！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wxTags.fans】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；非数字回落 1）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 100；非数字回落 100）",
+			schema = @Schema(type = "integer", defaultValue = "100"), example = "100")
+	@Parameter(in = ParameterIn.QUERY, name = "tag_id", required = true,
+			description = "微信标签 ID（必填；null/blank/\"0\" → 嵌入 411「tag_id必填！」；非数字 → 空结果）",
+			schema = @Schema(type = "string"), example = "100")
 	@Activated(routeAlias = "wxTags.fans")
 	@GetMapping(value = "/tag/fans", name = "标签下用户列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getWxFansOfTag(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", defaultValue = "1") String pageStr,
 			@RequestParam(value = "pageSize", defaultValue = "100") String pageSizeStr,
 			@RequestParam(value = "tag_id", required = false) String tagId) {
