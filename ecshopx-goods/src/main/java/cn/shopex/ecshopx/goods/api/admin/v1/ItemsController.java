@@ -152,6 +152,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveActivatedFail
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsRebateConfSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSkuListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSkuListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSkuListPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSkuListSuccessEnvelopeDoc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -2083,9 +2087,198 @@ public class ItemsController {
 		}
 	}
 
+	@Operation(
+			summary = "SKU列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 Operator JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级与方法级均无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。仅 query 入参（GET，无 body）。"
+							+ "page/pageSize 必填（缺失 → 包装 422「获取商品列表出错.」+ errors.page/pageSize=[\"validation.required\"]；非数字/page<1 → 包装 422 同文案无 errors）；"
+							+ "pageSize 允许 -1（SKU 端点专用，不套上限）；JWT company_id 缺失 → 包装 422「公司信息缺失」。"
+							+ "operate_source 缺省 platform（items 表）；supplier → supplier_items 表（行附 main_item_id、wire 字符串化，filter 精简回显）；"
+							+ "其他非空值 → 包装 422「operate_source 仅支持 platform 或 supplier」。supplier 操作员走 supplier 路径时强制 supplier_id_eq=自身。"
+							+ "is_sku=true → SKU 模式：不过滤 is_default、不汇总库存、移除店铺过滤，行附 item_spec/item_spec_desc；"
+							+ "带 item_id/category/tag_id/item_bn 命中 ID 时全量返回（不分页）；无 ID 过滤且 pageSize<1 → 包装 422「获取商品列表出错.」；"
+							+ "供应商 SKU 模式空结果 → 包装 422「查询条件不完整」。非 SKU 模式仅默认商品，store 按 goods_id 汇总，pageSize≤0 回落 10。"
+							+ "keywords 覆盖 item_name（非独立模糊搜索）；approve_status=processing/rejected 转 audit_status 过滤；audit_status PHP truthy 且非 rebate 才生效；"
+							+ "is_gift=true → 1 否则 0（恒参与过滤）；rebate 仅 0..3 生效；brand_id 0/非法忽略；distributor_id 非数字回落 0（不报错）；"
+							+ "main_cat_id/category 取最后一个非零值；item_id 多值/逗号分隔与分类・标签结果求交；显式 item_id 且 distributor_id=0 → 移除店铺过滤；"
+							+ "item_bn 预查默认商品 ID；category/tag_id/item_bn/item_id 交集无命中 → 空形态 {list:[],total_count:0,warning_store,filter}（filter 恒平台形态）。"
+							+ "price_gt/lt 元转分；item_id/tag_id/main_cat_id/category/store_gt/store_lt/price_gt/price_lt 非数字 → 真实 500。"
+							+ "商品列表其余 query 键（item_source/goods_bn/barcode/supplier_name/supplier_id/is_taobao/is_medicine/is_prescription/store_status/"
+							+ "created_time_start/created_time_end/from_page/pathSource/distributor_approve_status/is_market/item_holder）本端点不读取。"
+							+ "行 = toRow 标准行 + 富化（tagList/distributor_name/operator_name/supplier_name/commission_ratio/itemMainCatName/item_cat_id/itemCatName/"
+							+ "promotion_activity/activity_price/多语言 item_name・brief・intro）+ 平台路径 type_labels + 药品条件键（17 键；供应商 SKU 模式不应用）；见 GoodsSkuListRow。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code[,errors]}}，无真实 400/422**；"
+							+ "@Activated(goods.sku.lists) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,total_count,warning_store,filter}}**。只读，无写库（GET 不触发 @ShopLog 写入）。",
+			operationId = "goods.sku.lists",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, description = "页码（必填；≥1 整数；缺失 → 包装 422 + errors.page；非数字/<1 → 包装 422「获取商品列表出错.」）", required = true, example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, description = "每页条数（必填；整数，允许 -1；缺失 → 包装 422 + errors.pageSize；非 SKU 模式 ≤0 回落 10；SKU 模式无 ID 过滤且 <1 → 包装 422）", required = true, example = "10"),
+				@Parameter(name = "operate_source", in = ParameterIn.QUERY, description = "操作来源（可选，缺省 platform；supplier → 供应商商品路径；其他非空值 → 包装 422）", example = "platform"),
+				@Parameter(name = "is_sku", in = ParameterIn.QUERY, description = "SKU 模式（可选；true → 不过滤 is_default、不汇总库存、移除店铺过滤，行附 item_spec/item_spec_desc；带命中 ID 时全量返回）", example = "true"),
+				@Parameter(name = "item_type", in = ParameterIn.QUERY, description = "商品类型（可选，缺省 services；normal 普通商品）", example = "normal"),
+				@Parameter(name = "type", in = ParameterIn.QUERY, description = "商品类型（可选；0 普通/1 跨境；原样透传）", example = "0"),
+				@Parameter(name = "item_name", in = ParameterIn.QUERY, description = "商品名称（可选；trim 过滤；被 keywords 覆盖）"),
+				@Parameter(name = "keywords", in = ParameterIn.QUERY, description = "关键词（可选；trim 后覆盖 item_name 过滤，非独立模糊搜索）"),
+				@Parameter(name = "consume_type", in = ParameterIn.QUERY, description = "核销类型（可选；every/all）"),
+				@Parameter(name = "templates_id", in = ParameterIn.QUERY, description = "运费模板 ID（可选）"),
+				@Parameter(name = "regions_id", in = ParameterIn.QUERY, description = "产地地区 ID（可选；regions_id[]/多值 → 逗号拼接）"),
+				@Parameter(name = "nospec", in = ParameterIn.QUERY, description = "是否单规格（可选；原样透传）"),
+				@Parameter(name = "is_gift", in = ParameterIn.QUERY, description = "是否赠品（可选；true → 1，其余 → 0；恒参与过滤）", example = "false"),
+				@Parameter(name = "approve_status", in = ParameterIn.QUERY, description = "上架状态（可选；processing/rejected → 转 audit_status 过滤；其余 onsale/offline_sale/instock/only_show）"),
+				@Parameter(name = "audit_status", in = ParameterIn.QUERY, description = "审核状态（可选；PHP truthy 才生效，值 rebate 被忽略；覆盖 approve_status 转来的 audit_status）"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, description = "店铺 ID（可选；long，非数字回落 0 不报错；非 SKU 模式 → distributor_id_eq 过滤；SKU 模式移除店铺过滤；supplier 操作员预警阈值按自身）", example = "0"),
+				@Parameter(name = "rebate", in = ParameterIn.QUERY, description = "推广商品（可选；仅 0..3 整数生效；非数字/越界忽略）"),
+				@Parameter(name = "rebate_type", in = ParameterIn.QUERY, description = "分佣计算方式（可选）"),
+				@Parameter(name = "item_id", in = ParameterIn.QUERY, description = "商品 ID（可选；item_id[]/多值/逗号分隔；与分类・标签结果求交；非数字 → 真实 500；distributor_id=0 时移除店铺过滤；SKU 模式命中 → 全量返回）"),
+				@Parameter(name = "main_cat_id", in = ParameterIn.QUERY, description = "主类目 ID（可选；main_cat_id[]/多值取最后非零；展开为分类键过滤；非数字 → 真实 500）"),
+				@Parameter(name = "category", in = ParameterIn.QUERY, description = "分类 ID（可选；category[]/多值取最后非零；分类树商品 ID 并集；无命中 → 空形态；非数字 → 真实 500）"),
+				@Parameter(name = "store_gt", in = ParameterIn.QUERY, description = "库存大于（可选；整数；非数字 → 真实 500）"),
+				@Parameter(name = "store_lt", in = ParameterIn.QUERY, description = "库存小于（可选；整数；非数字 → 真实 500）"),
+				@Parameter(name = "price_gt", in = ParameterIn.QUERY, description = "价格大于（可选；元转分；非数字 → 真实 500）"),
+				@Parameter(name = "price_lt", in = ParameterIn.QUERY, description = "价格小于（可选；元转分；非数字 → 真实 500）"),
+				@Parameter(name = "special_type", in = ParameterIn.QUERY, description = "特殊类型（可选；仅 normal/drug 生效，其余忽略）"),
+				@Parameter(name = "is_warning", in = ParameterIn.QUERY, description = "仅预警库存（可选；真值 → store≤warning_store）"),
+				@Parameter(name = "tag_id", in = ParameterIn.QUERY, description = "标签 ID（可选；tag_id[]/多值；0 忽略；无命中商品 → 空形态；非数字 → 真实 500）"),
+				@Parameter(name = "brand_id", in = ParameterIn.QUERY, description = "品牌 ID（可选；整数；0/非法忽略）"),
+				@Parameter(name = "item_bn", in = ParameterIn.QUERY, description = "货号（可选；预查命中默认商品 ID；无命中 → 空形态）"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, description = "语言标签（可选；多语言覆盖 item_name/brief/intro；缺省回落 Accept-Language/zh-CN）", example = "zh-CN"),
+				@Parameter(name = "Accept-Language", in = ParameterIn.HEADER, description = "语言回落（可选；query country_code 缺失时生效）", example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={list,total_count,warning_store,filter}（行见 GoodsSkuListRow；过滤无命中 → 空形态）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422[,errors]}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsSkuListSuccessEnvelopeDoc.class,
+													GoodsSkuListBizFailEnvelopeDoc.class,
+													GoodsSkuListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "非 SKU 模式命中（行仅示意部分键，全量见 GoodsSkuListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"item_id\":101,\"goods_id\":11,"
+															+ "\"item_name\":\"口罩\",\"price\":10000,\"store\":100,\"nospec\":true,"
+															+ "\"item_type\":\"normal\",\"approve_status\":\"onsale\",\"tagList\":[],"
+															+ "\"type_labels\":[],\"promotion_activity\":[],\"activity_price\":null,"
+															+ "\"itemId\":101,\"companyId\":1}],\"total_count\":1,\"warning_store\":10,"
+															+ "\"filter\":{\"company_id\":1,\"item_type\":\"normal\",\"is_default\":true,"
+															+ "\"distributor_id\":0,\"is_gift\":0}}}"),
+									@ExampleObject(
+											name = "success-sku",
+											summary = "SKU 模式（is_sku=true；行附 item_spec/item_spec_desc，filter 无 is_default）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"item_id\":102,\"default_item_id\":101,"
+															+ "\"item_name\":\"口罩 红色 L\",\"store\":30,\"nospec\":false,"
+															+ "\"item_spec\":[{\"item_id\":102,\"spec_id\":1,\"spec_value_id\":10,"
+															+ "\"spec_name\":\"颜色\",\"spec_custom_value_name\":null,\"spec_value_name\":\"红色\","
+															+ "\"item_image_url\":[],\"spec_image_url\":\"\"}],"
+															+ "\"item_spec_desc\":\"颜色:红色\",\"type_labels\":[]}],\"total_count\":1,"
+															+ "\"warning_store\":10,\"filter\":{\"company_id\":1,\"item_type\":\"normal\","
+															+ "\"distributor_id\":0,\"is_gift\":0,\"item_id\":[101]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "过滤无命中（空形态；filter 恒平台形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,"
+															+ "\"warning_store\":10,\"filter\":{\"company_id\":1,\"item_type\":\"services\","
+															+ "\"is_default\":true,\"distributor_id\":0,\"is_gift\":0}}}"),
+									@ExampleObject(
+											name = "biz-paging-missing",
+											summary = "page/pageSize 缺失（包装 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"page\":[\"validation.required\"],\"pageSize\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "biz-operate-source",
+											summary = "operate_source 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"operate_source 仅支持 platform 或 supplier\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-supplier-sku-empty",
+											summary = "供应商 SKU 模式空结果（包装 422）",
+											value = "{\"data\":{\"message\":\"查询条件不完整\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.sku.lists】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 Operator JWT 属性缺失 → UnauthorizedException「未登录」，无 Dingo 包装 → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsSkuListPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；"
+								+ "item_id/tag_id/main_cat_id/category/store_gt/store_lt/price_gt/price_lt 非数字（NumberFormatException）等未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.sku.lists")
 	@GetMapping(value = "/sku", name = "SKU列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSkuList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSkuList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
