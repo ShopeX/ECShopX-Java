@@ -73,6 +73,8 @@ import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileActiv
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateMobileSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersMemberUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersOperateLogListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersOperateLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.AdminBindUserSalespersonRelService;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberBatchUpdateGradeService;
 import cn.shopex.ecshopx.members.service.admin.AdminMemberCreateMemberService;
@@ -2146,6 +2148,104 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(adminMemberReChangeRegDistributorService.reChangeRegDistributor(companyId, merged)));
 	}
 
+	@Operation(
+			summary = "会员操作日志",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + **仅 Operator JWT**（OPERATOR_JWT_USER_DATA 属性缺失/非 Map，或 company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "query 参数 user_id（可选；**非数字 → 空结果 total_count=0/list=[]**；0/空白 → 不过滤返回全公司日志；有效非 0 → 精确匹配）。"
+							+ "**固定第 1 页 100 条**（Page(1,100)，无分页参数），created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int）/list（行恒 9 键）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；DB 异常未捕获 → 真实 500。副作用：无（只读）。"
+							+ "@Activated(member.operate.logs) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.operate.logs")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 9 键；固定前 100 条）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersOperateLogListSuccessEnvelopeDoc.class,
+													MembersOperateLogListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "日志列表成功（行 9 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,"
+															+ "\"user_id\":1001,\"operate_type\":\"mobile\",\"remarks\":\"\",\"old_data\":\"\",\"new_data\":\"\","
+															+ "\"operater\":\"admin\",\"created\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "user_id 非数字/无数据（list 恒 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.operate.logs】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id null/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -2157,8 +2257,10 @@ public class MembersController {
 			name = "会员操作日志",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> gerMemberOperateLogList(
-			HttpServletRequest request,
-			@RequestParam(value = "user_id", required = false) String userId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "会员 user_id（可选；非数字 → 空结果；0/空白 → 全公司日志；有效非 0 → 精确）",
+					example = "1001", schema = @Schema(type = "string"))
+					@RequestParam(value = "user_id", required = false) String userId) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
