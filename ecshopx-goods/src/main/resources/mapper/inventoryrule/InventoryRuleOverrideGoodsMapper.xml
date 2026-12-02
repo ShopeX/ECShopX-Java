@@ -34,6 +34,14 @@
 	<select id="selectRuleGoods" resultType="cn.shopex.ecshopx.goods.mapper.inventoryrule.InventoryRuleOverrideGoodsRow">
 		SELECT
 			rel.goods_id AS goodsId,
+			(
+				SELECT i.item_id
+				FROM items i
+				WHERE i.company_id = rel.company_id
+					AND i.goods_id = rel.goods_id
+				ORDER BY i.is_default DESC, i.item_id ASC
+				LIMIT 1
+			) AS itemId,
 			IFNULL(
 				(
 					SELECT i.item_name
@@ -55,7 +63,18 @@
 					LIMIT 1
 				),
 				''
-			) AS goodsBn
+			) AS goodsBn,
+			IFNULL(
+				(
+					SELECT i.pics
+					FROM items i
+					WHERE i.company_id = rel.company_id
+						AND i.goods_id = rel.goods_id
+					ORDER BY i.is_default DESC, i.item_id ASC
+					LIMIT 1
+				),
+				'[]'
+			) AS pics
 		<include refid="ruleGoodsFromWhere"/>
 		ORDER BY rel.goods_id ASC
 		LIMIT #{offset}, #{limit}

@@ -8,7 +8,13 @@ public class InventoryRuleOverrideGoodsRow {
 
 	private Long goodsId;
 
+	/** 锚点 SKU（与 item_name / goods_bn 同源：is_default DESC, item_id ASC）。 */
+	private Long itemId;
+
 	private String itemName;
 
 	private String goodsBn;
+
+	/** items.pics 原始 JSON 串（与自营商品列表 goodsListPic 一致）。 */
+	private String pics;
 }

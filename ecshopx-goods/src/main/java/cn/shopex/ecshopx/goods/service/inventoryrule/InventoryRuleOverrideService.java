@@ -1020,8 +1020,10 @@ public class InventoryRuleOverrideService {
 		for (InventoryRuleOverrideGoodsRow rel : rows) {
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("goods_id", rel.getGoodsId());
+			row.put("item_id", rel.getItemId());
 			row.put("item_name", rel.getItemName() == null ? "" : rel.getItemName());
 			row.put("goods_bn", rel.getGoodsBn() == null ? "" : rel.getGoodsBn());
+			row.put("pics", rel.getPics() == null || rel.getPics().isBlank() ? "[]" : rel.getPics());
 			list.add(row);
 		}
 		return list;
