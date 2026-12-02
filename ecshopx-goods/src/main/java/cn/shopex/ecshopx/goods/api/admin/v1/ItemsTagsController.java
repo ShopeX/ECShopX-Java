@@ -35,6 +35,10 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateBizFailEnvelopeDo
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateBodyDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreatePlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDeletePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListPlainFailEnvelopeDoc;
@@ -390,9 +394,117 @@ public class ItemsTagsController {
 		}
 	}
 
+	@Operation(
+			summary = "删除商品标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "本 Controller 无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。仅 path 入参（无 body/query 读取）。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）。"
+							+ "tag_id 宽松解析：trim 后 Long.parseLong；非数字/≤0 回落 0（不报错）。"
+							+ "**幂等**：行不存在/他公司/tag_id=0 均不报错，仍返回成功；删除仅按 company_id+tag_id 限定，**无店铺权限校验**（与更新端点不同）。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
+							+ "@Activated(goods.tag.delete) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（事务）：items_rel_tags 关联计数>0 时先删关联，再删 items_tags 行；多语言分片不随删；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.tag.delete",
+			parameters = {
+				@Parameter(name = "tag_id", in = ParameterIn.PATH, description = "标签 ID（path 必填；trim 后整数解析；非数字/≤0 回落 0 不报错，幂等删除）", required = true, example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}（幂等：行不存在亦成功）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsDeleteSuccessEnvelopeDoc.class,
+													GoodsTagsDeleteBizFailEnvelopeDoc.class,
+													GoodsTagsDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（行不存在亦此形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-company",
+											summary = "JWT company_id 缺失/非数字（包装 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，无 Dingo 包装 → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsDeletePlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.delete")
 	@DeleteMapping(value = "/tag/{tag_id}", name = "删除商品标签")
-	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTag(HttpServletRequest request,
+	public ResponseEntity<ApiResult<Map<String, Object>>> deleteTag(
+			@Parameter(hidden = true) HttpServletRequest request,
 			@PathVariable("tag_id") String tagIdStr) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
