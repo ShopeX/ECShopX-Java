@@ -18,8 +18,8 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.orders.service.normal.NormalOrderMemberGetPointsService;
+import cn.shopex.ecshopx.orders.service.normal.OrderAutoCancelTimeSupport;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,7 +54,7 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 		}
 		od.put("get_point_type", 1);
 		applyCostFees(od);
-		applyAutoCancelTimeIfMissing(od, pr);
+		applyAutoCancelTimeFromFinalPayType(od, pr);
 
 		long companyId = longVal(od.get("company_id"), 0L);
 		long userId = longVal(od.get("user_id"), 0L);
@@ -64,11 +64,8 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 		}
 	}
 
-	private void applyAutoCancelTimeIfMissing(Map<String, Object> od, Map<String, Object> pr) {
-		Object existing = od.get("auto_cancel_time");
-		if (existing != null && StringUtils.hasText(String.valueOf(existing).trim())) {
-			return;
-		}
+	/** 落库前按最终 pay_type 重算，避免结算预填的一年窗口被误保留到在线支付单。 */
+	private void applyAutoCancelTimeFromFinalPayType(Map<String, Object> od, Map<String, Object> pr) {
 		long companyId = longVal(od.get("company_id"), 0L);
 		if (companyId <= 0L) {
 			return;
@@ -77,24 +74,14 @@ public class NormalOrderCreatePrePersistEnrichmentService {
 		if (!StringUtils.hasText(payType)) {
 			payType = stringVal(od.get("pay_type"));
 		}
-		int cancelMinutes = resolveCancelMinutes(companyId, payType);
-		od.put("auto_cancel_time", Instant.now().getEpochSecond() + cancelMinutes * 60L);
-	}
-
-	private int resolveCancelMinutes(long companyId, String payType) {
-		if ("offline".equals(payType) || "offline_pay".equals(payType)) {
-			return 24 * 60 * 365;
-		}
 		Map<String, Object> setting = orderValiditySettingRedisReadService.readPlatformSetting(companyId);
-		Object raw = setting.get("order_cancel_time");
-		if (raw instanceof Number n) {
-			return Math.max(1, n.intValue());
+		long base = longVal(od.get("create_time"), 0L);
+		if (base <= 0L) {
+			base = OrderAutoCancelTimeSupport.epochNow();
 		}
-		try {
-			return Math.max(1, Integer.parseInt(String.valueOf(raw).trim()));
-		} catch (Exception e) {
-			return 15;
-		}
+		long deadline =
+				OrderAutoCancelTimeSupport.deadlineFromFinalPayType(companyId, payType, setting, base);
+		od.put("auto_cancel_time", deadline);
 	}
 
 	@SuppressWarnings("unchecked")
