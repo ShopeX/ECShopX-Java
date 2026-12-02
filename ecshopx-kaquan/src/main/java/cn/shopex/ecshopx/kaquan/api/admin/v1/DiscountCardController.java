@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteSuccessEnvelo
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardGrantSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
@@ -1167,10 +1170,138 @@ public class DiscountCardController {
 		return ResponseEntity.ok(ApiResult.ok(dataMap));
 	}
 
+	@Operation(
+			summary = "保存优惠券发放管理配置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 coupons/limit_cycle/grant_per_user_total/grant_total 四键**（其余键含 Activated 注入的 distributor_id 不读取）；"
+							+ "coupons PHP falsy（null/false/0/\"0\"/空串/空集合/空 Map）→ 存空串，否则 String.valueOf；其余三键 null → 空串，否则 String.valueOf。"
+							+ "company_id 恒取 JWT。四键字符串化后 Redis putAll（key=coupongrantset{company_id}）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{result:\"ok\"}}**；Redis 异常被 save 捕获（log.warn）→ data={result:\"fail\"}（**仍 HTTP 200 业务码 200**）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）；@Activated(couponGrantSetting.set) 失败经 GlobalExceptionHandler 类级 Dingo(resource=DINGO)"
+							+ " 包装为 HTTP 200 {data:{message,status_code:500,code}}（400002/42014/400500，后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "副作用：Redis Hash putAll 4 字段；类级 @ShopLog 于非 GET 完成后写操作员日志；无写库。",
+			operationId = "couponGrantSetting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"保存优惠券发放管理配置入参（@FlexibleBody；仅 4 键被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DiscountCardGrantSettingSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "save",
+														summary = "保存发放配置（值原样字符串化存储）",
+														value =
+																"{\"coupons\":\"1\",\"limit_cycle\":\"1\","
+																		+ "\"grant_per_user_total\":\"1\",\"grant_total\":\"100\"}"),
+												@ExampleObject(
+														name = "save-coupons-falsy",
+														summary = "coupons 传 PHP falsy 值（存空串）",
+														value =
+																"{\"coupons\":0,\"limit_cycle\":\"1\","
+																		+ "\"grant_per_user_total\":\"1\",\"grant_total\":\"100\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：保存成功 → 标准 ApiResult data={result:\"ok\"}（Redis 异常时 result:\"fail\"，业务码仍 200）；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardGrantSettingSetSuccessEnvelopeDoc.class,
+													DiscountCardGrantSettingSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-ok",
+											summary = "Redis putAll 成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":\"ok\"}}"),
+									@ExampleObject(
+											name = "success-fail",
+											summary = "Redis 异常被捕获（仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":\"fail\"}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【couponGrantSetting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "couponGrantSetting.set")
 	@PostMapping(value = "/discountcard/couponGrantSetting", name = "保存优惠券发放管理配置信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> setCouponCardGrantSetting(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> setCouponCardGrantSetting(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
