@@ -22,6 +22,21 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MemberSegmentRuleGetSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
@@ -57,6 +72,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-人群规则", description = "会员人群规则结构/创建/编辑/详情/列表/预览（members segment rule）")
 @RestController("membersAdminV1MemberTagAction")
 @RequestMapping("/api/v1/member/segment-rule")
 public class MemberTagActionController {
@@ -348,10 +364,106 @@ public class MemberTagActionController {
 				.body(ApiResult.ok(ordered));
 	}
 
+	@Operation(
+			summary = "人群规则详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法 → 真实 401 Dingo 信封 {data:{message,status_code:401}}）；"
+							+ "本方法不抛 UnauthorizedException（company_id 宽松解析，非法 → 0），故无包装 401001 形态。"
+							+ "path 参数 rule_id（须 ^-?\\d+$ 且 >0，否则 422「规则不存在或无权限查看」）；"
+							+ "query distributor_id 可选（operator_type=distributor 用 JWT distributor_id，否则用 query 值作分销商范围过滤）。"
+							+ "行查无 → 422「规则不存在或无权限查看」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为规则行（9 键：rule_id/rule_name/description/condition/tag_ids/tags/status/created/updated；"
+							+ "condition 解析自 rule_config 动态结构 + 订单项富化；tags 2 键明细；updated null/≤0 → null）。"
+							+ "副作用：只读查询 + 标签明细/订单项参数富化。"
+							+ "@Activated(member.segment.rule.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "member.segment.rule.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为规则行（9 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（规则不存在或无权限查看）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MemberSegmentRuleGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													MemberSegmentRuleGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "规则详情成功",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rule_id\":1,\"rule_name\":\"高价值人群\",\"description\":\"\","
+															+ "\"condition\":[],\"tag_ids\":[1],\"tags\":[{\"tag_id\":1,\"tag_name\":\"高价值\"}],"
+															+ "\"status\":1,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "规则不存在或无权限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"规则不存在或无权限查看\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【member.segment.rule.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 / Operator JWT 过滤器 writeUnauthorized）：缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "分销商/门店 ID 过滤（operator_type=distributor 时用 JWT distributor_id，否则用本 query 值）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "member.segment.rule.get")
 	@GetMapping(value = "/{rule_id}", name = "人群规则详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSegmentRule(
-			HttpServletRequest request, @PathVariable("rule_id") String ruleId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(description = "规则主键 ID（须 ^-?\\d+$ 且 >0；非法 → 422「规则不存在或无权限查看」）",
+					required = true, example = "1", schema = @Schema(type = "string"))
+					@PathVariable("rule_id") String ruleId) {
 		String t = ruleId == null ? "" : ruleId.trim();
 		if (!StringUtils.hasText(t) || !t.matches("^-?\\d+$")) {
 			throw new ResourceException("规则不存在或无权限查看");
