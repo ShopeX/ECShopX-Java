@@ -30,6 +30,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateBodyDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreatePlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsTagsListPlainFailEnvelopeDoc;
@@ -99,10 +104,154 @@ public class ItemsTagsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "添加商品标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "本 Controller 无 @DingoResponse → 真实 401 plain {code:401,msg:\"未登录\"}。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → 包装 422「company_id 缺失或无效」）；"
+							+ "distributor_id 取 JWT（null→0；非数字 → 包装 422「distributor_id 无效」），不读请求 distributor_id。"
+							+ "tag_name 必填（trim；null/空白 → 包装 422「标签名称不能为空」；同公司+同店铺同名 → 包装 422「标签名称不能重复」）；"
+							+ "tag_color/font_color 必填（原样存储不 trim；null/空白 → 包装 422「标签颜色」/「标签字体颜色」）；"
+							+ "front_show 必填（仅整数 0/1 或字符串 \"0\"/\"1\"；否则 → 包装 422「前台显示类型错误」）；description 可选；"
+							+ "country_code 可选（merged 优先，回落 query/Accept-Language，缺省 zh-CN；决定多语言分片写入语种）。tag_icon 本端点不读取。"
+							+ "**业务失败统一经 GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:422}}，无真实 400/422**；"
+							+ "@Activated(goods.tag.add) 失败 → 包装 500 + 业务码"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:新建标签行}**（toTagRowMap 11 键；tag_id 自增、created/updated 当前秒、tag_icon null；"
+							+ "无列表端点的 distributor_name/is_platform 富化与多语言覆盖）。"
+							+ "副作用（事务）：items_tags insert + 多语言分片 upsert tag_name/description（afterTagInsert）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.tag.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加商品标签入参（@FlexibleBody；tag_name/tag_color/font_color/front_show 必填；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsTagsCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "create",
+														summary = "新建平台标签",
+														value =
+																"{\"tag_name\":\"热销\",\"tag_color\":\"#ff1939\",\"font_color\":\"#ffffff\","
+																		+ "\"front_show\":1,\"description\":\"热销商品标签\",\"country_code\":\"zh-CN\"}"),
+												@ExampleObject(
+														name = "minimal",
+														summary = "最小必填（front_show 字符串形态）",
+														value =
+																"{\"tag_name\":\"新品\",\"tag_color\":\"#00b578\",\"font_color\":\"#ffffff\","
+																		+ "\"front_show\":\"0\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=新建标签行（见 GoodsTagsCreateRow）；"
+								+ "业务/参数失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsTagsCreateSuccessEnvelopeDoc.class,
+													GoodsTagsCreateBizFailEnvelopeDoc.class,
+													GoodsTagsCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tag_id\":1,\"company_id\":1,"
+															+ "\"distributor_id\":0,\"tag_name\":\"热销\",\"tag_color\":\"#ff1939\","
+															+ "\"font_color\":\"#ffffff\",\"description\":\"热销商品标签\",\"tag_icon\":null,"
+															+ "\"front_show\":1,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "biz-name-duplicate",
+											summary = "同公司+同店铺同名（包装 422）",
+											value = "{\"data\":{\"message\":\"标签名称不能重复\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-name-missing",
+											summary = "tag_name 缺省/空白（包装 422）",
+											value = "{\"data\":{\"message\":\"标签名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-front-show",
+											summary = "front_show 非 0/1（包装 422）",
+											value = "{\"data\":{\"message\":\"前台显示类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.tag.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，无 Dingo 包装 → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													GoodsTagsCreatePlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.tag.add")
 	@PostMapping(value = "/tag", name = "添加商品标签")
-	public ResponseEntity<ApiResult<Map<String, Object>>> createTags(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> createTags(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
