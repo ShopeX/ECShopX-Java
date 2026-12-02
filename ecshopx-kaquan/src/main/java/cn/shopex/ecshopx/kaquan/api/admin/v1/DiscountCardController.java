@@ -71,6 +71,10 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelo
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateValidationFailDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUploadWechatActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUploadWechatBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUploadWechatSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUploadWechatValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.service.discount.ConsumeExCardCodeParser;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardConsumeExCardFacadeService;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardConsumeExCardRequestMergeService;
@@ -1503,10 +1507,137 @@ public class DiscountCardController {
 		}
 	}
 
+	@Operation(
+			summary = "卡券推送至微信",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 card_ids**（数组/JSON 数组串/逗号分隔串/单个数值；元素 long 柔性解析仅 >0 保留）；"
+							+ "解析后为空 → BadRequest「请选择要同步至微信的卡券」经专属 DiscountCardControllerExceptionAdvice 包装 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键）。company_id 与 authorizer_appid 取 JWT。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}——仅表示异步任务已入队**，非微信侧同步结果；"
+							+ "JWT 无有效 authorizer_appid 时任务仍入队、接口立即成功（异步执行时微信侧创建会失败或仅落库）。"
+							+ "@Activated(card.upload) 失败经 GlobalExceptionHandler 类级 Dingo(resource=DINGO) 包装为 HTTP 200"
+							+ "（保留嵌入 500 + 业务码 400002/42014/400500，后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "副作用：派发 job:6:KaquanBundle\\Jobs\\UploadWechatCard 异步任务（Redis 队列，ASYNC，平台默认重试；"
+							+ "payload authorizer_appid/company_id/card_ids）；类级 @ShopLog 于非 GET 完成后写操作员日志；无同步写库/第三方调用。",
+			operationId = "card.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "卡券推送至微信入参（@FlexibleBody；仅 card_ids 被读取；query/form 与 JSON body 合并，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DiscountCardUploadWechatBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "upload-array",
+														summary = "数组形态",
+														value = "{\"card_ids\":[1,2]}"),
+												@ExampleObject(
+														name = "upload-csv",
+														summary = "逗号分隔串形态",
+														value = "{\"card_ids\":\"1,2\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={status:true}（异步任务已入队）；"
+								+ "card_ids 为空（专属 Advice）→ {data:{message:\"请选择要同步至微信的卡券\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardUploadWechatSuccessEnvelopeDoc.class,
+													DiscountCardUploadWechatValidationFailDoc.class,
+													DiscountCardUploadWechatActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "异步任务已入队（不代表微信侧同步成功）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-empty",
+											summary = "card_ids 缺失/解析后为空（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"请选择要同步至微信的卡券\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【card.upload】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "card.upload")
 	@PostMapping(value = "/discountcard/uploadToWechat", name = "卡券推送至微信")
-	public ResponseEntity<ApiResult<Map<String, Object>>> uploadToWechatCard(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> uploadToWechatCard(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
