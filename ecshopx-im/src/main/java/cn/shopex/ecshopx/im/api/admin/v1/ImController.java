@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaDistributorGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaDistributorGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaDistributorSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaDistributorSetBodyDoc;
+import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaDistributorSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetForbiddenEnvelopeDoc;
 import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.im.api.admin.v1.doc.ImMeiqiaGetSuccessEnvelopeDoc;
@@ -545,12 +548,154 @@ public class ImController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "设置店铺美洽客服配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse **unauthorized 缺省 false** → 真实 401 plain {code:401,msg:\"未登录\"}。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：application/json 时 query + body 合并（body 覆盖同名键），非 JSON 仅取 body。"
+							+ "company_id 取 JWT：null/≤0 → ForbiddenException「未激活」→ **HTTP 200 包装 {data:{message:\"未激活\",status_code:403}}**；非数字 → 真实 500。"
+							+ "**path distributor_id 原样作 Redis 键段**（本方法不做 0/空拒绝，与读取端点的前导数字解析不同）。"
+							+ "前置：公司配置 is_distributor_open 归一须为 true（否则 Resource「未开启店铺独立客服」→ 包装 422）。"
+							+ "channel 必填（trim，仅 single/multi；缺失/空白/其他 → 包装 422「店铺客服渠道必填」）；channel=single 时 common 必填（缺失/空白 → 包装 422「店铺客服链接必填」）；"
+							+ "wxapp/h5/app/aliapp/pc 可选（存储 trim，null → \"\"）。"
+							+ "**业务失败统一经 GlobalExceptionHandler 类级 Dingo（DINGO_FIXED）包装为 HTTP 200 {data:{message,status_code:422}}，固定 422 且无 code 键**（im 无包级 Advice）；"
+							+ "**@Activated(im.meiqia.distributor.set) 失败亦走此形态**（中间件嵌入的 500/400002・42014・400500 被 DINGO_FIXED 覆盖为 422，无 code 键；"
+							+ "文案如「您没有操作权限【im.meiqia.distributor.set】」/「未激活」等）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{channel,meiqia_url}}**（写 Redis 后返回 getDistributorMeiQia，刚写入必然命中 → 店铺 2 键形态）。"
+							+ "副作用：Redis im:meiqia:distributor:{companyId}:{distributor_id} 写入（channel + meiqia_url 6 键）；显式操作员日志（operator_name=设置店铺美洽客服配置，"
+							+ "params=合并入参 JSON；日志异常忽略不影响响应）；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "im.meiqia.distributor.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置店铺美洽客服配置入参（@FlexibleBody；channel 必填；single 时 common 必填；JSON 时同名 query 键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ImMeiqiaDistributorSetBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "single",
+														summary = "统一链接渠道",
+														value = "{\"channel\":\"single\",\"common\":\"https://meiqia.example.com/shop1\"}"),
+												@ExampleObject(
+														name = "multi",
+														summary = "分端链接渠道",
+														value =
+																"{\"channel\":\"multi\",\"wxapp\":\"https://meiqia.example.com/shop1/wxapp\","
+																		+ "\"h5\":\"https://meiqia.example.com/shop1/h5\"}")
+											})),
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.PATH, description = "店铺 ID（path 必填；**原样作 Redis 键段**，本方法不做 0/空拒绝）", required = true, example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={channel,meiqia_url}（店铺 2 键）；"
+								+ "业务/参数/激活失败（类级 DINGO_FIXED 包装，固定 422 无 code 键）→ {data:{message,status_code:422}}；"
+								+ "公司未激活（Forbidden + 类级 Dingo 存在）→ {data:{message:\"未激活\",status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ImMeiqiaDistributorSetSuccessEnvelopeDoc.class,
+													ImMeiqiaDistributorSetBizFailEnvelopeDoc.class,
+													ImMeiqiaGetForbiddenEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（返回写入后店铺配置）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"channel\":\"single\","
+															+ "\"meiqia_url\":{\"common\":\"https://meiqia.example.com/shop1\",\"wxapp\":\"\","
+															+ "\"h5\":\"\",\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"}}}"),
+									@ExampleObject(
+											name = "biz-channel",
+											summary = "channel 缺失/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"店铺客服渠道必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-common",
+											summary = "single 渠道 common 缺失（包装 422）",
+											value = "{\"data\":{\"message\":\"店铺客服链接必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-dist-closed",
+											summary = "公司未开启店铺独立客服（包装 422）",
+											value = "{\"data\":{\"message\":\"未开启店铺独立客服\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限失败（DINGO_FIXED 覆盖为 422，无 code 键）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【im.meiqia.distributor.set】\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "forbidden-not-active",
+											summary = "company_id 缺失/≤0（包装 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失 → UnauthorizedException「未登录」，unauthorized 缺省 false → 标准 ApiResult {code:401,msg}（无 data）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													ImMeiqiaGetPlainFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "im.meiqia.distributor.set")
 	@PutMapping(value = "/im/meiqia/distributor/{distributor_id}", name = "设置店铺美洽客服配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setDistributorMeiQia(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@PathVariable("distributor_id") String distributorId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> ud = requireOperatorJwtMap(request);
 		long companyId = requireCompanyId(ud);
 
