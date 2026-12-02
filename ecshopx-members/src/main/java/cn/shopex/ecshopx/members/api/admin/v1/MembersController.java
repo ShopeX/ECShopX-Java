@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchUpdateGradeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchUpdateGradeBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersBatchUpdateGradeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersUpdateGradeByIdActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersUpdateGradeByIdBodyDoc;
 import cn.shopex.ecshopx.members.api.admin.v1.doc.MembersUpdateGradeByIdSuccessEnvelopeDoc;
@@ -414,13 +415,94 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "图片验证码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.requireCompanyId：缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。**本路由无 @Activated**。"
+							+ "query 参数：type 验证码场景（缺省 sign）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 imageToken（md5 token）+ imageData（PNG data URL）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）。副作用：Redis 写验证码短语（带 TTL）。",
+			operationId = "member.image.code")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 imageToken + imageData。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersImageVcodeSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "验证码生成成功",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{\"imageToken\":\"a1b2c3d4e5f6\","
+																+ "\"imageData\":\"data:image/png;base64,iVBORw0KGgo...\"}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 DualJwtSupport.requireCompanyId 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；渲染/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "type", required = false,
+			description = "验证码场景（经 request 读取；缺省 sign）",
+			schema = @Schema(type = "string", defaultValue = "sign"), example = "sign")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
 	@GetMapping(value = "/member/image/code", name = "图片验证码", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, String>>> getImageVcode(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, String>>> getImageVcode(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		String raw = request.getParameter("type");
 		String type = raw == null ? "sign" : raw;
