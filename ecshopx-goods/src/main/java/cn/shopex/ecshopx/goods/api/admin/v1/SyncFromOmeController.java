@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncBrandActivatedFailEnvel
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncBrandSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncItemCategoryActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncItemCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncItemsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsSyncItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.service.ome.OmeBrandSyncFacade;
 import cn.shopex.ecshopx.goods.service.ome.OmeItemCategorySyncFacade;
 import cn.shopex.ecshopx.goods.service.ome.OmeItemSpecSyncFacade;
@@ -78,9 +80,112 @@ public class SyncFromOmeController {
 		this.omeItemsSyncFacade = omeItemsSyncFacade;
 	}
 
+	@Operation(
+			summary = "同步商品",
+			description =
+					"鉴权面 admin：类级 @AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）。**无显式入参**（不读取 body/query）。"
+							+ "company_id 由 JWT readRequiredLong 注入（缺失/非数字 → UnauthorizedException「未登录」，类级 @DingoResponse(unauthorized=true)"
+							+ " → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}，原文案不透出）。"
+							+ "@Activated(goods.sync.items) 失败 → GoodsAdminV1ExceptionAdvice（HIGHEST_PRECEDENCE）包装为 HTTP 200 {data:{message,status_code:500,code}}"
+							+ "（400002 激活/店铺越权/权限信息 / 42014 未绑定角色 / 400500 菜单权限，需 common.check-superadmin-permission=true）；"
+							+ "本方法不抛 BadRequest/Resource，无包装 422 业务失败形态。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**，仅表示首页同步任务已入队，不代表同步完成。"
+							+ "副作用（异步）：OmeItemsSyncFacade.enqueueInitialSync → DispatchFacade.dispatchJob(GET_ITEMS_FROM_OME,"
+							+ " {company_id,page=1,end_lastmodify_unix=当前 Unix 秒,goods_bn=\"\"}, ASYNC/REDIS/slow 队列/平台默认重试)；"
+							+ "消费端 OmeItemsFromOmePagedSyncRunner：公司未开启 is_openapi_open 时跳过；否则按每页 10 条拉取 OME 商品并"
+							+ " persistOmeGoodsPage 持久化，非末页续投下一页。"
+							+ "本端点不同步写库；入队失败（Redis 不可用等未处理异常）→ 真实 500；类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "goods.sync.items")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={status:true}（首页任务已入队）；"
+								+ "@Activated 失败（GoodsAdminV1ExceptionAdvice）→ {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsSyncItemsSuccessEnvelopeDoc.class,
+													GoodsSyncItemsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "入队成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【goods.sync.items】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "JWT company_id 缺失/非数字 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；任务入队失败（Redis 不可用等）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "goods.sync.items")
 	@PostMapping(value = "/items", name = "同步商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> syncItems(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> syncItems(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> ud = (Map<String, Object>) raw;
