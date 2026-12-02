@@ -37,6 +37,11 @@ import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteBizFailEnvelo
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardDeleteValidationFailDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.DiscountCardUpdateValidationFailDoc;
 import cn.shopex.ecshopx.kaquan.service.discount.ConsumeExCardCodeParser;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardConsumeExCardFacadeService;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardConsumeExCardRequestMergeService;
@@ -318,10 +323,202 @@ public class DiscountCardController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "修改卡券内容",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**双分支**：card_type=new_gift → 新兑换券分支，仅白名单键生效（quantity/description/receive/grade_ids/vip_grade_ids/lock_time/kq_status/"
+							+ "items/distributor_ids/user_tag_ids + card_id），其余键丢弃；否则标准分支（color/description/card_id 必填，quantity 解析后非 0）。"
+							+ "company_id 恒取 JWT（请求同名键被覆盖）；authorizer_appid 取 JWT 但更新路径未使用（无微信同步）。"
+							+ "**BadRequest 经专属 DiscountCardControllerExceptionAdvice（HIGHEST_PRECEDENCE，仅处理 BadRequest）包装为 HTTP 200 {data:{message,errors,status_code:422}}**"
+							+ "（「修改卡券出错. 没有指定 card_id」/「修改卡券出错.」+ errors.color/description/card_id=[\"validation.required\"]）；"
+							+ "Resource（该优惠券已失效/卡券类型错误/暂停的卡券不允许重新启用/减少数量不可少于目前剩余优惠券 N/指定会员只可扩大领用范围，不可缩小/"
+							+ "锁定时间不能大于券使用时间/有效期区间校验/金额交叉校验/适用门店店铺必填/发放数量至少为1份/优惠券规则ID重复/请选择主分类・标签・品牌/"
+							+ "数据更新失败，请稍后重试/未查询到更新数据 等，含 @Activated(card.update) 失败）经 GlobalExceptionHandler 类级 Dingo(resource=DINGO) 包装为 HTTP 200"
+							+ "（业务失败 422；激活失败保留嵌入 500 + 业务码 400002/42014/400500，后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:更新后重查的卡券完整行（72 固定键 snake_case Map）}}**。"
+							+ "副作用（事务）：更新 kaquan_discount_cards 行（仅请求出现的键写回，updated 刷新）；rel_items 先删后建；new_gift 另重建 rel_member_tags；"
+							+ "title/description 同步多语言表切片；afterCommit 派发 EVENT_COUPON_EDIT（标准，event:285）或 EVENT_COUPON_EDIT_NEW_GIFT（new_gift，event:286）异步事件；"
+							+ "类级 @ShopLog 于非 GET 完成后写操作员日志。",
+			operationId = "card.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"修改卡券入参（@FlexibleBody；query/form 与 JSON body 合并，body 覆盖；card_type=new_gift 时仅白名单键生效）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DiscountCardUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "standard-cash",
+														summary = "标准分支：代金券改有效期/金额/数量",
+														value =
+																"{\"card_id\":1,\"card_type\":\"cash\",\"color\":\"Color010\","
+																		+ "\"description\":\"满100减10，全场通用\",\"title\":\"满减券\","
+																		+ "\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\",\"begin_time\":1780848000,"
+																		+ "\"end_time\":1783526400,\"quantity\":100,\"least_cost\":100,"
+																		+ "\"reduce_cost\":10,\"useCondition\":2,\"use_all_items\":\"true\","
+																		+ "\"receive\":true,\"coupon_type\":\"mall\"}"),
+												@ExampleObject(
+														name = "new-gift-init-promote",
+														summary = "new_gift 分支：INIT 补商品与店铺范围升正常（测试真实参数）",
+														value =
+																"{\"card_id\":433,\"card_type\":\"new_gift\",\"kq_status\":10,"
+																		+ "\"distributor_ids\":\"[]\",\"items\":\"[{\\\"id\\\":\\\"6938\\\",\\\"limit\\\":5785}]\","
+																		+ "\"quantity\":100,\"receive\":true,\"lock_time\":72}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:更新后卡券行 Map}；"
+								+ "参数校验失败（专属 Advice）→ {data:{message:\"修改卡券出错. 没有指定 card_id\"/\"修改卡券出错.\",status_code:422,errors}}；"
+								+ "业务失败（全局 Dingo）→ {data:{message,status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DiscountCardUpdateSuccessEnvelopeDoc.class,
+													DiscountCardUpdateValidationFailDoc.class,
+													DiscountCardUpdateBizFailEnvelopeDoc.class,
+													DiscountCardUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data.status 为更新后重查的完整行，72 固定键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{"
+															+ "\"card_id\":1,\"company_id\":38,\"card_type\":\"cash\",\"brand_name\":\"\","
+															+ "\"logo_url\":\"\",\"title\":\"满减券\",\"color\":\"Color010\",\"notice\":\"\","
+															+ "\"description\":\"满100减10，全场通用\",\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\","
+															+ "\"begin_date\":1780848000,\"end_date\":1783526400,\"begin_time\":1780848000,"
+															+ "\"end_time\":1783526400,\"fixed_term\":0,\"service_phone\":\"4000000000\","
+															+ "\"center_title\":null,\"center_sub_title\":null,\"center_url\":null,"
+															+ "\"custom_url_name\":\"更多优惠\",\"custom_url\":\"https://example.com/promo\","
+															+ "\"custom_url_sub_title\":\"点击查看\",\"promotion_url_name\":null,\"promotion_url\":null,"
+															+ "\"promotion_url_sub_title\":null,\"get_limit\":1,\"use_limit\":1,"
+															+ "\"can_share\":\"false\",\"can_give_friend\":\"false\",\"abstract\":\"全场满减\","
+															+ "\"icon_url_list\":\"[\\\"https://cdn.example.com/a.png\\\"]\",\"text_image_list\":null,"
+															+ "\"time_limit\":\"[{\\\"type\\\":\\\"MONDAY\\\"}]\",\"gift\":null,"
+															+ "\"default_detail\":\"满100减10\",\"discount\":0,\"least_cost\":10000,"
+															+ "\"reduce_cost\":1000,\"deal_detail\":null,\"accept_category\":null,"
+															+ "\"reject_category\":null,\"object_use_for\":null,"
+															+ "\"can_use_with_other_discount\":\"false\",\"use_platform\":\"mall\",\"quantity\":100,"
+															+ "\"use_all_shops\":\"false\",\"rel_shops_ids\":\",\",\"use_scenes\":\"ONLINE\","
+															+ "\"self_consume_code\":0,\"receive\":\"1\",\"distributor_id\":\",1,2,\","
+															+ "\"created\":1780848000,\"updated\":1780934400,\"most_cost\":99999900,"
+															+ "\"use_bound\":0,\"tag_ids\":[],\"brand_ids\":[],\"apply_scope\":\"\","
+															+ "\"card_code\":\"TPL001\",\"card_rule_code\":\"RULE001\",\"kq_status\":0,"
+															+ "\"send_begin_time\":null,\"send_end_time\":null,\"lock_time\":0,\"source_type\":null,"
+															+ "\"source_id\":0,\"dm_card_id\":null,\"dm_use_channel\":null,\"grade_ids\":[],"
+															+ "\"vip_grade_ids\":[],\"coupon_type\":\"mall\",\"guide_issue_quantity\":0}}}"),
+									@ExampleObject(
+											name = "validation-no-id",
+											summary = "card_id 缺失（包装 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"修改卡券出错. 没有指定 card_id\",\"status_code\":422,"
+															+ "\"errors\":{\"card_id\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "validation-fields",
+											summary = "标准分支 color/description 缺失（包装 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"修改卡券出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"color\":[\"validation.required\"],\"description\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "biz-coupon-invalid",
+											summary = "卡券不存在/ID 非法（包装 422）",
+											value = "{\"data\":{\"message\":\"该优惠券已失效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-quantity-min",
+											summary = "标准分支 quantity 缺失/为 0（包装 422）",
+											value = "{\"data\":{\"message\":\"发放数量至少为1份\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-paused-reactivate",
+											summary = "new_gift 已关闭卡券试图重新启用（包装 422）",
+											value = "{\"data\":{\"message\":\"暂停的卡券不允许重新启用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-member-scope",
+											summary = "new_gift 指定会员缩小范围（包装 422）",
+											value = "{\"data\":{\"message\":\"指定会员只可扩大领用范围，不可缩小\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【card.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "card.update")
 	@PatchMapping(value = "/discountcard", name = "修改卡券内容")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateDiscountCard(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateDiscountCard(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
