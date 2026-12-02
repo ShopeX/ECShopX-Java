@@ -43,6 +43,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeSaveBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.admin.v1.doc.VipGradeSaveValidationFailDoc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
@@ -104,11 +109,155 @@ public class VipGradeController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "保存付费会员等级卡",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator JWT 过滤器（缺失/非法/过期/黑名单 → 真实 401 Dingo 信封 {data:{message,status_code:401}}；"
+							+ "checkUserAuth 失败 → 真实 403 plain）；方法内 JWT 属性缺失/空 map，或 company_id 非 Number/≤0 → UnauthorizedException「未登录」，"
+							+ "类级 @DingoResponse(unauthorized=true) → 真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。"
+							+ "请求体 @FlexibleBody Map（操作级 requestBody 声明，参数 hidden）：query/form 全量 + JSON body 非 null 键覆盖 + Activated 选店 distributor_id 最后写回。"
+							+ "**仅读取 grade_info**（对象数组或 JSON 数组串；缺失/null → BadRequest「grade_info 无效」，非数组/非法 →「grade_info 格式无效」）；"
+							+ "query 参数 card_id（@Deprecated）已声明但被忽略。company_id 恒取 JWT 覆盖每元素；default_grade 键不读取。"
+							+ "**全量替换语义**：未出现在 grade_info（按 vip_grade_id）的既有等级被删除（仍有会员关联 → Resource「该等级下仍有会员，无法删除」）；"
+							+ "vip_grade_id>0 且在本公司快照 → 更新（行不存在 →「要更新的等级不存在」），0/null/不可解析 → 新建（写入后无有效 ID →「等级保存失败」），"
+							+ ">0 但不在快照 → 静默跳过该行。privileges.discount 归一：数值且 ≠10 → 100-折扣×10 + discount_desc=原值；否则 discount=0、discount_desc=\"10\"。"
+							+ "**BadRequest/Resource 均经 GlobalExceptionHandler 类级 Dingo（badRequest=DINGO_422/resource=DINGO）包装为 HTTP 200"
+							+ " {data:{message,status_code:422}}（无 errors 键；本控制器不在专属 Advice 范围）**；"
+							+ "@Activated(membercard.vipgrade.add) 失败 → 包装 500 + 业务码 400002/42014/400500（后者需 common.check-superadmin-permission=true）；无真实 400/422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用：vip_grade 删除+逐条 insert/update（方法无事务注解）；券包 vip_grade 触发绑定删除/重建并清空对应领取记录；类级 @ShopLog 写操作员日志。",
+			operationId = "membercard.vipgrade.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存付费会员等级卡入参（@FlexibleBody；仅 grade_info 被读取；全量替换语义）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = VipGradeSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "grade-array",
+															summary = "对象数组（保留等级 1 + 新建年度会员）",
+															value =
+																	"{\"grade_info\":[{\"vip_grade_id\":1,\"grade_name\":\"月度会员\","
+																			+ "\"lv_type\":\"vip\",\"is_disabled\":false,"
+																			+ "\"price_list\":[{\"price\":100,\"days\":30}],"
+																			+ "\"privileges\":{\"discount\":10},\"voucher_package\":[1]},"
+																			+ "{\"grade_name\":\"年度会员\","
+																			+ "\"price_list\":[{\"price\":900,\"days\":365}]}]}")))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：成功 → 标准 ApiResult data={status:true}；"
+								+ "grade_info 校验失败 → {data:{message:\"grade_info 无效\"/\"grade_info 格式无效\",status_code:422}}；"
+								+ "业务失败 → {data:{message:\"该等级下仍有会员，无法删除\"/\"要更新的等级不存在\"/\"等级保存失败\",status_code:422}}；"
+								+ "@Activated 失败 → {data:{message,status_code:500,code}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													VipGradeSaveSuccessEnvelopeDoc.class,
+													VipGradeSaveValidationFailDoc.class,
+													VipGradeSaveBizFailEnvelopeDoc.class,
+													VipGradeSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全量替换成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "validation-missing",
+											summary = "grade_info 缺失/null（包装 422，无 errors）",
+											value = "{\"data\":{\"message\":\"grade_info 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "validation-format",
+											summary = "grade_info 非数组/非法（包装 422）",
+											value = "{\"data\":{\"message\":\"grade_info 格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-has-members",
+											summary = "待删除等级仍有会员（包装 422）",
+											value = "{\"data\":{\"message\":\"该等级下仍有会员，无法删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-update-missing",
+											summary = "要更新的等级不存在（包装 422）",
+											value = "{\"data\":{\"message\":\"要更新的等级不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "activated-not-active",
+											summary = "@Activated 未激活（包装 500+400002）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":500,\"code\":400002}}"),
+									@ExampleObject(
+											name = "activated-no-permission",
+											summary = "@Activated 菜单权限（包装 500+400500，需开启 check-superadmin-permission）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【membercard.vipgrade.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization 或过期/黑名单 → Dingo 信封 {data:{message,status_code:401}}；"
+								+ "方法内 JWT 属性缺失/空或 company_id 非 Number/≤0 → UnauthorizedException，unauthorized=true → 包装信封"
+								+ " {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（过滤器/拦截器 writeForbidden，标准 ApiResult 无 data）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "membercard.vipgrade.add")
 	@PutMapping(value = "/membercard/vipgrade", name = "保存付费会员等级卡")
 	@SuppressWarnings("unused")
-	public ResponseEntity<ApiResult<Map<String, Object>>> addDataVipGrade(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
+	public ResponseEntity<ApiResult<Map<String, Object>>> addDataVipGrade(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(description = "已声明但被忽略的 query 参数（@Deprecated，不影响任何逻辑）", schema = @Schema(type = "string"))
 			@Deprecated
 			@RequestParam(name = "card_id", required = false) String ignoredCardId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
