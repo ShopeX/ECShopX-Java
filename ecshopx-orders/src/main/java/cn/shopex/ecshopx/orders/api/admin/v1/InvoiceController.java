@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedSuccess
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingSetBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -434,10 +437,196 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "订单发票更新",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」；**operator_id 严格读取**（缺失/null/非数字同样 → 未登录），"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参：path id 必填（trim 空白/非数字/发票查无〔id+company_id〕→ 嵌入 422「OrdersBundle/Order.invoice_not_found」i18n 键文案）；"
+							+ "merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）。"
+							+ "**部分更新**：COLS_ORDER 36 列除 id/update_time 外 34 列均可选更新（仅出现且非 null 的键生效）；"
+							+ "数字列 user_id/company_id/regionauth_id/try_times/invoice_amount/is_oms/create_time/end_time/close_aftersales_time "
+							+ "非数字 → 422「参数类型错误」；其余列原样存储。"
+							+ "订单校验：发票 order_id 首段非数字/订单查无 → 422「订单号为{首段}的订单不存在」；"
+							+ "订单 CANCEL（含 NOTPAY 超时合成取消）→ 422「订单已取消，无法修改发票信息」。"
+							+ "merged 为空 → 不写库原样返回当前行；更新 0 行 → 422「未查询到更新数据」；订单状态同步 0 行 → 422「订单不存在」；"
+							+ "日志序列化失败 → 422「记录发票日志失败」；selectById 重读查无（极端竞态）→ data=[] 空数组。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 36 列更新后重读行视图（无富化键）。"
+							+ "副作用（无 @Transactional 现实现）：UPDATE orders_invoice 白名单列 + update_time + "
+							+ "UPDATE orders_normal_orders.invoice_status（取本次 invoice_status 或原值）/update_time + "
+							+ "INSERT orders_invoice_log（operator_type=user，12 键差异日志）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(get.invoice.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "get.invoice.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "订单发票更新请求体（部分更新，34 列均可选；可改经 query/form 传递；JSON body 同名键覆盖 query/form；body 可省〔空 merged 不写库〕）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoiceUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-title",
+														summary = "改抬头与税号",
+														value = "{\"company_title\":\"示例科技（上海）有限公司\",\"company_tax_number\":\"91310000MA1FL0000X\"}"),
+												@ExampleObject(
+														name = "body-status",
+														summary = "改开票状态（同步订单 invoice_status）",
+														value = "{\"invoice_status\":\"success\",\"invoice_file_url\":\"https://example.com/invoice.pdf\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 36 列更新后行视图（重读查无 → []）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：OrdersBundle/Order.invoice_not_found /"
+								+ " 订单号为{首段}的订单不存在 / 订单已取消，无法修改发票信息 / 参数类型错误 / 未查询到更新数据 / 订单不存在 / 记录发票日志失败。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersInvoiceUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 36 列，update_time 本次写入）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"invoice_apply_bn\":\"202311010001\",\"user_id\":1,"
+															+ "\"company_id\":1,\"regionauth_id\":0,\"order_id\":\"202311010001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技（上海）有限公司\",\"company_tax_number\":\"91310000MA1FL0000X\","
+															+ "\"company_address\":\"上海市示例路 1 号\",\"company_telephone\":\"021-00000000\","
+															+ "\"bank_name\":\"示例银行上海分行\",\"bank_account\":\"6222000000000000\",\"email\":\"user@example.com\","
+															+ "\"mobile\":\"13800000000\",\"invoice_status\":\"success\",\"try_times\":0,\"invoice_amount\":9900,"
+															+ "\"invoice_file_url\":\"https://example.com/invoice.pdf\",\"invoice_file_url_red\":null,"
+															+ "\"invoice_method\":\"online\",\"invoice_source\":\"user\",\"remark\":null,\"is_oms\":0,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000100,\"invoice_type_code\":\"02\",\"end_time\":null,"
+															+ "\"close_aftersales_time\":null,\"query_content\":null,\"red_content\":null,\"serial_no\":null,"
+															+ "\"red_serial_no\":null,\"red_apply_bn\":null,\"order_shop_id\":\"0\",\"user_card_code\":null}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "id 空白/非数字/发票查无（嵌入 422，i18n 键文案）",
+											value = "{\"data\":{\"message\":\"OrdersBundle/Order.invoice_not_found\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-canceled",
+											summary = "订单已取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已取消，无法修改发票信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "数字列非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【get.invoice.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 或 operator_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_apply_bn", required = false, description = "发票申请单号（query/form 通道；可选，原样存储；JSON body 同名键优先覆盖）", schema = @Schema(type = "string"), example = "202311010001"),
+		@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false, description = "用户 ID（query/form 通道；可选，数字，非数字 → 422「参数类型错误」）", schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_id", required = false, description = "公司 ID（query/form 通道；可选，用户可更新列，数字）", schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "regionauth_id", required = false, description = "区域 ID（query/form 通道；可选，数字）", schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false, description = "订单号（query/form 通道；可选，字符串原样存储）", schema = @Schema(type = "string"), example = "202311010001"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_type", required = false, description = "开票类型（query/form 通道；可选，enterprise/individual，原样存储）", schema = @Schema(type = "string"), example = "enterprise"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_title", required = false, description = "公司抬头（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "示例科技有限公司"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_tax_number", required = false, description = "公司税号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "91310000MA1FL0000X"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_address", required = false, description = "公司地址（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "上海市示例路 1 号"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_telephone", required = false, description = "公司电话（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "021-00000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "bank_name", required = false, description = "开户银行（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "示例银行上海分行"),
+		@Parameter(in = ParameterIn.QUERY, name = "bank_account", required = false, description = "开户账号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "6222000000000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "email", required = false, description = "电子邮箱（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "user@example.com"),
+		@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false, description = "手机号码（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "13800000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_status", required = false, description = "开票状态（query/form 通道；可选，原样存储；同步覆写订单 invoice_status）", schema = @Schema(type = "string"), example = "success"),
+		@Parameter(in = ParameterIn.QUERY, name = "try_times", required = false, description = "重试次数（query/form 通道；可选，整数）", schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_amount", required = false, description = "开票金额（分；query/form 通道；可选，整数）", schema = @Schema(type = "string"), example = "9900"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_file_url", required = false, description = "发票文件地址（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "https://example.com/invoice.pdf"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_file_url_red", required = false, description = "红票文件地址（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "https://example.com/invoice-red.pdf"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_method", required = false, description = "开票方式（query/form 通道；可选，online/offline，原样存储）", schema = @Schema(type = "string"), example = "online"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_source", required = false, description = "开票来源（query/form 通道；可选，user/oms，原样存储）", schema = @Schema(type = "string"), example = "user"),
+		@Parameter(in = ParameterIn.QUERY, name = "remark", required = false, description = "备注（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = ""),
+		@Parameter(in = ParameterIn.QUERY, name = "is_oms", required = false, description = "是否推送 OMS（query/form 通道；可选，整数 0/1）", schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "create_time", required = false, description = "创建时间（query/form 通道；可选，Unix 秒整数）", schema = @Schema(type = "string"), example = "1700000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_type_code", required = false, description = "开票类型编码（query/form 通道；可选，01/02，原样存储）", schema = @Schema(type = "string"), example = "02"),
+		@Parameter(in = ParameterIn.QUERY, name = "end_time", required = false, description = "订单完成时间（query/form 通道；可选，Unix 秒整数）", schema = @Schema(type = "string"), example = "1700000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "close_aftersales_time", required = false, description = "售后截止时间（query/form 通道；可选，Unix 秒整数）", schema = @Schema(type = "string"), example = "1700604800"),
+		@Parameter(in = ParameterIn.QUERY, name = "query_content", required = false, description = "蓝票查询内容（query/form 通道；可选，JSON 文本原样存储）", schema = @Schema(type = "string")),
+		@Parameter(in = ParameterIn.QUERY, name = "red_content", required = false, description = "冲红内容（query/form 通道；可选，JSON 文本原样存储）", schema = @Schema(type = "string")),
+		@Parameter(in = ParameterIn.QUERY, name = "serial_no", required = false, description = "发票流水号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "031002100111"),
+		@Parameter(in = ParameterIn.QUERY, name = "red_serial_no", required = false, description = "红冲流水号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string")),
+		@Parameter(in = ParameterIn.QUERY, name = "red_apply_bn", required = false, description = "红冲申请单号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string")),
+		@Parameter(in = ParameterIn.QUERY, name = "order_shop_id", required = false, description = "订单店铺 ID（query/form 通道；可选，字符串原样存储）", schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "user_card_code", required = false, description = "用户卡号（query/form 通道；可选，原样存储）", schema = @Schema(type = "string"), example = "")
+	})
 	@Activated(routeAlias = "get.invoice.update")
 	@PostMapping(value = "/update/{id}", name = "订单发票更新", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Object> updateInvoice(HttpServletRequest request, @PathVariable("id") String id,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Object> updateInvoice(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+					description = "发票行 ID（path 必填；trim 空白/非数字/查无 → 嵌入 422「OrdersBundle/Order.invoice_not_found」）",
+					schema = @Schema(type = "string"), example = "1")
+			@PathVariable("id") String id,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
