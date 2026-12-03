@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.kaquan.service.discount;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -159,6 +160,20 @@ public final class DiscountCardParamNormalize {
 		} catch (NumberFormatException e) {
 			return defaultVal;
 		}
+	}
+
+	/** 请求体金额字段为「元」，与 {@code DiscountCardsColumnApplier} 入库 ×100 一致。 */
+	public static BigDecimal parseMoneyYuan(Object o) {
+		if (o == null) {
+			return BigDecimal.ZERO;
+		}
+		if (!isNumericString(o)) {
+			return BigDecimal.ZERO;
+		}
+		if (o instanceof Number n) {
+			return new BigDecimal(n.toString());
+		}
+		return new BigDecimal(String.valueOf(o).trim());
 	}
 
 	public static boolean isNumericString(Object o) {

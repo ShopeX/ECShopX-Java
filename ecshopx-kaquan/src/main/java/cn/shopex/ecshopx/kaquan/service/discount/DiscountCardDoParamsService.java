@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.kaquan.service.discount;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,11 +44,7 @@ public class DiscountCardDoParamsService {
 		}
 		int useCondition = DiscountCardParamNormalize.parseIntFlexible(p.get("useCondition"), 0);
 		if ("cash".equals(cardType) && useCondition == 2 && p.containsKey("least_cost") && p.containsKey("reduce_cost")) {
-			int least = DiscountCardParamNormalize.parseIntFlexible(p.get("least_cost"), 0);
-			int reduce = DiscountCardParamNormalize.parseIntFlexible(p.get("reduce_cost"), 0);
-			if (least <= reduce) {
-				throw new ResourceException(KaquanDiscountCardMessages.CASH_REDUCE_MIN);
-			}
+			assertReduceCostLessThanLeastCost(p, KaquanDiscountCardMessages.CASH_REDUCE_MIN);
 		}
 		if ("discount".equals(cardType) && useCondition == 2 && p.containsKey("least_cost") && p.containsKey("most_cost")) {
 			if (!DiscountCardParamNormalize.isNumericString(p.get("least_cost"))) {
@@ -56,21 +53,17 @@ public class DiscountCardDoParamsService {
 			if (!DiscountCardParamNormalize.isNumericString(p.get("most_cost"))) {
 				throw new ResourceException(KaquanDiscountCardMessages.DISCOUNT_MAX_LIMIT_NUMERIC);
 			}
-			int least = DiscountCardParamNormalize.parseIntFlexible(p.get("least_cost"), 0);
-			int most = DiscountCardParamNormalize.parseIntFlexible(p.get("most_cost"), 0);
-			if (least < 0) {
+			BigDecimal least = DiscountCardParamNormalize.parseMoneyYuan(p.get("least_cost"));
+			BigDecimal most = DiscountCardParamNormalize.parseMoneyYuan(p.get("most_cost"));
+			if (least.compareTo(BigDecimal.ZERO) < 0) {
 				throw new ResourceException(KaquanDiscountCardMessages.DISCOUNT_MIN_COST_GTE_ZERO);
 			}
-			if (least >= most) {
+			if (least.compareTo(most) >= 0) {
 				throw new ResourceException(KaquanDiscountCardMessages.DISCOUNT_MAX_LIMIT_GT_MIN);
 			}
 		}
 		if ("money".equals(cardType) && useCondition == 2 && p.containsKey("least_cost") && p.containsKey("reduce_cost")) {
-			int least = DiscountCardParamNormalize.parseIntFlexible(p.get("least_cost"), 0);
-			int reduce = DiscountCardParamNormalize.parseIntFlexible(p.get("reduce_cost"), 0);
-			if (least <= reduce) {
-				throw new ResourceException(KaquanDiscountCardMessages.MONEY_REDUCE_MIN);
-			}
+			assertReduceCostLessThanLeastCost(p, KaquanDiscountCardMessages.MONEY_REDUCE_MIN);
 		}
 		String useScenes = DiscountCardParamNormalize.stringVal(p.get("use_scenes"));
 		if (StringUtils.hasText(useScenes)) {
@@ -183,6 +176,14 @@ public class DiscountCardDoParamsService {
 			p.put("use_all_items", "false");
 		}
 		return p;
+	}
+
+	private static void assertReduceCostLessThanLeastCost(Map<String, Object> p, String message) {
+		BigDecimal least = DiscountCardParamNormalize.parseMoneyYuan(p.get("least_cost"));
+		BigDecimal reduce = DiscountCardParamNormalize.parseMoneyYuan(p.get("reduce_cost"));
+		if (least.compareTo(reduce) <= 0) {
+			throw new ResourceException(message);
+		}
 	}
 
 	private static Long parseLongOrNull(Object o) {
