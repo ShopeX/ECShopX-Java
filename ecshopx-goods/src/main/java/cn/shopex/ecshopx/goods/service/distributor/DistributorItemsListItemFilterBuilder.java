@@ -173,6 +173,16 @@ public class DistributorItemsListItemFilterBuilder {
 			}
 		}
 
+		// F-211：与 /goods/items 一致，is_presale=0|1（exclude_presale=1 等价 0）
+		String isPresale = str(merged.get("is_presale"));
+		if (StringUtils.hasText(isPresale)) {
+			filter.put("is_presale", isPresale.trim());
+		}
+		String excludePresale = str(merged.get("exclude_presale"));
+		if (StringUtils.hasText(excludePresale)) {
+			filter.put("exclude_presale", excludePresale.trim());
+		}
+
 		Object ig = merged.get("is_gift");
 		if (ig != null) {
 			filter.put("is_gift", truthy(ig) ? 1 : 0);

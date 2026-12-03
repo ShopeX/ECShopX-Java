@@ -182,4 +182,13 @@ class DistributorItemsListItemFilterBuilderTest {
 
 		assertEquals(List.of(8242L, 8240L), filter.get(ItemsListQueryRepository.KEY_ITEM_ID_OR_DEFAULT_IDS));
 	}
+
+	@Test
+	void build_isPresaleForwardsToListQuery() {
+		Map<String, Object> merged = Map.of("distributor_id", 129L, "is_presale", "1");
+
+		Map<String, Object> filter = sut.build(38L, merged).orElseThrow();
+
+		assertEquals("1", filter.get("is_presale"));
+	}
 }
