@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsCreateSucces
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDetailValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListValidationFailEnvelopeDoc;
@@ -702,6 +705,126 @@ public class ItemsController {
 		}
 	}
 
+	@Operation(
+			summary = "获取商品详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」→ 真实 401 包装信封 code=401001）；"
+							+ "authorizer_appid 宽松读（intro 组件补全/videos_url 判定）。"
+							+ "入参仅 path item_id（前置校验：空白/非 ^\\\\d+$/<1 → BadRequest「获取商品详情出错.」+ errors〔局部 Advice 透出〕→ 嵌入 422）。"
+							+ "查无/公司不符/**item_type 非 normal・services** → Resource「获取商品信息有误，请确认商品ID.」嵌入 422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 商品详情对象"
+							+ "（**normal 79 键上限 / services 73 键上限**，见 PointsmallItemsDetailData）："
+							+ "62 基础键（6 camel 别名；regions_id 拆数组/brand_logo 恒数组/nospec 布尔/pics/intro JSON 解码）"
+							+ "+ 主类目路径树（27 键节点）/videos_url/条件 tencent_vid/distributor_sale_status/item_total_store（多规格 ΣSKU）"
+							+ "/产地国 2 键/**tax_rate・cross_border_tax 恒 0**"
+							+ "+ normal 分支规格 6 键（spec_items 元素 15 键；approve_status 多规格聚合 onsale>only_show>offline_sale>instock）"
+							+ "+ enricher item_params_list 恒在/item_spec_list 条件（attribute_ids/attr_values_custom 临时键移除）。"
+							+ "副作用：**无**（只读 + intro 组件补全查询）；GET 不触发 @ShopLog。"
+							+ "@Activated(pointsmall.goods.items.detail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pointsmall.goods.items.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 详情对象（normal 79 / services 73 键上限）。"
+								+ "失败也走 HTTP 200：422「获取商品详情出错.」+ errors（ID 校验）/ 422「获取商品信息有误，请确认商品ID.」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointsmallItemsDetailSuccessEnvelopeDoc.class,
+													PointsmallItemsDetailValidationFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													PointsmallItemsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "商品详情（节选示意完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":1,\"item_type\":\"normal\","
+															+ "\"item_name\":\"示例商品\",\"nospec\":false,\"approve_status\":\"onsale\","
+															+ "\"item_total_store\":100,\"spec_items\":[{\"item_id\":2,\"price\":9900,\"store\":50,"
+															+ "\"is_default\":false,\"item_spec\":[]}],\"item_category\":[1],"
+															+ "\"item_category_main\":[],\"item_params_list\":[],\"tax_rate\":0,"
+															+ "\"distributor_sale_status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "item_id 非整数（嵌入 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取商品详情出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"item_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无/公司不符/类型非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取商品信息有误，请确认商品ID.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pointsmall.goods.items.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "item_id", required = true,
+			description = "商品 ID（前置校验：正整数 ≤ long；空白 → validation.required；非整数 → validation.integer；<1 → validation.min.numeric）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "pointsmall.goods.items.detail")
 	@GetMapping(value = "/goods/items/{item_id}", name = "获取商品详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	@DingoResponse(
@@ -709,8 +832,9 @@ public class ItemsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(HttpServletRequest request,
-			@PathVariable("item_id") String itemId) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
