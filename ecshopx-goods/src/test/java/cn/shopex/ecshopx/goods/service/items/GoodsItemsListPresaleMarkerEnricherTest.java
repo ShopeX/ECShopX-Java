@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
+import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,12 +25,13 @@ class GoodsItemsListPresaleMarkerEnricherTest {
 	private static final long GOODS_ID = 2002L;
 
 	@Mock GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	@Mock ItemsRepository itemsRepository;
 
 	GoodsItemsListPresaleMarkerEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		enricher = new GoodsItemsListPresaleMarkerEnricher(goodsPresaleConfigRepository);
+		enricher = new GoodsItemsListPresaleMarkerEnricher(goodsPresaleConfigRepository, itemsRepository);
 	}
 
 	@Test
@@ -58,5 +61,35 @@ class GoodsItemsListPresaleMarkerEnricherTest {
 				.containsEntry("is_presale", true)
 				.containsEntry("presale_type", "deposit")
 				.containsEntry("presale_status", "in_progress");
+	}
+
+	@Test
+	void supplierRowUsesPlatformGoodsFromMainItemId() {
+		long platformGoodsId = 9001L;
+		long mainItemId = 8001L;
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setGoodsId(platformGoodsId);
+		cfg.setPresaleType("full");
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		cfg.setFullStart(now - 60);
+		cfg.setFullEnd(now + 3600);
+
+		Items platform = new Items();
+		platform.setItemId(mainItemId);
+		platform.setGoodsId(platformGoodsId);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("goods_id", "7001");
+		row.put("main_item_id", String.valueOf(mainItemId));
+
+		when(itemsRepository.listByCompanyAndItemIds(eq(COMPANY_ID), eq(List.of(mainItemId)))).thenReturn(List.of(platform));
+		when(goodsPresaleConfigRepository.findActivePresaleConfigs(eq(COMPANY_ID), eq(Set.of(platformGoodsId))))
+				.thenReturn(List.of(cfg));
+
+		enricher.enrichListRows(COMPANY_ID, List.of(row));
+		assertThat(row)
+				.containsEntry("is_presale", true)
+				.containsEntry("presale_type", "full")
+				.containsEntry("goods_id", "7001");
 	}
 }

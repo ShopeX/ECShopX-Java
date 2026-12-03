@@ -477,6 +477,18 @@ public class GoodsItemsListFacadeService {
 		long distributorIdForWarning = toLong(p.get("distributor_id"));
 		normalizeStoreAndPrice(p);
 
+		if (platformPath) {
+			applyItemHolderToItemSource(request, p);
+			String itemSource = str(p.get("item_source"));
+			if (StringUtils.hasText(itemSource)) {
+				if ("supplier".equalsIgnoreCase(itemSource.trim())) {
+					p.put("item_source_supplier_mode", Boolean.TRUE);
+				} else {
+					p.put("item_source_non_supplier_mode", Boolean.TRUE);
+				}
+			}
+		}
+
 		if (!platformPath && "supplier".equalsIgnoreCase(operatorType)) {
 			p.put("supplier_id_eq", (int) operatorId);
 			p.remove("supplier_id_in");
@@ -631,9 +643,8 @@ public class GoodsItemsListFacadeService {
 			if (!platformPath) {
 				SupplierAdminItemsListWireMapper.apply(rows, supplierSrows, supplierWireNullableColumns(supplierSrows));
 			}
-			if (platformPath) {
-				itemsMedicineService.applyMedicineDataToRows(companyId, rows);
-			}
+			itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+			enrichPresaleMarkers(companyId, rows);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("list", rows);
 			out.put("total_count", total);
@@ -669,6 +680,7 @@ public class GoodsItemsListFacadeService {
 			SupplierAdminItemsListWireMapper.apply(rows, supplierSrows, supplierWireNullableColumns(supplierSrows));
 		}
 		itemsMedicineService.applyMedicineDataToRows(companyId, rows);
+		enrichPresaleMarkers(companyId, rows);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("list", rows);
 		out.put("total_count", total);
