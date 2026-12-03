@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateCreateSucc
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDetailService;
@@ -94,13 +96,143 @@ public class CategoryTaxRateController {
 		this.categoryTaxRateAdminDeleteService = categoryTaxRateAdminDeleteService;
 	}
 
+	@Operation(
+			summary = "分类税率列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参 query 4 键：page（可选，缺省 1；非数字/空白 → 1；<1 → 1）、page_size（可选，缺省 20；非数字/空白 → 20；<1 → 20）、"
+							+ "sales_party_id（可选，trim 非空白 → LIKE %v% 模糊匹配）、tax_rate_type（可选，trim 非空白 → 精确匹配）。无 body。"
+							+ "查询 category_tax_rate（company_id + 过滤，ORDER BY id DESC，LIMIT page_size OFFSET (page-1)*page_size）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 {list,total_count}："
+							+ "total_count=当前页行数 list.size()（**非全局总数**，现实现无 COUNT 查询）；"
+							+ "list 元素恒 9 键（8 键行视图 + sales_party_info）；sales_party_info：sales_party_id 解析数字且 invoice_seller 命中"
+							+ "（IN ids ORDER BY id DESC LIMIT 20，现实现未附加 company_id 条件）→ 13 键销售方对象；查无/非数字 → [] 空数组；"
+							+ "空页 {list:[],total_count:0}。"
+							+ "副作用：无（只读 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。"
+							+ "本端点无业务 422 文案（page/page_size 非法静默回退缺省）。"
+							+ "@Activated(get.category.taxrate.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "get.category.taxrate.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 {list,total_count}（total_count 为当前页行数）。"
+								+ "本端点无业务 422 文案；@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCategoryTaxRateListSuccessEnvelopeDoc.class,
+													OrdersCategoryTaxRateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中列表（行 9 键，sales_party_info 13 键对象）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"company_id\":1,"
+															+ "\"sales_party_id\":\"1\",\"tax_rate_type\":\"SPECIFIED\",\"category_ids\":\"[1,2]\","
+															+ "\"invoice_tax_rate\":\"13%\",\"created_at\":1700000000,\"updated_at\":1700000000,"
+															+ "\"sales_party_info\":{\"id\":1,\"company_id\":1,\"seller_name\":\"张三\",\"payee\":\"李四\","
+															+ "\"reviewer\":\"王五\",\"seller_company_name\":\"示例科技有限公司\","
+															+ "\"seller_tax_no\":\"91310000MA1FL0000X\",\"seller_bank_name\":\"示例银行上海分行\","
+															+ "\"seller_bank_account\":\"6222000000000000\",\"seller_phone\":\"021-00000000\","
+															+ "\"seller_address\":\"上海市示例路 1 号\",\"created_at\":1700000000,\"updated_at\":1700000000}}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-noinfo",
+											summary = "销售方查无/非数字（sales_party_info 空数组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":2,\"company_id\":1,"
+															+ "\"sales_party_id\":\"SP001\",\"tax_rate_type\":\"ALL\",\"category_ids\":null,"
+															+ "\"invoice_tax_rate\":\"6%\",\"created_at\":1700000000,\"updated_at\":1700000000,"
+															+ "\"sales_party_info\":[]}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空页（list []，total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【get.category.taxrate.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "get.category.taxrate.list")
 	@GetMapping(value = "/list", name = "分类税率列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getTaxRateList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（可选，缺省 1；非数字/空白 → 1；<1 → 1）",
+					schema = @Schema(type = "string", defaultValue = "1"), example = "1")
 			@RequestParam(name = "page", required = false, defaultValue = "1") String pageStr,
+			@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+					description = "每页行数（可选，缺省 20；非数字/空白 → 20；<1 → 20；无上限校验）",
+					schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 			@RequestParam(name = "page_size", required = false, defaultValue = "20") String pageSizeStr,
+			@Parameter(in = ParameterIn.QUERY, name = "sales_party_id", required = false,
+					description = "销售方 ID 过滤（可选；trim 非空白 → LIKE %v% 模糊匹配；空白不过滤）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "sales_party_id", required = false) String salesPartyId,
+			@Parameter(in = ParameterIn.QUERY, name = "tax_rate_type", required = false,
+					description = "税率分类过滤（可选；trim 非空白 → 精确匹配，如 ALL/SPECIFIED；空白不过滤）",
+					schema = @Schema(type = "string"), example = "SPECIFIED")
 			@RequestParam(name = "tax_rate_type", required = false) String taxRateType) {
 		long companyId = readCompanyIdFromJwt(request);
 		int page = parseIntDefault(pageStr, 1);
