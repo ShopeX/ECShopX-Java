@@ -13,40 +13,18 @@ import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.ai.mcp.McpToolUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.config.BeanDefinition;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Role;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.util.List;
-import java.util.Objects;
 
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class UserMcpServerConfiguration {
-
-	@Bean
-	@Role(BeanDefinition.ROLE_INFRASTRUCTURE)
-	static BeanDefinitionRegistryPostProcessor adminMcpTransportPrimaryMarker() {
-		return new BeanDefinitionRegistryPostProcessor() {
-			@Override
-			public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
-				// no-op
-			}
-
-			@Override
-			public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
-				markPrimary(beanFactory, "webMvcStreamableServerTransportProvider");
-			}
-		};
-	}
 
 	@Bean
 	UserWhoamiAuthGate userWhoamiAuthGate(
@@ -56,10 +34,17 @@ public class UserMcpServerConfiguration {
 		return new UserWhoamiAuthGate(authUrlBuilder, loopbackClient, objectMapper);
 	}
 
-	@Bean(destroyMethod = "closeGracefully")
-	WebMvcStreamableServerTransportProvider userMcpTransportProvider(
+	/**
+	 * Build User MCP transport+server in one place. Do <strong>not</strong> expose
+	 * {@link WebMvcStreamableServerTransportProvider} or a second {@link McpSyncServer}
+	 * as beans — Spring AI Admin autoconfig injects those types and a second bean
+	 * steals {@code /api/mcp-user}.
+	 */
+	@Bean(destroyMethod = "close")
+	UserMcpRuntime userMcpRuntime(
 			@Qualifier("objectMapper") ObjectMapper objectMapper,
-			McpProperties props) {
+			McpProperties props,
+			UserWhoamiAuthGate gate) {
 		String endpoint = props.getUser().getPath();
 		if (!StringUtils.hasText(endpoint)) {
 			endpoint = "/api/mcp-user";
@@ -67,38 +52,22 @@ public class UserMcpServerConfiguration {
 		if (!endpoint.startsWith("/")) {
 			endpoint = "/" + endpoint;
 		}
-		return WebMvcStreamableServerTransportProvider.builder()
+		WebMvcStreamableServerTransportProvider transport = WebMvcStreamableServerTransportProvider.builder()
 				.jsonMapper(new JacksonMcpJsonMapper(objectMapper))
 				.mcpEndpoint(endpoint)
 				.build();
-	}
-
-	@Bean
-	McpSyncServer userMcpSyncServer(
-			@Qualifier("userMcpTransportProvider") WebMvcStreamableServerTransportProvider userMcpTransportProvider,
-			UserWhoamiAuthGate gate,
-			@Qualifier("objectMapper") ObjectMapper objectMapper) {
 		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
-		return McpServer.sync(userMcpTransportProvider)
+		McpSyncServer server = McpServer.sync(transport)
 				.serverInfo("ecshopx-user", "0.1.0")
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(true).build())
 				.tools(specs)
 				.build();
+		return new UserMcpRuntime(transport, server);
 	}
 
 	@Bean("userMcpRouterFunction")
-	RouterFunction<ServerResponse> userMcpRouterFunction(
-			@Qualifier("userMcpTransportProvider") WebMvcStreamableServerTransportProvider userMcpTransportProvider,
-			@Qualifier("userMcpSyncServer") McpSyncServer userMcpSyncServer) {
-		Objects.requireNonNull(userMcpSyncServer);
-		return userMcpTransportProvider.getRouterFunction();
-	}
-
-	private static void markPrimary(ConfigurableListableBeanFactory registry, String beanName) {
-		if (registry.containsBeanDefinition(beanName)) {
-			BeanDefinition definition = registry.getBeanDefinition(beanName);
-			definition.setPrimary(true);
-		}
+	RouterFunction<ServerResponse> userMcpRouterFunction(UserMcpRuntime userMcpRuntime) {
+		return userMcpRuntime.routerFunction();
 	}
 }

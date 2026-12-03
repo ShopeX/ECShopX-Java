@@ -33,7 +33,7 @@ class UserMcpServerConfigurationTest {
 	private RouterFunction<ServerResponse> userMcpRouterFunction;
 
 	@Autowired
-	private McpSyncServer userMcpSyncServer;
+	private UserMcpRuntime userMcpRuntime;
 
 	@Test
 	void loadsSecondRouterBean() {
@@ -42,6 +42,7 @@ class UserMcpServerConfigurationTest {
 
 	@Test
 	void userMcpServerRegistersProbeToolsOnly() {
+		McpSyncServer userMcpSyncServer = userMcpRuntime.server();
 		Set<String> names = userMcpSyncServer.listTools().stream()
 				.map(McpSchema.Tool::name)
 				.collect(Collectors.toSet());
