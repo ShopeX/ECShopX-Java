@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelayActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelayBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelaySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsEmbedded412EnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminCreateRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminDelayRightsService;
@@ -468,10 +471,140 @@ public class RightsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("logs", logsPayload)));
 	}
 
+	@Operation(
+			summary = "权益延期",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_id 宽松读（缺失/非法 → null，仅日志）。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；3 键均必填："
+							+ "rights_id（null/0/空白/\"0\"/非数字 → **嵌入 412「权益id必填」**）、delay_date（null/空白 → 412「请填写延期日期」；"
+							+ "epoch 秒串/yyyy-MM-dd〔Asia/Shanghai 零点〕/ISO Instant；**解析失败/超 int 静默归 0（1970，置过期）**）、"
+							+ "remark（trim 空白 → 412「请填写此次操作备注」）。"
+							+ "校验链：权益查无（**selectById 不分公司**）→ 422「rights_id={id}的权益不存在」；公司匹配 UPDATE 0 行 → 422「权益不存在」；"
+							+ "≠1 行 → 422「更新权益结束日期失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 11 键=新插入延期操作日志行（见 OrdersRightsDelayData；"
+							+ "operator/updated 恒 null，original_date=原 end_time）。"
+							+ "副作用（@Transactional）：UPDATE rights SET end_time/status=valid/updated + INSERT rights_operate_logs；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(rights.delay) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "rights.delay",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "权益延期请求体（rights_id/delay_date/remark 均必填；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersRightsDelayBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"rights_id\":1,\"delay_date\":\"2024-12-31\",\"remark\":\"客户申请延期\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 11 键延期日志行。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：**412**（权益id必填 / 请填写延期日期 / 请填写此次操作备注）；"
+								+ "422（rights_id={id}的权益不存在 / 权益不存在 / 更新权益结束日期失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsDelaySuccessEnvelopeDoc.class,
+													OrdersRightsEmbedded412EnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersRightsDelayActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "延期成功（data 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"rights_id\":1,\"user_id\":1,\"company_id\":1,"
+															+ "\"remark\":\"客户申请延期\",\"operator_id\":1,\"operator\":null,\"original_date\":1700000000,"
+															+ "\"delay_date\":1735660800,\"created\":1700000000,\"updated\":null}}"),
+									@ExampleObject(
+											name = "fail-rightsid",
+											summary = "rights_id 无效（嵌入 412）",
+											value = "{\"data\":{\"message\":\"权益id必填\",\"status_code\":412}}"),
+									@ExampleObject(
+											name = "fail-remark",
+											summary = "备注缺失（嵌入 412）",
+											value = "{\"data\":{\"message\":\"请填写此次操作备注\",\"status_code\":412}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "权益查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"rights_id=1的权益不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【rights.delay】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "rights.delay")
 	@PostMapping(value = "/rights/delay", name = "权益延期", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<?> delayRights(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {

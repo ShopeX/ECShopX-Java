@@ -21,7 +21,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * 仅 OpenAPI 文档；权益端点控制器直写嵌入 412 信封（**HTTP 仍 200**）：
  * RightsController.dingoEmbeddedError:380-385 直接构造 {data:{message,status_code:412}} 返回（不经异常处理器）。
- * 新增权益来源：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员。
+ * 新增权益：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员；
+ * 权益延期：权益id必填 / 请填写延期日期 / 请填写此次操作备注；
+ * 转赠权益：权益id必填 及 TransferRightsResult.Embedded412 文案。
  */
 @Schema(
 		name = "OrdersRightsEmbedded412Envelope",
@@ -34,7 +36,11 @@ public class OrdersRightsEmbedded412EnvelopeDoc {
 	@Schema(name = "OrdersRightsEmbedded412Data")
 	public static class OrdersRightsEmbedded412DataDoc {
 
-		@Schema(description = "错误文案：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员", example = "请填写手机号")
+		@Schema(
+				description =
+						"错误文案：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员 / 权益id必填 /"
+								+ " 请填写延期日期 / 请填写此次操作备注（及转赠权益 Embedded412 文案）",
+				example = "请填写手机号")
 		public String message;
 
 		@Schema(description = "嵌入状态码，固定 412（HTTP 仍为 200）", example = "412")
