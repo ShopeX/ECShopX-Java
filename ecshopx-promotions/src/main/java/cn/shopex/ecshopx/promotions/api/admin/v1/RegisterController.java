@@ -42,6 +42,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterDistribut
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterDistributorListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPromotionListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPromotionListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPromotionInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPromotionInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.PromotionRegisterDistributorListService;
 import cn.shopex.ecshopx.promotions.service.RegisterDistributorCreateService;
 import cn.shopex.ecshopx.promotions.service.RegisterDistributorDeleteService;
@@ -469,11 +471,114 @@ public class RegisterController {
 		return v;
 	}
 
+	@Operation(
+			summary = "注册促销详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：id（空白/非数字/company+distributor 类型+id 查无 → **成功 data=[]，不报错**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 查有为 8-9 键行"
+							+ "（8 基础键 + 条件 distributor_id 包装 {ids,list}，list=店铺 key/label created DESC 前 100 条）；"
+							+ "**DB 原值不做多语言覆盖（与列表端点不同）**。"
+							+ "副作用：无（只读 + 店铺格式化 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.register.get，复用读取别名) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.register.distributor.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data 查有为 8-9 键行，id 非法/查无为 []。"
+								+ "**本方法自身无 422/500 分支**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRegisterPromotionInfoSuccessEnvelopeDoc.class,
+													PromotionsRegisterPromotionInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（8-9 键；distributor_id 包装）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"is_open\":\"true\","
+															+ "\"register_type\":\"distributor\",\"ad_title\":\"分销商招募\",\"ad_pic\":\"https://cdn.example.com/ad.jpg\","
+															+ "\"promotions_value\":[],\"register_jump_path\":[],\"distributor_id\":{\"ids\":[5,6],"
+															+ "\"list\":[{\"key\":5,\"label\":\"旗舰店\"}]}}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "id 非法/查无（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.register.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "注册促销 ID（数字字符串；空白/非数字/查无（含非 distributor 类型）→ 成功 data=[]，不报错）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.register.get")
 	@GetMapping(value = "/register/distributor/{id}", name = "注册促销详情")
 	public ResponseEntity<ApiResult<Object>> getRegisterInfo(
-			HttpServletRequest request,
-			@PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Object body = registerDistributorPromotionListService.getRegisterInfo(companyId, id);
 		return ResponseEntity.ok(ApiResult.ok(body));
