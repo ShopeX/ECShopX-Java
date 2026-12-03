@@ -52,6 +52,8 @@ class WxappH5CartListServicePresaleZeroStorePartitionTest {
 						null,
 						null,
 						null,
+						null,
+						null,
 						itemAvailableStoreResolver,
 						null,
 						goodsPresaleConfigRepository,

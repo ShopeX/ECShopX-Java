@@ -5,6 +5,8 @@ import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.orders.config.OrderAppPayTypeDescHolder;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePayAutoCancelSettingReadService;
+import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +21,22 @@ class NormalOrdersServiceOrderDataAssemblerPresaleTest {
 	@Mock
 	OrderAppPayTypeDescHolder appPayTypeDescHolder;
 
+	@Mock
+	OrderValiditySettingRedisReadService orderValiditySettingRedisReadService;
+
+	@Mock
+	OfflinePayAutoCancelSettingReadService offlinePayAutoCancelSettingReadService;
+
 	private NormalOrdersServiceOrderDataAssembler assembler;
 
 	@BeforeEach
 	void setUp() {
-		assembler = new NormalOrdersServiceOrderDataAssembler(appPayTypeDescHolder, new ObjectMapper());
+		assembler =
+				new NormalOrdersServiceOrderDataAssembler(
+						appPayTypeDescHolder,
+						new ObjectMapper(),
+						orderValiditySettingRedisReadService,
+						offlinePayAutoCancelSettingReadService);
 		when(appPayTypeDescHolder.hasValidMap()).thenReturn(false);
 	}
 
