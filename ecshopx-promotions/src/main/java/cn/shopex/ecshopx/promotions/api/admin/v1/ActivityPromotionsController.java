@@ -56,6 +56,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationInvalid
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.ActiveArticlesService;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityCreateService;
@@ -125,10 +129,123 @@ public class ActivityPromotionsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "活动有效数量",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map（required=false）；**query 首个非空白值先取，body 同名键覆盖**；仅读取 activity_type。"
+							+ "activity_type **必填 5 枚举**（member_birthday/member_anniversary/member_day/member_upgrade/member_vip_upgrade；"
+							+ "**原值带首尾空白也拒绝**；缺失/非法 → 422「请选择正确的营销活动」，本地化）。"
+							+ "COUNT 本公司该类型 activity_status=valid：**≥1 → 422「当前营销活动不可再添加」**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}，data 直接为 Boolean true（非对象，可再创建）**。"
+							+ "副作用：无（只读 COUNT）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.activity.validNum) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.activity.validNum",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "检查请求体（activity_type；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsAutomationValidNumBodyDoc.class),
+											examples = @ExampleObject(name = "body", value = "{\"activity_type\":\"member_birthday\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，**data=true（Boolean，可再创建）**。"
+								+ "业务失败：data.status_code=422（请选择正确的营销活动 / 当前营销活动不可再添加）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsAutomationValidNumSuccessEnvelopeDoc.class,
+													PromotionsAutomationValidNumBizFailEnvelopeDoc.class,
+													PromotionsAutomationValidNumActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "可再创建（data=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":true}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "该类型已有有效活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前营销活动不可再添加\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择正确的营销活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.activity.validNum】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.activity.validNum")
 	@PostMapping(value = "/activity/validNum", name = "活动有效数量")
 	public ResponseEntity<ApiResult<Boolean>> checkActiveValidNum(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Object raw = merged.get("activity_type");
 		String activityTypeRaw = raw == null ? null : String.valueOf(raw);
