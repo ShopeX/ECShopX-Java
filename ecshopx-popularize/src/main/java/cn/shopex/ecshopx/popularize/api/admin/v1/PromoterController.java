@@ -49,6 +49,10 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterExportAct
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterFirstIdentityListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterFirstIdentityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeBodyDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueSuccessEnvelopeDoc;
@@ -1374,13 +1378,133 @@ public class PromoterController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "推广员等级调整",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：user_id/grade_level 双通道（**query 非空白优先于 body**）——user_id 均空白/非数字/≤0 → 嵌入 422「参数错误」；"
+							+ "**grade_level 无格式校验**：LeadingNumberParser 取前导数字段（^[+-]?\\d+，无前导数字/缺失→0），"
+							+ "超 Long 范围取 Long.MAX/MIN，再 clamp 到 Integer.MAX/MIN 后直接存储（负数可存，不校验 1-3 档）。"
+							+ "前置校验：按 user_id LIMIT 1 查推广员（**不带 company 条件**），查无 / is_promoter≠1 / company_id 不符 → 422「无效的推广员」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用（@Transactional）：UPDATE popularize_promoter SET grade_level WHERE user_id+company_id"
+							+ "（影响行数 ≠1 → 422「更新失败」回滚）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(popularize.promoter.grade.put) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.grade.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "等级调整请求体（user_id/grade_level；query 同名非空白值优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizePromoterGradeBodyDoc.class),
+											examples =
+													@ExampleObject(name = "body", value = "{\"user_id\":2,\"grade_level\":\"2\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败：data.status_code=422（参数错误 / 无效的推广员 / 更新失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterGradeSuccessEnvelopeDoc.class,
+													PopularizePromoterGradeBizFailEnvelopeDoc.class,
+													PopularizePromoterGradeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "等级调整成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-invalid",
+											summary = "无效推广员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的推广员\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "user_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.grade.put】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员用户 ID（**query 非空白优先于 body**；均空白/非数字/≤0 → 嵌入 422「参数错误」）",
+			schema = @Schema(type = "string"), example = "2")
+	@Parameter(in = ParameterIn.QUERY, name = "grade_level", required = false,
+			description = "目标等级（query 非空白优先于 body；无校验：前导数字段解析，缺失/无前导数字→0，clamp 到 int 范围存储，负数可存）",
+			schema = @Schema(type = "string"), example = "2")
 	@Activated(routeAlias = "popularize.promoter.grade.put")
 	@PutMapping(value = "/popularize/promoter/grade", name = "推广员等级调整")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updatePromoterGrade(
-			HttpServletRequest request,
-			@RequestParam(value = "user_id", required = false) String userIdParam,
-			@RequestParam(value = "grade_level", required = false) String gradeLevelParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "grade_level", required = false) String gradeLevelParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 
 		String userIdResolved = userIdParam;
