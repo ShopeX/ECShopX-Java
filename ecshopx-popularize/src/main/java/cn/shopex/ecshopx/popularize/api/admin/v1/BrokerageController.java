@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountSuc
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessBodyDoc;
@@ -332,10 +335,108 @@ public class BrokerageController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = false,
 			notFound = false)
+	@Operation(
+			summary = "获取佣金提现支付信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "入参仅 path cash_withdrawal_id（trim；空白 → BadRequest「参数错误」→ **方法级 DINGO_400 → HTTP 200 嵌入 400**；"
+							+ "**不校验数字**，字符串原样作 rel_scene_id）。"
+							+ "过滤：company_id + rel_scene_id + rel_scene_name=popularize_rebate_cash_withdrawal；"
+							+ "create_time DESC，**固定第 1 页 100 条**。查无 total_count=0/list=[]（不报错）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（**int 截断**）/list"
+							+ "（商家转账行恒 32 键 snake_case，见 PopularizeCashWithdrawalPayInfoRow；**无 DataPass 遮罩**）。"
+							+ "副作用：**无**（只读 merchant_payment_trade）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.cash_withdrawals.pay.list.get) 失败 → **DINGO_FIXED 固定 HTTP 200 + data.status_code=422（无 code）**。",
+			operationId = "popularize.cash_withdrawals.pay.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 32 键）。"
+								+ "参数失败：data.status_code=400「参数错误」。"
+								+ "@Activated 失败：DINGO_FIXED data.status_code=422（无 code）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeCashWithdrawalPayInfoSuccessEnvelopeDoc.class,
+													PopularizeCashWithdrawalPayInfoBizFailEnvelopeDoc.class,
+													PopularizeCashWithdrawalPayInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "支付信息（行 32 键，节选示意完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"merchant_trade_id\":\"MT20231101001\",\"company_id\":1,\"rel_scene_id\":\"1\","
+															+ "\"rel_scene_name\":\"popularize_rebate_cash_withdrawal\",\"amount\":1000,"
+															+ "\"status\":\"SUCCESS\",\"user_id\":1,\"create_time\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无转账记录（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 空白（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 失败（DINGO_FIXED 422 无 code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.cash_withdrawals.pay.list.get】\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）。方法级 unauthorized=false，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "cash_withdrawal_id", required = true,
+			description = "提现申请 ID（trim；空白 → 嵌入 400「参数错误」；**不校验数字**，原样作 rel_scene_id 过滤）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "popularize.cash_withdrawals.pay.list.get")
 	@GetMapping(value = "/popularize/cashWithdrawal/payinfo/{cash_withdrawal_id}", name = "获取佣金提现支付信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMerchantTradeList(
-			HttpServletRequest request, @PathVariable("cash_withdrawal_id") String cashWithdrawalId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("cash_withdrawal_id") String cashWithdrawalId) {
 		if (cashWithdrawalId == null || !StringUtils.hasText(cashWithdrawalId.trim())) {
 			throw new BadRequestException("参数错误");
 		}
