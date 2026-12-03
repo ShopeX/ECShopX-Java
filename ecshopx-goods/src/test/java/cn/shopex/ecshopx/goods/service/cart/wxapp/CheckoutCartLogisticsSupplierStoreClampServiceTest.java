@@ -28,6 +28,7 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 	private SupplierItemStoreService supplierItemStoreService;
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	@Mock PresaleCartSellableSupport presaleCartSellableSupport;
 
 	private CheckoutCartLogisticsSupplierStoreClampService service;
 
@@ -39,10 +40,36 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 		lenient()
 				.when(itemsCategoryDistributorIdResolver.isOnlineInventoryRuleConsumerEnabled(org.mockito.ArgumentMatchers.anyLong()))
 				.thenReturn(true);
+		lenient()
+				.when(presaleCartSellableSupport.activePresaleSellableByItemId(
+						org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any()))
+				.thenReturn(Map.of());
 		service = new CheckoutCartLogisticsSupplierStoreClampService(
 				new ItemAvailableStoreResolver(supplierItemStoreService, itemsCategoryDistributorIdResolver),
 				onlineRuleInventoryService,
-				itemsCategoryDistributorIdResolver);
+				itemsCategoryDistributorIdResolver,
+				presaleCartSellableSupport);
+	}
+
+	@Test
+	void checkout_presale_usesPresaleStock_ignoresMergedSellable() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 10625L);
+		line.put("item_name", "预售品");
+		line.put("num", 2);
+		line.put("distributor_id", 129L);
+		line.put("store", 0);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+		when(presaleCartSellableSupport.activePresaleSellableByItemId(eq(38L), org.mockito.ArgumentMatchers.any()))
+				.thenReturn(Map.of(10625L, 2));
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, Map.of("receipt_type", "logistics"), valid, new ArrayList<>(), Map.of());
+
+		assertTrue(tips.isEmpty());
+		assertEquals(2, line.get("num"));
 	}
 
 	@Test

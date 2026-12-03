@@ -65,6 +65,7 @@ class WxappH5CartListServiceSkuLoadTest {
 	@Mock private ItemAvailableStoreResolver itemAvailableStoreResolver;
 	@Mock private ItemSpecImageLookupService itemSpecImageLookupService;
 	@Mock private GoodsPresaleConfigRepository goodsPresaleConfigRepository;
+	@Mock private PresaleCartSellableSupport presaleCartSellableSupport;
 
 	private WxappH5CartListService service;
 
@@ -96,7 +97,8 @@ class WxappH5CartListServiceSkuLoadTest {
 						giftActivityStoreAdjustService,
 						itemAvailableStoreResolver,
 						itemSpecImageLookupService,
-						goodsPresaleConfigRepository);
+						goodsPresaleConfigRepository,
+						presaleCartSellableSupport);
 		when(wxappGoodsItemsListQueryOrchestrator.querySkuItemsList(anyLong(), any(), anyList()))
 				.thenReturn(Map.of("list", List.of(), "total_count", 0L));
 	}

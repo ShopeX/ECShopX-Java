@@ -40,14 +40,17 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 	private final ItemAvailableStoreResolver itemAvailableStoreResolver;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final PresaleCartSellableSupport presaleCartSellableSupport;
 
 	public CheckoutCartLogisticsSupplierStoreClampService(
 			ItemAvailableStoreResolver itemAvailableStoreResolver,
 			OnlineRuleInventoryService onlineRuleInventoryService,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			PresaleCartSellableSupport presaleCartSellableSupport) {
 		this.itemAvailableStoreResolver = itemAvailableStoreResolver;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.presaleCartSellableSupport = presaleCartSellableSupport;
 	}
 
 	/**
@@ -65,8 +68,27 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 		}
 		List<Map<String, Object>> adjustments = new ArrayList<>();
 		String receiptType = stringVal(inputData.get("receipt_type"));
-		clampCheckoutLines(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType);
+		Map<Long, Integer> presaleSellable = presaleCartSellableSupport.activePresaleSellableByItemId(
+				companyId, collectItemIds(validLines));
+		clampCheckoutLines(companyId, validLines, invalidLines, skuByItem, adjustments, receiptType, presaleSellable);
 		return adjustments;
+	}
+
+	private static List<Long> collectItemIds(List<Map<String, Object>> lines) {
+		if (lines == null || lines.isEmpty()) {
+			return List.of();
+		}
+		List<Long> ids = new ArrayList<>();
+		for (Map<String, Object> line : lines) {
+			if (line == null) {
+				continue;
+			}
+			long itemId = longVal(line.get("item_id"), 0L);
+			if (itemId > 0L) {
+				ids.add(itemId);
+			}
+		}
+		return ids;
 	}
 
 	/** 按配送方式对结算行做库存 clamp（快递含自营合并可售，与详情/加购一致）。 */
@@ -76,7 +98,8 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			List<Map<String, Object>> invalidLines,
 			Map<Long, Map<String, Object>> skuByItem,
 			List<Map<String, Object>> adjustments,
-			String receiptType) {
+			String receiptType,
+			Map<Long, Integer> presaleSellable) {
 
 		Iterator<Map<String, Object>> it = validLines.iterator();
 		while (it.hasNext()) {
@@ -94,7 +117,7 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			if (distributorId <= 0L) {
 				distributorId = longVal(line.get("shop_id"), 0L);
 			}
-			int available = resolveCheckoutAvailable(companyId, receiptType, distributorId, itemId, ctx);
+			int available = resolveCheckoutAvailable(companyId, receiptType, distributorId, itemId, ctx, presaleSellable);
 			int logisticsDisplay =
 					itemAvailableStoreResolver.resolveLogisticsStoreForDisplay(receiptType, ctx, available);
 			applyClamp(line, it, invalidLines, available, logisticsDisplay, adjustments, receiptType);
@@ -109,7 +132,11 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			String receiptType,
 			long distributorId,
 			long itemId,
-			Map<String, Object> ctx) {
+			Map<String, Object> ctx,
+			Map<Long, Integer> presaleSellable) {
+		if (presaleSellable != null && presaleSellable.containsKey(itemId)) {
+			return presaleSellable.get(itemId);
+		}
 		if (isSupplierCtx(ctx)) {
 			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);
 		}
