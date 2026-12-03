@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementDetailExportBody
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementDetailExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementSummarizedActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementSummarizedExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementSummarizedExportBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementSummarizedExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementSummarizedSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminComfirmStatementService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminExportDetailService;
@@ -299,10 +302,127 @@ public class StatementsController {
 						pageSizeRaw));
 	}
 
+	@Operation(
+			summary = "导出结算汇总",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_type/distributor_id/merchant_id/operator_id 宽松读。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；仅读 7 键（与结算汇总列表共用过滤器）："
+							+ "merchant_type（**缺省 distributor**，真值覆盖任意值）、supplier_id（PHP floatval 前缀取整，非法 → 0）、"
+							+ "distributor_id/merchant_id（parseLong 严格，非法忽略）、statement_status（**ready → IN(ready,confirmed)**，其他精确）、"
+							+ "start_time>（周期起）/end_time<（周期止）（parseLong，int 夹边界，非数字忽略）；0/空白视为未传。"
+							+ "**JWT operator_type 越权收敛（覆盖请求过滤）**：distributor → 强制 distributor_id=JWT（缺省 0）；"
+							+ "merchant → 强制 merchant_id=JWT（缺省 0）；supplier → 按 company_id+operator_id 查供应商得 supplier_id（缺失/查无 → 0）。"
+							+ "page/pageSize 不读取（导出全量）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true；"
+							+ "**无 count 闸门，0 条也入队成功**）。本方法无 BadRequest/Resource 路径（过滤全宽松）。"
+							+ "副作用：供应商 lookup（supplier 会话）+ 导出任务入队"
+							+ "（EXPORT_FILE_JOB_STATEMENTS_SUMMARIZED，**local profile SYNC 同步执行；否则 ASYNC Redis slow 队列**）；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(statement.summarized.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "statement.summarized.export",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "导出结算汇总请求体（7 键全可选；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersStatementSummarizedExportBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"merchant_type\":\"distributor\",\"supplier_id\":\"1\",\"distributor_id\":\"1\","
+																			+ "\"merchant_id\":\"0\",\"statement_status\":\"ready\","
+																			+ "\"start_time\":\"1698768000\",\"end_time\":\"1701360000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（0 条也成功）。"
+								+ "本方法无 BadRequest/Resource 路径（过滤全宽松）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersStatementSummarizedExportSuccessEnvelopeDoc.class,
+													OrdersStatementSummarizedExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务入队（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【statement.summarized.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；入队/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "statement.summarized.export")
 	@PostMapping(value = "/summarized/export", name = "导出结算汇总", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> exportSummarized(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
