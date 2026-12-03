@@ -51,6 +51,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsListActivatedFailEn
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminCreateRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminDelayRightsService;
@@ -876,10 +878,139 @@ public class RightsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "转赠权益列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query（GET 不读 body）。"
+							+ "过滤：company_id + rights_id（真值且 parseLong 成功才精确，非法忽略）"
+							+ "+ mobile（真值 → **加密后 (mobile=enc OR transfer_mobile=enc)**）"
+							+ "+ user_id（真值且 parseLong 成功 → (user_id=uid OR transfer_user_id=uid)）；0/空白视为未传。"
+							+ "分页：page 缺省 1（<1 归 1）；pageSize 缺省 20（≤0 归 20，**上限 1000**）；排序 created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list/total_count（Long；**list 在前**）；"
+							+ "行恒 12 键：转赠日志 11 键（**无 updated**；mobile/transfer_mobile 存储值原样〔通常密文〕）"
+							+ "+ rights_name（本页 rights_id 查 rights〔end_time ASC **上限 100**〕，null/查无/超上限 → null，见 OrdersRightsTransferListRow）。"
+							+ "DataPass 遮罩（@DataPass；属性/query x-datapass-block 真值）：mobile/transfer_mobile 非 null → "
+							+ "**先解密再 maskMobile**（前3+******+第10位起）。"
+							+ "副作用：**无**（只读 + 权益名 lookup）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径（过滤全宽松）。"
+							+ "@Activated(order.rights.transfer.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.rights.transfer.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count（行 12 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsTransferListSuccessEnvelopeDoc.class,
+													OrdersRightsTransferListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "转赠日志列表（行 12 键；此例 DataPass 开启已掩码）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"rights_id\":1,\"user_id\":1,"
+															+ "\"transfer_user_id\":2,\"mobile\":\"138******00\",\"transfer_mobile\":\"139******00\","
+															+ "\"company_id\":1,\"remark\":\"客户申请转让\",\"operator_id\":null,\"operator\":null,"
+															+ "\"created\":1700000000,\"rights_name\":\"示例权益\"}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-plain",
+											summary = "DataPass 关闭（mobile 存储密文原样、transfer_mobile 明文）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"rights_id\":1,\"user_id\":1,"
+															+ "\"transfer_user_id\":2,\"mobile\":\"enc:xxxx\",\"transfer_mobile\":\"13900139000\","
+															+ "\"company_id\":1,\"remark\":\"客户申请转让\",\"operator_id\":null,\"operator\":null,"
+															+ "\"created\":1700000000,\"rights_name\":\"示例权益\"}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（list []，total_count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.rights.transfer.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；<1 归 1；非法归缺省；无上限）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；≤0 归 20；**上限 1000**）", schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "rights_id", required = false,
+			description = "权益 ID（真值且 parseLong 成功才精确匹配；非法/0/空白忽略）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号（真值 → 加密后 (mobile=enc OR transfer_mobile=enc) 双向匹配；0/空白忽略）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+			description = "用户 ID（真值且 parseLong 成功 → (user_id=uid OR transfer_user_id=uid) 双向匹配；非法/0/空白忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（真值 → mobile/transfer_mobile 先解密再前3+******+第10位起；亦可由 DataPass 拦截器写请求属性）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@Activated(routeAlias = "order.rights.transfer.list")
 	@GetMapping(value = "/transfer/rights/list", name = "转赠权益列表")
-	public ApiResult<Map<String, Object>> transferRightsList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> transferRightsList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(rightsAdminTransferRightsListService.transferRightsList(companyId, request));
 	}
