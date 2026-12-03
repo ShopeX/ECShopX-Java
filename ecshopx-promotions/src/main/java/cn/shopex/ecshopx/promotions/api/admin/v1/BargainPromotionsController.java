@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailSucc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainTerminateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainTerminateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainTerminateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionCreateService;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionsDeleteService;
@@ -477,10 +480,108 @@ public class BargainPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "终止助力",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "**本方法不读取 Operator JWT company_id**（无「未登录」/包装 401001 分支；也无 company 归属校验，selectById 跨公司可终止）。"
+							+ "入参 1 path：bargain_id（空白/非数字/<1 → 422「废除助力活动出错.」三种共用，本地化）。"
+							+ "selectById 查无 → 422「助力活动不存在！」；**end_time>now → UPDATE end_time/updated=now**（0 行/回读 null → 422「bargain_id={id}的助力活动不存在」）；"
+							+ "**已过期 → 不写库直接回读返回（幂等成功）**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=终止后行恒 23 键（复用详情行结构；people_range/help_pics DB JSON 非法 → 422「数据解析失败」）。"
+							+ "副作用（@Transactional）：条件 UPDATE；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(Promotions.bargains.terminate) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.bargains.terminate")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=终止后行恒 23 键（已过期幂等成功）。"
+								+ "业务失败：data.status_code=422（废除助力活动出错. / 助力活动不存在！ / bargain_id={id}的助力活动不存在 / 数据解析失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsBargainTerminateSuccessEnvelopeDoc.class,
+													PromotionsBargainTerminateBizFailEnvelopeDoc.class,
+													PromotionsBargainTerminateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "终止成功（end_time=now，行恒 23 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_id\":1,\"company_id\":1,\"title\":\"砍价购\",\"ad_pic\":null,\"item_" +
+													"name\":\"示例商品\",\"item_pics\":null,\"item_intro\":null,\"mkt_price\":2000,\"price\":1500,\"limit_num\":1,\"order_n" +
+													"um\":0,\"bargain_rules\":null,\"bargain_range\":[],\"people_range\":{\"min\":2,\"max\":5},\"min_price\":100,\"begi" +
+													"n_time\":1765296000,\"end_time\":1764809600,\"share_msg\":null,\"help_pics\":[],\"created\":1764806400,\"updat" +
+													"ed\":1764809600,\"is_expired\":false,\"item_id\":\"101\"}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "路径 id 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"废除助力活动出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"助力活动不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.bargains.terminate】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）。本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "bargain_id", required = true,
+			description = "助力活动 ID（空白/非数字/<1 → 嵌入 422「废除助力活动出错.」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "Promotions.bargains.terminate")
 	@PutMapping(value = "/termination/{bargain_id}", name = "终止助力")
 	public ResponseEntity<ApiResult<Map<String, Object>>> terminateBargain(
-			@PathVariable("bargain_id") String bargainId) {
+			@Parameter(hidden = true) @PathVariable("bargain_id") String bargainId) {
 		Locale locale =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		Map<String, Object> row = bargainPromotionCreateService.terminateBargain(bargainId, locale);
