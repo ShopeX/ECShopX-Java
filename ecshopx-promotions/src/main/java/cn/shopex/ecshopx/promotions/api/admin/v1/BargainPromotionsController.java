@@ -36,6 +36,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDeleteBizF
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionCreateService;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionsDeleteService;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionsListService;
@@ -326,12 +330,143 @@ public class BargainPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "更新助力",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：path bargain_id（**恒覆盖 merged 同名键**；必填 ≥0，空白「助力活动 id 必填」/非数字或负「活动id格式不正确」）"
+							+ "+ @FlexibleBody Map required=true（空 body → 422「请求体不能为空」；query 先取 body 覆盖）；company_id 由 JWT 强制覆盖。"
+							+ "校验链：12 项参数（6 必填 trim + price/mkt_price 正小数元 + limit_num 正整数 + people_range{min,max} + help_pics 非空数组 + item_id 数字）→ "
+							+ "时间必填 begin<end → 元转分 DOWN 截断 → min_price ∈(0,price] 且 <mkt_price → 差价 ≥1 元 → min≥1/max≥1/max>min → "
+							+ "跨促销冲突 guard → 赠品 SKU 拒绝 → **有用户发起不可编辑** → 查无 → **已结束不可编辑**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=更新后回读行恒 23 键（cutdown_range/order_num/created 保留原值）。"
+							+ "副作用：updateById 全字段覆盖 + 多语言 upsert + 回读；**无 @Transactional**；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(Promotions.bargains.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.bargains.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新助力请求体（12 必填 + 时间/底价；bargain_id 取路径；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsBargainUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"title\":\"砍价购(改)\",\"ad_pic\":\"https://example.com/ad.png\","
+																	+ "\"item_name\":\"示例商品\",\"item_pics\":\"https://example.com/item.png\","
+																	+ "\"item_id\":101,\"price\":\"15.00\",\"mkt_price\":\"20.00\",\"min_price\":\"1.00\","
+																	+ "\"limit_num\":1,\"bargain_rules\":\"每人砍一刀\","
+																	+ "\"people_range\":{\"min\":2,\"max\":5},\"share_msg\":\"快来帮我砍价\","
+																	+ "\"help_pics\":[\"https://example.com/flip.png\"],"
+																	+ "\"begin_time\":\"2026-12-10\",\"end_time\":\"2026-12-13\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=更新后行恒 23 键。"
+								+ "业务失败：data.status_code=422（文案族见 BizFail javadoc：参数/时间/价格/人数/冲突/赠品/已发起/已结束/查无）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsBargainUpdateSuccessEnvelopeDoc.class,
+													PromotionsBargainUpdateBizFailEnvelopeDoc.class,
+													PromotionsBargainUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（行恒 23 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_id\":1,\"company_id\":1,\"title\":\"砍价购(改)\",\"ad_pic\":\"https:/" +
+													"/example.com/ad.png\",\"item_name\":\"示例商品\",\"item_pics\":\"https://example.com/item.png\",\"item_intro\":null" +
+													",\"mkt_price\":2000,\"price\":1500,\"limit_num\":1,\"order_num\":0,\"bargain_rules\":\"每人砍一刀\",\"bargain_range\":[" +
+													"],\"people_range\":{\"min\":2,\"max\":5},\"min_price\":100,\"begin_time\":1765296000,\"end_time\":1765555200,\"sh" +
+													"are_msg\":\"快来帮我砍价\",\"help_pics\":[\"https://example.com/flip.png\"],\"created\":1764806400,\"updated\":176480" +
+													"9600,\"is_expired\":false,\"item_id\":\"101\"}}"),
+									@ExampleObject(
+											name = "fail-has-users",
+											summary = "已有用户发起（嵌入 422）",
+											value = "{\"data\":{\"message\":\"助力活动已经有用户发起，不能编辑！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ended",
+											summary = "活动已结束（嵌入 422）",
+											value = "{\"data\":{\"message\":\"助力活动已经结束，不能编辑！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.bargains.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（无事务）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "bargain_id", required = true,
+			description = "助力活动 ID（恒覆盖 body/query 同名键；空白 → 422「助力活动 id 必填」；非数字或负数 → 422「活动id格式不正确」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "Promotions.bargains.update")
 	@PutMapping(value = "/{bargain_id}", name = "更新助力", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateBargain(
-			@PathVariable("bargain_id") String bargainId,
-			@FlexibleBody Map<String, Object> body,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("bargain_id") String bargainId,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = mergeInput(request, body);
 		merged.put("bargain_id", bargainId);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
