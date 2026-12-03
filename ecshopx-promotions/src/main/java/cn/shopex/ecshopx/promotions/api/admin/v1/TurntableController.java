@@ -50,6 +50,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailSu
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportSuccessEnvelopeDoc;
@@ -210,15 +212,145 @@ public class TurntableController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "大转盘列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 6 query 全可选：page（缺省 1，非数字/＜1 回退 1）、pageSize（**驼峰命名**；缺省 10，非数字/＜1 回退）、"
+							+ "activity_id（精确 id 筛选；空/0/非数字 → **忽略该筛选**，不报错）、activity_name（LIKE 模糊，%/_/\\ 转义；空/0 忽略）、"
+							+ "status（notstart=begin_time>now / expire=end_time≤now / online=进行中；其他值忽略筛选）、"
+							+ "country_code（经 mergeInput 读取，决定多语言 langTag；已知 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，其余按 language-REGION 驼峰化查表，"
+							+ "非法回退 zhCN；仅非空翻译覆盖 activity_name/intro）。"
+							+ "**本端点无业务 422**（与详情/下架不同，activity_id 非法只忽略筛选）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list；"
+							+ "行恒 16 键（15 DB 字段 + 计算 status），**activity_template_config/prize_data 为原始 DB JSON 字符串（未解析）**。"
+							+ "排序：无 status → 进行中→未开始→已结束（组内 created DESC）；有 status → 仅 created DESC。"
+							+ "副作用：无（只读 + 多语言 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.turntable.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行恒 16 键）。"
+								+ "**无业务 422**（参数非法均忽略/回退）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableListSuccessEnvelopeDoc.class,
+													PromotionsTurntableListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行 16 键；template/prize 为原始 JSON 字符串）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+																	+ "any_id\":1,\"begin_time\":1765296000,\"end_time\":1765555200,\"cost_value\":10,\"activit"
+																	+ "y_type\":\"wheel\",\"activity_name\":\"双12大转盘\",\"activity_template_config\":\"{\\\"game"
+																	+ "Config\\\":{\\\"prizes\\\":[{\\\"prize_id\\\":\\\"a1\\\",\\\"name\\\":\\\"满100减10券\\\","
+																	+ "\\\"type\\\":\\\"coupon\\\"}]}}\",\"prize_data\":\"[{\\\"prize_id\\\":\\\"a1\\\",\\\"sor"
+																	+ "t\\\":1,\\\"name\\\":\\\"满100减10券\\\",\\\"type\\\":\\\"coupon\\\",\\\"value\\\":\\\"10\\"
+																	+ "\",\\\"probability\\\":50,\\\"prize_type\\\":\\\"coupon\\\",\\\"prize_probability\\\":50"
+																	+ ",\\\"prize_value\\\":\\\"10\\\"}]\",\"intro\":\"抽奖赢好礼\",\"config_version\":1,\"created\""
+																	+ ":1764806400,\"updated\":1764806400,\"limit_total\":0,\"limit_day\":0,\"status\":\"online"
+																	+ "\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list []，total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（缺省 1；非数字/＜1 → 回退 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize",
+			description = "每页条数（**驼峰命名 pageSize**，非 page_size；缺省 10；非数字 → 10，＜1 → 1）",
+			schema = @Schema(type = "string", defaultValue = "10"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_id",
+			description = "活动 ID 精确筛选（空串/0/非数字 → **忽略该筛选**，不报错；与详情端点的必填校验不同）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_name",
+			description = "活动名称模糊筛选（LIKE %值%，%/_/\\ 已转义；空串/0 → 忽略）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "status",
+			description = "生命周期筛选：notstart 未开始（begin_time>now）/ expire 已结束（end_time≤now）/ online 进行中；其他值忽略筛选",
+			schema = @Schema(type = "string", allowableValues = {"notstart", "expire", "online"}), example = "online")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（query 经 mergeInput 读取；已知 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU；其他合法 language-REGION 驼峰化查表；非法回退 zhCN）。仅非空翻译覆盖 activity_name/intro",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "promotions.turntable.list.get")
 	@GetMapping(value = "/getturntableList", name = "大转盘列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDrawActivityList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "activity_id", required = false) String activityId,
-			@RequestParam(value = "activity_name", required = false) String activityName,
-			@RequestParam(value = "status", required = false) String status) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityId,
+			@Parameter(hidden = true) @RequestParam(value = "activity_name", required = false) String activityName,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String status) {
 		Map<String, Object> ud = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(ud);
 		String langTag = resolveLangTag(request, mergeInput(request, Map.of()));
