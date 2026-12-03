@@ -27,6 +27,15 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeAuthFailEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBizFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListRowDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListValidationPlainEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.service.OneCodeShopOperatorContextGate;
 import cn.shopex.ecshopx.onecode.service.ThingsAddService;
 import cn.shopex.ecshopx.onecode.service.ThingsDeleteService;
@@ -34,6 +43,15 @@ import cn.shopex.ecshopx.onecode.service.ThingsDetailService;
 import cn.shopex.ecshopx.onecode.service.ThingsListService;
 import cn.shopex.ecshopx.onecode.service.ThingsUpdateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -59,6 +77,7 @@ import org.springframework.web.bind.annotation.RestController;
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422
 )
+@Tag(name = "管理端-一物一码物品", description = "物品添加/列表/详情/更新/删除（onecode things admin）")
 @RestController("onecodeThingsAdminV1")
 @RequestMapping("/api/v1")
 public class ThingsController {
@@ -232,6 +251,149 @@ public class ThingsController {
 		return m;
 	}
 
+	@Operation(
+			summary = "获取物品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（gate/方法内属性缺失 → UnauthorizedException「未登录」，unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）。"
+							+ "**方法级 @DingoResponse resource=PLAIN 覆盖类级 DINGO**：ResourceException → **真实 HTTP 422 标准 ApiResult**（嵌入码不透出）。"
+							+ "**gate（assertThingsList）**：company_id≤0 → Forbidden「未激活」、公司查无/禁用（source≠salesperson）→「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "operator_type 空白 → BadRequest「operator_type 不能为空」→ **HTTP 200 嵌入 422**（badRequest=DINGO_422）；"
+							+ "distributor 类型无店铺 →「权限信息有误」、JWT 选中店铺越权 →「您没有权限管理此店铺」（HTTP 200 Dingo 403）；"
+							+ "路由权限（onecode.things.lists）：salesperson_workwechat 豁免、check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免，"
+							+ "失败 →「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "**分页校验**：page/pageSize 必填、签名整数、≥1，pageSize≤**50**；任一违反 → ResourceException「获取商品列表出错.」→ **真实 422**（逐字段 errors 收集后仅抛统一文案）。"
+							+ "**thing_name**：query 键存在且 trim 非空 → **精确匹配 eq**（非 LIKE）；键缺省/空白 → 不过滤。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list/total_count（int）；行恒 10 键（**price 单位分**；batch_total_count/quantity null→0）；company_id 过滤；created DESC。"
+							+ "副作用：无（只读）。"
+							+ "@Activated(onecode.things.lists) 失败 → ActivatedInterceptor 抛 ResourceException，方法级 PLAIN → **真实 422 {code:422,msg}**（嵌入 500/业务码不透出）。",
+			operationId = "onecode.things.lists")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count（行恒 10 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 权限信息有误 /"
+								+ " 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、422（operator_type 不能为空）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OneCodeThingsListSuccessEnvelopeDoc.class,
+													OneCodeForbiddenDingoEnvelopeDoc.class,
+													OneCodeBizFailDingoEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行恒 10 键；price 单位分）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"thing_id\":1,\"thing_name\":\"示例物品\",\"company_id\":1,"
+															+ "\"price\":9900,\"pic\":\"https://example.com/thing.jpg\",\"intro\":\"\","
+															+ "\"batch_total_count\":1,\"batch_total_quantity\":100,\"created\":1700000000,\"updated\":1700000000}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-route",
+											summary = "路由权限不足（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-operatortype",
+											summary = "operator_type 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"operator_type 不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "gate/方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（gate）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422 标准 ApiResult（方法级 resource=PLAIN，NON_NULL，data 省略）：① 分页校验失败 →「获取商品列表出错.」"
+								+ "（page/pageSize 缺失/非整数/<1，pageSize>50）；② @Activated 失败 → 中间件文案（您没有操作权限【onecode.things.lists】/ 未激活 /"
+								+ " 未激活或者被禁止登入 / 权限信息有误 / 您没有权限管理此店铺 / 帐号没有绑定角色，请联系管理员添加；嵌入 500/业务码不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OneCodeThingsListValidationPlainEnvelopeDoc.class,
+													OneCodeThingsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-pagination",
+											summary = "分页校验失败（真实 422）",
+											value = "{\"code\":422,\"msg\":\"获取商品列表出错.\"}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（真实 422，PLAIN 分支）",
+											value = "{\"code\":422,\"msg\":\"您没有操作权限【onecode.things.lists】\"}"),
+									@ExampleObject(
+											name = "fail-activated-inactive",
+											summary = "@Activated 未激活（真实 422）",
+											value = "{\"code\":422,\"msg\":\"未激活\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填**；签名整数且 ≥1，超 int 上限截断为 int 上限；缺失/空白/非整数/<1 → 真实 422「获取商品列表出错.」）",
+			schema = @Schema(type = "integer", minimum = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填**；签名整数 1～50；缺失/空白/非整数/<1/>50 → 真实 422「获取商品列表出错.」）",
+			schema = @Schema(type = "integer", minimum = "1", maximum = "50"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "thing_name", required = false,
+			description = "物品名称筛选（可选；键存在且 trim 非空 → **精确匹配 eq**〔非 LIKE〕；键缺省/空白 → 不过滤）",
+			schema = @Schema(type = "string"), example = "示例物品")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.PLAIN,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422
@@ -239,10 +401,10 @@ public class ThingsController {
 	@Activated(routeAlias = "onecode.things.lists")
 	@GetMapping(value = "/onecode/things", name = "获取物品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getThingsList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String pageParam,
-			@RequestParam(name = "pageSize", required = false) String pageSizeParam,
-			@RequestParam(name = "thing_name", required = false) String thingNameParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeParam,
+			@Parameter(hidden = true) @RequestParam(name = "thing_name", required = false) String thingNameParam) {
 		Map<String, Object> merged = RequestParamToMapResolver.toMergedMap(request);
 
 		oneCodeShopOperatorContextGate.assertThingsList(request, merged);
