@@ -28,9 +28,12 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -44,6 +47,8 @@ import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceUpdateService;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -245,9 +250,181 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "百旺发票配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）。"
+							+ "请求 14 用户键：5 键必填——appKey/appSecret（loose 空〔null/false/0/\"0\"/空串/空集合/空 Map〕→ 嵌入 422「AppKey不能为空」/「AppSecret不能为空」；"
+							+ "非字符串 → 422「AppKey 必须是字符串」/「AppSecret 必须是字符串」）、username（「用户名不能为空」）、orgAuthCode（「机构认证码不能为空」）、"
+							+ "taxNo（「税号不能为空」；须 15-20 位大写字母/数字 → 否则 422「税号格式不正确」）；"
+							+ "9 键可选——password（键缺失 → 空串）、terminal/mobile/drawer/payee/checker（缺省空串）、"
+							+ "tax_rate（数字 0..1，非数字/越界 → 422「税率必须在0到1之间」；缺省 0.03，存储去尾零字符串）、"
+							+ "api_url/token_url（非空时须 http/https 含 host，否则 422「API地址格式不正确」/「Token地址格式不正确」；缺省环境配置再缺省沙箱地址）。"
+							+ "服务 success=false 经控制器转 ResourceException → HTTP 200 嵌入 422（含「保存失败」〔JSON 序列化〕/「保存失败，Redis 连接异常」；message 空回落「请求失败」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 {success:true,message:\"百旺发票配置保存成功\",data:15 键配置}"
+							+ "（配置结构同查询端 OrdersBaiwangInvoiceSettingConfig；updated_at 本次写入 Unix 秒）。"
+							+ "副作用：写 Redis 键 BaiwangInvoiceSetting:{company_id} + 清除百旺 access/refresh token 缓存（异常吞掉）；"
+							+ "无 DB/异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.invoice.baiwang.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "百旺发票配置设置请求体（5 键必填 + 9 键可选，可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 5 必填键齐全）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersBaiwangInvoiceSettingSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"appKey\":\"example-app-key\",\"appSecret\":\"example-app-secret\","
+																	+ "\"username\":\"example-user\",\"orgAuthCode\":\"example-org-auth-code\","
+																	+ "\"taxNo\":\"91310000MA1FL0000X\",\"drawer\":\"张三\",\"payee\":\"李四\",\"checker\":\"王五\","
+																	+ "\"tax_rate\":0.03}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 {success:true,message:百旺发票配置保存成功,data:15 键配置}。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：AppKey不能为空 / AppKey 必须是字符串 /"
+								+ " AppSecret不能为空 / AppSecret 必须是字符串 / 用户名不能为空 / 机构认证码不能为空 / 税号不能为空 / 税号格式不正确 /"
+								+ " 税率必须在0到1之间 / API地址格式不正确 / Token地址格式不正确 / 保存失败 / 保存失败，Redis 连接异常 / 请求失败（message 空回落）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersBaiwangInvoiceSettingSetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 3 键，配置 15 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true,\"message\":\"百旺发票配置保存成功\","
+															+ "\"data\":{\"appKey\":\"example-app-key\",\"appSecret\":\"example-app-secret\",\"username\":\"example-user\","
+															+ "\"password\":\"\",\"orgAuthCode\":\"example-org-auth-code\",\"taxNo\":\"91310000MA1FL0000X\",\"terminal\":\"\","
+															+ "\"mobile\":\"\",\"drawer\":\"张三\",\"payee\":\"李四\",\"checker\":\"王五\",\"tax_rate\":\"0.03\","
+															+ "\"api_url\":\"https://sandbox-openapi.baiwang.com/router/rest\","
+															+ "\"token_url\":\"https://sandbox-openapi.baiwang.com/auth/token\",\"updated_at\":1700000000}}}"),
+									@ExampleObject(
+											name = "fail-appkey",
+											summary = "appKey 缺失/loose 空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"AppKey不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-taxno",
+											summary = "税号格式不正确（嵌入 422）",
+											value = "{\"data\":{\"message\":\"税号格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 连接异常（嵌入 422）",
+											value = "{\"data\":{\"message\":\"保存失败，Redis 连接异常\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "appKey", required = false,
+				description = "百旺 appKey（query/form 通道；业务必填字符串，JSON body 同名键优先覆盖；loose 空 → 嵌入 422「AppKey不能为空」）",
+				schema = @Schema(type = "string"), example = "example-app-key"),
+		@Parameter(in = ParameterIn.QUERY, name = "appSecret", required = false,
+				description = "百旺 appSecret（query/form 通道；业务必填字符串；loose 空 → 嵌入 422「AppSecret不能为空」）",
+				schema = @Schema(type = "string"), example = "example-app-secret"),
+		@Parameter(in = ParameterIn.QUERY, name = "username", required = false,
+				description = "百旺账号用户名（query/form 通道；业务必填；loose 空 → 嵌入 422「用户名不能为空」）",
+				schema = @Schema(type = "string"), example = "example-user"),
+		@Parameter(in = ParameterIn.QUERY, name = "orgAuthCode", required = false,
+				description = "组织授权码（query/form 通道；业务必填；loose 空 → 嵌入 422「机构认证码不能为空」）",
+				schema = @Schema(type = "string"), example = "example-org-auth-code"),
+		@Parameter(in = ParameterIn.QUERY, name = "taxNo", required = false,
+				description = "销售方税号（query/form 通道；业务必填，15-20 位大写字母/数字；loose 空 → 嵌入 422「税号不能为空」；格式错 → 422「税号格式不正确」）",
+				schema = @Schema(type = "string"), example = "91310000MA1FL0000X"),
+		@Parameter(in = ParameterIn.QUERY, name = "password", required = false,
+				description = "百旺账号密码（query/form 通道；可选，键缺失 → 空串存储）",
+				schema = @Schema(type = "string"), example = ""),
+		@Parameter(in = ParameterIn.QUERY, name = "terminal", required = false,
+				description = "终端号（query/form 通道；可选，缺省空串）",
+				schema = @Schema(type = "string"), example = ""),
+		@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+				description = "手机号（query/form 通道；可选，缺省空串）",
+				schema = @Schema(type = "string"), example = ""),
+		@Parameter(in = ParameterIn.QUERY, name = "drawer", required = false,
+				description = "开票人（query/form 通道；可选，缺省空串）",
+				schema = @Schema(type = "string"), example = "张三"),
+		@Parameter(in = ParameterIn.QUERY, name = "payee", required = false,
+				description = "收款人（query/form 通道；可选，缺省空串）",
+				schema = @Schema(type = "string"), example = "李四"),
+		@Parameter(in = ParameterIn.QUERY, name = "checker", required = false,
+				description = "复核人（query/form 通道；可选，缺省空串）",
+				schema = @Schema(type = "string"), example = "王五"),
+		@Parameter(in = ParameterIn.QUERY, name = "tax_rate", required = false,
+				description = "税率（query/form 通道；可选，数字 0..1；缺省 0.03；越界/非数字 → 嵌入 422「税率必须在0到1之间」）",
+				schema = @Schema(type = "string"), example = "0.03"),
+		@Parameter(in = ParameterIn.QUERY, name = "api_url", required = false,
+				description = "百旺 API 地址（query/form 通道；可选，http/https 含 host；缺省环境配置再缺省沙箱地址）",
+				schema = @Schema(type = "string"), example = "https://sandbox-openapi.baiwang.com/router/rest"),
+		@Parameter(in = ParameterIn.QUERY, name = "token_url", required = false,
+				description = "百旺 token 地址（query/form 通道；可选，http/https 含 host；缺省环境配置再缺省沙箱地址）",
+				schema = @Schema(type = "string"), example = "https://sandbox-openapi.baiwang.com/auth/token")
+	})
 	@PostMapping(value = "/baiwangInvoiceSetting", name = "百旺发票配置", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> setBaiwangInvoiceSetting(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> setBaiwangInvoiceSetting(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
