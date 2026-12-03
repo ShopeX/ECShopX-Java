@@ -6,6 +6,7 @@ import cn.shopex.ecshopx.mcp.tool.ToolAuthContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -68,6 +69,26 @@ class UserMcpOptionalBearerFilterTest {
 		String wwwAuth = response.getHeader("WWW-Authenticate");
 		assertTrue(wwwAuth != null && wwwAuth.contains("resource_metadata"));
 		assertTrue(wwwAuth.contains("/.well-known/oauth-protected-resource/api/mcp-user"));
+	}
+
+	@Test
+	void writes401EvenAfterStreamableBodyWritten() throws Exception {
+		UserMcpOptionalBearerFilter filter = new UserMcpOptionalBearerFilter(mcpProperties);
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		filter.doFilter(request, response, (req, res) -> {
+			HttpServletResponse http = (HttpServletResponse) res;
+			http.setStatus(200);
+			http.setContentType("text/event-stream");
+			http.getWriter().write("data:{\"need_auth\":true}\n\n");
+			http.getWriter().flush();
+			UserMcpOAuthChallenge.request();
+		});
+		assertEquals(401, response.getStatus());
+		String wwwAuth = response.getHeader("WWW-Authenticate");
+		assertTrue(wwwAuth != null && wwwAuth.contains("realm=\"mcp-user\""));
+		assertTrue(response.getContentAsString() == null || response.getContentAsString().isEmpty()
+				|| !response.getContentAsString().contains("need_auth"));
 	}
 
 	@Test

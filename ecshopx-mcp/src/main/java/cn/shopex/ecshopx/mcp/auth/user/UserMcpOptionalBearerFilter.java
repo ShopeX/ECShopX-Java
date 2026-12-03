@@ -43,15 +43,16 @@ public class UserMcpOptionalBearerFilter extends OncePerRequestFilter {
 		if (hasBearerCredential(authorization)) {
 			ToolAuthContext.setBearer(authorization.trim());
 		}
+		ChallengeAwareResponse buffered = new ChallengeAwareResponse(response);
 		try {
-			filterChain.doFilter(request, response);
-			if (UserMcpOAuthChallenge.isRequested() && response.getStatus() < 400) {
-				response.resetBuffer();
-				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-				response.setHeader(
-						HttpHeaders.WWW_AUTHENTICATE,
+			filterChain.doFilter(request, buffered);
+			if (UserMcpOAuthChallenge.isRequested()) {
+				buffered.sendUnauthorized(
 						"Bearer realm=\"mcp-user\", resource_metadata=\""
 								+ McpPublicUrls.userResourceMetadataUrl(mcpProperties) + "\"");
+			}
+			else {
+				buffered.copyToClient();
 			}
 		}
 		finally {
