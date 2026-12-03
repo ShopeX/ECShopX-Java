@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusActiv
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentRsaKeyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentRsaKeySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.dto.PaymentOpenStatusSnapshot;
@@ -463,6 +465,94 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(hfpayVersionStatusService.getHfpayVersionStatus()));
 	}
 
+	@Operation(
+			summary = "生成RSA密钥",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "**无入参**（不读 query/body/JWT claims，与公司无关）。"
+							+ "**每次新生成 RSA 1024 密钥对**：PKCS#8 私钥/X.509 公钥 DER 字节 Base64 编码（无 PEM 头尾/换行）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 rsa_private_key/rsa_public_key。"
+							+ "生成/编码失败 → Resource「密钥生成失败」→ HTTP 200 嵌入 422（GlobalExceptionHandler DINGO）。"
+							+ "副作用：**无持久化**（仅内存生成，不落 Redis/DB）；GET 不触发 @ShopLog。"
+							+ "@Activated(trade.payment.rsa.gen) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.payment.rsa.gen")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 rsa_private_key/rsa_public_key。"
+								+ "业务失败：data.status_code=422「密钥生成失败」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PaymentRsaKeySuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													PaymentRsaKeyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新密钥对（Base64 节选示意）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rsa_private_key\":\"MIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGBA...\","
+															+ "\"rsa_public_key\":\"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQD...\"}}"),
+									@ExampleObject(
+											name = "fail-generate",
+											summary = "密钥生成失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"密钥生成失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.payment.rsa.gen】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）。"
+								+ "本方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（密钥生成异常已转嵌入 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.payment.rsa.gen")
 	@GetMapping(value = "/rsakey", name = "生成RSA密钥")
 	public ResponseEntity<ApiResult<Map<String, String>>> genRsaKey() {
