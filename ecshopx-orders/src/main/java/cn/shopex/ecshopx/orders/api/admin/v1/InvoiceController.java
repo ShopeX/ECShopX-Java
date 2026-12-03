@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceProtocolSetBodyDoc
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceProtocolSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceResendBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceResendSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -722,9 +724,128 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "重新开票",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」；**operator_id 严格读取**（缺失/null/非数字同样 → 未登录），"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）。"
+							+ "请求 1 用户键：invoice_id（必填；null/trim 空白/\"0\" → 嵌入 422「发票ID缺失（invoice_id）」；"
+							+ "非数字/发票查无〔id+company_id〕→ 422「发票不存在」；invoice_status≠failed → 422「发票状态不能重新开票」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：UPDATE orders_invoice SET invoice_status=pending/try_times=原值+1（按 id；0 行 → 422「重新开票失败」）"
+							+ "+ INSERT orders_invoice_log（admin/重新开票/发票快照；日志写入异常吞掉仅记日志）；"
+							+ "后续开票由 pending 状态的既有开票流程拾取（本方法不直接 dispatch）；@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.invoice.retryFailed",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "重新开票请求体（invoice_id 必填；可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 invoice_id 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoiceRetryFailedBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"invoice_id\":\"1\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：发票ID缺失（invoice_id）/"
+								+ " 发票不存在（非数字/查无）/ 发票状态不能重新开票 / 重新开票失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceRetryFailedSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重新开票成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "invoice_id 缺失/空白/\"0\"（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票ID缺失（invoice_id）\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "非数字/发票查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "invoice_status≠failed（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票状态不能重新开票\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 或 operator_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_id", required = false,
+				description = "发票行 ID（query/form 通道；业务必填，null/trim 空白/\"0\" → 嵌入 422「发票ID缺失（invoice_id）」；JSON body 同名键优先覆盖）",
+				schema = @Schema(type = "string"), example = "1")
+	})
 	@PostMapping(value = "/retryFailedInvoice", name = "重新开票", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> retryFailedInvoice(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> retryFailedInvoice(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
