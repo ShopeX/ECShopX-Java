@@ -28,10 +28,14 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateOpenActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateOpenMissingParamEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateOpenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.AliTemplateListService;
 import cn.shopex.ecshopx.promotions.service.AliTemplateOpenService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -261,14 +265,135 @@ public class AliTemplateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "开通阿里通知模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 4 query：template_id/scenes_name/is_open **必填**（缺失 → 真实 400「缺少参数: {name}」）；"
+							+ "is_open trim 严格 ==\"true\" → 开通，**其余任意值 → 关闭**；send_time 可选（缺省 0；非数字→0，无范围校验）。"
+							+ "**scenes_name 不校验场景枚举**（任意键可写 Redis）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用：is_open=true → Redis SET aliopen_template_library:{companyId}:{scenesName}={template_id,send_time}；"
+							+ "false → Redis DEL 同键；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(**wechat.wxa.notice.templates.open**) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "ali.notice.templates.open")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（开通/关闭同形）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsAliTemplateOpenSuccessEnvelopeDoc.class,
+													PromotionsAliTemplateOpenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开通/关闭成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.notice.templates.open】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleMissingParam）：template_id/scenes_name/is_open 缺失 → "
+								+ "标准 ApiResult {code:400,msg:\"缺少参数: {name}\"}（NON_NULL，data 省略；不受 DingoResponse 影响）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsAliTemplateOpenMissingParamEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-param",
+												value = "{\"code\":400,\"msg\":\"缺少参数: template_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 写入异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "template_id", required = true,
+			description = "支付宝模版 ID（**必填**，缺失 → 真实 400「缺少参数: template_id」；is_open=true 时原样写 Redis，可为空白串）",
+			schema = @Schema(type = "string"), example = "TPL202311150001")
+	@Parameter(in = ParameterIn.QUERY, name = "scenes_name", required = true,
+			description = "场景键（**必填**，缺失 → 真实 400；不校验枚举，约定 8 场景见列表接口）",
+			schema = @Schema(type = "string",
+					allowableValues = {"memberCreateSucc", "paymentSucc", "payOrdersRemind", "orderDeliverySucc",
+							"aftersalesRefuse", "userGetCardSucc", "registrationResultNotice", "goodsArrivalNotice"}),
+			example = "paymentSucc")
+	@Parameter(in = ParameterIn.QUERY, name = "is_open", required = true,
+			description = "开通开关（**必填**，缺失 → 真实 400；trim 严格 ==\"true\" → 开通写 Redis，其余任意值 → 关闭删 Redis）",
+			schema = @Schema(type = "string"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "send_time", required = false,
+			description = "延迟发送分钟（可选，缺省 0；非数字→0，无范围校验；仅开通分支写入，供 payOrdersRemind 延迟派发）",
+			schema = @Schema(type = "string", defaultValue = "0"), example = "10")
 	@Activated(routeAlias = "wechat.wxa.notice.templates.open")
 	@PutMapping(value = "/templates", name = "开通阿里通知模版")
 	public ResponseEntity<ApiResult<Map<String, Object>>> openAliTemplate(
-			HttpServletRequest request,
-			@RequestParam("template_id") String templateId,
-			@RequestParam("scenes_name") String scenesName,
-			@RequestParam("is_open") String isOpenRaw,
-			@RequestParam(value = "send_time", required = false, defaultValue = "0") String sendTimeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam("template_id") String templateId,
+			@Parameter(hidden = true) @RequestParam("scenes_name") String scenesName,
+			@Parameter(hidden = true) @RequestParam("is_open") String isOpenRaw,
+			@Parameter(hidden = true) @RequestParam(value = "send_time", required = false, defaultValue = "0") String sendTimeRaw) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		boolean isOpen = parseIsOpenQueryLoose(isOpenRaw);
 		long sendTime = parseSendTimeDefaultZero(sendTimeRaw);
