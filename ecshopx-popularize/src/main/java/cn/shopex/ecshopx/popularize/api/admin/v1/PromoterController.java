@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeOrderExportEnqueueActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeOrderExportEnqueueBizFailEnvelopeDoc;
@@ -53,6 +54,8 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeActi
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterGradeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueSuccessEnvelopeDoc;
@@ -624,24 +627,205 @@ public class PromoterController {
 		return false;
 	}
 
+	@Operation(
+			summary = "获取推广员列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；merchant_id/operator_type 缺失按 0/空串处理。"
+							+ "入参 13 query：page/pageSize/is_all 为强类型（int/int/boolean），**非法值 → 真实 400「参数类型错误: {name}」**；"
+							+ "mobile/username 解析为 user_id 交集（查无 → user_id=[-1] 空结果）；identity_name 精确查身份（同名取最大 id，查无 → -1）；"
+							+ "distributor_id 前导数字>0 且 is_all=false → 单店过滤，否则 distributorIds 逗号分列解析；"
+							+ "operator_type=merchant → 按 JWT merchant_id 店铺集合（ASC LIMIT 10000）；"
+							+ "**业务员 gate**（有店铺过滤 / pathSource 含 sellers / merchant）：查业务员 user_id 集合，"
+							+ "查空且非「非 merchant + is_all=false + 单店==distributor_id」窄路径 → user_id=[-1] 空结果。"
+							+ "**store_status/time_start_begin/time_start_end 当前仅进 filter 快照，不参与 SQL 过滤**；"
+							+ "SQL WHERE：company_id+is_promoter=1+members 存在+user_id IN+identity_id；created DESC，DB 分页 LIMIT (page-1)*pageSize,pageSize。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：常规 data 恒 5 键 total_count/list/filter/countDataShopList（恒 []）/datapass_block；"
+							+ "**pathSource 同时含 popularizedata 与 (sellers 或 shopadmin) → data 直接为 []**。行上限 83 键（promoter 25 + 展示 9 + members 宽合并 33 + 统计/shopdata 15 + OEM identity_name，见 schema）。"
+							+ "DataPass：x-datapass-block 属性优先 query 兜底，真值 → datapass_block=1 且 mobile/pmobile maskMobile、username maskTruename（nickname 不掩码）。"
+							+ "副作用：无（只读 + 批量 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.promoter.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；常规 data 恒 5 键（行上限 83 键）；"
+								+ "popularizedata+sellers/shopadmin 组合 data=[]。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterListSuccessEnvelopeDoc.class,
+													PopularizePromoterListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "推广员列表（行示例含全部 83 个可证键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,\"user_id\"" +
+													":2,\"identity_id\":0,\"is_subordinates\":0,\"pid\":1,\"pmobile\":\"\",\"pname\":\"\",\"shop_name\":\"\",\"alip" +
+													"ay_name\":\"\",\"brief\":\"\",\"shop_pic\":\"\",\"alipay_account\":\"\",\"grade_level\":1,\"is_promoter\":1,\"" +
+													"shop_status\":0,\"reason\":\"\",\"disabled\":0,\"is_buy\":0,\"promoter_name\":\"\",\"regions_id\":\"\",\"addre" +
+													"ss\":\"\",\"created\":1700000000,\"updated\":\"1700000000\",\"promoter_id\":1,\"children_count\":0,\"bind_date" +
+													"\":\"2023-11-15\",\"mobile\":\"13800138000\",\"username\":\"user2\",\"nickname\":\"\",\"headimgurl\":\"\",\"pr" +
+													"omoter_grade_name\":\"一级推广员\",\"is_open_promoter_grade\":\"false\",\"nameSalePerson\":\"\",\"grade_id\":1,\"re" +
+													"gion_mobile\":\"\",\"mobile_country_code\":\"\",\"login_email\":\"\",\"email_verified_at\":1700000000,\"passwo" +
+													"rd\":\"$2y$10$example\",\"user_card_code\":\"\",\"offline_card_code\":null,\"authorizer_appid\":null,\"wxa_app" +
+													"id\":null,\"alipay_appid\":null,\"inviter_id\":0,\"source_from\":\"default\",\"source_id\":null,\"monitor_id\"" +
+													":null,\"latest_source_id\":null,\"latest_monitor_id\":null,\"remarks\":null,\"created_date\":\"2023-11-15 06:1" +
+													"3:20\",\"created_year\":\"2023\",\"created_month\":\"11\",\"created_day\":\"15\",\"use_point\":false,\"third_d" +
+													"ata\":null,\"reg_distributor\":0,\"reg_salesperson\":null,\"op_distributor\":0,\"fp_salesperson\":null,\"has_f" +
+													"p\":false,\"is_become_friend\":false,\"shuyun_open_online_wxapp_sync_at\":null,\"offline_reg_distributor\":nul" +
+													"l,\"sex\":0,\"itemTotalPrice\":0,\"rebateTotal\":0,\"noCloseRebate\":0,\"cashWithdrawalRebate\":0,\"freezeCash" +
+													"WithdrawalRebate\":0,\"rechargeRebate\":0,\"payedRebate\":0,\"rechargePoint\":0,\"cashWithdrawalPoint\":0,\"no" +
+													"ClosePoint\":0,\"pointTotal\":0,\"shopdata_price_sum\":0,\"shopdata_rebate_sum\":0,\"shopdata_rebate_sum_noclo" +
+													"se\":0,\"shopdata_total_fee\":0,\"identity_name\":\"\"}],\"filter\":{\"company_id\":1,\"is_promoter\":1},\"cou" +
+													"ntDataShopList\":[],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]，行统计键不写入）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],"
+															+ "\"filter\":{\"company_id\":1,\"is_promoter\":1},\"countDataShopList\":[],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-brokerage-rows",
+											summary = "pathSource 含 popularizedata+sellers/shopadmin（data 直接 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：page/pageSize 非整数或 is_all 非 boolean → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: {name}\"}（NON_NULL，data 省略；不受 DingoResponse 影响）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: pageSize\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常（如 page≤0 负 LIMIT）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（int，缺省 1；非整数 → 真实 400「参数类型错误: page」；≤0 负 LIMIT → DB 异常 500）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（int，缺省 20；非整数 → 真实 400「参数类型错误: pageSize」）",
+			schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "会员手机号过滤（加密查 user_id 集合；查无 → 空结果；与 username 取交集）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "username", required = false,
+			description = "会员用户名过滤（查 user_id 集合；查无 → 空结果；与 mobile 取交集）",
+			schema = @Schema(type = "string"), example = "user2")
+	@Parameter(in = ParameterIn.QUERY, name = "identity_name", required = false,
+			description = "推广员身份名过滤（精确匹配本公司身份名，同名取最大 id；查无 → identity_id=-1 空结果）",
+			schema = @Schema(type = "string"), example = "普通推广员")
+	@Parameter(in = ParameterIn.QUERY, name = "store_status", required = false,
+			description = "开店状态（**当前仅写入 filter 快照 shop_status，不参与 SQL 过滤**）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "绑定时间下界（**当前仅写入 filter 快照 created|>=，不参与 SQL 过滤**；非空白时同时写入上界键）",
+			schema = @Schema(type = "string"), example = "2026-12-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "绑定时间上界（仅 time_start_begin 非空白时进快照 created|<=，缺失 → 空串；不参与 SQL）",
+			schema = @Schema(type = "string"), example = "2026-12-04")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（前导数字解析；>0 且 is_all=false → 单店过滤并触发业务员 gate；merchant 时被店铺集合覆盖）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "is_all", required = false,
+			description = "是否忽略单店过滤（boolean，缺省 false；非 boolean → 真实 400「参数类型错误: is_all」；true 时改用 distributorIds）",
+			schema = @Schema(type = "boolean", defaultValue = "false"), example = "false")
+	@Parameter(in = ParameterIn.QUERY, name = "distributorIds", required = false,
+			description = "多店铺 ID（逗号分隔；仅在未走单店过滤时生效；每段前导数字>0 才纳入；非空 → 触发业务员 gate）",
+			schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "pathSource", required = false,
+			description = "来源路径（子串判定：含 sellers → 业务员 gate；**含 popularizedata 且含 sellers 或 shopadmin → data 直接 []**）",
+			schema = @Schema(type = "string"), example = "shopadmin")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "数据屏蔽开关（@DataPass 请求属性优先，属性缺失才取本 query；真值 → datapass_block=1 且掩码 mobile/pmobile/username）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@Activated(routeAlias = "popularize.promoter.list.get")
 	@GetMapping(value = "/popularize/promoter/list", name = "获取推广员列表")
 	public ResponseEntity<ApiResult<Object>> getPromoterList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "username", required = false) String username,
-			@RequestParam(value = "identity_name", required = false) String identityName,
-			@RequestParam(value = "store_status", required = false) String storeStatus,
-			@RequestParam(value = "time_start_begin", required = false) String timeStartBegin,
-			@RequestParam(value = "time_start_end", required = false) String timeStartEnd,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "is_all", required = false, defaultValue = "false") boolean isAll,
-			@RequestParam(value = "distributorIds", required = false) String distributorIds,
-			@RequestParam(value = "pathSource", required = false) String pathSource,
-			@RequestParam(value = "x-datapass-block", required = false) String datapassBlockParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "username", required = false) String username,
+			@Parameter(hidden = true) @RequestParam(value = "identity_name", required = false) String identityName,
+			@Parameter(hidden = true) @RequestParam(value = "store_status", required = false) String storeStatus,
+			@Parameter(hidden = true) @RequestParam(value = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(hidden = true) @RequestParam(value = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "is_all", required = false, defaultValue = "false") boolean isAll,
+			@Parameter(hidden = true) @RequestParam(value = "distributorIds", required = false) String distributorIds,
+			@Parameter(hidden = true) @RequestParam(value = "pathSource", required = false) String pathSource,
+			@Parameter(hidden = true) @RequestParam(value = "x-datapass-block", required = false) String datapassBlockParam) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		long merchantId = readMerchantIdFromOperatorJwt(request);
 		String operatorType = readOperatorTypeFromOperatorJwt(request);
