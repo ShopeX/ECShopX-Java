@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsCreateActivatedFa
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsCreateBodyDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsListRowDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsListSuccessEnvelopeDoc;
@@ -670,6 +672,126 @@ public class BatchsController {
 		}
 	}
 
+	@Operation(
+			summary = "获取物品批次详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（gate/方法内属性缺失 → UnauthorizedException「未登录」，unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）。"
+							+ "**gate（assertBatchsDetail）**：company_id≤0 → Forbidden「未激活」、公司查无/禁用（source≠salesperson）→「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "operator_type 空白 → BadRequest「operator_type 不能为空」→ **HTTP 200 嵌入 422**；distributor 类型无店铺 →「权限信息有误」、JWT 选中店铺越权 →「您没有权限管理此店铺」；"
+							+ "路由权限（onecode.batchs.detail）：salesperson_workwechat 豁免、check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免，"
+							+ "失败 →「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "入参仅 path batch_id：null/空白/非签名整数/<1 → ResourceException「获取物品详情出错.」→ **HTTP 200 嵌入 422**（方法级 resource=DINGO；逐字段 errors 收集后仅抛统一文案）。"
+							+ "服务（BatchsDetailService）：selectById 查无 → 422「数据不存在」；company_id 不符 → 422「获取物品批次信息有误，请确认物品批次ID.」（显式嵌入 422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为批次行（恒 10 键，复用列表行结构；trace_info DB null → []）。"
+							+ "副作用：无（只读；**无操作日志**）。"
+							+ "@Activated(onecode.batchs.detail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "onecode.batchs.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为批次行（恒 10 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 权限信息有误 /"
+								+ " 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、"
+								+ "422（获取物品详情出错. / 数据不存在 / 获取物品批次信息有误，请确认物品批次ID. / operator_type 不能为空）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OneCodeBatchsDetailSuccessEnvelopeDoc.class,
+													OneCodeBizFailDingoEnvelopeDoc.class,
+													OneCodeForbiddenDingoEnvelopeDoc.class,
+													OneCodeBatchsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（data 恒 10 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"batch_id\":1,\"company_id\":1,\"thing_id\":1,"
+															+ "\"batch_number\":\"B20231101001\",\"batch_name\":\"示例批次\",\"batch_quantity\":100,"
+															+ "\"show_trace\":true,\"trace_info\":[],\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "batch_id 缺失/非整数/<1（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取物品详情出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "批次查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"数据不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取物品批次信息有误，请确认物品批次ID.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【onecode.batchs.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "gate/方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（gate）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、"
+								+ "DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "batch_id", required = true,
+			description = "批次 ID（trim 后签名整数且 ≥1，否则嵌入 422「获取物品详情出错.」；查无 → 422「数据不存在」；company 不符 → 422「获取物品批次信息有误，请确认物品批次ID.」）",
+			schema = @Schema(type = "string"), example = "1")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422
@@ -677,7 +799,8 @@ public class BatchsController {
 	@Activated(routeAlias = "onecode.batchs.detail")
 	@GetMapping(value = "/onecode/batchs/{batch_id}", name = "获取物品批次详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getBatchsDetail(
-			HttpServletRequest request, @PathVariable("batch_id") String batchId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("batch_id") String batchId) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.put("batch_id", batchId);
 
