@@ -25,7 +25,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsAdminDetailAttributeEnricher;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsAdminDetailService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsAdminListService;
@@ -38,6 +46,15 @@ import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsSortUpdateService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsTemplateWriteService;
 import cn.shopex.ecshopx.pointsmall.validation.PointsmallItemsCreateParamValidator;
 import cn.shopex.ecshopx.pointsmall.web.PointsmallAdminRequestMerge;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -64,6 +81,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-点商城商品", description = "积分商品列表/详情/创建/更新/删除/批量操作（pointsmall items）")
 @RestController("pointsmallItemsAdminV1")
 @RequestMapping("/api/v1/pointsmall")
 public class ItemsController {
@@ -317,9 +335,174 @@ public class ItemsController {
 		throw new BadRequestException("请选择商品和分类的数据");
 	}
 
+	@Operation(
+			summary = "获取商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」→ 真实 401 包装信封 code=401001）。"
+							+ "入参仅 query。**page/pageSize 前置校验必填**（缺失/非整数/page<1/超 int → BadRequest「获取商品列表出错.」"
+							+ "+ errors 字段错误〔局部 @ExceptionHandler 透出〕→ HTTP 200 嵌入 422）。"
+							+ "过滤（与导出端点同源）：templates_id/regions_id（多值逗号拼接）/keywords（item_name 模糊）/nospec（键存在即透传）/"
+							+ "approve_status（processing・rejected → audit_status 分流）/item_id（多值）/main_cat_id（类目展开）/"
+							+ "category（类目树 item_id，**空/交集空 → 空结果**）/item_type（**缺省 services**）/store_gt・lt（≠0）/"
+							+ "price_gt・lt（数值非 0 → point 比较）/brand_id（≠0）/item_bn（预查 default_item_id，**查无 → 空结果**）。"
+							+ "is_sku=true（任一值 trim \"true\"）→ **SKU 分支 69 键行**（item_id 过滤非空转 default_item_id 且不分页全量）；"
+							+ "否则主分支 66 键行（is_default=true；pageSize≤0 归 10，上限 2000）。排序 item_id DESC。"
+							+ "country_code：query → RequestLangTag（非 zh-CN）→ JWT country_code → zh-CN（item_name/brief/intro/类目名多语言切片）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）/list（双分支行 oneOf）。"
+							+ "副作用：**无**（只读 SELECT + 多语言查询）；GET 不触发 @ShopLog。"
+							+ "@Activated(pointsmall.goods.items.lists) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pointsmall.goods.items.lists")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（主分支 66 键 / SKU 69 键）。"
+								+ "业务失败：data.status_code=422「获取商品列表出错.」+ errors（page/pageSize 校验）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointsmallItemsListSuccessEnvelopeDoc.class,
+													PointsmallItemsListValidationFailEnvelopeDoc.class,
+													PointsmallItemsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-normal",
+											summary = "主分支（66 键行，节选示意完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":1,"
+															+ "\"item_name\":\"示例商品\",\"itemName\":\"示例商品\",\"point\":100,\"store\":100,"
+															+ "\"is_default\":true,\"nospec\":true,\"item_cat_id\":[1],\"type_labels\":[],"
+															+ "\"itemMainCatName\":\"示例类目\",\"itemCatName\":[\"[示例类目]\"]}]}}"),
+									@ExampleObject(
+											name = "success-sku",
+											summary = "SKU 分支（69 键行，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":2,"
+															+ "\"default_item_id\":1,\"is_gift\":0,\"goods_store\":100,\"item_spec\":[],"
+															+ "\"item_spec_desc\":\"\",\"type_labels\":[],\"itemCatName\":[]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "类目树空/货号查无（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失（嵌入 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"page\":[\"validation.required\"]}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pointsmall.goods.items.lists】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；过滤参数强转 NumberFormatException 也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**前置校验必填**：正整数 ≤ Integer.MAX_VALUE；缺失 → validation.required；非整数 → validation.integer；<1 → validation.min.numeric）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**前置校验必填整数**；服务层 ≤0 归 10，上限 2000；SKU 全量分支忽略）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言切片（query 优先 → RequestLangTag → JWT country_code → zh-CN）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.QUERY, name = "templates_id", required = false,
+			description = "运费模板 ID（真值 → int 精确）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "regions_id", required = false,
+			description = "产地地区 ID（多值 regions_id[] 逗号拼接）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "keywords", required = false,
+			description = "商品名关键词（真值 → item_name contains）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "nospec", required = false,
+			description = "是否单规格（键存在即透传过滤）", schema = @Schema(type = "string"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "approve_status", required = false,
+			description = "状态（processing/rejected → audit_status；其他 → approve_status 精确）",
+			schema = @Schema(type = "string"), example = "onsale")
+	@Parameter(in = ParameterIn.QUERY, name = "item_id", required = false,
+			description = "商品 ID（多值 item_id[]；与 category 树交集；SKU 分支转 default_item_id）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "main_cat_id", required = false,
+			description = "主类目 ID（展开点商城类目集合 → item_category IN）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "category", required = false,
+			description = "类目 ID（类目树 item_id 集合；空/与 item_id 交集空 → 空结果）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "item_type", required = false,
+			description = "商品类型（缺省 services）", schema = @Schema(type = "string", defaultValue = "services"), example = "services")
+	@Parameter(in = ParameterIn.QUERY, name = "store_gt", required = false,
+			description = "库存下限（int ≠0 → store > 值；解析失败忽略）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "store_lt", required = false,
+			description = "库存上限（≠0 → store < 值）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "price_gt", required = false,
+			description = "积分下限（数值非 0 → point > int 值）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "price_lt", required = false,
+			description = "积分上限（数值非 0 → point < int 值）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "brand_id", required = false,
+			description = "品牌 ID（数值非 0 才精确）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "item_bn", required = false,
+			description = "默认商品货号（预查 default_item_id 集合；查无 → 空结果）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "is_sku", required = false,
+			description = "SKU 分支开关（任一值 trim 严格 \"true\" → SKU 行 69 键；item_id 过滤非空时不分页全量）",
+			schema = @Schema(type = "string"), example = "false")
 	@Activated(routeAlias = "pointsmall.goods.items.lists")
 	@GetMapping(value = "/goods/items", name = "获取商品列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsList(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
