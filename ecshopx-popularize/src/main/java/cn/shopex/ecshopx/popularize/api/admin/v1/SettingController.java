@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetActivate
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterConfigGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterConfigGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeSettingSaveService;
 import cn.shopex.ecshopx.popularize.service.PromoterGradeService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -352,10 +354,124 @@ public class SettingController {
 		}
 	}
 
+	@Operation(
+			summary = "获取推广员等级",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。无请求参数。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：data = Redis promoterGradeConfig:{companyId} JSON"
+							+ "（由设置推广员等级 POST 写入的固定形状 upgrade{stat_cycle,filter{children_num,children_sales_amount,grade_member}}"
+							+ " + grade{first_grade,second_grade,third_grade}，每档 8 键）+ **恒在 isOpenPromoterGrade**"
+							+ "（字符串 \"true\"/\"false\"，Redis isOpenPromoterGrade:{companyId} trim 严格 ==\"true\" 才 \"true\"）。"
+							+ "**从未保存过配置或 JSON 解析失败 → data 仅 1 键 isOpenPromoterGrade**。"
+							+ "消费方：推广员等级自动升级 Job（children_num/children_sales_amount 阈值）与列表等级展示名（custom_name）。"
+							+ "副作用：无（仅 Redis GET ×2）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.promoter.config.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.config.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data 未保存过配置仅 isOpenPromoterGrade 1 键，"
+								+ "已保存 3 键 upgrade/grade/isOpenPromoterGrade（每档 8 键，见 schema）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterConfigGetSuccessEnvelopeDoc.class,
+													PopularizePromoterConfigGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-saved",
+											summary = "已保存过配置（3 键，每档 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"upgrade\":{\"stat_cycle\":null,\"filter\":{\"children_num\":true,"
+															+ "\"children_sales_amount\":false,\"grade_member\":false}},"
+															+ "\"grade\":{"
+															+ "\"first_grade\":{\"name\":\"等级一\",\"grade_level\":1,\"custom_name\":\"等级一\","
+															+ "\"children_num\":0,\"children_sales_amount\":0,\"grade_member\":\"\","
+															+ "\"first_ratio\":0,\"second_ratio\":0},"
+															+ "\"second_grade\":{\"name\":\"等级二\",\"grade_level\":2,\"custom_name\":\"银牌\","
+															+ "\"children_num\":5,\"children_sales_amount\":0,\"grade_member\":\"\","
+															+ "\"first_ratio\":0,\"second_ratio\":0},"
+															+ "\"third_grade\":{\"name\":\"等级三\",\"grade_level\":3,\"custom_name\":\"金牌\","
+															+ "\"children_num\":10,\"children_sales_amount\":0,\"grade_member\":\"\","
+															+ "\"first_ratio\":0,\"second_ratio\":0}},"
+															+ "\"isOpenPromoterGrade\":\"true\"}}"),
+									@ExampleObject(
+											name = "success-never-saved",
+											summary = "从未保存过配置（data 仅 1 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"isOpenPromoterGrade\":\"false\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.config.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 访问异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "popularize.promoter.config.get")
 	@GetMapping(value = "/popularize/promoter/config", name = "获取推广员等级")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoterGradeConfig(
-			HttpServletRequest request) {
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Map<String, Object> data = promoterGradeService.getPromoterGradeConfig(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
