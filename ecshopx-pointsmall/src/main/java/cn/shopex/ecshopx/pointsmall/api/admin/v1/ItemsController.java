@@ -35,6 +35,9 @@ import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsCreateActiva
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsCreateBodyDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsDeleteValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallItemsListValidationFailEnvelopeDoc;
@@ -759,10 +762,116 @@ public class ItemsController {
 		return fieldErrors;
 	}
 
+	@Operation(
+			summary = "删除商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」→ 真实 401 包装信封 code=401001）。"
+							+ "入参仅 path item_id（前置校验：空白 → validation.required；非 ^\\\\d+$ /超 long → validation.integer；<1 → validation.min.numeric；"
+							+ "违规 → BadRequest「删除商品出错.」+ errors〔局部 @ExceptionHandler 透出〕→ HTTP 200 嵌入 422）。"
+							+ "商品查无/company_id 不符 → Resource「删除商品信息有误」嵌入 422。"
+							+ "**成功为 HTTP 200 空响应体（ResponseEntity<Void>，无 body，非 ApiResult）**。"
+							+ "副作用（@Transactional）：**多规格商品按 default_item_id 级联删除全部 SKU**（单规格仅自身）——"
+							+ "逐 SKU DELETE pointsmall_items + Redis 库存删除 + item_rel_attributes 删除；默认商品 rel_cats 删除；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(pointsmall.goods.items.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pointsmall.goods.items.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：空响应体（ResponseEntity<Void>，无 body）**；oneOf 仅描述失败信封。"
+								+ "失败也走 HTTP 200：422「删除商品出错.」+ errors（ID 校验）/ 422「删除商品信息有误」（查无/公司不符）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointsmallItemsDeleteValidationFailEnvelopeDoc.class,
+													PointsmallItemsDeleteBizFailEnvelopeDoc.class,
+													PointsmallItemsDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-id",
+											summary = "item_id 非整数（嵌入 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"删除商品出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"item_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "商品查无/公司不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除商品信息有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pointsmall.goods.items.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "item_id", required = true,
+			description = "商品 ID（前置校验：正整数 ≤ long；空白 → validation.required；非整数 → validation.integer；<1 → validation.min.numeric）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "pointsmall.goods.items.delete")
 	@DeleteMapping(value = "/goods/items/{item_id}", name = "删除商品")
-	public ResponseEntity<Void> deleteItems(HttpServletRequest request,
-			@PathVariable("item_id") String itemId) {
+	public ResponseEntity<Void> deleteItems(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
