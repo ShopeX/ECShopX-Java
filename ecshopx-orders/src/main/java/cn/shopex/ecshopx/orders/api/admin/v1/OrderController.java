@@ -58,6 +58,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceNumberSuccessEnvel
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
@@ -232,10 +234,156 @@ public class OrderController {
 			unauthorized = true,
 			notFound = true)
 	@DataPass
+	@Operation(
+			summary = "订单详情",
+			operationId = "order.info.get",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.requireCompanyId（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字/≤0 → "
+							+ "UnauthorizedException → 真实 401 包装信封（code=401001，原文案不透出）；claims 空 → 「未登录」401。**本端点 company_id 有 ≤0 校验**。"
+							+ "入参：path order_id（trim；空白/非数字/公司范围 assoc 查无 → 422「此订单不存在！」）；"
+							+ "query x-datapass-block 可选（遮罩开关真值：非空白且非 \"0\"/\"false\"；@DataPass 拦截器对非豁免账号未获 datapass 授权时写同名 request 属性，属性真值同样触发遮罩）。"
+							+ "类型门槛：effectiveOrderType（order_type 小写；normal/service 且 order_class 异于自身且非 normal/service → ot_oc）须 supportsNormalPipeline"
+							+ "（normal/normal_shopadmin/service/service_* 前缀/bargain/normal_bargain/normal_* 前缀；membercard/supplier_order 排除），否则 → 422「无此类型订单！」。"
+							+ "复用 buildOrderBundle(checkaftersales=true)：orderInfo 163 键上限（基础 126 + bundle 27 + 覆盖 6 + parity 7 − 移除 3）；"
+							+ "afterSaleInfo 恒 {list,total_count} 信封；can_apply_aftersales 计算（PENDING/CANCEL 阻断）；NOTPAY 超时合成 CANCEL；"
+							+ "tradeInfo/tradeList camelCase 51 键（tradeInfo 无交易 {}）。订单行查无 → **BadRequestException 嵌入 500**「订单号为{id}的订单不存在」（HTTP 200 + data.status_code=500）。"
+							+ "覆盖层：supplier 会话（operator_type=supplier 且 supplier_id>0）items 过滤 + supplier_order 三状态覆写 + 状态文案重算；"
+							+ "profit（order_profit 行 30 键或 []）；user_delete；app_info.delivery_log 时间线（元素恒 5 键）；"
+							+ "DataPass 遮罩（mobile/receiver_name/receiver_mobile/receiver_address 脱敏、buttons 剔除 contact）；"
+							+ "salespersonInfo（5 键或 []）；pos_store_account_info（7 键或 {}）；sale_salesman_distributor_info（formatted 77 键或 []）；"
+							+ "distributor/distributor_info（77 键上限，同一对象；平台退运费=0 覆盖）；community_activity（条件键 order_class=community，18 键或 null）；"
+							+ "派生费用 4 键（point_freight_fee/item_total_fee/promotion_discount/item_fee_new）；"
+							+ "PHP parity（13 ID 键字符串化、act_id 0→null、third_params null→[]、cancelData/dada 空→[]、trade camel、profit 23 键字符串化 + rule 解码）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 8 键上限。"
+							+ "**只读无副作用**：SELECT + Redis 读（取消设置/线下支付/支付类型描述/自配送规则/平台售后设置）；无 DB 写/异步/第三方；GET 不触发 @ShopLog。"
+							+ "@Activated(order.info.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 8 键上限（orderInfo 163 键上限见 OrdersOrderDetailOrderInfo）。"
+								+ "失败也走 HTTP 200：data.status_code=422（此订单不存在！ / 无此类型订单！ / 参数错误 / OrdersBundle/Order.order_not_found）"
+								+ "或 **500 嵌入码**（订单号为{id}的订单不存在，BadRequestException(500)）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersOrderDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersOrderDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（orderInfo 展示代表键，全量 163 键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"orderInfo\":{\"order_id\":\"202311010001\",\"company_id\":\"1\","
+															+ "\"user_id\":\"1\",\"distributor_id\":\"0\",\"order_status\":\"PAYED\","
+															+ "\"order_class\":\"normal\",\"receipt_type\":\"logistics\","
+															+ "\"pay_status\":\"PAYED\",\"create_time\":1700000000,\"items\":[],"
+															+ "\"can_apply_cancel\":1,\"can_apply_aftersales\":1,\"refund_freight\":0,"
+															+ "\"refund_freight_amount\":0,\"dada\":[],\"order_status_msg\":\"已付款待发货\","
+															+ "\"estimate_get_points\":\"0\",\"delivery_type\":\"new\","
+															+ "\"latest_aftersale_time\":0,\"user_delete\":false,"
+															+ "\"salespersonInfo\":[],\"pos_store_account_info\":{},"
+															+ "\"sale_salesman_distributor_info\":[],\"distributor_name\":\"平台自营\","
+															+ "\"distributor_info\":{\"distributor_id\":0,\"company_id\":\"1\","
+															+ "\"name\":\"平台自营\",\"store_name\":\"平台自营\",\"store_address\":\"\"},"
+															+ "\"subdistrict_parent\":\"\",\"subdistrict\":\"\","
+															+ "\"point_freight_fee\":0,\"item_total_fee\":\"90\","
+															+ "\"promotion_discount\":0,\"item_fee_new\":100,"
+															+ "\"orders_purchase_info\":null},"
+															+ "\"tradeInfo\":{},\"tradeList\":[],\"cancelData\":[],"
+															+ "\"afterSaleInfo\":{\"list\":[],\"total_count\":0},"
+															+ "\"profit\":[],\"distributor\":{\"distributor_id\":0,"
+															+ "\"company_id\":\"1\",\"name\":\"平台自营\"}}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "此订单不存在！（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此订单不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "无此类型订单！（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-500",
+											summary = "订单行查无（HTTP 仍 200，data.status_code=500 嵌入码）",
+											value =
+													"{\"data\":{\"message\":\"订单号为202311010001的订单不存在\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.info.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 requireCompanyId claims 缺失/company_id null/非数字/≤0 或 claims 空抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+			description = "订单号（path；trim；空白/非数字/公司范围 assoc 查无 → 嵌入 422「此订单不存在！」）",
+			schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（可选；非空白且非 \"0\"/\"false\" 即真值 → mobile/receiver_* 脱敏、buttons 剔除 contact；拦截器属性真值同样触发）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "order.info.get")
 	@GetMapping(value = "/order/{order_id}", name = "订单详情")
 	public ApiResult<Map<String, Object>> getOrderDetail(
-			HttpServletRequest request, @PathVariable("order_id") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("order_id") String orderId) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		Map<String, Object> jwt = DualJwtSupport.claims(request);
 		if (jwt == null || jwt.isEmpty()) {
