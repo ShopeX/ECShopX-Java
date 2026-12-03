@@ -44,6 +44,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateActiva
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitErrorDescActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitErrorDescBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitErrorDescSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -299,15 +302,122 @@ public class LimitPromotionsController {
 		return LeadingNumberParser.parseAsLong(raw.trim());
 	}
 
+	@Operation(
+			summary = "限购错误下载",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 2 query：file_name **必填非空**（空白 → 嵌入 422「文件名称不能为空！」，硬编码中文；作为 xlsx Sheet 名与下载文件名前缀）；"
+							+ "limit_id（可选；非空 → **前导数字解析**精确匹配 limit_id+company LIMIT 1；**空白 → WHERE limit_id IS NULL → 恒查无 → 空表**）。"
+							+ "**成功为手工构建 JSON {\"data\":{name,file}}（非 ApiResult，无 code/msg）**：name=file_name+\".xlsx\"；"
+							+ "file=xlsx base64 data URL（单列「错误描述」表头 + error_desc 按分号分段，空白段跳过，**最多 100 行**，超出追加「错误行数过多，系统仅显示前100行。」；"
+							+ "查无/无错误 → 仅表头空表）。xlsx 生成异常 → 422 原始 message。"
+							+ "副作用：无（只读 + 内存生成 xlsx）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.limit.error_desc.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit.error_desc.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{name,file}}（**无 code/msg**；file 为 xlsx base64 data URL）。"
+								+ "业务失败：data.status_code=422（文件名称不能为空！/ xlsx 生成异常 message）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitErrorDescSuccessEnvelopeDoc.class,
+													PromotionsLimitErrorDescBizFailEnvelopeDoc.class,
+													PromotionsLimitErrorDescActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "下载成功（data.name/file；base64 为截断示意）",
+											value =
+													"{\"data\":{\"name\":\"限购错误.xlsx\",\"file\":"
+															+ "\"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBBQAAAAIAA==\"}}"),
+									@ExampleObject(
+											name = "fail-file-name",
+											summary = "file_name 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"文件名称不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit.error_desc.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "limit_id",
+			description = "限购活动 ID（非空 → 前导数字解析精确匹配 company+limit_id LIMIT 1；**空白 → limit_id IS NULL 恒查无 → 空表**）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "file_name", required = true,
+			description = "下载文件名前缀（**必填非空**；空白 → 嵌入 422「文件名称不能为空！」；返回 name=值+\".xlsx\"，亦为 Sheet 名）",
+			schema = @Schema(type = "string"), example = "限购错误")
 	@Activated(routeAlias = "promotions.limit.error_desc.get")
 	@GetMapping(
 			value = "/limit_error_desc",
 			name = "限购错误下载",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> exportErrorDesc(
-			HttpServletRequest request,
-			@RequestParam(value = "limit_id", required = false) String limitIdRaw,
-			@RequestParam(value = "file_name", required = false) String fileNameRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "limit_id", required = false) String limitIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "file_name", required = false) String fileNameRaw) {
 		Locale loc =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		if (fileNameRaw == null || !StringUtils.hasText(fileNameRaw.trim())) {
