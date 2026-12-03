@@ -31,6 +31,21 @@ import cn.shopex.ecshopx.promotions.service.PackagePromotionCancelService;
 import cn.shopex.ecshopx.promotions.service.PackagePromotionCreateService;
 import cn.shopex.ecshopx.promotions.service.PackagePromotionInfoService;
 import cn.shopex.ecshopx.promotions.service.PackagePromotionsListService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -57,6 +72,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-组合商品促销", description = "组合商品列表/详情/创建/更新/取消（promotions package）")
 @RestController("promotionsAdminV1PackagePromotions")
 @RequestMapping("/api/v1/promotions/package")
 public class PackagePromotionsController {
@@ -131,10 +147,122 @@ public class PackagePromotionsController {
 		return LeadingNumberParser.parseAsLong(raw.trim());
 	}
 
+	@Operation(
+			summary = "组合商品详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：packageId（前导数字解析；空白/≤0/查无 → **成功 data=[]，无 422**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 查有为对象恒 24 键："
+							+ "package_items（子商品 ID，rel created DESC LIMIT 1000）/new_price（**动态键 {item_id: 组合价分}**）/"
+							+ "items（子+主 SKU 去富化行，子商品行附加 new_price；复用 PromotionsMarketingInfoSkuRow）/"
+							+ "mainItem（0/1 元素，price 覆盖为 main_item_price）/itemTreeLists（子商品多规格树）/"
+							+ "main_items（主商品关联行恒 5 键，main_item_id ASC LIMIT 1000）；valid_grade 逗号串 split 数组。"
+							+ "副作用：无（只读 + SKU lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.package.info.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.package.info.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data 查有为对象（恒 24 键），id 非法/查无为 []。"
+								+ "**本方法自身无 422 分支**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsPackageInfoSuccessEnvelopeDoc.class,
+													PromotionsPackageInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（24 键；items/mainItem/itemTreeLists 仅示意部分键，全量见 PromotionsMarketingInfoSkuRow）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"package_id\":1,\"company_id\":1,\"goods_id"
+																	+ "\":11,\"main_item_id\":101,\"main_item_price\":9900,\"package_name\":\"口罩套装\",\"used_pla"
+																	+ "tform\":0,\"free_postage\":true,\"package_total_price\":19800,\"start_time\":1765296000,"
+																	+ "\"end_time\":1765555200,\"package_status\":\"AGREE\",\"reason\":\"\",\"created\":1764806"
+																	+ "400,\"updated\":1764806400,\"source_type\":\"admin\",\"source_id\":0,\"valid_grade\":[\""
+																	+ "1\",\"2\"],\"package_items\":[102],\"new_price\":{\"102\":9900},\"items\":[{\"item_id\":"
+																	+ "102,\"item_name\":\"口罩配件\",\"price\":10000,\"new_price\":9900}],\"mainItem\":[{\"item_id"
+																	+ "\":101,\"item_name\":\"口罩\",\"price\":9900}],\"itemTreeLists\":[{\"item_id\":102,\"item_"
+																	+ "name\":\"口罩配件\"}],\"main_items\":[{\"item_id\":101,\"item_title\":\"口罩\",\"item_price\":"
+																	+ "9900,\"item_type\":\"normal\",\"item_spec_desc\":\"红色 L\"}]}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "id 非法/查无（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.package.info.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "packageId", required = true,
+			description = "组合促销 ID（前导数字解析；空白/≤0/查无 → 成功 data=[]，不报错）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.package.info.get")
 	@GetMapping(value = "/{packageId}", name = "组合商品详情")
 	public ResponseEntity<ApiResult<Object>> info(
-			HttpServletRequest request, @PathVariable("packageId") String packageId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("packageId") String packageId) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Object body = packagePromotionInfoService.info(companyId, packageId);
 		return ResponseEntity.ok(ApiResult.ok(body));
