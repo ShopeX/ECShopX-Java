@@ -37,6 +37,10 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailBizFailEnv
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateReplyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateReplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateReplyBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateReplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDetailService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminListService;
@@ -229,10 +233,133 @@ public class TradeRateController {
 		return ApiResult.ok(tradeRateAdminListService.getTradeRateList(companyId, jwt, request));
 	}
 
+	@Operation(
+			summary = "回复评价",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；仅读 2 键（均必填）："
+							+ "content（trim 非空白，否则 BadRequest「回复必填」）、rate_id（null/空白/非数字 → BadRequest「评价ID异常」）。"
+							+ "校验顺序 content → rate_id → JWT company_id（401）→ JWT operator_id（缺失/非数字 → BadRequest「操作员信息异常」）；"
+							+ "**全部 BadRequest/Resource 经 OrdersAdminV1ExceptionAdvice → HTTP 200 + data.status_code=422**。"
+							+ "rate_id+company_id UPDATE 0 行 → Resource「未查询到更新数据」（事务回滚）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 10 键（新 seller 回复行回显；"
+							+ "user_id 恒 null；unionid null；role 恒 seller；content_len=UTF-8 字节数；created=当前秒；**无 updated 键**）。"
+							+ "副作用（@Transactional）：UPDATE trade_rate SET is_reply=true + INSERT trade_rate_reply；"
+							+ "**重复回复不拦截**（每次追加新 seller 行）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(traderate.reply.put) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "traderate.reply.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "回复评价请求体（content/rate_id 必填；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersTradeRateReplyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"rate_id\":1,\"content\":\"感谢支持\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 10 键 seller 回复行。"
+								+ "业务失败：data.status_code=422（回复必填 / 评价ID异常 / 操作员信息异常 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersTradeRateReplySuccessEnvelopeDoc.class,
+													OrdersTradeRateReplyBizFailEnvelopeDoc.class,
+													OrdersTradeRateReplyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "回复成功（data 10 键，user_id/unionid null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_id\":1,\"rate_id\":1,\"company_id\":1,"
+															+ "\"user_id\":null,\"operator_id\":1,\"content\":\"感谢支持\",\"content_len\":12,"
+															+ "\"role\":\"seller\",\"created\":1700000000,\"unionid\":null}}"),
+									@ExampleObject(
+											name = "fail-content",
+											summary = "回复必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"回复必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "评价查无/公司不符（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【traderate.reply.put】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "traderate.reply.put")
 	@PutMapping(value = "/rate", name = "回复评价", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> replyTradeRate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
