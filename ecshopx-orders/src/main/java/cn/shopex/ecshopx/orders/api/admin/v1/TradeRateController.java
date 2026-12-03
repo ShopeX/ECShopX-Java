@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailSuccessEnvelopeDoc;
@@ -555,9 +558,100 @@ public class TradeRateController {
 		return ApiResult.ok(tradeRateAdminDetailService.getTradeRateInfo(companyId, parsed.longValue()));
 	}
 
+	@Operation(
+			summary = "删除评价",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "**方法不读 JWT company_id**（无方法级 401 路径）。入参仅 path rate_id（trim；空白 → Resource「参数缺失」；"
+							+ "**非数字不做格式校验**，字符串原样 eq 查询）。"
+							+ "实为**软删除**（@Transactional）：按 rate_id（**无 company_id 过滤**）查无 → Resource「未查询到更新数据」；"
+							+ "UPDATE trade_rate SET disabled=true（0 行同文案）；**不删除回复行，不物理 DELETE**。"
+							+ "业务失败经 OrdersAdminV1ExceptionAdvice → HTTP 200 + data.status_code=422。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（**Integer 固定 1，非布尔**）。"
+							+ "副作用：UPDATE disabled=true；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(traderate.rate.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "traderate.rate.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=1（Integer）。"
+								+ "业务失败：data.status_code=422（参数缺失 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersTradeRateDeleteSuccessEnvelopeDoc.class,
+													OrdersTradeRateDeleteBizFailEnvelopeDoc.class,
+													OrdersTradeRateDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "软删除成功（data status=1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":1}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "评价查无（含非数字 rate_id；嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【traderate.rate.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）。"
+								+ "本方法不读 JWT company_id，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "rate_id", required = true,
+			description = "评价 ID（trim；空白 → 嵌入 422「参数缺失」；**非数字不校验格式**，字符串原样查询 → 查无「未查询到更新数据」；无公司过滤）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "traderate.rate.delete")
 	@DeleteMapping(value = "/rate/{rate_id}", name = "删除评价")
-	public ApiResult<Map<String, Object>> tradeRateDelete(@PathVariable("rate_id") String rateId) {
+	public ApiResult<Map<String, Object>> tradeRateDelete(@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
 		String trimmed = EspierAdminJwtControllerSupport.optionalTrimmedString(rateId);
 		if (rateId != null && trimmed == null) {
 			throw new ResourceException("参数缺失");
