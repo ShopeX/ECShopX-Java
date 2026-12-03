@@ -9,6 +9,21 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInActivityService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCouponCandidateService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInDailyPointsService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Locale;
 import java.util.Map;
@@ -31,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-会员签到", description = "会员累计签到活动/日常积分配置/阶梯券候选（promotions member-signin）")
 @RestController("promotionsAdminV1MemberSignIn")
 @RequestMapping("/api/v1/promotions/member-signin")
 public class MemberSignInController {
@@ -71,13 +87,123 @@ public class MemberSignInController {
 				ApiResult.ok(dailyPointsService.saveDailyPoints(companyId, merged, locale)));
 	}
 
+	@Operation(
+			summary = "会员签到活动列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字 →「无权访问该API,非法访问！」"
+							+ "（**本控制器不校验 company_id>0**）；类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 3 query 全可选：name（LIKE 模糊，%/_/\\ 转义）、page（缺省/最小 1，非数字回退 1）、"
+							+ "page_size（缺省 20，**钳制 1-100**，非数字回退 20）。"
+							+ "**本端点无业务 422**。**成功为标准 ApiResult {code:200,msg:success,data}**，"
+							+ "data 恒 4 键 list/total_count/page/page_size（回显解析值）；行恒 7 键（**无 tiers**，详情才含）；"
+							+ "display_status 计算：end<begin → ended；now<begin → not_started；begin≤now≤end → in_progress；now>end → ended。"
+							+ "id DESC，DB 分页。副作用：无（只读）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.member_signin.activities.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_signin.activities.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键（行 7 键，无 tiers）。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberSigninActivityListSuccessEnvelopeDoc.class,
+													PromotionsMemberSigninActivityListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "活动列表（行 7 键；page/page_size 回显）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"name\":\"双12累计签到\",\"b"
+																	+ "egin_time\":1765296000,\"end_time\":1765555200,\"display_status\":\"in_progress\",\"conf"
+																	+ "ig_version\":1,\"created\":1764806400}],\"total_count\":1,\"page\":1,\"page_size\":20}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,\"page\":1,\"page_size\":20}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_signin.activities.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "name",
+			description = "活动名称模糊筛选（LIKE %值%，%/_/\\ 已转义；空白忽略）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（缺省 1；非数字回退 1；＜1 钳制 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size",
+			description = "每页条数（缺省 20；非数字回退 20；**钳制 1-100**）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@Activated(routeAlias = "promotions.member_signin.activities.list")
 	@GetMapping(value = "/activities", name = "会员签到活动列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> listActivities(
-			HttpServletRequest request,
-			@RequestParam(name = "name", required = false) String name,
-			@RequestParam(name = "page", required = false) String page,
-			@RequestParam(name = "page_size", required = false) String pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(name = "page_size", required = false) String pageSize) {
 		long companyId =
 				MemberSignInAdminSupport.readCompanyIdFromOperatorJwtMap(
 						MemberSignInAdminSupport.readOperatorJwtMap(request));
