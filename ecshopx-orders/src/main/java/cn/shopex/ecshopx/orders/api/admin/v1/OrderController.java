@@ -91,6 +91,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogSuccessEnvelope
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingSetActivatedFailEnvelopeDoc;
@@ -2907,15 +2910,154 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "订单备注",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ readCompanyIdFromJwt（DualJwtSupport.claims，Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001）；operator_id 宽松读（缺失 → 0，仅日志）。"
+							+ "path orderId：trim 后**字符串匹配 CAST(order_id AS CHAR)**（无数值校验；空白/查无 → 嵌入 422「此订单不存在！」）；"
+							+ "**控制器强制覆写 merged 的 order_id/company_id/operator_type=admin/operator_id**（客户端同值无效）。"
+							+ "入参双通道：query/form + @FlexibleBody body（**body 覆盖**）；仅读 remark/is_distribution 2 键："
+							+ "remark trim **码点 >150 → 422「字数请不要超过150个！」**；is_distribution **仅 true/1/\"true\"/\"1\"** → 商家备注 "
+							+ "distributor_remark（允许空串清空），否则平台备注 remark（**空白 → 422「订单备注必填」**）。"
+							+ "校验链：assoc 查无 → 422「此订单不存在！」；类型非 normal 实体族（membercard/supplier_order/service 拒绝）→ "
+							+ "422「当前订单类型不支持修改备注」；主单查无 → 422「订单号为{id}的订单不存在」；更新后 assoc 重查无 → 422「此订单不存在！」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=更新后订单关联视图（恒 35 键，复用 OrdersDeliveryData；"
+							+ "**不含备注键**——备注写入主单）。"
+							+ "副作用：UPDATE orders_normal_orders.remark 或 distributor_remark（无 @Transactional）+ 流程日志「订单备注」"
+							+ "（operator_type=admin，detail 区分商家备注，提交后异步 Redis 队列）。"
+							+ "@Activated(order.remarks.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.remarks.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "订单备注请求体（remark + is_distribution；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersRemarksUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "platform",
+														summary = "平台备注",
+														value = "{\"remark\":\"尽快发货\"}"),
+												@ExampleObject(
+														name = "distributor",
+														summary = "商家备注（允许空串清空）",
+														value = "{\"remark\":\"\",\"is_distribution\":true}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=订单关联视图（35 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：此订单不存在！ / 字数请不要超过150个！ /"
+								+ " 当前订单类型不支持修改备注 / 订单备注必填 / 订单号为{id}的订单不存在。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRemarksUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersRemarksUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "备注成功（data 展示代表键，全量 35 键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"title\":\"示例商品\",\"total_fee\":9900,\"order_status\":\"PAYED\",\"order_type\":\"normal\","
+															+ "\"order_class\":\"normal\",\"delivery_status\":\"PENDING\",\"cancel_status\":\"NO_APPLY_CANCEL\","
+															+ "\"coupon_discount_desc\":[],\"member_discount_desc\":[],\"create_time\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-length",
+											summary = "备注超 150 码点（嵌入 422）",
+											value = "{\"data\":{\"message\":\"字数请不要超过150个！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "平台备注空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单备注必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型不支持（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前订单类型不支持修改备注\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.remarks.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 claims/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "orderId", required = true,
+			description = "订单号（trim 后字符串匹配 CAST(order_id AS CHAR)，无数值校验；空白/查无 → 嵌入 422「此订单不存在！」）",
+			schema = @Schema(type = "string"), example = "202311010001")
 	@Activated(routeAlias = "order.remarks.update")
 	@PutMapping(
 			value = "/remarks/{orderId}",
 			name = "订单备注",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateRemarks(
-			HttpServletRequest request,
-			@PathVariable("orderId") String orderId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("orderId") String orderId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String pathOrderIdRaw = orderId == null ? "" : orderId.trim();
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
