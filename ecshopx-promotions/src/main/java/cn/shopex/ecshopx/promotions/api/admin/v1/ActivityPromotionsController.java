@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleDele
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBodyDoc;
@@ -345,17 +348,147 @@ public class ActivityPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "活动文章列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 7 query：page/page_size（空白回退 1/**10**；非整数/<1/>Integer.MAX → 422「分页参数格式不正确」，本地化）；"
+							+ "article_title/article_subtitle LIKE 模糊；article_content **精确匹配**；"
+							+ "update_start/update_end（**独立生效**，非空白须整数 Unix 秒 → updated ≥/≤；非整数 → 422「更新时间参数格式不正确」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list（行恒 12 键，"
+							+ "**is_show 0/1 整数、is_delete 恒 0**，与详情 Boolean 不同）。"
+							+ "过滤 company_id+is_delete=false；sort DESC, id DESC，DB 分页。"
+							+ "副作用：无（只读）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.article.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.article.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行恒 12 键）。"
+								+ "参数失败：data.status_code=422（分页参数格式不正确 / 更新时间参数格式不正确）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsActiveArticleListSuccessEnvelopeDoc.class,
+													PromotionsActiveArticleListBizFailEnvelopeDoc.class,
+													PromotionsActiveArticleListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "文章列表（行恒 12 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"company_id\":1,\"article_title\":\"双12活动攻略\",\"article_subtitle\":\"\","
+															+ "\"article_content\":\"<p>活动详情</p>\",\"article_cover\":\"https://example.com/cover.png\","
+															+ "\"directional_url\":\"https://example.com/act\",\"is_show\":1,\"is_delete\":0,"
+															+ "\"sort\":0,\"created\":1764806400,\"updated\":1764806400}]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页参数非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-time",
+											summary = "更新时间非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"更新时间参数格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.article.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（空白回退 1；非整数/<1/>Integer.MAX → 嵌入 422「分页参数格式不正确」）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+			description = "每页条数（**缺省 10**；校验同 page；注意键名 page_size 非 pageSize）",
+			schema = @Schema(type = "string", defaultValue = "10"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "article_title", required = false,
+			description = "标题（LIKE 模糊）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "article_subtitle", required = false,
+			description = "副标题（LIKE 模糊）",
+			schema = @Schema(type = "string"), example = "攻略")
+	@Parameter(in = ParameterIn.QUERY, name = "article_content", required = false,
+			description = "内容（**精确匹配**，非模糊）",
+			schema = @Schema(type = "string"), example = "<p>活动详情</p>")
+	@Parameter(in = ParameterIn.QUERY, name = "update_start", required = false,
+			description = "更新时间下界（独立生效；非空白须整数 Unix 秒 → updated ≥；非整数 → 嵌入 422「更新时间参数格式不正确」）",
+			schema = @Schema(type = "string"), example = "1764518400")
+	@Parameter(in = ParameterIn.QUERY, name = "update_end", required = false,
+			description = "更新时间上界（独立生效 → updated ≤；校验同 update_start）",
+			schema = @Schema(type = "string"), example = "1764806400")
 	@Activated(routeAlias = "promotions.article.list")
 	@GetMapping(value = "/activearticle/list", name = "活动文章列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActiveArticleList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "page_size", required = false) String pageSizeRaw,
-			@RequestParam(value = "article_title", required = false) String articleTitle,
-			@RequestParam(value = "article_subtitle", required = false) String articleSubtitle,
-			@RequestParam(value = "article_content", required = false) String articleContent,
-			@RequestParam(value = "update_start", required = false) String updateStart,
-			@RequestParam(value = "update_end", required = false) String updateEnd) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "article_title", required = false) String articleTitle,
+			@Parameter(hidden = true) @RequestParam(value = "article_subtitle", required = false) String articleSubtitle,
+			@Parameter(hidden = true) @RequestParam(value = "article_content", required = false) String articleContent,
+			@Parameter(hidden = true) @RequestParam(value = "update_start", required = false) String updateStart,
+			@Parameter(hidden = true) @RequestParam(value = "update_end", required = false) String updateEnd) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Locale locale =
