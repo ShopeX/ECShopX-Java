@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportSuccessDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportTypeMismatchDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -311,16 +314,157 @@ public class HfpayStatisticsOrderRecordController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "分账统计导出报表",
+			operationId = "hfpay.statistics.orderExportData",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性非 Map/空 → UnauthorizedException「未登录」；"
+							+ "**company_id 必须为 Number 且 >0**（字符串/≤0 → 同 401）；类级 unauthorized=true → 真实 401 包装信封（code=401001）；"
+							+ "operator_id 宽松解析（缺失/非法 → 0，仅导出任务上下文）；过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封。"
+							+ "入参 7 个 query：start_date/end_date（**必填**，ISO 日期 yyyy-MM-dd；缺失/空白 → 422「请选择对应的日期范围」；"
+							+ "格式错 → 422「日期格式有误」；Asia/Shanghai 日起 00:00:00 止 23:59:59）、"
+							+ "distributor_id（int 绑定，缺省 0=不过滤；**非数字 → 真实 HTTP 400「参数类型错误: distributor_id」**）、"
+							+ "order_id（缺省 \"0\"；空白/\"0\" 不过滤，否则 trim 过滤）、app_pay_type（缺省空=不过滤）、"
+							+ "profitsharing_status（缺省 \"0\"；空白/\"0\"/非数字不过滤，非 0 整数过滤）、order_status（缺省空=不过滤）。"
+							+ "**成功为裸 JSON {\"data\":{\"status\":true}}（非 ApiResult 信封，无 code/msg）**——导出任务已派发。"
+							+ "副作用：HfpayOrderRecordExportFileJobDispatchPublisher.publish 异步导出任务（过滤快照 company_id/日期/条件过滤键）；"
+							+ "无同步 DB 写；GET 不触发 @ShopLog 操作员日志。"
+							+ "业务失败经 GlobalExceptionHandler（方法级 DINGO_422）→ HTTP 200 嵌入 422；"
+							+ "@Activated(hfpay.statistics.orderExportData) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；"
+							+ "真实 400（distributor_id 类型）/401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"data\":{\"status\":true}}**（导出任务派发，非 ApiResult 信封）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：请选择对应的日期范围 / 日期格式有误。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersHfpayStatisticsOrderExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersHfpayStatisticsOrderExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务派发（裸 JSON）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-date-range",
+											summary = "日期范围缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择对应的日期范围\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-date-format",
+											summary = "日期格式有误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"日期格式有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.statistics.orderExportData】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：distributor_id int 绑定失败（非数字）→ MethodArgumentTypeMismatchException → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: distributor_id\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersHfpayStatisticsOrderExportTypeMismatchDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性非 Map/空、company_id 非 Number 或 ≤0 → UnauthorizedException「未登录」，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；dispatch/运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.statistics.orderExportData")
 	@GetMapping(value = "/hfpay/statistics/orderExportData", name = "分账统计导出报表")
 	public ResponseEntity<Map<String, Object>> orderExportData(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "start_date", required = true,
+					description = "开始日期（**必填**；ISO yyyy-MM-dd；缺失/空白 → 嵌入 422「请选择对应的日期范围」；格式错 → 「日期格式有误」；Asia/Shanghai 日起）",
+					schema = @Schema(type = "string"), example = "2023-11-01")
 			@RequestParam(value = "start_date", required = false) String startDate,
+			@Parameter(in = ParameterIn.QUERY, name = "end_date", required = true,
+					description = "结束日期（**必填**；ISO yyyy-MM-dd；校验同 start_date；Asia/Shanghai 日止 23:59:59）",
+					schema = @Schema(type = "string"), example = "2023-11-30")
 			@RequestParam(value = "end_date", required = false) String endDate,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "分销商 ID（int 绑定，缺省 0=不过滤；**非数字 → 真实 HTTP 400「参数类型错误: distributor_id」**）",
+					schema = @Schema(type = "integer"), example = "0")
 			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") int distributorId,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（缺省 \"0\"；空白/\"0\" 不过滤，否则 trim 过滤）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(value = "order_id", required = false, defaultValue = "0") String orderId,
+			@Parameter(in = ParameterIn.QUERY, name = "app_pay_type", required = false,
+					description = "支付类型过滤（缺省空=不过滤；否则 trim 过滤）",
+					schema = @Schema(type = "string"), example = "07")
 			@RequestParam(value = "app_pay_type", required = false, defaultValue = "") String appPayType,
+			@Parameter(in = ParameterIn.QUERY, name = "profitsharing_status", required = false,
+					description = "分账状态过滤（缺省 \"0\"；空白/\"0\"/非数字不过滤；非 0 整数过滤）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(value = "profitsharing_status", required = false, defaultValue = "0") String profitsharingStatusRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "order_status", required = false,
+					description = "订单状态过滤（缺省空=不过滤；否则 trim 过滤）",
+					schema = @Schema(type = "string"), example = "")
 			@RequestParam(value = "order_status", required = false, defaultValue = "") String orderStatus) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
