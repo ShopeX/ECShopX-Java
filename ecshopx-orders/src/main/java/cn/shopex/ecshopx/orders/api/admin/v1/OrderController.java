@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaosetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaosetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
@@ -430,15 +432,159 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "发票操作",
+			operationId = "invoice.set",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；company_id 无 ≤0 校验。"
+							+ "入参 6 个可选 query：user_id/order_id（过滤，0/空白不过滤）、id（过滤 + **操作目标行**）、"
+							+ "**status 为操作类型（非过滤）**：2 开票（id 命中行、行 status=1 且无 fapiaoinfo → 航信开票 kptype=1 + 查询）、"
+							+ "5 红冲（id 命中行、行 status=2 → 航信红冲 kptype=2 + 查询）、8 仅查询（页内全部行）、其余仅列表；"
+							+ "page（缺省 1，<1 归 1）、pageSize（缺省 20，<1 归 20，无上限）。"
+							+ "**GET 触发写操作**：航信 returnCode=0000 → UPDATE 行 status 为请求 status；否则仅更新 invoice JSON。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list/total_count + 条件键 query_res（最后查询结果）/"
+							+ "red_res（最后红冲结果）。行 = 存储 invoice JSON 透传（键名运行时决定）+ 固定 6 键（id/order_id/user_id/status/"
+							+ "type_hz 恒空串/amount 恒 \"0\"）+ 条件键 fapiaoinfo/fapiaoinfo_red（航信开票结果 4 键含 FPQQLSH）/"
+							+ "fapiaoinfo_query/fapiaoinfo_query_red（查询 result [{c_url}]）。"
+							+ "失败均嵌入（HTTP 200）：422 发票数据格式错误/订单号缺失/发票接口配置不完整/发票接口地址未配置/航信接口调用失败: {msg}/"
+							+ "未查询到更新数据/订单详情构建 Resource 文案；500 订单号为{id}的订单不存在（BadRequest 嵌入码）；"
+							+ "@Activated(invoice.set) 失败 → 嵌入 500 + code（400500/400002/42014）；真实 401/403/500。"
+							+ "副作用：UPDATE orders_user_invoice + 第三方航信 POST XML（DES 加密，开票/红冲/查询）+ "
+							+ "SELECT 发票分页/订单详情/会员信息/发票配置；GET 不触发 @ShopLog 操作员日志。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count + 条件键 query_res/red_res。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（发票数据格式错误 / 订单号缺失 / 发票接口配置不完整 /"
+								+ " 发票接口地址未配置 / 航信接口调用失败: {msg} / 未查询到更新数据）；500（订单号为{id}的订单不存在，BadRequest 嵌入码）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersFapiaosetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersFapiaosetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "status=8 查询操作（行含 fapiaoinfo_query + data.query_res）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"order_id\":\"202311010001\","
+															+ "\"user_id\":1,\"status\":1,\"type_hz\":\"\",\"amount\":\"0\","
+															+ "\"fapiaoinfo_query\":[{\"c_url\":\"https://example.com/fapiao/1.pdf\"}]}],"
+															+ "\"total_count\":1,\"query_res\":{\"returnCode\":\"0000\",\"returnMessage\":\"成功\","
+															+ "\"result\":[{\"c_url\":\"https://example.com/fapiao/1.pdf\"}]}}}"),
+									@ExampleObject(
+											name = "success-issue",
+											summary = "status=2 开票成功（行含 fapiaoinfo，status 回写 2）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"order_id\":\"202311010001\","
+															+ "\"user_id\":1,\"status\":2,\"type_hz\":\"\",\"amount\":\"0\","
+															+ "\"fapiaoinfo\":{\"returnCode\":\"0000\",\"returnMessage\":\"成功\",\"result\":[],"
+															+ "\"FPQQLSH\":\"HX1_202311010001_1700000000000\"},"
+															+ "\"fapiaoinfo_query\":[{\"c_url\":\"https://example.com/fapiao/1.pdf\"}]}],"
+															+ "\"total_count\":1,\"query_res\":{\"returnCode\":\"0000\",\"returnMessage\":\"成功\","
+															+ "\"result\":[{\"c_url\":\"https://example.com/fapiao/1.pdf\"}]}}}"),
+									@ExampleObject(
+											name = "fail-config",
+											summary = "发票接口配置不完整（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票接口配置不完整\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-hangxin",
+											summary = "航信接口调用失败（嵌入 422，msg 动态）",
+											value = "{\"data\":{\"message\":\"航信接口调用失败: Connection refused\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【invoice.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/航信运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "invoice.set")
 	@GetMapping(value = "/fapiaoset", name = "发票操作")
 	public ApiResult<Map<String, Object>> setInvoice(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+					description = "用户 ID 过滤（缺省 \"0\"=不过滤；非数字按 0；非 0 精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "user_id", required = false, defaultValue = "0") String userIdStr,
+			@Parameter(in = ParameterIn.QUERY, name = "id", required = false,
+					description = "发票记录 ID（过滤 + **操作目标行**：status=2/5 仅对 id 命中的行执行开票/红冲；缺省 \"0\"=不过滤且不触发开票/红冲）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "id", required = false, defaultValue = "0") String idStr,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（缺省 \"0\"；空白/\"0\" 不过滤；否则字符串精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "order_id", required = false, defaultValue = "0") String orderIdStr,
+			@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+					description = "**操作类型（非过滤）**：2 开票（行 status=1 且无 fapiaoinfo）/ 5 红冲（行 status=2）/ 8 仅查询 / 其余仅列表；缺省 0",
+					schema = @Schema(type = "string"), example = "8")
 			@RequestParam(name = "status", required = false, defaultValue = "0") String statusStr,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（缺省 1；非数字/<1 归 1）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "page", required = false, defaultValue = "1") String pageStr,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+					description = "每页条数（缺省 20；非数字/<1 归 20；无上限）",
+					schema = @Schema(type = "string"), example = "20")
 			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeStr) {
 		long companyId = readCompanyIdFromJwt(request);
 		long uid = parseLongDefault(userIdStr, 0L);
