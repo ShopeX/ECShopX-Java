@@ -47,6 +47,9 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterDisabledB
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterDisabledSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PromoterAdminListOrchestratorService;
 import cn.shopex.ecshopx.popularize.service.PromoterAddService;
 import cn.shopex.ecshopx.popularize.service.PromoterChildrenListService;
@@ -1118,6 +1121,128 @@ public class PromoterController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "导出推广员业绩",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_id/merchant_id/operator_type 缺失按 0/0/空串入队（不报错）。"
+							+ "入参：mobile/username/distributor_id/date_start/date_end 双通道（**query 非空白优先于 body**，GET body 键按等价 query 表达）；"
+							+ "**date_start 与 date_end 均必填非空白**，任一缺失 → 嵌入 422「请选择【下载日期】开始结束时间」（无格式校验）。"
+							+ "operator_type=merchant（忽略大小写）时按 JWT merchant_id 查店铺 distributor_id 集合"
+							+ "（company_id+merchant_id，ASC LIMIT 10000；查空则不加范围）。"
+							+ "x-datapass-block：@DataPass 请求属性优先，属性缺失才取同名 query；**入 payload 但当前 CSV 服务未使用（不掩码）**。"
+							+ "**成功为裸 Dingo 信封 {\"data\":{\"status\":true}}（无 code/msg 键）**，语义为任务已入队："
+							+ "ASYNC Redis slow 队列（EXPORT_FILE_JOB_POPULARIZE_STATIC），HTTP 不等待导出结果。"
+							+ "副作用（异步 Job）：CSV 7 列（user_id/order_id/price/rebate/brokerage_type/is_close/created，price/rebate 分转元两位），"
+							+ "**当前实现仅按 company_id 过滤（全公司佣金明细，distributor 恒 null）**，"
+							+ "mobile/username/distributor_id/date_start/date_end/dIds 入 payload 但 CSV 查询未消费；"
+							+ "total=0 或上传失败 → 静默无文件；成功写导出完成日志（type=popularizestatic）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.promoter.exportPopularizeStatic) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.exportPopularizeStatic")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸信封 {\"data\":{\"status\":true}}（任务已入队，无 code/msg）。"
+								+ "业务失败：data.status_code=422「请选择【下载日期】开始结束时间」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeStaticExportEnqueueSuccessEnvelopeDoc.class,
+													PopularizeStaticExportEnqueueBizFailEnvelopeDoc.class,
+													PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-enqueued",
+											summary = "导出任务已入队（裸 data 信封）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-date-range",
+											summary = "日期范围缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择【下载日期】开始结束时间\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.exportPopularizeStatic】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；merchant 店铺查询/Redis 入队异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "会员手机号（query 非空白优先于 body；入 payload，**当前 CSV 查询未消费**）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "username", required = false,
+			description = "会员用户名（query 非空白优先于 body；入 payload，当前 CSV 查询未消费）",
+			schema = @Schema(type = "string"), example = "user2")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（query 非空白优先于 body；入 payload，当前 CSV distributor 参数恒 null，未消费）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "date_start", required = true,
+			description = "下载开始日期（**必填非空白**，query 优先 body 兜底；缺失 → 嵌入 422「请选择【下载日期】开始结束时间」；无格式校验；当前 CSV 查询未消费）",
+			schema = @Schema(type = "string"), example = "2026-12-01")
+	@Parameter(in = ParameterIn.QUERY, name = "date_end", required = true,
+			description = "下载结束日期（必填非空白，规则同 date_start；当前 CSV 查询未消费）",
+			schema = @Schema(type = "string"), example = "2026-12-04")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "数据屏蔽开关（@DataPass 请求属性优先，属性缺失才取本 query；入 payload 但当前 CSV 服务未使用，不掩码）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -1127,14 +1252,14 @@ public class PromoterController {
 	@Activated(routeAlias = "popularize.promoter.exportPopularizeStatic")
 	@GetMapping(value = "/popularize/promoter/exportPopularizeStatic", name = "导出推广员业绩")
 	public ResponseEntity<Map<String, Object>> exportPopularizeStatic(
-			HttpServletRequest request,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "username", required = false) String username,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam,
-			@RequestParam(value = "date_start", required = false) String dateStartParam,
-			@RequestParam(value = "date_end", required = false) String dateEndParam,
-			@RequestParam(value = "x-datapass-block", required = false) String datapassBlockParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "username", required = false) String username,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "date_start", required = false) String dateStartParam,
+			@Parameter(hidden = true) @RequestParam(value = "date_end", required = false) String dateEndParam,
+			@Parameter(hidden = true) @RequestParam(value = "x-datapass-block", required = false) String datapassBlockParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		long operatorId = readOperatorIdFromOperatorJwt(request);
 
