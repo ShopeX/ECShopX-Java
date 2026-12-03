@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingSaveBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersKuaidiSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.setting.KuaidiSettingRedisService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -78,10 +81,133 @@ public class KuaidiController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "快递配置保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；仅读 2 键："
+							+ "kuaidi_type（**必填**：String.valueOf+trim 后须 kdniao/kuaidi100，否则 BadRequest「快递类型无效」→ HTTP 200 + data.status_code=422）、"
+							+ "config（可选：null → nullNode；Map → 对象树；String → JSON 对象则用之，否则〔含解析失败〕**原文本存储**；其他 valueToTree；整体透传无键级校验）。"
+							+ "config.is_open（Boolean true 或字符串 \"true\"）→ 写启用标记 kuaidiTypeOpenConfig=本渠道；否则**删除启用标记**。"
+							+ "消费键：kdniao → EBusinessID/ApiKey（回退 appkey）/request_type（缺省 8001）；kuaidi100 → app_key/app_secret。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：Redis 写 {kdniao|kuaidi100}KuaidiSetting:{sha1(companyId)}（整体覆盖）+ 启用标记写/删；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(trade.kuaidi.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.kuaidi.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "快递配置保存请求体（kuaidi_type 必填 + config 可选；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersKuaidiSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-kdniao",
+														value =
+																"{\"kuaidi_type\":\"kdniao\",\"config\":{\"EBusinessID\":\"1234567\","
+																		+ "\"ApiKey\":\"xxxx-xxxx-xxxx\",\"request_type\":\"8001\",\"is_open\":true}}"),
+												@ExampleObject(
+														name = "body-kuaidi100",
+														value =
+																"{\"kuaidi_type\":\"kuaidi100\",\"config\":{\"app_key\":\"XXXXXXXX\","
+																		+ "\"app_secret\":\"ABCDEF1234567890\",\"is_open\":\"true\"}}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败：data.status_code=422「快递类型无效」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersKuaidiSettingSaveSuccessEnvelopeDoc.class,
+													OrdersKuaidiSettingBizFailEnvelopeDoc.class,
+													OrdersKuaidiSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-bad-type",
+											summary = "kuaidi_type 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"快递类型无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.kuaidi.setting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 写/序列化异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.kuaidi.setting.set")
 	@PostMapping(value = "/setting", name = "快递配置保存", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> setKuaidiSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
