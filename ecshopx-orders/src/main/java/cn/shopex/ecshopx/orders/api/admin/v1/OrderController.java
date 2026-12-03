@@ -88,6 +88,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailSuccessEnvelop
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersSettingSetActivatedFailEnvelopeDoc;
@@ -3670,12 +3673,152 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "扫码核销",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport（Operator/POS 双 JWT）：company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001）；POS 会话经手操作员 ID 缺失 → 401；"
+							+ "**范围**：POS → distributor_id 单值（shopIds 空时跳过 shop 校验）；Operator → JWT shop_ids/distributor_ids 集合。"
+							+ "入参仅 code 1 键双通道：body 先入 + **query code trim 非空白且非 \"0\" 时覆盖 body（query 优先）**；"
+							+ "null/布尔/集合/对象/空白/\"0\" → 嵌入 422「code参数必填」（Number 字符串化）。"
+							+ "校验链：Redis orderziticode:{code} 无映射 → 422「核销码已过期」；订单查无 → 422「订单不存在」；"
+							+ "shop_id>0 不在 JWT shop_ids（非 POS distributor 范围）或 distributor_id>0 不在范围 → 422「请确认是否有店铺核销权限！」；"
+							+ "code 前 6 位前导数字 ≠ 订单 ziti_code → 422「核销自提订单有误」；已完成自提（ziti_status/order_status 均 DONE）→ "
+							+ "422「该订单已完成自提，请重新确认」；cancel_status=WAIT_PROCESS → 422「订单有未处理的取消申请，不能核销」；"
+							+ "事务内 UPDATE 0 行 → 422「订单状态已变更，无法核销」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=核销后订单视图（126 键，见 OrdersQrWriteoffSuccessEnvelope；"
+							+ "order_id Long/company_id 存储值，DONE 族状态）。"
+							+ "副作用（@Transactional）：UPDATE 主单 DONE 族/left_aftersales_num/自动关闭售后时间（now+latest_aftersale_time 天）+ "
+							+ "商品行 DONE/关闭时间 + assoc DONE + 分销结算/会员消费累计 + 流程日志「订单核销」（is_show=false，提交后异步）+ "
+							+ "chinaums 店铺订单分账关系 + 微信发货信息上报（提交后异步）+ ERP trade 同步发布；**不删除核销码映射**（重复扫码被已完成拦截）。"
+							+ "@Activated(order.writeoff.qr.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.writeoff.qr.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "扫码核销请求体（仅 code 键，必填；query code 有效时优先于 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersQrWriteoffBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"code\":\"123456abcdef\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=核销后订单视图（126 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：code参数必填 / 核销码已过期 / 订单不存在 /"
+								+ " 请确认是否有店铺核销权限！ / 核销自提订单有误 / 该订单已完成自提，请重新确认 /"
+								+ " 订单有未处理的取消申请，不能核销 / 此订单不存在！ / 订单状态已变更，无法核销。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersQrWriteoffSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersQrWriteoffActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "核销成功（data 展示代表键，全量 126 键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"order_status\":\"DONE\",\"ziti_status\":\"DONE\",\"delivery_status\":\"DONE\","
+															+ "\"receipt_type\":\"ziti\",\"total_fee\":\"9900\",\"left_aftersales_num\":2,"
+															+ "\"order_auto_close_aftersales_time\":1700604800}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "code 缺失/无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"code参数必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-expired",
+											summary = "核销码过期（嵌入 422）",
+											value = "{\"data\":{\"message\":\"核销码已过期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "无店铺核销权限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请确认是否有店铺核销权限！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-done",
+											summary = "重复核销（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该订单已完成自提，请重新确认\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.writeoff.qr.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 claims/company_id/POS 经手 ID 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.writeoff.qr.set")
 	@PostMapping(value = "/qr_writeoff", name = "扫码核销", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> orderWriteoffQR(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "code", required = false,
+					description = "核销码（query 通道；trim 非空白且非 \"0\" 时**优先于 body.code**；业务必填，两通道均无 → 嵌入 422「code参数必填」）",
+					schema = @Schema(type = "string"), example = "123456abcdef")
 			@RequestParam(name = "code", required = false) String codeParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId;
 		List<Long> shopIds = List.of();
