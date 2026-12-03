@@ -44,6 +44,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportActiv
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportSuccessDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -108,36 +110,212 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出订单",
+			operationId = "order.list.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id/operator_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）；"
+							+ "operator_type/merchant_id/distributor_ids/shop_ids 宽松读取。"
+							+ "入参 25 个声明 query 键 + order_date（多值/[]/括号键）+ header x-datapass-block（入 filter 透传导出任务）。"
+							+ "**order_type 业务必填**（trim 须 normal/service/supplier_order，否则 422「无此类型订单！」；type=supplier_order 可覆写）；"
+							+ "type 为导出任务类型（缺省 normal_order；normal_master_order 按主单计数；service/supplier_order 自动改写）。"
+							+ "JWT 范围：supplier → supplier_id=operator_id；staff → distributor_id 或 JWT distributor_ids 兜底；"
+							+ "distributor → 当前选中店铺（Activated 属性/JWT）→ 可管理店铺集合 → **无可管理店铺 distributor_id=-1（空结果）**；"
+							+ "merchant → merchant_id；service → JWT shop_ids 兜底（shop_id 参数覆写）。"
+							+ "过滤：order_id **<16 位模糊 LIKE，≥16 位精确**；order_status 别名（ordercancel/refundprocess/refundsuccess/notship〔含 item_delivery_status=PENDING〕/"
+							+ "cancelapply/ziti/shipping/payed_partial/finish/reviewpass/done_noinvoice/done_invoice；**dada_ 前缀 → 达达订单 ID 集合解析**，"
+							+ "空 → 422「导出有误,暂无数据导出」，supplier_order 不支持 → 422「无此类型订单！」）；"
+							+ "时间 4 键 + order_date 日期表达式（Asia/Shanghai，非法忽略）；salesman_mobile lookup（查无 → -1）；"
+							+ "activity_name/activity_status → 活动 ID 集合并入 act_id（含 0）；subdistrict 2 键仅 normal 入 filter；"
+							+ "promoter_identity/promoter_mobile 计数后追加（仅透传导出任务）。"
+							+ "**成功为裸 JSON {\"data\":{\"status\":true}}（非 ApiResult 信封）**——导出任务已入队；count≤0 → 422「导出有误,暂无数据导出」。"
+							+ "副作用：SELECT count（normal 按任务类型主单/商品行计数、service/supplier 各自表）+ 导购/活动/达达 lookup + "
+							+ "**异步导出任务入队**（EXPORT_FILE_JOB_ORDER_LIST，ASYNC Redis slow 队列）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@Parameter(in = ParameterIn.QUERY, name = "order_type", required = true,
+			description = "订单类型（**业务必填**：normal/service/supplier_order；其他 → 422「无此类型订单！」；type=supplier_order 可覆写）",
+			schema = @Schema(type = "string"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "type", required = false,
+			description = "导出任务类型（缺省 normal_order 商品行导出；normal_master_order 主单导出；supplier_order 覆写 order_type；service/supplier 自动改写）",
+			schema = @Schema(type = "string"), example = "normal_order")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "门店 ID（service 路径覆写 JWT shop_ids 兜底）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "下单手机号精确匹配", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "order_class", required = false,
+			description = "订单种类精确匹配", schema = @Schema(type = "string"), example = "groups")
+	@Parameter(in = ParameterIn.QUERY, name = "order_class_exclude", required = false,
+			description = "排除订单种类（逗号分隔 notin；仅 normal 生效）", schema = @Schema(type = "string"), example = "pointsmall,excard")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "下单时间起（日期补 00:00:00；日期表达式解析，非法忽略）", schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "下单时间止（日期补 23:59:59）", schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "delivery_time_begin", required = false,
+			description = "发货时间起", schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "delivery_time_end", required = false,
+			description = "发货时间止（日期补 23:59:59）", schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "order_date", required = false,
+			description = "下单日期范围（order_date 多值/order_date[]/order_date[0]/order_date[1] 括号键；日期表达式解析，覆盖 create_time 范围）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "order_status", required = false,
+			description = "订单状态（别名见 description；dada_ 前缀 → 达达订单集合；空白/\"0\" 忽略；其余大写直配）",
+			schema = @Schema(type = "string"), example = "notship")
+	@Parameter(in = ParameterIn.QUERY, name = "act_id", required = false,
+			description = "营销活动 ID（activity_name/activity_status 有效时被活动 ID 集合覆写）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "pay_type", required = false,
+			description = "支付方式精确匹配", schema = @Schema(type = "string"), example = "wxpayjs")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号（**<16 位模糊 LIKE，≥16 位精确**；dada_ 状态解析时被集合覆写）", schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "receipt_type", required = false,
+			description = "收货方式：logistics/ziti/dada/merchant（状态别名可覆写）", schema = @Schema(type = "string"), example = "logistics")
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "用户 ID 精确匹配", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "source_id", required = false,
+			description = "来源 ID 精确匹配", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（staff/普通会话生效；distributor 会话被选中店铺范围覆写）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "salesman_mobile", required = false,
+			description = "导购手机号（lookup salesman_id；查无 → -1 → 空结果）", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_name", required = false,
+			description = "活动名称（与 activity_status 任一有效 → 查活动 ID 集合并入 act_id〔含 0〕）", schema = @Schema(type = "string"), example = "双十一")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_status", required = false,
+			description = "活动状态（同 activity_name 联合 lookup）", schema = @Schema(type = "string"), example = "ongoing")
+	@Parameter(in = ParameterIn.QUERY, name = "subdistrict_parent_id", required = false,
+			description = "街道 ID（仅 normal 入 filter）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "subdistrict_id", required = false,
+			description = "社区 ID（仅 normal 入 filter）", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_identity", required = false,
+			description = "推广员身份（计数后追加，仅透传导出任务）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_mobile", required = false,
+			description = "推广员手机号（计数后追加，仅透传导出任务）", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.HEADER, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（原样入 filter 透传导出任务，导出文件按此脱敏）", schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"data\":{\"status\":true}}**（导出任务入队，非 ApiResult 信封）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：无此类型订单！ / 导出有误,暂无数据导出 / 登录验证错误。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersOrderExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersOrderExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务入队（裸 JSON）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "订单类型无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-auth-422",
+											summary = "company_id/operator_id 非法（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "**company_id/operator_id 非法不走本形态（嵌入 422「登录验证错误」）**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化 IllegalStateException/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "order.list.export")
 	@GetMapping(value = "/orders/exportdata", name = "导出订单", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportOrderData(
-			HttpServletRequest request,
-			@RequestParam(name = "order_type", required = false) String orderType,
-			@RequestParam(name = "type", required = false) String type,
-			@RequestParam(name = "shop_id", required = false) String shopId,
-			@RequestParam(name = "mobile", required = false) String mobile,
-			@RequestParam(name = "order_class", required = false) String orderClass,
-			@RequestParam(name = "order_class_exclude", required = false) String orderClassExclude,
-			@RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
-			@RequestParam(name = "time_start_end", required = false) String timeStartEnd,
-			@RequestParam(name = "delivery_time_begin", required = false) String deliveryTimeBegin,
-			@RequestParam(name = "delivery_time_end", required = false) String deliveryTimeEnd,
-			@RequestParam(name = "order_status", required = false) String orderStatus,
-			@RequestParam(name = "act_id", required = false) String actId,
-			@RequestParam(name = "pay_type", required = false) String payType,
-			@RequestParam(name = "order_id", required = false) String orderId,
-			@RequestParam(name = "receipt_type", required = false) String receiptType,
-			@RequestParam(name = "user_id", required = false) String userId,
-			@RequestParam(name = "source_id", required = false) String sourceId,
-			@RequestParam(name = "distributor_id", required = false) String distributorId,
-			@RequestParam(name = "salesman_mobile", required = false) String salesmanMobile,
-			@RequestParam(name = "activity_name", required = false) String activityName,
-			@RequestParam(name = "activity_status", required = false) String activityStatus,
-			@RequestParam(name = "subdistrict_parent_id", required = false) String subdistrictParentId,
-			@RequestParam(name = "subdistrict_id", required = false) String subdistrictId,
-			@RequestParam(name = "promoter_identity", required = false) String promoterIdentity,
-			@RequestParam(name = "promoter_mobile", required = false) String promoterMobile) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "order_type", required = false) String orderType,
+			@Parameter(hidden = true) @RequestParam(name = "type", required = false) String type,
+			@Parameter(hidden = true) @RequestParam(name = "shop_id", required = false) String shopId,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(name = "order_class", required = false) String orderClass,
+			@Parameter(hidden = true) @RequestParam(name = "order_class_exclude", required = false) String orderClassExclude,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(hidden = true) @RequestParam(name = "delivery_time_begin", required = false) String deliveryTimeBegin,
+			@Parameter(hidden = true) @RequestParam(name = "delivery_time_end", required = false) String deliveryTimeEnd,
+			@Parameter(hidden = true) @RequestParam(name = "order_status", required = false) String orderStatus,
+			@Parameter(hidden = true) @RequestParam(name = "act_id", required = false) String actId,
+			@Parameter(hidden = true) @RequestParam(name = "pay_type", required = false) String payType,
+			@Parameter(hidden = true) @RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(hidden = true) @RequestParam(name = "receipt_type", required = false) String receiptType,
+			@Parameter(hidden = true) @RequestParam(name = "user_id", required = false) String userId,
+			@Parameter(hidden = true) @RequestParam(name = "source_id", required = false) String sourceId,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(name = "salesman_mobile", required = false) String salesmanMobile,
+			@Parameter(hidden = true) @RequestParam(name = "activity_name", required = false) String activityName,
+			@Parameter(hidden = true) @RequestParam(name = "activity_status", required = false) String activityStatus,
+			@Parameter(hidden = true) @RequestParam(name = "subdistrict_parent_id", required = false) String subdistrictParentId,
+			@Parameter(hidden = true) @RequestParam(name = "subdistrict_id", required = false) String subdistrictId,
+			@Parameter(hidden = true) @RequestParam(name = "promoter_identity", required = false) String promoterIdentity,
+			@Parameter(hidden = true) @RequestParam(name = "promoter_mobile", required = false) String promoterMobile) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
 		String operatorType = readOperatorTypeFromJwt(request);
