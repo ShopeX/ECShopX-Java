@@ -26,6 +26,13 @@ import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.dispatch.MerchantResetPasswordNoticeDispatchPublisher;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetPort;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetResult;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
@@ -41,6 +48,15 @@ import cn.shopex.ecshopx.merchant.service.MerchantOperatorListQueryService;
 import cn.shopex.ecshopx.merchant.web.MerchantDatapassBlockSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -62,6 +78,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
+@Tag(name = "管理端-商户账号", description = "商户账号列表/修改密码/重置密码（merchant operator admin）")
 @RestController("merchantAdminV1MerchantOperator")
 @RequestMapping("/api/v1/merchant")
 public class MerchantOperatorController {
@@ -106,12 +123,165 @@ public class MerchantOperatorController {
 		this.shopOperatorLogsWrite = shopOperatorLogsWrite;
 	}
 
+	@Operation(
+			summary = "商户账号列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。"
+							+ "**路由权限**（assertMerchantOperatorListAllowed）：source=salesperson_workwechat 豁免；check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免；"
+							+ "其余按角色菜单别名校验，失败 → ForbiddenException「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "**入参全 query**（Accept-Language 头声明但未使用；语言取 country_code）：page 必填正整数、pageSize 必填 1～50（别名 page_size）；"
+							+ "params 为 JSON 对象串（双重编码字符串解一层）——**独立通道，不与扁平 query 合并**（内层 params 键移除）；"
+							+ "非对象 → 422「请求体须为JSON对象」；解析失败 → 422「请求体JSON格式错误」。"
+							+ "筛选：mobile 加密后**精确匹配** operators.mobile、merchant_name 模糊 LIKE（转义 \\ % _）。"
+							+ "**JWT 数据范围**：operator_type=merchant → 仅本商户（merchant_id>0 时；非数字 → 真实 500）；admin → 仅主账号（is_merchant_main=1）；"
+							+ "其余 → 公司全部商户类型账号（SQL：merchant INNER JOIN operators，o.operator_type='merchant'；m.created DESC）。"
+							+ "**@DataPass 敏感数据审计**：admin/商户主号/自配送员工豁免；其余账号 datapass 校验未通过 → request 属性 x-datapass-block=1，"
+							+ "通过 → INSERT operator_data_pass_log（副作用）。datapass_block 回显优先级：query x-datapass-block → request 属性 →"
+							+ " header X-Datapass-Block → 缺省 0；非 0/非空触发行内 mobile 一键脱敏。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 total_count/list/datapass_block；"
+							+ "行恒 6 键 operator_id/mobile（解密）/password（列原值透传）/merchant_name（可被 country_code 译文覆盖）/settled_type/is_merchant_main（归一化 0/1）。"
+							+ "副作用：仅 datapass 审计日志（其余只读）。"
+							+ "@Activated(merchant.operator.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.operator.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 total_count/list/datapass_block（行恒 6 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 您没有此操作的权限 /"
+								+ " 帐号没有绑定角色，请联系管理员添加）、422（当前页数为大于0的整数 / 每页数量为1-50的整数 /"
+								+ " 请求体须为JSON对象 / 请求体JSON格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantOperatorListSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantOperatorListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（行恒 6 键，datapass_block=0 未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"operator_id\":1,"
+															+ "\"mobile\":\"13800000000\",\"password\":\"\",\"merchant_name\":\"示例商户\","
+															+ "\"settled_type\":\"enterprise\",\"is_merchant_main\":1}],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非正整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前页数为大于0的整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 缺失/超 1～50（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每页数量为1-50的整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-route",
+											summary = "路由权限不足（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.operator.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活/路由权限）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id/merchant_id 非数字（NumberFormatException）、"
+								+ "DB/多语言表异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填**，正整数，多值取首；缺失/空白/非数字/<1 → 422「当前页数为大于0的整数」）",
+			schema = @Schema(type = "integer", minimum = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填**，1～50，多值取首；优先于 page_size；缺失/非数字/<1/>50 → 422「每页数量为1-50的整数」）",
+			schema = @Schema(type = "integer", minimum = "1", maximum = "50"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+			description = "每页条数别名（pageSize 缺失时生效；校验同 pageSize）",
+			schema = @Schema(type = "integer", minimum = "1", maximum = "50"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "params", required = false,
+			description = "筛选参数 JSON 对象串（可选；双重编码字符串解一层；**独立通道，不与扁平 query 合并**，内层 params 键移除）；非对象 → 422「请求体须为JSON对象」；解析失败 → 422「请求体JSON格式错误」。内层可用键：page/pageSize/page_size/mobile/merchant_name/country_code",
+			schema = @Schema(type = "string"),
+			example = "{\"page\":1,\"pageSize\":10,\"merchant_name\":\"示例\"}")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "账号手机号筛选（可选；trim 后加密**精确匹配** operators.mobile；空白忽略）",
+			schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "merchant_name", required = false,
+			description = "商户名称筛选（可选；trim 后模糊 LIKE，转义 \\ % _；空白忽略）",
+			schema = @Schema(type = "string"), example = "示例商户")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言标签（可选；trim；缺省/空白 → zh-CN；归一化后查多语言表，仅 merchant_name 可被译文覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "datapass 屏蔽标记回显（可选；原样字符串回显，优先级最高；非 0/非空触发 mobile 脱敏）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.HEADER, name = "X-Datapass-Block", required = false,
+			description = "datapass 屏蔽标记回退通道（可选；trim 字符串；query x-datapass-block 与 request 属性均无时生效）",
+			schema = @Schema(type = "string"), example = "0")
 	@DataPass
 	@Activated(routeAlias = "merchant.operator.list")
 	@GetMapping(value = "/operator", name = "商户账号列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOperatorList(
-			HttpServletRequest request,
-			@SuppressWarnings("unused") @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false)
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @SuppressWarnings("unused") @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false)
 					String acceptLanguage)
 			throws IOException {
 		Object rawJwt = request.getAttribute(OPERATOR_JWT_USER_DATA);
