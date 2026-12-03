@@ -42,6 +42,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportSuccessDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -157,22 +159,176 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出发票",
+			operationId = "invoice.list.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id/operator_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）；无 ≤0 校验；"
+							+ "operator_type/merchant_id/distributor_ids 宽松读取（supplier 会话 supplier_id=operator_id，超 int → 422「operator_id 无效」；"
+							+ "staff 会话 distributor_id 缺省用 JWT distributor_ids；merchant 会话附加 merchant_id）。"
+							+ "入参 14 个 query 键（13 声明 + order_date 数组/括号键从 request 读取）："
+							+ "**order_type 业务必填**（trim 小写须 normal/supplier_order，否则 422「无此类型订单！」）、"
+							+ "order_class/order_class_exclude（normal 时种类过滤/排除，逗号分隔）、distributor_id、"
+							+ "time_start_begin/time_start_end（create_time 范围）、order_date/order_date[0]/order_date[1]（日期表达式解析，非法忽略）、"
+							+ "order_status（refundprocess/ordercancel/refundsuccess/notship/finish/done_noinvoice/done_invoice 特殊组合映射，其余转大写精确）、"
+							+ "pay_type/order_id/mobile/user_id/source_id（trim 非空过滤）、salesman_mobile（lookup 导购 ID，查无 → -1 → 空结果）。"
+							+ "固定过滤 invoice_status ∈ pending/success/inProgress/waste/failed。"
+							+ "**成功为裸 JSON {\"data\":{\"status\":true}}（非 ApiResult 信封）**——导出任务已入队；count≤0 → 422「导出有误,暂无数据导出」。"
+							+ "副作用：SELECT count（normal/supplier 订单）+ 导购 lookup + 异步导出任务入队（enqueueInvoiceExport）；GET 不触发 @ShopLog。"
+							+ "@Activated(invoice.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@Parameter(in = ParameterIn.QUERY, name = "order_date", required = false,
+			description = "下单日期范围（可选；order_date 多值或 order_date[0]/order_date[1] 括号键；日期表达式解析 Asia/Shanghai，非法/缺失忽略；覆盖 create_time 范围）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"data\":{\"status\":true}}**（导出任务入队，非 ApiResult 信封）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：无此类型订单！ / operator_id 无效 /"
+								+ " 导出有误,暂无数据导出 / 登录验证错误。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersInvoiceExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务入队（裸 JSON）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-order-type",
+											summary = "order_type 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-nodata",
+											summary = "暂无数据导出（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-login",
+											summary = "company_id/operator_id 异常（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【invoice.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失 → UnauthorizedException「未登录」，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "注意：company_id/operator_id null/非数字走嵌入 422「登录验证错误」（见 200 响应），非本形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；响应序列化失败（IllegalStateException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "invoice.list.export")
 	@GetMapping(value = "/invoice/exportdata", name = "导出发票", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportInvoiceData(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_type", required = true,
+					description = "订单类型（**业务必填**；trim 小写须 normal/supplier_order，否则嵌入 422「无此类型订单！」；supplier_order 用 operator_id 作 supplier_id）",
+					schema = @Schema(type = "string"), example = "normal")
 			@RequestParam(name = "order_type", required = false) String orderType,
+			@Parameter(in = ParameterIn.QUERY, name = "order_class_exclude", required = false,
+					description = "排除订单种类（可选；normal 时逗号分隔排除）",
+					schema = @Schema(type = "string"), example = "pointsmall")
 			@RequestParam(name = "order_class_exclude", required = false) String orderClassExclude,
+			@Parameter(in = ParameterIn.QUERY, name = "order_class", required = false,
+					description = "订单种类过滤（可选；normal 时精确）",
+					schema = @Schema(type = "string"), example = "normal")
 			@RequestParam(name = "order_class", required = false) String orderClass,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "分销商 ID（可选；staff 会话缺省用 JWT distributor_ids 范围；非数字按 0）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "distributor_id", required = false) String distributorId,
+			@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+					description = "下单开始时间（可选；create_time >=，原值透传）",
+					schema = @Schema(type = "string"), example = "1700000000")
 			@RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+					description = "下单结束时间（可选；create_time <=，原值透传）",
+					schema = @Schema(type = "string"), example = "1702592000")
 			@RequestParam(name = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(in = ParameterIn.QUERY, name = "order_status", required = false,
+					description = "订单状态（可选；非 0/非空生效；refundprocess/ordercancel/refundsuccess/notship/finish/done_noinvoice/done_invoice 特殊组合映射，其余转大写精确）",
+					schema = @Schema(type = "string"), example = "finish")
 			@RequestParam(name = "order_status", required = false) String orderStatus,
+			@Parameter(in = ParameterIn.QUERY, name = "pay_type", required = false,
+					description = "支付方式过滤（可选；trim 非空生效）",
+					schema = @Schema(type = "string"), example = "wechat")
 			@RequestParam(name = "pay_type", required = false) String payType,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（可选；trim 非空生效）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+					description = "手机号过滤（可选；trim 非空生效）",
+					schema = @Schema(type = "string"), example = "13800000000")
 			@RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+					description = "用户 ID 过滤（可选；trim 非空生效）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "user_id", required = false) String userId,
+			@Parameter(in = ParameterIn.QUERY, name = "source_id", required = false,
+					description = "来源 ID 过滤（可选；trim 非空生效）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "source_id", required = false) String sourceId,
+			@Parameter(in = ParameterIn.QUERY, name = "salesman_mobile", required = false,
+					description = "导购手机号（可选；lookup 导购 ID 过滤；查无 → -1 → 空结果 → 422「导出有误,暂无数据导出」）",
+					schema = @Schema(type = "string"), example = "13900000000")
 			@RequestParam(name = "salesman_mobile", required = false) String salesmanMobile) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
