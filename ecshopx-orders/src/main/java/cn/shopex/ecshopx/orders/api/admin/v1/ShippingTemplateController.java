@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteAct
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminInfoService;
@@ -98,15 +100,139 @@ public class ShippingTemplateController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "运费模板列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query（GET 不读 body）。"
+							+ "过滤：status **真值（非空白非 \"0\"）→ 仅启用行**，否则不过滤；is_free **宽松 ≠ -1 即精确匹配**"
+							+ "（**空白串也参与匹配 is_free=''**；-1/数值 -1 → 忽略）；valuation 真值 → 精确匹配（1/2/3/4）。"
+							+ "范围：supplier_id 恒精确（supplier 会话=operator_id，否则 0）；distributor 会话 → distributor_id=JWT 值；"
+							+ "公司 productModel=platform → distributor_id=JWT 值、standard → distributor_id=0；其余不加 distributor 条件。"
+							+ "分页：page 缺省 1、pageSize 缺省 50 **上限 200**（非法/<1/超 int 归缺省）；create_time DESC。"
+							+ "语言：country_code query 优先 / Accept-Language header → name 语言切片批量覆写。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list（行恒 16 键，"
+							+ "复用 OrdersShippingTemplateDetailRow）。"
+							+ "副作用：**无**（只读 + 语言切片/productModel 读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(shipping.templates.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shipping.templates.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 16 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersShippingTemplateListSuccessEnvelopeDoc.class,
+													OrdersShippingTemplateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "模板列表（行 16 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"template_id\":1,"
+															+ "\"company_id\":1,\"distributor_id\":0,\"supplier_id\":0,\"name\":\"全国模板\","
+															+ "\"is_free\":\"0\",\"valuation\":\"1\",\"protect\":null,\"protect_rate\":null,\"minprice\":null,"
+															+ "\"status\":true,\"fee_conf\":\"[]\",\"nopost_conf\":\"[]\",\"free_conf\":\"[]\","
+															+ "\"create_time\":1700000000,\"update_time\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无模板（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shipping.templates.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+			description = "启用过滤（**真值〔非空白非 \"0\"〕→ 仅启用行**；否则不过滤）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "is_free", required = false,
+			description = "包邮过滤（**宽松 ≠ -1 即精确匹配**：\"0\"/\"1\"；**空白串也匹配 is_free=''**；-1/数值 -1 忽略；键缺失不过滤）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "valuation", required = false,
+			description = "计价方式过滤（真值 → 精确：1 重量/2 件数/3 金额/4 体积；空白/\"0\" 忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；非法/<1/超 int 归缺省）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 50；**上限 200**；非法/<1 归缺省）", schema = @Schema(type = "integer"), example = "50")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言标签（query 优先于 Accept-Language header；决定 name 语言切片覆写）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（country_code 缺失时生效）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "shipping.templates.list")
 	@GetMapping(value = "/list", name = "运费模板列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getShippingTemplatesList(
-			HttpServletRequest request,
-			@RequestParam(value = "status", required = false) String status,
-			@RequestParam(value = "is_free", required = false) String isFree,
-			@RequestParam(value = "valuation", required = false) String valuation,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String status,
+			@Parameter(hidden = true) @RequestParam(value = "is_free", required = false) String isFree,
+			@Parameter(hidden = true) @RequestParam(value = "valuation", required = false) String valuation,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize) {
 		long companyId = readCompanyIdFromJwt(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
