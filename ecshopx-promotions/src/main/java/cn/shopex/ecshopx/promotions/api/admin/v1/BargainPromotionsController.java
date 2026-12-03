@@ -33,6 +33,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsBargainDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionCreateService;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionsDeleteService;
 import cn.shopex.ecshopx.promotions.service.BargainPromotionsListService;
@@ -188,10 +191,118 @@ public class BargainPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "助力详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：bargain_id（trim 空白 → 422「助力活动 id 必填」；非数字 → 422「活动id格式不正确」，本地化）。"
+							+ "selectById 查无 / company_id null 或不符 → 422「只能查看本商户的助力活动详情」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=详情行恒 23 键（title/ad_pic 多语言非空覆盖；"
+							+ "bargain_range JSON 解析空/非法→[]；people_range 空→null；help_pics 空→[]；"
+							+ "**people_range/help_pics DB JSON 非法 → 422「数据解析失败」**；is_expired=end_time<now；item_id 字符串）。"
+							+ "副作用：无（只读 + 多语言 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(Promotions.bargains.detail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.bargains.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=详情行恒 23 键。"
+								+ "业务失败：data.status_code=422（助力活动 id 必填 / 活动id格式不正确 / 只能查看本商户的助力活动详情 / 数据解析失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsBargainDetailSuccessEnvelopeDoc.class,
+													PromotionsBargainDetailBizFailEnvelopeDoc.class,
+													PromotionsBargainDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（行恒 23 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_id\":1,\"company_id\":1,\"title\":\"砍价购\",\"ad_pic\":null,\"item_" +
+													"name\":\"示例商品\",\"item_pics\":null,\"item_intro\":null,\"mkt_price\":2000,\"price\":1500,\"limit_num\":1,\"order_n" +
+													"um\":0,\"bargain_rules\":null,\"bargain_range\":[],\"people_range\":null,\"min_price\":100,\"begin_time\":17652" +
+													"96000,\"end_time\":1765555200,\"share_msg\":null,\"help_pics\":[],\"created\":1764806400,\"updated\":176480640" +
+													"0,\"is_expired\":false,\"item_id\":\"101\"}}"),
+									@ExampleObject(
+											name = "fail-foreign",
+											summary = "查无/跨公司（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能查看本商户的助力活动详情\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.bargains.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "bargain_id", required = true,
+			description = "助力活动 ID（trim 空白 → 嵌入 422「助力活动 id 必填」；非数字 → 422「活动id格式不正确」；查无/跨公司 → 422）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "Promotions.bargains.detail")
 	@GetMapping(value = "/{bargain_id}", name = "助力详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getBargainDetail(
-			HttpServletRequest request, @PathVariable("bargain_id") String bargainId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("bargain_id") String bargainId) {
 		Locale locale =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		String raw = bargainId == null ? "" : bargainId.trim();
