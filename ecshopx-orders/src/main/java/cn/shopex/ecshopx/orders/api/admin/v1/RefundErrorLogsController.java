@@ -29,6 +29,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundErrorLogsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundErrorLogsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundErrorLogsResubmitActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundErrorLogsResubmitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundErrorLogsResubmitSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.refund.RefundErrorLogsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -204,9 +207,119 @@ public class RefundErrorLogsController {
 		return ApiResult.ok(refundErrorLogsService.getList(jwtMap, request));
 	}
 
+	@Operation(
+			summary = "重新提交退款",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "**方法不读 JWT**（company_id 取自错误日志 data_json，无方法级 401 路径，无公司归属校验）。"
+							+ "入参仅 path id（trim；非 ^\\\\d{1,19}$ 或 ≤0 → BadRequest「参数错误」）。"
+							+ "前置校验（全部经 OrdersAdminV1ExceptionAdvice → HTTP 200 + data.status_code=422）：查无 →「记录不存在」；"
+							+ "data_json 缺失/解析失败/缺 refund_bn・company_id 或非正 →「参数错误」；退款单查无 →「退款单不存在」；"
+							+ "支付完结异常单（refund_status=PAY_AFTER_CANCEL/DUP_PAY，或 PROCESSING+refund_type=1+无售后单+退运费 0）→"
+							+ "「支付完结异常退款单不支持错误日志重提，请在退款单列表操作」。"
+							+ "doRefund 重跑渠道退款（resubmit=true **跳过积分返还分支**）：trade_id 缺失/无 SUCCESS 交易 →「支付信息未找到！」；"
+							+ "localpay →「0元订单不支持退款」；**渠道 FAIL 不阻断成功**（记新错误日志 + 退款单置 CHANGE 后照常返回）；"
+							+ "退款单 UPDATE 0 行 →「退款单状态更新失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 14 键 = 更新后错误日志行回显"
+							+ "（is_resubmit=true、update_time=当前秒；与列表行同构 OrdersRefundErrorLogsRow）；"
+							+ "错误日志 UPDATE ≠1 行或重查为空 →「未查询到更新数据」。"
+							+ "副作用：渠道退款调用 + 退款单 UPDATE（SUCCESS/CHANGE）+ 错误日志 UPDATE + TradeRefundFinish 事件/统计任务/Spring 事件发布"
+							+ "+ adapay 订单流程日志（FAIL 时另记新错误日志）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(trade.refunderrorlogs.resubmit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.refunderrorlogs.resubmit")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 14 键更新后错误日志行（渠道 FAIL 也走此形态）。"
+								+ "业务失败：data.status_code=422（参数错误 / 记录不存在 / 退款单不存在 / 支付完结异常… / 支付信息未找到！ /"
+								+ " 0元订单不支持退款 / 退款单状态更新失败 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRefundErrorLogsResubmitSuccessEnvelopeDoc.class,
+													OrdersRefundErrorLogsResubmitBizFailEnvelopeDoc.class,
+													OrdersRefundErrorLogsResubmitActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重提受理（data 14 键，is_resubmit=true）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"order_id\":202311010001,"
+															+ "\"supplier_id\":0,\"wxa_appid\":\"wx1234567890\","
+															+ "\"data_json\":\"{\\\"refund_bn\\\":1,\\\"company_id\\\":1}\",\"status\":\"FAIL\","
+															+ "\"error_code\":\"REFUND_FAIL\",\"error_desc\":\"余额不足\",\"is_resubmit\":true,"
+															+ "\"create_time\":1700000000,\"update_time\":1700003600,\"merchant_id\":0,\"distributor_id\":0}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "日志查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"记录不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-abnormal",
+											summary = "支付完结异常单隔离（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"支付完结异常退款单不支持错误日志重提，请在退款单列表操作\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.refunderrorlogs.resubmit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）。"
+								+ "本方法不读 JWT，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；渠道调用异常已在 doRefund 内捕获记错误日志，"
+								+ "其余 DB/事件异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "错误日志 ID（trim；须 ^\\d{1,19}$ 且 >0，否则嵌入 422「参数错误」；查无 →「记录不存在」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "trade.refunderrorlogs.resubmit")
 	@PutMapping(value = "/resubmit/{id}", name = "重新提交退款")
-	public ApiResult<Map<String, Object>> resubmitRefund(@PathVariable("id") String id) {
+	public ApiResult<Map<String, Object>> resubmitRefund(@Parameter(hidden = true) @PathVariable("id") String id) {
 		return ApiResult.ok(refundErrorLogsService.resubmitRefund(id));
 	}
 }
