@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteSu
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingItemListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingItemListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityDeleteService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityInfoService;
@@ -811,13 +813,132 @@ public class MarketingActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "活动商品列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 3 query：page/pageSize（前导数字宽松解析，非法回退 1/20，最小 1）；"
+							+ "marketing_id 可选（首字符非数字/+- 或解析失败 → null → 活动查无路径，**不报错**）。"
+							+ "**活动查无 → activity=[]、行活动字段 null，仍成功**。"
+							+ "分支：use_bound null/0 → 全场（店铺范围解析，data 增 newFilter/select_tags_list/brand_list 3 键）；"
+							+ "关联 item_type=tag → 标签命中全量商品；brand/category → 按品牌/分类分页展开；normal → 关联分页。"
+							+ "SKU 页固定 1/2000 上限，item_id DESC；行 = SKU 基础键（非 null 条件键）+ 规格/类型标签/药品富化 + 活动字段 merge"
+							+ "（marketing_id/company_id 字符串、is_show/status 恒 true Boolean、item_brief=item_name）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**。副作用：无（只读）；GET 不触发 @ShopLog。"
+							+ "@Activated(marketing.item.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "marketing.item.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 total_count/list/activity（查无 []）"
+								+ "+ 全场分支 newFilter/select_tags_list/brand_list。本方法自身无 422 分支。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMarketingItemListSuccessEnvelopeDoc.class,
+													PromotionsMarketingItemListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-full-store",
+											summary = "全场分支（含 newFilter/select_tags_list/brand_list；activity 为摘要示意）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":101,\"company_id\":\"1\",\"item_na" +
+													"me\":\"示例商品\",\"approve_status\":\"onsale\",\"store\":10,\"price\":1234,\"pics\":null,\"market_price\":1500,\"brief\"" +
+													":\"\",\"item_type\":\"normal\",\"nospec\":true,\"goods_id\":100,\"item_category\":\"1\",\"type\":0,\"crossborder_tax_" +
+													"rate\":\"\",\"taxstrategy_id\":0,\"taxation_num\":0,\"origincountry_id\":0,\"is_medicine\":0,\"is_prescription\":" +
+													"0,\"special_type\":\"normal\",\"brand_logo\":\"\",\"distributor_id\":0,\"is_gift\":false,\"start_num\":0,\"default_" +
+													"item_id\":101,\"logistics_store\":0,\"item_spec\":[],\"item_spec_desc\":\"\",\"type_labels\":[],\"medicine_data\"" +
+													":{},\"marketing_id\":\"1\",\"marketing_type\":\"full_minus\",\"promotion_tag\":null,\"start_time\":1765296000,\"e" +
+													"nd_time\":1765555200,\"is_show\":true,\"item_brief\":\"示例商品\",\"status\":true}],\"activity\":{\"marketing_id\":\"1" +
+													"\",\"marketing_type\":\"full_minus\",\"status\":\"waiting\"},\"newFilter\":{\"company_id\":\"1\",\"distributor_id\":0" +
+													"},\"select_tags_list\":[],\"brand_list\":{\"total_count\":0,\"list\":[]}}}"),
+									@ExampleObject(
+											name = "success-activity-missing",
+											summary = "活动查无（activity=[]，行活动字段 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"activity\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【marketing.item.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（前导数字宽松解析；非法回退 1；最小 1；作用于关联/分类/品牌分支，SKU 页固定 1/2000）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（非法回退 20；最小 1）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_id", required = false,
+			description = "活动 ID（可选；首字符非数字/+- 或前导解析失败 → null → 活动查无路径：activity=[]、行活动字段 null，不报错）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "marketing.item.list")
 	@GetMapping(value = "/getItemList", name = "活动商品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityItemList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@RequestParam(name = "marketing_id", required = false) String marketingIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "marketing_id", required = false) String marketingIdRaw) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		int page = parsePositivePagingInt(pageRaw, 1);
