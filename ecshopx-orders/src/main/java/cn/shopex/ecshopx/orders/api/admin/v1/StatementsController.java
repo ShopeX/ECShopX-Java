@@ -28,12 +28,28 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementConfirmActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementConfirmSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminComfirmStatementService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminExportDetailService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminExportSummarizedService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminGetDetailService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminGetSummarizedService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.MediaType;
@@ -51,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-结算单", description = "结算汇总/明细/确认结算/导出（orders statements）")
 @RestController("ordersAdminV1Statements")
 @RequestMapping("/api/v1/statement")
 public class StatementsController {
@@ -160,10 +177,132 @@ public class StatementsController {
 		return ApiResult.ok(Map.of("status", Boolean.TRUE));
 	}
 
+	@Operation(
+			summary = "确认结算",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_type/distributor_id/merchant_id/operator_id 宽松读。"
+							+ "path statement_id：trim 空白 → 嵌入 422「参数格式错误」；非数字 → 422「结算单不存在」。"
+							+ "**角色语义**：admin/staff → 须当前 confirmed（否则 422「商家未确认」）→ 置 done+statement_time（全租户范围）；"
+							+ "distributor/merchant/supplier → 须当前 ready（否则 422「已确认」）→ 置 confirmed+confirm_time"
+							+ "（范围分别 distributor_id/merchant_id/按 operator_id 查 supplier.id）；其他 operator_type → 422「没有权限操作」。"
+							+ "已 done → 422「已结算」；角色维度查无 → 422「结算单不存在」；UPDATE 0 行/重查无 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=确认后重查结算单行（恒 23 键，见 OrdersStatementRow）。"
+							+ "副作用：UPDATE statements 状态+时间（无 @Transactional，单条 UPDATE）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(statement.confirm.post) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "statement.confirm.post")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=确认后结算单（23 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：参数格式错误 / 结算单不存在 /"
+								+ " 已结算 / 商家未确认 / 已确认 / 没有权限操作 / 未查询到更新数据。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersStatementConfirmSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersStatementConfirmActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "确认成功（data 23 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"merchant_id\":0,"
+															+ "\"distributor_id\":1,\"statement_no\":\"S202311010001\",\"order_num\":10,"
+															+ "\"total_fee\":99000,\"freight_fee\":1000,\"intra_city_freight_fee\":0,\"rebate_fee\":500,"
+															+ "\"refund_fee\":0,\"statement_fee\":97500,\"start_time\":1698768000,\"end_time\":1701360000,"
+															+ "\"supplier_id\":0,\"merchant_type\":\"distributor\",\"point_fee\":0,\"refund_num\":0,"
+															+ "\"refund_point\":0,\"refund_cost_fee\":0,\"confirm_time\":1700000000,"
+															+ "\"statement_time\":null,\"statement_status\":\"confirmed\"}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "结算单查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"结算单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-confirmed",
+											summary = "平台结算但商家未确认（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商家未确认\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-done",
+											summary = "已结算（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已结算\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【statement.confirm.post】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务「没有权限操作」不走本形态（HTTP 200 嵌入 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "statement_id", required = true,
+			description = "结算单 ID（trim 空白 → 422「参数格式错误」；非数字 → 422「结算单不存在」；角色维度查无同文案）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "statement.confirm.post")
 	@PostMapping(value = "/confirm/{statement_id}", name = "确认结算", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> comfirmStatement(
-			HttpServletRequest request, @PathVariable("statement_id") String statementId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("statement_id") String statementId) {
 		long statementIdLong = parseStatementIdPath(statementId);
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
