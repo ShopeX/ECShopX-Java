@@ -44,6 +44,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteActiv
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsFinishActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsFinishBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsFinishSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsUpdateBodyDoc;
@@ -733,13 +736,128 @@ public class PromotionGroupsActivityController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "结束拼团",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：groupId（空白/非数字/id+company 查无/UPDATE 0 行 → 嵌入 422「未查询到更新数据」，本地化）。"
+							+ "**不过滤 disabled、不校验活动状态（未开始/已结束均可再次结束）**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=结束后活动行恒 24 键（无 goods）："
+							+ "end_time=now-1、updated=now、show_status=noend、remaining_time=last_seconds=0；items 为清理前 rel_goods 快照。"
+							+ "副作用（@Transactional）：UPDATE 活动 end_time=now-1/updated=now；DELETE promotions_items_tag(single_group)；"
+							+ "UPDATE 该活动全部团 end_time=now-1/updated=now（不改 team_status）；DELETE rel_goods + Redis DEL group_item_store:{actId}[:{itemId}]。"
+							+ "事务提交后：**全公司扫描** team_status=1 且 end_time≤now 的团（每页 100）→ team_status=3 + 逐有效成员 "
+							+ "ASYNC Redis default 队列 job:116 RefundByOrderUpdateOrderStatus（**延迟 5s**；order_type=services→service_groups 否则 normal_groups；异常吞掉仅日志）；"
+							+ "+ job:138 SalespersonItemsShelvesJob（activityType=group）。PUT 触发 @ShopLog。"
+							+ "@Activated(promotions.groups.finish) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.groups.finish")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 24 键（end_time=now-1、remaining_time=0）。"
+								+ "业务失败：data.status_code=422「未查询到更新数据」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGroupsFinishSuccessEnvelopeDoc.class,
+													PromotionsGroupsFinishBizFailEnvelopeDoc.class,
+													PromotionsGroupsFinishActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "结束成功（end_time=now-1、show_status=noend、remaining_time=0）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"groups_activity_id\":1,\"company_id\":1,\""
+																	+ "act_name\":\"双12拼团\",\"goods_id\":11,\"group_goods_type\":\"normal\",\"pics\":\"https://"
+																	+ "cdn.example.com/cover.jpg\",\"act_price\":9900,\"person_num\":3,\"begin_time\":176529600"
+																	+ "0,\"end_time\":1764892799,\"limit_buy_num\":2,\"limit_time\":24,\"store\":100,\"free_pos"
+																	+ "t\":true,\"rig_up\":true,\"robot\":true,\"share_desc\":\"快来拼团\",\"disabled\":false,\"cre"
+																	+ "ated\":1764806400,\"updated\":1764892800,\"remaining_time\":0,\"last_seconds\":0,\"show_"
+																	+ "status\":\"noend\",\"items\":[{\"item_id\":101,\"act_price\":9900,\"store\":100,\"item_s"
+																	+ "pec_desc\":\"红色 L\",\"item_title\":\"口罩\",\"item_pic\":\"https://cdn.example.com/sku.jpg"
+																	+ "\"}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "groupId 非法/查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.groups.finish】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "groupId", required = true,
+			description = "拼团活动 ID（数字字符串；空白/非数字/查无 → 嵌入 422「未查询到更新数据」；可重复结束，不校验活动状态）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.groups.finish")
 	@PutMapping(
 			value = "/finish/{groupId}",
 			name = "结束拼团",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> finishPromotionGroupsActivity(
-			HttpServletRequest request, @PathVariable("groupId") String groupId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("groupId") String groupId) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> row = promotionGroupsActivityFinishService.finishPromotionGroupsActivity(companyId, groupId);
