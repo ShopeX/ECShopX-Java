@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentQueryActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentQueryBadFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentQuerySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPaymentSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.normal.shopadmin.NormalOrderAdminCheckoutService;
 import cn.shopex.ecshopx.orders.service.normal.shopadmin.NormalOrderAdminCreateUserOrderService;
@@ -654,9 +657,143 @@ public class NormalOrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "支付结果查询",
+			operationId = "order.payment.query",
+			description =
+					"admin JWT（@AdminAuth 拦截器 + DualJwtSupport.claims：POS JWT 优先；claims 缺失 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参仅 query：trade_id **键存在则值必须非空且非\"0\"**（否则嵌入 400「支付单不存在」）；"
+							+ "**键缺失 → service 兜底同样 400「支付单不存在」**（实际必填）。GET 不读 body。"
+							+ "查询链：trade 查无 → 嵌入 400「支付单不存在」；trade 已 SUCCESS → 恒 2 键 {status:SUCCESS,msg:支付成功}（不再调通道）；"
+							+ "否则按通道查询——wxpay*：微信 V2 orderquery（SUCCESS → status/msg〔trade_state_desc 优先〕/pay_type/trade_id/transaction_id 条件；"
+							+ "USERPAYING → 支付处理中；其他 → 嵌入 422「支付失败」）；alipay*：trade.query（TRADE_SUCCESS/FINISHED → SUCCESS；否则 422「支付失败」）；"
+							+ "doumen_intl：网关查询（SUCCEED→SUCCESS/FAILED→FAIL/其他→NOTPAY+处理中）；offline_pay/paypal → 恒 {status:FAIL,msg:支付失败}；"
+							+ "其他通道（pos/point/deposit/bspay/adapay/hfpay 等）→ 嵌入 400「支付失败」。通道查询运行时异常 → 嵌入 400「支付失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 见 OrdersPaymentQueryData（status 驱动多形态；"
+							+ "trade_id/pay_type 空白回填 trade 行值）。"
+							+ "副作用：通道确认 SUCCESS → CAS trade NOTPAY→SUCCESS（trade_no MMdd-序号 Redis 计数；CAS 失败 → 嵌入 400"
+							+ "「更新已处理，不需要更新」/「交易单状态更新失败」）+ trade-finish 发布（同步监听桥接商城 pay-success）+ "
+							+ "**延迟单补落库**（supplementAfterPaymentQuery：快照落单/拆单/normal-order-add 发布；无快照自动退款；"
+							+ "落单失败 → 422「订单创建失败，请稍后查询」）。"
+							+ "@Activated(order.payment.query) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 见 OrdersPaymentQueryData。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：**400**（支付单不存在 / 支付失败〔通道异常归一或不支持通道〕 /"
+								+ " 更新已处理，不需要更新 / 交易单状态更新失败；方法级 badRequest=DINGO_400）；"
+								+ "422（支付失败〔通道状态非成功〕 / 订单创建失败，请稍后查询）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersPaymentQuerySuccessEnvelopeDoc.class,
+													OrdersPaymentQueryBadFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersPaymentQueryActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-already",
+											summary = "trade 已支付（恒 2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"SUCCESS\",\"msg\":\"支付成功\"}}"),
+									@ExampleObject(
+											name = "success-channel",
+											summary = "通道确认成功（CAS 完结）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"SUCCESS\",\"msg\":\"支付成功\","
+															+ "\"pay_type\":\"wxpaypos\",\"trade_id\":\"1001\",\"transaction_id\":\"4200001234202311010001\"}}"),
+									@ExampleObject(
+											name = "success-userpaying",
+											summary = "微信条码用户支付中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"wxpaypos\",\"trade_id\":\"1001\","
+															+ "\"status\":\"USERPAYING\",\"msg\":\"支付处理中\"}}"),
+									@ExampleObject(
+											name = "success-offline-fail",
+											summary = "offline_pay/paypal 恒 FAIL",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"FAIL\",\"msg\":\"支付失败\","
+															+ "\"pay_type\":\"offline_pay\",\"trade_id\":\"1001\"}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "支付单不存在（嵌入 400）",
+											value = "{\"data\":{\"message\":\"支付单不存在\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-channel",
+											summary = "通道状态非成功（嵌入 422）",
+											value = "{\"data\":{\"message\":\"支付失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.payment.query】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "service claims 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "trade_id", required = true,
+			description = "交易单号（**实际必填**：键存在但空/\"0\" → 嵌入 400「支付单不存在」；键缺失 service 兜底同 400；查无 → 400）",
+			schema = @Schema(type = "string"), example = "1001")
 	@Activated(routeAlias = "order.payment.query")
 	@GetMapping(value = "/order/payment/query", name = "支付结果查询", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> queryPayment(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> queryPayment(@Parameter(hidden = true) HttpServletRequest request) {
 		boolean tradeIdKeyPresent = request.getParameterMap().containsKey("trade_id");
 		String raw = request.getParameter("trade_id");
 		if (tradeIdKeyPresent && (raw == null || raw.isEmpty() || "0".equals(raw))) {
