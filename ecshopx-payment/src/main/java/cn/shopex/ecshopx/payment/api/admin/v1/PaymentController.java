@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusActivatedFail
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentRsaKeyActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentRsaKeySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.dto.PaymentOpenStatusSnapshot;
@@ -110,13 +112,146 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "支付配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query。"
+							+ "pay_type **必填语义**（缺失/空白 → BadRequest「暂时不支持」嵌入 422）；支持 11 类："
+							+ "wxpay/alipay/hfpay/adapay/offline_pay/icbcpay/bspay/chinaumspay/paypal/doumen_intl/point_pay，其他 → 同文案 422。"
+							+ "distributor_id 前导数字宽松解析（缺省 0）；country_code 缺省 zh-CN（空白归 zh-CN；offline_pay/point_pay 语言切片）。"
+							+ "**越权软拒绝（ECX-10856）**：distributor 会话 JWT distributor_id≤0 或 ≠ 请求值、或请求 distributor_id>0 非本公司 → "
+							+ "**data=[]（仍 200，同未配置形状）**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 按 pay_type 异构（见 oneOf 各分支 schema）："
+							+ "多数分支未配置/解析为空 → []；**icbcpay 未配置 → 缺省 {is_open:true}**；point_pay 恒 12 键积分规则对象。"
+							+ "wxpay 追加 cert_name/cert_url/cert_key_name/cert_key_url 4 条件展示键；hfpay 追加证书名/路径 6 条件键（storage-root+mer_cust_id）；"
+							+ "paypal 店铺空且 distributor_id>0 回退平台；chinaums subKey：dealer 会话 dealer_{operator_id} 优先，其次 distributor_{id}，否则平台；"
+							+ "doumen_intl X-SecretKey 脱敏（****+末4位）；offline_pay pay_name 语言覆盖。"
+							+ "副作用：hfpay 证书文件同步写磁盘（失败仅记日志跳过）；其余只读 Redis；GET 不触发 @ShopLog。"
+							+ "@Activated(trade.payment.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.payment.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 按 pay_type 分支异构（配置对象 / [] / icbc 缺省对象）。"
+								+ "业务失败：data.status_code=422「暂时不支持」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PaymentSettingGetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													PaymentSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-alipay",
+											summary = "alipay 配置（4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"app_id\":\"2021000000000000\","
+															+ "\"private_key\":\"MIIEvQIBADANBgkq...\",\"ali_public_key\":\"MIIBIjANBgkq...\",\"is_open\":\"true\"}}"),
+									@ExampleObject(
+											name = "success-icbc-default",
+											summary = "icbcpay 未配置缺省（{is_open:true}，非 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未配置/越权软拒绝（data []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-unsupported",
+											summary = "pay_type 缺失/未知（嵌入 422）",
+											value = "{\"data\":{\"message\":\"暂时不支持\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.payment.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.Parameter(
+			in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_type", required = true,
+			description = "支付方式（**必填语义**：缺失/空白/未知 → 嵌入 422「暂时不支持」；声明 required=false 仅为让校验走业务 422）",
+			schema = @Schema(type = "string",
+					allowableValues = {"wxpay", "alipay", "hfpay", "adapay", "offline_pay", "icbcpay",
+							"bspay", "chinaumspay", "paypal", "doumen_intl", "point_pay"}),
+			example = "alipay")
+	@io.swagger.v3.oas.annotations.Parameter(
+			in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（前导数字宽松解析，缺省 0；distributor 会话须等于 JWT 值否则软拒绝 data=[]；>0 须本公司店铺）",
+			schema = @Schema(type = "string"), example = "0")
+	@io.swagger.v3.oas.annotations.Parameter(
+			in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言切片（缺省 zh-CN；空白归 zh-CN；offline_pay pay_name / point_pay name 语言覆盖）",
+			schema = @Schema(type = "string", defaultValue = "zh-CN"), example = "zh-CN")
 	@Activated(routeAlias = "trade.payment.setting.get")
 	@GetMapping(value = "/setting", name = "支付配置")
 	public ResponseEntity<ApiResult<Object>> getPaymentSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "pay_type", required = false) String payType,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam,
-			@RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true) HttpServletRequest request,
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true)
+					@RequestParam(value = "pay_type", required = false) String payType,
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true)
+					@RequestParam(value = "distributor_id", required = false) String distributorIdParam,
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true)
+					@RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		String cc = countryCode == null ? "" : countryCode.trim();
 		if (!StringUtils.hasText(cc)) {
 			cc = "zh-CN";
