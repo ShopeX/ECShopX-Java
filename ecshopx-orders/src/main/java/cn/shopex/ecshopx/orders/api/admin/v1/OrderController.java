@@ -55,6 +55,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryPackagConfirmActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryPackagConfirmBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryPackagConfirmSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryStaffConfirmActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryStaffConfirmBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryStaffConfirmSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliverySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateBodyDoc;
@@ -3688,17 +3691,158 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "自配送员确认",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；"
+							+ "operator_type/operator_id 宽松读 Operator JWT（缺失/非法 → \"\"/0，仅用于流程日志；operator_type 空日志记 system）。"
+							+ "入参 2 键均 **query 优先**双通道：order_id（query trim 非空白且非 \"0\" 优先，否则 body.order_id 字符串化 trim 非空白且非 \"0\"；"
+							+ "两通道均无效 → 嵌入 422「订单号必填」；非数字 → 422「订单不存在」）、"
+							+ "self_delivery_operator_id（query trim 非空白优先〔无 \"0\" 排除〕，否则 body 键字符串化 trim 非空白；"
+							+ "缺失/空白/非数字 → 422「必须选择一个配送员」）。"
+							+ "校验链：assoc 查无 → 422「订单不存在」；effectiveOrderType supplier_order/service/service_ 前缀/bargain/normal_bargain/"
+							+ "membercard/非 normal 实体族（normal 与 normal_* 放行）→ 422「不支持该订单类型」；主单查无 → 422「订单号为{原入参}的订单不存在」；"
+							+ "receipt_type≠merchant → 422「普通快递和到店自提订单不能分配配送员」；order_status NOTPAY/CANCEL/DONE → 422「订单当前不可以分配配送员」；"
+							+ "已分配配送员（重读双检）→ 422「订单已经分配配送员，不可重新分配」；配送员账号查无 → 422「选择的配送员不存在，请确认」；"
+							+ "配送费：payment_method=order 固定 payment_fee 分 / amount 按 payment_fee*total_fee/10000 百分比 HALF_UP 取整分 /"
+							+ "其他结算方式 → 422「配送员结算方式无效」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用（@Transactional）：UPDATE orders_normal_orders SET self_delivery_operator_id/self_delivery_fee/update_time"
+							+ "（self_delivery_status 非 DELIVERING 时置 RECEIVEORDER；非 1 行 → 422「订单不存在」）+ 流程日志 publish（商家已接单，is_show=true）；"
+							+ "无异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.deliverystaff.confirm) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.deliverystaff.confirm",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "自配送员确认请求体（body 通道；两键 query 优先，query 无效时回退 body；走 body 时 order_id/self_delivery_operator_id 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersDeliveryStaffConfirmBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"order_id\":\"202311010001\",\"self_delivery_operator_id\":2}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：订单号必填 / 必须选择一个配送员 /"
+								+ " 订单不存在（非数字/assoc 查无/更新非 1 行）/ 不支持该订单类型 / 订单号为{原入参}的订单不存在 /"
+								+ " 普通快递和到店自提订单不能分配配送员 / 订单当前不可以分配配送员 / 订单已经分配配送员，不可重新分配 /"
+								+ " 选择的配送员不存在，请确认 / 配送员结算方式无效。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDeliveryStaffConfirmSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersDeliveryStaffConfirmActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "分配配送员成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "order_id 两通道均无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单号必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-staff",
+											summary = "配送员缺失/非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"必须选择一个配送员\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-receipt",
+											summary = "非 merchant 自配订单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"普通快递和到店自提订单不能分配配送员\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-assigned",
+											summary = "已分配配送员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已经分配配送员，不可重新分配\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.deliverystaff.confirm】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.deliverystaff.confirm")
 	@PostMapping(
 			value = "/order/deliverystaff/confirm",
 			name = "自配送员确认",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> confirmDeliveryStaff(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号（query 通道；trim 非空白且非 \"0\" 时**优先于 body.order_id**；业务必填，两通道均无效 → 嵌入 422「订单号必填」）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderIdParam,
+			@Parameter(in = ParameterIn.QUERY, name = "self_delivery_operator_id", required = false,
+					description = "配送员操作员 ID（query 通道；trim 非空白时**优先于 body 同名键**；业务必填，缺失/空白/非数字 → 嵌入 422「必须选择一个配送员」）",
+					schema = @Schema(type = "string"), example = "2")
 			@RequestParam(name = "self_delivery_operator_id", required = false)
 					String selfDeliveryOperatorIdParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String orderIdRaw = firstNonBlankOrderId(orderIdParam, body);
 		if (orderIdRaw == null) {
 			throw new BadRequestException("订单号必填");
