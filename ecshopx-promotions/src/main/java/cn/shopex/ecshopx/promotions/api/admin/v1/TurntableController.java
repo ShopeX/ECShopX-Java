@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCountActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCountBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailSuccessEnvelopeDoc;
@@ -363,11 +366,118 @@ public class TurntableController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "大转盘统计",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 query：activity_id **必填正整数**（缺失/空白/0/≤0 → 422「错误，活动id必传」；非数字 → 422「活动ID格式错误」，本地化）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 4 键 Long（null→0）："
+							+ "total 抽奖总次数 / totalUser 参与人数去重 / totalGet 中奖次数（非 thanks）/ totalGetUser 中奖人数去重。"
+							+ "COUNT 均带 company_id+act_id；查无活动不报错（各计数 0）。"
+							+ "副作用：无（只读 COUNT ×4）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.turntable.log.count.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.log.count.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键 Long。"
+								+ "参数失败：data.status_code=422（错误，活动id必传 / 活动ID格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableCountSuccessEnvelopeDoc.class,
+													PromotionsTurntableCountBizFailEnvelopeDoc.class,
+													PromotionsTurntableCountActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "统计（恒 4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":100,\"totalUser\":50,"
+															+ "\"totalGet\":30,\"totalGetUser\":20}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无活动/无日志（各计数 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":0,\"totalUser\":0,\"totalGet\":0,\"totalGetUser\":0}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "activity_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"错误，活动id必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.log.count.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "activity_id", required = true,
+			description = "大转盘活动 ID（**必填正整数**；缺失/空白/0/≤0 → 嵌入 422「错误，活动id必传」；非数字 → 422「活动ID格式错误」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.turntable.log.count.get")
 	@GetMapping(value = "/getturntable_count/byid", name = "大转盘统计")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLogCount(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityId) {
 		Map<String, Object> ud = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(ud);
 		long actId = turntableConfigService.parseRequiredActivityId(activityId);
