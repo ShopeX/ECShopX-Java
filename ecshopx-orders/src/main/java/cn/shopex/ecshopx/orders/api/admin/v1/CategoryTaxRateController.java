@@ -26,12 +26,29 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateCreateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDetailService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminListService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminUpdateService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -51,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-分类税率", description = "分类税率列表/详情/新增/修改/删除（orders admin category-taxrate）")
 @RestController("ordersAdminV1CategoryTaxRate")
 @RequestMapping("/api/v1/order/category-taxrate")
 public class CategoryTaxRateController {
@@ -106,9 +124,168 @@ public class CategoryTaxRateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "新增分类税率",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）；"
+							+ "company_id 由 JWT 覆写。请求 4 用户键均必填：sales_party_id（销售方 ID，缺失/null/空串 → 嵌入 422「销售方不能为空」；不 trim 原值存储）、"
+							+ "tax_rate_type（税率分类，域枚举 ALL/SPECIFIED，代码不强制白名单；缺失/null/空串 → 422「税率分类不能为空」）、"
+							+ "invoice_tax_rate（发票税率，去 % 后须 1-2 位整数 + 可选 1-2 位小数且 0..100，否则 422「税率格式错误」/「税率超出范围」；原值含 % 存储；"
+							+ "缺失/null/空串 → 422「发票税率不能为空」）、category_ids（**键必须存在**：缺失 → 非 SPECIFIED 422「请求体缺少 category_ids」/"
+							+ "SPECIFIED 422「指定分类税率时，分类不能为空」；值须数组（元素数字或数字字符串，否则 422「category_ids 格式错误」）；"
+							+ "SPECIFIED 须非空数组；非 SPECIFIED 可 null；空数组存 \"[]\" 且分类回写空集合 → 422「未查询到更新数据」回滚；"
+							+ "query/form 通道用 category_ids[]=1&category_ids[]=2 括号数组形式）。"
+							+ "重复校验（company+sales_party_id+tax_rate_type，SPECIFIED 加 category_ids JSON 精确匹配）→ 422「分类税率已存在」；"
+							+ "占用校验（items_category.invoice_tax_rate_id>0 且 category_id 等于 JSON 字符串，现实现按字符串等值比较）命中 → "
+							+ "422「以下分类已绑定发票税率：{分类名、…}」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键新建行视图（id/company_id 数字；"
+							+ "category_ids JSON 文本或 null；invoice_tax_rate 原值；created_at/updated_at 本次写入 Unix 秒）。"
+							+ "副作用（@Transactional）：INSERT category_tax_rate（id null/≤0 → 422「创建失败」）；"
+							+ "category_ids 键存在且 JSON 非 null 非空时逐分类 UPDATE items_category SET invoice_tax_rate_id/invoice_tax_rate/updated；"
+							+ "无异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.category.taxrate.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "新增分类税率请求体（4 键均必填，可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 4 键齐全）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersCategoryTaxRateCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-specified",
+														summary = "指定分类税率",
+														value = "{\"sales_party_id\":\"SP001\",\"tax_rate_type\":\"SPECIFIED\","
+																+ "\"invoice_tax_rate\":\"13%\",\"category_ids\":[1,2]}"),
+												@ExampleObject(
+														name = "body-all",
+														summary = "全部商品税率（category_ids 键须在，值可 null）",
+														value = "{\"sales_party_id\":\"SP001\",\"tax_rate_type\":\"ALL\","
+																+ "\"invoice_tax_rate\":\"6%\",\"category_ids\":null}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键新建行视图。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：销售方不能为空 / 税率分类不能为空 /"
+								+ " 发票税率不能为空 / 请求体缺少 category_ids / 指定分类税率时，分类不能为空 / category_ids 格式错误 /"
+								+ " 税率格式错误 / 税率超出范围 / 分类税率已存在 / 以下分类已绑定发票税率：{分类名列表} / 创建失败 / 未查询到更新数据。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCategoryTaxRateCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-specified",
+											summary = "指定分类税率创建成功（data 8 键，category_ids JSON 文本）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,"
+															+ "\"sales_party_id\":\"SP001\",\"tax_rate_type\":\"SPECIFIED\",\"category_ids\":\"[1,2]\","
+															+ "\"invoice_tax_rate\":\"13%\",\"created_at\":1700000000,\"updated_at\":1700000000}}"),
+									@ExampleObject(
+											name = "success-all",
+											summary = "全部商品税率创建成功（category_ids null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"company_id\":1,"
+															+ "\"sales_party_id\":\"SP001\",\"tax_rate_type\":\"ALL\",\"category_ids\":null,"
+															+ "\"invoice_tax_rate\":\"6%\",\"created_at\":1700000000,\"updated_at\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-salesparty",
+											summary = "销售方缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"销售方不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-rate-format",
+											summary = "税率格式错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"税率格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "同销售方同类型已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分类税率已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-occupied",
+											summary = "分类已绑定其他发票税率（嵌入 422，文案含分类名）",
+											value = "{\"data\":{\"message\":\"以下分类已绑定发票税率：示例分类\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "sales_party_id", required = false,
+				description = "销售方 ID（query/form 通道；业务必填非空，JSON body 同名键优先覆盖；缺失/null/空串 → 嵌入 422「销售方不能为空」）",
+				schema = @Schema(type = "string"), example = "SP001"),
+		@Parameter(in = ParameterIn.QUERY, name = "tax_rate_type", required = false,
+				description = "税率分类（query/form 通道；业务必填，ALL/SPECIFIED；缺失/null/空串 → 嵌入 422「税率分类不能为空」）",
+				schema = @Schema(type = "string"), example = "SPECIFIED"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_tax_rate", required = false,
+				description = "发票税率（query/form 通道；业务必填，去 % 后 1-2 位整数 + 可选 1-2 位小数且 0..100；缺失/null/空串 → 嵌入 422「发票税率不能为空」）",
+				schema = @Schema(type = "string"), example = "13%"),
+		@Parameter(in = ParameterIn.QUERY, name = "category_ids", required = false,
+				description = "分类 ID 数组（query/form 通道用 category_ids[]=1&category_ids[]=2 括号数组形式；键必须存在，SPECIFIED 须非空数组）",
+				schema = @Schema(type = "string"), example = "1")
+	})
 	@PostMapping(value = "/create", name = "新增分类税率", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> createTaxRate(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> createTaxRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
