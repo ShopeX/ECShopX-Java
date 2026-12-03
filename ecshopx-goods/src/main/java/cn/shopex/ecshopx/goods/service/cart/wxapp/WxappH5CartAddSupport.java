@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort;
 import cn.shopex.ecshopx.distribution.domain.Distributor;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
@@ -59,6 +60,7 @@ public class WxappH5CartAddSupport {
 	private final ItemSpecImageLookupService itemSpecImageLookupService;
 	private final OnlineRuleInventoryService onlineRuleInventoryService;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final GoodsPresaleStatusPort goodsPresaleStatusPort;
 
 	public WxappH5CartAddSupport(
 			ItemsRepository itemsRepository,
@@ -74,7 +76,8 @@ public class WxappH5CartAddSupport {
 			WxappH5DistributorCartPromotionService wxappH5DistributorCartPromotionService,
 			ItemSpecImageLookupService itemSpecImageLookupService,
 			OnlineRuleInventoryService onlineRuleInventoryService,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			GoodsPresaleStatusPort goodsPresaleStatusPort) {
 		this.itemsRepository = itemsRepository;
 		this.itemsMedicineRepository = itemsMedicineRepository;
 		this.distributorMapper = distributorMapper;
@@ -89,6 +92,7 @@ public class WxappH5CartAddSupport {
 		this.itemSpecImageLookupService = itemSpecImageLookupService;
 		this.onlineRuleInventoryService = onlineRuleInventoryService;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.goodsPresaleStatusPort = goodsPresaleStatusPort;
 	}
 
 	public Map<String, Object> formatAddCartData(Map<String, Object> params, Map<String, Object> cartInfo) {
@@ -120,7 +124,7 @@ public class WxappH5CartAddSupport {
 		Map<String, Object> activity =
 				wxappGoodsItemsDetailPromotionActivityService.getCurrentActivityByItemId(
 						companyId, itemId, shopId, userId);
-		assertStockWithActivity(resolved, num, activity, itemId);
+		assertStockWithActivity(companyId, baseItem, resolved, num, activity, itemId);
 		if (userId > 0L && !"shop_offline".equals(shopType)) {
 			wxappH5DistributorCartPromotionService.assertLimitedBuyOnAdd(
 					companyId, userId, itemId, shopId, num, activity);
@@ -399,8 +403,13 @@ public class WxappH5CartAddSupport {
 		}
 	}
 
-	private static void assertStockWithActivity(
-			ResolvedSku r, int num, Map<String, Object> activity, long itemId) {
+	private void assertStockWithActivity(
+			long companyId,
+			Items baseItem,
+			ResolvedSku r,
+			int num,
+			Map<String, Object> activity,
+			long itemId) {
 		if (activity != null && activity.get("list") instanceof Map<?, ?> listMap) {
 			@SuppressWarnings("unchecked")
 			Map<String, Object> cell = (Map<String, Object>) listMap.get(String.valueOf(itemId));
@@ -412,7 +421,12 @@ public class WxappH5CartAddSupport {
 				return;
 			}
 		}
-		if (r.effectiveStore() < num) {
+		int sellable = r.effectiveStore();
+		// 进行中预售：单扣预售池（与下单 OrderCreatePresalePortImpl 一致），不走门店/线上规则可售库存
+		if (goodsPresaleStatusPort.activePresaleItemIds(companyId, List.of(itemId)).contains(itemId)) {
+			sellable = baseItem.getPresaleStock() != null ? baseItem.getPresaleStock() : 0;
+		}
+		if (sellable < num) {
 			throw new ResourceException("库存不足");
 		}
 	}

@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
@@ -51,6 +52,7 @@ class WxappH5CartAddSupportPlatformStoreTest {
 	@Mock ItemSpecImageLookupService itemSpecImageLookupService;
 	@Mock OnlineRuleInventoryService onlineRuleInventoryService;
 	@Mock ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	@Mock GoodsPresaleStatusPort goodsPresaleStatusPort;
 
 	private WxappH5CartAddSupport support;
 
@@ -70,7 +72,8 @@ class WxappH5CartAddSupportPlatformStoreTest {
 				wxappH5DistributorCartPromotionService,
 				itemSpecImageLookupService,
 				onlineRuleInventoryService,
-				itemsCategoryDistributorIdResolver);
+				itemsCategoryDistributorIdResolver,
+				goodsPresaleStatusPort);
 	}
 
 	@Test
