@@ -30,6 +30,22 @@ import cn.shopex.ecshopx.hfpay.service.export.HfpayOrderRecordQuerySupport;
 import cn.shopex.ecshopx.hfpay.service.statistics.HfpayStatisticsOrderDetailService;
 import cn.shopex.ecshopx.hfpay.service.statistics.HfpayStatisticsOrderListService;
 import cn.shopex.ecshopx.hfpay.service.statistics.HfpayStatisticsOrderMetricsService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderDetailSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
@@ -52,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-汇付分账统计", description = "分账统计订单列表/详情/导出（hfpay statistics，位于 orders 模块）；admin JWT（@AdminAuth，Operator JWT company_id）")
 @RestController("hfpayStatisticsOrderRecordAdminV1")
 @RequestMapping("/api/v1")
 public class HfpayStatisticsOrderRecordController {
@@ -145,10 +162,129 @@ public class HfpayStatisticsOrderRecordController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "分账统计详情",
+			operationId = "hfpay.statistics.orderDetail",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT（OperatorJwtAuthenticationFilter 属性）：属性非 Map/空 → "
+							+ "UnauthorizedException「未登录」；**company_id 必须为 Number 且 >0**（字符串/≤0 → 同 401）；类级 unauthorized=true → "
+							+ "真实 401 包装信封 {data:{message,code:401001,status_code:401}}；过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封。"
+							+ "入参仅 path orderId（trim；空白 → 422「orderId 不能为空」）。"
+							+ "SQL 过滤：order_status NOT IN (NOTPAY/PART_PAYMENT/WAIT_GROUPS_SUCCESS) 且 pay_status≠NOTPAY → "
+							+ "未支付订单查无 → 422「订单不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 19 键：SQL 15 列 − 移除 5 键"
+							+ "（delivery_status/receipt_type/ziti_status/cancel_status/is_invoiced）+ 追加 9 键；"
+							+ "order_id 字符串化；order_status 重算（pay/refunding/refundsuccess/refundfail，退款状态优先）；"
+							+ "charge/profitsharing_rate 为 SQL 计算数值（费率百分比 2 位）；refund_fee/balance 为分 Long；"
+							+ "trade_id/pay_time/hf_order_id/hf_order_date 查无 → 空串；"
+							+ "refund_list 每笔退款拆 2 行（总部手续费 + 店铺退款，按费率 DOWN 取整，元素 5 键）；"
+							+ "profit_share_list 按时间升序（元素 3 键，distributor_id null/0 → 总部）。"
+							+ "**只读**：SELECT orders_normal_orders/distributor/aftersales_refund/trade/order_profit_sharing/order_profit_sharing_details；"
+							+ "无 DB 写/异步/第三方；GET 不触发 @ShopLog 操作员日志。"
+							+ "业务失败经 GlobalExceptionHandler（类级 DINGO_422）→ HTTP 200 嵌入 422；"
+							+ "@Activated(hfpay.statistics.orderDetail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 19 键分账统计详情。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：orderId 不能为空 / 订单不存在。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersHfpayStatisticsOrderDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersHfpayStatisticsOrderDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "分账统计详情（data 19 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"create_time\":\"2023-11-14 22:13:20\","
+															+ "\"order_id\":\"202311010001\",\"profitsharing_status\":1,\"total_fee\":\"100\","
+															+ "\"charge\":1.00,\"profitsharing_rate\":1.00,\"distributor_name\":\"示例店铺\","
+															+ "\"distributor_id\":1,\"order_status\":\"pay\",\"app_pay_type\":\"07\","
+															+ "\"app_pay_type_desc\":\"微信小程序\",\"refund_fee\":0,\"balance\":100,"
+															+ "\"trade_id\":\"T202311010001\",\"pay_time\":\"2023-11-14 22:13:20\","
+															+ "\"hf_order_id\":\"HF202311010001\",\"hf_order_date\":\"2023-11-14\","
+															+ "\"refund_list\":[],\"profit_share_list\":[{\"created_at\":\"2023-11-14 22:13:20\","
+															+ "\"distributor_name\":\"总部\",\"total_fee\":1}]}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "订单不存在/未支付被过滤（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.statistics.orderDetail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性非 Map/空、company_id 非 Number 或 ≤0 → UnauthorizedException「未登录」，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "orderId", required = true,
+			description = "订单号（trim；空白 → 嵌入 422「orderId 不能为空」；未支付订单被 SQL 过滤 → 422「订单不存在」）",
+			schema = @Schema(type = "string"), example = "202311010001")
 	@Activated(routeAlias = "hfpay.statistics.orderDetail")
 	@GetMapping(value = "/hfpay/statistics/orderDetail/{orderId}", name = "分账统计详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> orderDetail(
-			HttpServletRequest request, @PathVariable("orderId") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("orderId") String orderId) {
 		if (orderId == null || orderId.isBlank()) {
 			throw new BadRequestException("orderId 不能为空");
 		}
