@@ -38,6 +38,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateBod
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminInfoService;
@@ -116,10 +118,123 @@ public class ShippingTemplateController {
 		return ApiResult.ok(payload);
 	}
 
+	@Operation(
+			summary = "运费模板详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "path id：宽松 parseLong，**非数字/≤0 → data []（仍 200，不报错）**；"
+							+ "查询**仅 template_id+company_id 匹配（不含 distributor/supplier 范围）**，查无 → data []。"
+							+ "语言：country_code query 优先 / Accept-Language header → name 语言切片覆写。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：命中 → 详情行恒 16 键"
+							+ "（复用 OrdersShippingTemplateDetailRow）；无效/查无 → **[]**。"
+							+ "副作用：**无**（只读 + 语言切片读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(shipping.templates.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shipping.templates.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=详情行（16 键）或 **[]**（id 无效/查无）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersShippingTemplateInfoSuccessEnvelopeDoc.class,
+													OrdersShippingTemplateInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情命中（data 16 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"template_id\":1,\"company_id\":1,\"distributor_id\":0,"
+															+ "\"supplier_id\":0,\"name\":\"全国模板\",\"is_free\":\"0\",\"valuation\":\"1\",\"protect\":null,"
+															+ "\"protect_rate\":null,\"minprice\":null,\"status\":true,"
+															+ "\"fee_conf\":\"[{\\\"add_fee\\\":\\\"10\\\",\\\"add_standard\\\":\\\"1\\\",\\\"start_fee\\\":\\\"5\\\",\\\"start_standard\\\":\\\"1\\\"}]\","
+															+ "\"nopost_conf\":\"[]\",\"free_conf\":\"[]\",\"create_time\":1700000000,\"update_time\":1700000000}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "id 无效/查无（data []，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shipping.templates.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "模板 ID（宽松 parseLong；非数字/≤0 → data []；仅 company 范围匹配，查无 → []）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言标签（query 优先于 Accept-Language header；决定 name 语言切片覆写）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（country_code 缺失时生效）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "shipping.templates.info")
 	@GetMapping(value = "/info/{id}", name = "运费模板详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> getShippingTemplatesInfo(
-			@PathVariable("id") String id, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		String acceptLanguage = RequestLangTag.current(langueProperties);
 		Object payload =
