@@ -60,6 +60,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNu
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationValidNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLiveRoomListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLiveRoomListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLiveRoomListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.ActiveArticlesService;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityCreateService;
@@ -1367,16 +1370,156 @@ public class ActivityPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "直播回放列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 6 query：wxapp_id/template_name **二选一必填**（均空白 → 422「获取列表出错.」；wxapp_id 优先；"
+							+ "template_name → 查 wechat_weapp（company+template_name+未删）取 appid，查无 → 422「未绑定小程序,稍后配置」）；"
+							+ "page **必填 ≥1 整数**、pageSize **必填 1-10 整数**（缺失/非整数/越界 → 同 422 文案，fieldErrors 不外露）；"
+							+ "action（get_replay → 取回放 live_replay；其余 → 直播间 room_info + live_time_text 计算）；"
+							+ "roomid（仅 get_replay 时随请求传 room_id，**须可 Long.parseLong**）。"
+							+ "**实时调用微信 wxa/business/getliveinfo**（start=(page-1)*pageSize、limit=pageSize）；errcode≠0 → 422 errmsg 透传。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 **list（前）/total_count（后，微信 total）**；"
+							+ "行=微信对象逐键透传（固定可证键 live_status/start_time/end_time + room_info 分支 live_time_text：103 已结束按时长分级文本，其余 \"\"）。"
+							+ "副作用：无本地库写（只读 weapp + 微信 HTTP）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.liverooms) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.liverooms")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count（微信透传）。"
+								+ "业务/参数失败：data.status_code=422（获取列表出错. / 未绑定小程序,稍后配置 / 微信 errmsg / 微信接口返回无法解析）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLiveRoomListSuccessEnvelopeDoc.class,
+													PromotionsLiveRoomListBizFailEnvelopeDoc.class,
+													PromotionsLiveRoomListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "直播间列表（仅示意本服务读写键；其余键为微信 getliveinfo 透传）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"live_status\":103,"
+															+ "\"start_time\":1764806400,\"end_time\":1764813600,\"live_time_text\":\"2小时00分00秒\"}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-replay",
+											summary = "action=get_replay（live_replay 透传，无 live_time_text）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"start_time\":1764806400,"
+															+ "\"end_time\":1764813600}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "微信返回空/非数组（list []、total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "wxapp_id/template_name 均缺失或分页非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "模板未绑定小程序（嵌入 422，硬编码）",
+											value = "{\"data\":{\"message\":\"未绑定小程序,稍后配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-err",
+											summary = "微信 errcode≠0（errmsg 透传，嵌入 422）",
+											value = "{\"data\":{\"message\":\"invalid appid\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.liverooms】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "template_name",
+			description = "小程序模板名（与 wxapp_id **二选一必填**；wxapp_id 空白时按 company+template_name 查 wechat_weapp 取 appid；查无 → 422「未绑定小程序,稍后配置」）",
+			schema = @Schema(type = "string"), example = "yykweishop")
+	@Parameter(in = ParameterIn.QUERY, name = "wxapp_id",
+			description = "小程序 authorizer appid（与 template_name 二选一；**非空白优先直接使用**）",
+			schema = @Schema(type = "string"), example = "wxabcdef1234")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填 ≥1 整数**；缺失/非整数/＜1 → 嵌入 422「获取列表出错.」；start=(page-1)*pageSize）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填 1-10 整数**；缺失/非整数/＜1/＞10 → 同 422 文案）",
+			schema = @Schema(type = "string"), example = "10")
+	@Parameter(in = ParameterIn.QUERY, name = "roomid",
+			description = "直播间 ID（仅 action=get_replay 时生效并传微信 room_id；**须可解析为 Long**，否则 NumberFormatException → 500）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "action",
+			description = "get_replay → 回放列表（live_replay 透传，无 live_time_text）；其余/缺省 → 直播间列表（room_info + live_time_text）",
+			schema = @Schema(type = "string", allowableValues = {"get_replay"}), example = "get_replay")
 	@Activated(routeAlias = "promotions.liverooms")
 	@GetMapping(value = "/liverooms", name = "直播回放列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLiveRooms(
-			HttpServletRequest request,
-			@RequestParam(value = "template_name", required = false) String templateName,
-			@RequestParam(value = "wxapp_id", required = false) String wxappId,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize,
-			@RequestParam(value = "roomid", required = false) String roomid,
-			@RequestParam(value = "action", required = false) String action) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "template_name", required = false) String templateName,
+			@Parameter(hidden = true) @RequestParam(value = "wxapp_id", required = false) String wxappId,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "roomid", required = false) String roomid,
+			@Parameter(hidden = true) @RequestParam(value = "action", required = false) String action) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Locale locale =
