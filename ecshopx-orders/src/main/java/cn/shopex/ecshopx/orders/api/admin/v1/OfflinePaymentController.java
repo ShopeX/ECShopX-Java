@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportBodyD
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderPaySuccessDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.OrdersDispatchEventNames;
 import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentDoCheckService;
@@ -96,9 +98,152 @@ public class OfflinePaymentController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "线下转账列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。"
+							+ "入参仅 query/form（GET 不读 body），11 个可选键：9 过滤键与导出端点一致"
+							+ "（check_status 非空白即解析〔非数字 → 0〕；其余 null/空白/\"0\"/0/false 跳过；begin_date/end_date 走 DateExpressionParser"
+							+ "〔Asia/Shanghai，日期/日期时间/@epoch/now/today/yesterday/相对偏移，非法忽略〕；user_mobile 查 user_id〔查无 → 0 通常空结果〕；"
+							+ "order_id 非数字忽略条件；pay_sn/pay_account_no/pay_account_bank/bank_account_name trim 精确匹配）"
+							+ "+ page（缺省 1）/pageSize（缺省 20；LeadingNumberParser 前导数字宽松解析，无 <1 归一，≤0 时 OFFSET 0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int，超界截断）/list"
+							+ "（id 降序；行 24 键，**voucher_pic 解码数组**〔null/空/失败 → []〕；COUNT=0 → []）。"
+							+ "副作用：**无**（只读 SELECT offline_payment + 会员手机号 lookup）；GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(order.offline_payment.get_list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.offline_payment.get_list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 24 键）。"
+								+ "本方法无 BadRequest/Resource 路径（过滤全部宽松解析）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersOfflinePaymentGetListSuccessEnvelopeDoc.class,
+													OrdersOfflinePaymentGetListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 2 键，行 24 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":25,\"list\":[{\"id\":1,"
+															+ "\"order_id\":202311010001,\"company_id\":1,\"user_id\":1,\"shop_id\":0,\"distributor_id\":0,"
+															+ "\"total_fee\":9900,\"pay_fee\":9900,\"check_status\":0,\"bank_account_id\":1,"
+															+ "\"bank_account_name\":\"示例公司\",\"bank_account_no\":\"6222020200112233445\","
+															+ "\"bank_name\":\"招商银行上海分行\",\"china_ums_no\":\"102290000000\",\"pay_account_name\":\"张三\","
+															+ "\"pay_account_bank\":\"招商银行\",\"pay_account_no\":\"6222020200112233445\","
+															+ "\"pay_sn\":\"20231101123456\",\"voucher_pic\":[\"https://cdn.example.com/voucher.jpg\"],"
+															+ "\"transfer_remark\":\"货款\",\"operator_name\":null,\"remark\":null,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.offline_payment.get_list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "check_status", required = false,
+			description = "审核状态过滤（0 待处理 / 1 已审核 / 2 已拒绝 / 9 已取消；非数字解析为 0；空白/null 忽略）",
+			schema = @Schema(type = "integer"), example = "0")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号过滤（trim 后 parseLong 精确匹配；非数字忽略该条件；\"0\"/0 跳过）",
+			schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "begin_date", required = false,
+			description = "创建时间起（日期/日期时间/@epoch/now/today/yesterday/相对偏移〔如 -7days〕，Asia/Shanghai；非法忽略）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "end_date", required = false,
+			description = "创建时间止（同 begin_date 解析；create_time ≤ 解析秒）",
+			schema = @Schema(type = "string"), example = "2023-11-30 23:59:59")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_mobile", required = false,
+			description = "会员手机号过滤（公司内明文手机号查 user_id 精确匹配；查无 → user_id=0 → 通常空结果）",
+			schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_sn", required = false,
+			description = "付款流水单号（trim 精确匹配）",
+			schema = @Schema(type = "string"), example = "20231101123456")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_account_no", required = false,
+			description = "付款账号（trim 精确匹配）",
+			schema = @Schema(type = "string"), example = "6222020200112233445")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_account_bank", required = false,
+			description = "付款银行（trim 精确匹配）",
+			schema = @Schema(type = "string"), example = "招商银行")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "bank_account_name", required = false,
+			description = "收款账户名称（trim 精确匹配）",
+			schema = @Schema(type = "string"), example = "示例公司")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；LeadingNumberParser 前导数字宽松解析；无 <1 归一，≤0 时 OFFSET 0）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页数量（缺省 20；前导数字宽松解析）",
+			schema = @Schema(type = "integer"), example = "20")
 	@Activated(routeAlias = "order.offline_payment.get_list")
 	@GetMapping(value = "/get_list", name = "线下转账列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getList(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> query = FlexibleHttpServletParameterMap.toObjectMap(request);
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(offlinePaymentGetListService.getList(companyId, query));
