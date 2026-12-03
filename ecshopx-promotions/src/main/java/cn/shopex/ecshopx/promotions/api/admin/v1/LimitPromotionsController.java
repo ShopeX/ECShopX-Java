@@ -51,6 +51,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveAct
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -702,15 +706,132 @@ public class LimitPromotionsController {
 								companyId, parsedLimitId, itemBn, page, pageSize, loc)));
 	}
 
+	@Operation(
+			summary = "删除限购商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "入参：path limitId（**声明但完全未使用**，删除不按活动过滤）+ body（@FlexibleBody(required=false)，query 同名键等价合并，body 覆盖 query）："
+							+ "item_id/distributor_id **均必填正整数**（缺失/空白/＜1/非数字 → 422「商品ID错误」/「店铺ID错误」，本地化）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}，data 恒 [true]（List<Boolean>）**——DELETE 幂等，无匹配行也 [true]。"
+							+ "副作用：DELETE promotions_limit_item WHERE company_id+distributor_id+item_id（**不含 limit_id**，同店铺同商品的跨活动行会一并删除）；"
+							+ "无事务注解、无异步任务。DELETE 触发 @ShopLog。"
+							+ "@Activated(promotions.limit_item.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit_item.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsLimitItemDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "delete-body",
+															summary = "按店铺+商品删除（limitId 路径值不影响删除范围）",
+															value = "{\"item_id\":101,\"distributor_id\":5}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，**data 恒 [true]**（无匹配行亦然）。"
+								+ "业务失败：data.status_code=422（商品ID错误 / 店铺ID错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitItemDeleteSuccessEnvelopeDoc.class,
+													PromotionsLimitItemDeleteBizFailEnvelopeDoc.class,
+													PromotionsLimitItemDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data 恒 [true]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[true]}"),
+									@ExampleObject(
+											name = "fail-item-id",
+											summary = "item_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品ID错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-distributor-id",
+											summary = "distributor_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺ID错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit_item.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "limitId", required = true,
+			description = "限购活动 ID（**声明但完全未使用**：删除仅按 company+distributor_id+item_id，不按活动过滤）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.limit_item.delete")
 	@DeleteMapping(
 			value = "/limit_items/{limitId}",
 			name = "删除限购商品",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<List<Boolean>>> deleteLimitItem(
-			@PathVariable("limitId") String limitId,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("limitId") String limitId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = mergeInput(request, body == null ? Map.of() : body);
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		merged.put("company_id", companyId);
