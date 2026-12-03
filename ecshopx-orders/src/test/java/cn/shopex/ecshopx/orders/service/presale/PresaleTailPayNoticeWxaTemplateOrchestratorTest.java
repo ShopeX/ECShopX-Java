@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.orders.service.presale;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,6 +17,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +37,12 @@ class PresaleTailPayNoticeWxaTemplateOrchestratorTest {
 	@InjectMocks private PresaleTailPayNoticeWxaTemplateOrchestrator orchestrator;
 
 	@Test
+	void formatTailTime_formatsShanghaiWallClock() {
+		assertThat(PresaleTailPayNoticeWxaTemplateOrchestrator.formatTailTime(1_790_008_640))
+				.matches(".*\\d{4}年\\d{2}月\\d{2}日 \\d{2}:\\d{2}");
+	}
+
+	@Test
 	@DisplayName("orderId<=0 skips")
 	void skipsWhenInvalidOrder() {
 		orchestrator.dispatchIfApplicable(1L, 0L);
@@ -50,6 +58,8 @@ class PresaleTailPayNoticeWxaTemplateOrchestratorTest {
 		order.setIsPresale(true);
 		order.setPayStatus("ADVANCE_PAY");
 		order.setTitle("预售尾款商品");
+		order.setPresaleSnapshot(
+				"{\"presale_type\":\"deposit\",\"tail_start\":1790000000,\"tail_end\":1790008640}");
 		when(normalOrdersMapper.selectOne(any())).thenReturn(order);
 
 		OrderPresalePaymentNode tail = new OrderPresalePaymentNode();
@@ -72,10 +82,23 @@ class PresaleTailPayNoticeWxaTemplateOrchestratorTest {
 		verify(sendPort)
 				.send(
 						argThat(
-								m -> "presaleTailPayNotice".equals(m.get("scenes_name"))
-										&& "wxapp".equals(m.get("appid"))
-										&& "oid".equals(m.get("openid"))
-										&& "order_id=88".equals(m.get("page_query_str"))),
+								m -> {
+									if (!"presaleTailPayNotice".equals(m.get("scenes_name"))) {
+										return false;
+									}
+									if (!"wxapp".equals(m.get("appid")) || !"oid".equals(m.get("openid"))) {
+										return false;
+									}
+									if (!"order_id=88".equals(m.get("page_query_str"))) {
+										return false;
+									}
+									@SuppressWarnings("unchecked")
+									Map<String, Object> data = (Map<String, Object>) m.get("data");
+									return data != null
+											&& "88".equals(data.get("order_id"))
+											&& data.containsKey("tail_start_time")
+											&& data.containsKey("tail_end_time");
+								}),
 						eq(true));
 	}
 

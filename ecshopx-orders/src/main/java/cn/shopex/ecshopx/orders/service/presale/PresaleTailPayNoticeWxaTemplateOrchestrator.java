@@ -25,6 +25,9 @@ import cn.shopex.ecshopx.orders.mapper.OrderPresalePaymentNodeMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.normal.create.OrderPresalePaymentStateService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -42,6 +45,9 @@ public class PresaleTailPayNoticeWxaTemplateOrchestrator {
 	static final String SCENE = "presaleTailPayNotice";
 	/** 任务备注原文：您预定的商品开始付尾款啦，支付后会尽快发货～ */
 	static final String NOTICE_TEXT = "您预定的商品开始付尾款啦，支付后会尽快发货～";
+	private static final ZoneId TAIL_TIME_ZONE = ZoneId.of("Asia/Shanghai");
+	private static final DateTimeFormatter TAIL_TIME_FORMAT =
+			DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm").withZone(TAIL_TIME_ZONE);
 
 	private final NormalOrdersMapper normalOrdersMapper;
 	private final OrderPresalePaymentNodeMapper nodeMapper;
@@ -106,8 +112,17 @@ public class PresaleTailPayNoticeWxaTemplateOrchestrator {
 			}
 
 			String displayName = truncateByCodePoints(trim(order.getTitle()), 20);
+			String snapshot = order.getPresaleSnapshot();
+			Integer tailStart = OrderPresaleSnapshotSupport.tailStartEpoch(snapshot);
+			Integer tailEnd = OrderPresaleSnapshotSupport.tailEndEpoch(snapshot);
+			if (tailEnd == null && order.getTailPayDeadline() != null) {
+				tailEnd = order.getTailPayDeadline();
+			}
 			Map<String, Object> dataFields = new LinkedHashMap<>();
+			dataFields.put("order_id", String.valueOf(orderId));
 			dataFields.put("item_name", displayName);
+			dataFields.put("tail_start_time", formatTailTime(tailStart));
+			dataFields.put("tail_end_time", formatTailTime(tailEnd));
 			dataFields.put("notice", NOTICE_TEXT);
 
 			Map<String, Object> send = new LinkedHashMap<>();
@@ -131,6 +146,13 @@ public class PresaleTailPayNoticeWxaTemplateOrchestrator {
 						.eq(Trade::getTradeState, "SUCCESS")
 						.orderByDesc(Trade::getTimeStart)
 						.last("LIMIT 1"));
+	}
+
+	static String formatTailTime(Integer epochSeconds) {
+		if (epochSeconds == null || epochSeconds <= 0) {
+			return "";
+		}
+		return TAIL_TIME_FORMAT.format(Instant.ofEpochSecond(epochSeconds.longValue()));
 	}
 
 	private static String trim(String s) {

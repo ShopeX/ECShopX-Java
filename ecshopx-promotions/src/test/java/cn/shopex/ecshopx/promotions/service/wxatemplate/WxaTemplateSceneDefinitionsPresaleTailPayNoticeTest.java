@@ -15,8 +15,11 @@ class WxaTemplateSceneDefinitionsPresaleTailPayNoticeTest {
 				WxaTemplateSceneDefinitions.findByScenesName("presaleTailPayNotice").orElseThrow();
 		assertThat(def.getId()).isEqualTo("16435");
 		assertThat(def.getAllowedTemplateNames()).contains("yykweishop", "appleweishop");
-		assertThat(def.getValueAsMaps()).hasSize(2);
-		assertThat(def.getValueAsMaps().get(0).get("column")).isEqualTo("item_name");
-		assertThat(def.getValueAsMaps().get(1).get("column")).isEqualTo("notice");
+		assertThat(def.getValueAsMaps()).hasSize(5);
+		assertThat(def.getValueAsMaps().get(0).get("keyword")).isEqualTo("character_string1");
+		assertThat(def.getValueAsMaps().get(1).get("keyword")).isEqualTo("thing2");
+		assertThat(def.getValueAsMaps().get(2).get("keyword")).isEqualTo("time3");
+		assertThat(def.getValueAsMaps().get(3).get("keyword")).isEqualTo("time4");
+		assertThat(def.getValueAsMaps().get(4).get("keyword")).isEqualTo("thing5");
 	}
 }

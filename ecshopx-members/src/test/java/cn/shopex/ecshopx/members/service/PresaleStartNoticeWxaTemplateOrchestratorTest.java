@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.members.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -14,6 +15,7 @@ import cn.shopex.ecshopx.members.domain.SubscribeNotice;
 import cn.shopex.ecshopx.wechat.repository.WeappAuthorizerAppidRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import org.junit.jupiter.api.DisplayName;
@@ -38,6 +40,12 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 	@Mock private ObjectMapper objectMapper;
 
 	@InjectMocks private PresaleStartNoticeWxaTemplateOrchestrator orchestrator;
+
+	@Test
+	void formatSaleStartTime_formatsShanghaiWallClock() {
+		assertThat(PresaleStartNoticeWxaTemplateOrchestrator.formatSaleStartTime(1_796_266_200L))
+				.matches(".*\\d{4}年\\d{2}月\\d{2}日 \\d{2}:\\d{2}");
+	}
 
 	@Test
 	@DisplayName("goodsId<=0 skips")
@@ -83,10 +91,22 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 		verify(sendPort)
 				.send(
 						argThat(
-								m -> "presaleStartNotice".equals(m.get("scenes_name"))
-										&& "wxapp".equals(m.get("appid"))
-										&& "oid".equals(m.get("openid"))
-										&& "goods_id=88".equals(m.get("page_query_str"))),
+								m -> {
+									if (!"presaleStartNotice".equals(m.get("scenes_name"))) {
+										return false;
+									}
+									if (!"wxapp".equals(m.get("appid")) || !"oid".equals(m.get("openid"))) {
+										return false;
+									}
+									if (!"goods_id=88".equals(m.get("page_query_str"))) {
+										return false;
+									}
+									@SuppressWarnings("unchecked")
+									Map<String, Object> data = (Map<String, Object>) m.get("data");
+									return data != null
+											&& data.containsKey("sale_start_time")
+											&& String.valueOf(data.get("sale_start_time")).contains("年");
+								}),
 						eq(true));
 		verify(matchService).markSuccess(1L, 88L);
 	}

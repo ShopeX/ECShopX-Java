@@ -275,31 +275,35 @@ public final class WxaTemplateSceneDefinitions {
 							"会员提醒",
 							desc("会员签到漏签提醒"));
 
-			/** ECX-11314：预售开售通知（微信模板库编号 16235）。发送字段对齐到货通知两字段口径，后续可按模板实参调整。 */
+			/** ECX-11314：预售开售通知（微信模板库 16235「预约发售提醒」：活动时间 time6、商品名称 thing4、温馨提示 thing3）。 */
 			public static final WxaTemplateSceneDefinition PRESALE_START_NOTICE =
 					new WxaTemplateSceneDefinition(
 							"16235",
-							List.of(1, 2),
+							List.of(6, 4, 3),
 							List.of("yykweishop", "appleweishop"),
 							"预售开售通知",
 							"预售开售通知",
 							List.of(
-									row("item_name", "商品名称", "thing1"),
-									row("notice", "温馨提示", "thing2")),
+									row("sale_start_time", "活动时间", "time6"),
+									row("item_name", "商品名称", "thing4"),
+									row("notice", "温馨提示", "thing3")),
 							"会员提醒",
 							desc("预售支付开始时间触发开售通知"));
 
-			/** ECX-11315：预售尾款支付通知（微信模板库编号 16435）。发送字段对齐开售通知两字段口径。 */
+			/** ECX-11315：预售尾款支付通知（微信模板库 16435：订单号/商品/尾款起止时间/温馨提醒）。 */
 			public static final WxaTemplateSceneDefinition PRESALE_TAIL_PAY_NOTICE =
 					new WxaTemplateSceneDefinition(
 							"16435",
-							List.of(1, 2),
+							List.of(1, 2, 3, 4, 5),
 							List.of("yykweishop", "appleweishop"),
 							"预售尾款支付通知",
 							"预售尾款支付通知",
 							List.of(
-									row("item_name", "商品名称", "thing1"),
-									row("notice", "温馨提示", "thing2")),
+									row("order_id", "订单号", "character_string1"),
+									row("item_name", "商品名称", "thing2"),
+									row("tail_start_time", "尾款开始时间", "time3"),
+									row("tail_end_time", "尾款结束时间", "time4"),
+									row("notice", "温馨提醒", "thing5")),
 							"会员提醒",
 							desc("尾款支付开始时间触发尾款通知"));
 

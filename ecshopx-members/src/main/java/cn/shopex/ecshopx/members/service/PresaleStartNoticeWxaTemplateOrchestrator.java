@@ -24,6 +24,9 @@ import cn.shopex.ecshopx.members.service.wxapp.PresaleStartNoticeSubscribeRedisK
 import cn.shopex.ecshopx.wechat.repository.WeappAuthorizerAppidRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +48,9 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 	private static final String TEMPLATE_YYKWEISHOP = "yykweishop";
 	/** 任务备注原文：开售温馨提示：您预约的商品即将发售～～ */
 	static final String NOTICE_TEXT = "您预约的商品即将发售～～";
+	private static final ZoneId SALE_TIME_ZONE = ZoneId.of("Asia/Shanghai");
+	private static final DateTimeFormatter SALE_START_TIME_FORMAT =
+			DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm").withZone(SALE_TIME_ZONE);
 
 	private final PresaleStartNoticeMatchService matchService;
 	private final PresaleStartNoticeScheduleReadPort scheduleReadPort;
@@ -102,6 +108,7 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 			String goodsName = presaleSubscribeGoodsPort.resolveGoodsName(companyId, goodsId, "zh-CN");
 			String displayName = truncateByCodePoints(goodsName, 20);
 			Map<String, Object> dataFields = new LinkedHashMap<>();
+			dataFields.put("sale_start_time", formatSaleStartTime(targetEpochSeconds));
 			dataFields.put("item_name", displayName);
 			dataFields.put("notice", NOTICE_TEXT);
 
@@ -195,6 +202,13 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 			}
 		}
 		return fallbackAppid == null ? "" : fallbackAppid.trim();
+	}
+
+	static String formatSaleStartTime(long targetEpochSeconds) {
+		if (targetEpochSeconds <= 0L) {
+			return "";
+		}
+		return SALE_START_TIME_FORMAT.format(Instant.ofEpochSecond(targetEpochSeconds));
 	}
 
 	private static String truncateByCodePoints(String s, int maxCodePoints) {
