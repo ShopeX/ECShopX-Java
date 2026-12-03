@@ -4,6 +4,7 @@ import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.tool.user.UserProbeTools;
 import cn.shopex.ecshopx.mcp.tool.user.UserWhoamiAuthGate;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
@@ -52,8 +53,12 @@ public class UserMcpServerConfiguration {
 		if (!endpoint.startsWith("/")) {
 			endpoint = "/" + endpoint;
 		}
+		// Cursor sends newer client capability fields (e.g. elicitation.form) that MCP SDK
+		// 0.16 schema classes do not declare; ignore unknowns so initialize can succeed.
+		ObjectMapper mcpJsonMapper = objectMapper.copy()
+				.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 		WebMvcStreamableServerTransportProvider transport = WebMvcStreamableServerTransportProvider.builder()
-				.jsonMapper(new JacksonMcpJsonMapper(objectMapper))
+				.jsonMapper(new JacksonMcpJsonMapper(mcpJsonMapper))
 				.mcpEndpoint(endpoint)
 				.build();
 		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
