@@ -30,6 +30,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveBodyDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallBaseSettingWriteService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallFrontSettingReadService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallTemplateSettingWriteService;
@@ -133,11 +137,132 @@ public class SettingController {
 		merged.put("screen", inner);
 	}
 
+	@Operation(
+			summary = "保存基础设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」→ 真实 401 包装信封 code=401001）。"
+							+ "入参双通道：JSON CT → merged=query+body（body 覆盖）；非 JSON 有 body 仅 body，无 body 仅 query。"
+							+ "**entrance.* 点键折叠进 entrance 对象**（dot 键覆盖对象同名键）。仅消费 4 键（其余忽略）："
+							+ "freight_type（**必填** trim 后 cash/point，空白允许；null/其他 → 422「物流费用必选」）、"
+							+ "proportion（**键必须存在且非 null**否则 422「积分商城汇率设置必填」；空白允许；"
+							+ "**freight_type=point 且非空白须 BigDecimal ≥1**）、rounding_mode（可选透传）、"
+							+ "entrance（mobile_openstatus/pc_openstatus **toString 严格 \"true\" 才 true**，其余键原样保留）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status"
+							+ "（**Long：Redis HSET 返回值——新建 field 1 / 覆盖已有 0**，非布尔）。"
+							+ "副作用：Redis Lua HSET pointsmall_setting field=companyId（4 键 payload）；"
+							+ "序列化失败/HSET null → IllegalStateException 真实 500；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(pointsmall.setting.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pointsmall.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "保存基础设置请求体（freight_type/proportion 必填；entrance 支持点键折叠）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PointsmallSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"freight_type\":\"point\",\"proportion\":\"10\",\"rounding_mode\":\"up\","
+																			+ "\"entrance\":{\"mobile_openstatus\":\"true\",\"pc_openstatus\":\"false\"}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（Long HSET 返回值 0/1）。"
+								+ "业务失败：data.status_code=422（物流费用必选 / 积分商城汇率设置必填）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointsmallSettingSaveSuccessEnvelopeDoc.class,
+													PointsmallSettingSaveBizFailEnvelopeDoc.class,
+													PointsmallSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-new",
+											summary = "首次保存（HSET 新建 field → status=1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":1}}"),
+									@ExampleObject(
+											name = "success-overwrite",
+											summary = "覆盖保存（HSET 已有 field → status=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0}}"),
+									@ExampleObject(
+											name = "fail-freight",
+											summary = "freight_type 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"物流费用必选\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pointsmall.setting.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化失败/HSET null → IllegalStateException 也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pointsmall.setting.save")
 	@PostMapping(value = "/setting", name = "保存基础设置", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
