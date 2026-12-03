@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageCancelActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageCancelBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateBizFailEnvelopeDoc;
@@ -443,10 +446,120 @@ public class PackagePromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "取消组合商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：packageId（**必填正整数**；否则嵌入 422「取消失败」）。"
+							+ "**不校验活动状态（可重复取消）**；但查无/**package_item 关联行缺失**/主表或子行 UPDATE 0 行/重查失败/任何异常 → "
+							+ "**统一 422「取消失败」**（服务 catch-all，**复用 promotions.limit.cancel_failed 文案**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 18 键（id 类字符串化、valid_grade 已解析数组、"
+							+ "end_time=now-1、**package_status 不改动**）。"
+							+ "副作用（@Transactional）：UPDATE 主表 end_time=now-1/updated=now + 逐 package_item 行同值 UPDATE（0 行即失败回滚）；"
+							+ "AFTER_COMMIT ASYNC Redis default 队列 job:138 SalespersonItemsShelvesJob（activityType=package）。DELETE 触发 @ShopLog。"
+							+ "@Activated(promotions.package.cancel) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.package.cancel")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 18 键（end_time=now-1）。"
+								+ "业务失败：data.status_code=422「取消失败」（**所有失败统一文案**）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsPackageCancelSuccessEnvelopeDoc.class,
+													PromotionsPackageCancelBizFailEnvelopeDoc.class,
+													PromotionsPackageCancelActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "取消成功（18 键；id 字符串化、end_time=now-1、status 不变）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"package_id\":\"1\",\"company_id\":\"1\",\""
+																	+ "goods_id\":\"11\",\"main_item_id\":\"101\",\"main_item_price\":9900,\"package_name\":\"口"
+																	+ "罩套装\",\"valid_grade\":[\"1\",\"2\"],\"used_platform\":0,\"free_postage\":true,\"package_"
+																	+ "total_price\":9900,\"start_time\":1765296000,\"end_time\":1764892799,\"package_status\":"
+																	+ "\"AGREE\",\"reason\":\"\",\"created\":1764806400,\"updated\":1764892800,\"source_type\":"
+																	+ "\"admin\",\"source_id\":\"0\"}}"),
+									@ExampleObject(
+											name = "fail-cancel",
+											summary = "id 非法/查无/关联缺失/任何异常（嵌入 422，统一文案）",
+											value = "{\"data\":{\"message\":\"取消失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.package.cancel】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（本端点服务内 catch-all，业务异常均转 422「取消失败」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "packageId", required = true,
+			description = "组合促销 ID（**必填正整数**；空白/非数字/≤0 → 嵌入 422「取消失败」；查无同文案；可重复取消但关联行缺失会失败）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.package.cancel")
 	@DeleteMapping(value = "/cancel/{packageId}", name = "取消组合商品")
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancel(
-			HttpServletRequest request, @PathVariable("packageId") String packageId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("packageId") String packageId) {
 		Locale loc =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		long parsedPackageId;
