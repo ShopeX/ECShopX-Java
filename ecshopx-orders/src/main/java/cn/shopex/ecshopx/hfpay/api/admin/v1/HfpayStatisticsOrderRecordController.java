@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderDetail
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportSuccessDoc;
 import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderExportTypeMismatchDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.admin.v1.doc.OrdersHfpayStatisticsOrderListTypeMismatchDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -97,18 +100,185 @@ public class HfpayStatisticsOrderRecordController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "分账统计列表",
+			operationId = "hfpay.statistics.orderList",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性非 Map/空 → UnauthorizedException「未登录」；"
+							+ "**company_id 必须为 Number 且 >0**（字符串/≤0 → 同 401）；类级 unauthorized=true → 真实 401 包装信封（code=401001）；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封。"
+							+ "入参 9 个 query：start_date/end_date（**必填**，ISO yyyy-MM-dd；缺失/空白 → 422「请选择对应的日期范围」；格式错 → 「日期格式有误」；"
+							+ "Asia/Shanghai 日起止）、distributor_id/page/page_size（**int 绑定，非数字 → 真实 HTTP 400「参数类型错误: {name}」**；"
+							+ "distributor_id 缺省 0=不过滤；page 缺省 1，offset=max(0,(page-1)×page_size)；page_size 缺省 20，无上限，负值 LIMIT 异常 → 500）、"
+							+ "order_id（缺省 \"0\"；空白/\"0\" 不过滤）、app_pay_type（缺省空=不过滤）、profitsharing_status（缺省 \"0\"；空白/\"0\"/非数字不过滤）、"
+							+ "order_status（缺省空=不过滤；识别 pay/refunding/refundsuccess/refundfail 退款分区交集判定，其余值不过滤）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键：total（汇总指标 12 键：6 计数 + 6 元字符串 2 位；"
+							+ "订单笔数/总金额按 order_status 收窄）+ list{total_count, data}（行恒 13 键：SQL 15 列 − 移除 4 键 + refund_fee/app_pay_type_desc；"
+							+ "order_status 重算 pay/refunding/refundsuccess/refundfail；**order_id 保持数值**；create_time 降序）。"
+							+ "**只读**：SELECT orders/trade/distributor/aftersales_refund 聚合 + 逐行退款查询；无 DB 写/异步/第三方；GET 不触发 @ShopLog。"
+							+ "业务失败经 GlobalExceptionHandler（方法级 DINGO_422）→ HTTP 200 嵌入 422；"
+							+ "@Activated(hfpay.statistics.orderList) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；"
+							+ "真实 400（int 绑定）/401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total（12 键指标）/list{total_count,data〔行 13 键〕}。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：请选择对应的日期范围 / 日期格式有误。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersHfpayStatisticsOrderListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersHfpayStatisticsOrderListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "分账统计列表（total 12 键 + 行 13 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":{\"order_count\":1,\"order_total_fee\":\"1.00\","
+															+ "\"order_refund_count\":0,\"order_refund_total_fee\":\"0.00\",\"order_refunding_count\":0,"
+															+ "\"order_refunding_total_fee\":\"0.00\",\"order_profit_sharing_charge\":\"0.01\","
+															+ "\"order_total_charge\":\"0.01\",\"order_refund_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_refund_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_charge\":\"0.00\"},\"list\":{\"total_count\":1,"
+															+ "\"data\":[{\"create_time\":\"2023-11-14 22:13:20\",\"order_id\":202311010001,"
+															+ "\"trade_id\":\"T202311010001\",\"distributor_id\":0,\"profitsharing_status\":1,"
+															+ "\"total_fee\":\"100\",\"charge\":1.00,\"profitsharing_rate\":1.00,"
+															+ "\"distributor_name\":null,\"order_status\":\"pay\",\"app_pay_type\":\"07\","
+															+ "\"refund_fee\":0,\"app_pay_type_desc\":\"微信小程序\"}]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（计数 0、行空数组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total\":{\"order_count\":0,\"order_total_fee\":\"0.00\","
+															+ "\"order_refund_count\":0,\"order_refund_total_fee\":\"0.00\",\"order_refunding_count\":0,"
+															+ "\"order_refunding_total_fee\":\"0.00\",\"order_profit_sharing_charge\":\"0.00\","
+															+ "\"order_total_charge\":\"0.00\",\"order_refund_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_refund_total_charge\":\"0.00\","
+															+ "\"order_un_profit_sharing_charge\":\"0.00\"},\"list\":{\"total_count\":0,\"data\":[]}}}"),
+									@ExampleObject(
+											name = "fail-date-range",
+											summary = "日期范围缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择对应的日期范围\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【hfpay.statistics.orderList】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：distributor_id/page/page_size int 绑定失败（非数字）→ MethodArgumentTypeMismatchException → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: {name}\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersHfpayStatisticsOrderListTypeMismatchDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性非 Map/空、company_id 非 Number 或 ≤0 → UnauthorizedException「未登录」，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；page_size 负值 LIMIT SQL 异常/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "hfpay.statistics.orderList")
 	@GetMapping(value = "/hfpay/statistics/orderList", name = "分账统计列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> orderList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "start_date", required = true,
+					description = "开始日期（**必填**；ISO yyyy-MM-dd；缺失/空白 → 嵌入 422「请选择对应的日期范围」；格式错 → 「日期格式有误」；Asia/Shanghai 日起）",
+					schema = @Schema(type = "string"), example = "2023-11-01")
 			@RequestParam(value = "start_date", required = false) String startDate,
+			@Parameter(in = ParameterIn.QUERY, name = "end_date", required = true,
+					description = "结束日期（**必填**；ISO yyyy-MM-dd；校验同 start_date；Asia/Shanghai 日止 23:59:59）",
+					schema = @Schema(type = "string"), example = "2023-11-30")
 			@RequestParam(value = "end_date", required = false) String endDate,
+			@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+					description = "分销商 ID（int 绑定，缺省 0=不过滤；**非数字 → 真实 HTTP 400「参数类型错误: distributor_id」**）",
+					schema = @Schema(type = "integer"), example = "0")
 			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") int distributorId,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（缺省 \"0\"；空白/\"0\" 不过滤，否则 trim 过滤）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(value = "order_id", required = false, defaultValue = "0") String orderId,
+			@Parameter(in = ParameterIn.QUERY, name = "app_pay_type", required = false,
+					description = "支付类型过滤（缺省空=不过滤；否则 trim 过滤）",
+					schema = @Schema(type = "string"), example = "07")
 			@RequestParam(value = "app_pay_type", required = false, defaultValue = "") String appPayType,
+			@Parameter(in = ParameterIn.QUERY, name = "profitsharing_status", required = false,
+					description = "分账状态过滤（缺省 \"0\"；空白/\"0\"/非数字不过滤；非 0 整数过滤）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(value = "profitsharing_status", required = false, defaultValue = "0") String profitsharingStatusRaw,
+			@Parameter(in = ParameterIn.QUERY, name = "order_status", required = false,
+					description = "订单状态过滤（缺省空=不过滤；识别 pay/refunding/refundsuccess/refundfail 退款分区交集判定，其余值不过滤）",
+					schema = @Schema(type = "string"), example = "pay")
 			@RequestParam(value = "order_status", required = false, defaultValue = "") String orderStatus,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（int 绑定，缺省 1；offset=max(0,(page-1)×page_size)；**非数字 → 真实 HTTP 400「参数类型错误: page」**）",
+					schema = @Schema(type = "integer"), example = "1")
 			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+					description = "每页条数（int 绑定，缺省 20，无上限；负值 LIMIT SQL 异常 → 500；**非数字 → 真实 HTTP 400「参数类型错误: page_size」**）",
+					schema = @Schema(type = "integer"), example = "20")
 			@RequestParam(value = "page_size", required = false, defaultValue = "20") int pageSize) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
