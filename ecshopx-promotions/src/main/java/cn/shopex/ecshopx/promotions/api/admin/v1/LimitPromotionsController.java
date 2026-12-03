@@ -53,6 +53,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveBod
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBodyDoc;
@@ -965,15 +969,145 @@ public class LimitPromotionsController {
 				.body(ApiResult.ok(List.of(true)));
 	}
 
+	@Operation(
+			summary = "更新限购数量",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "入参：path limitId（**必填正整数**；空白/非数字/≤0 → 嵌入 422「未查询到更新数据」；覆盖 body limit_id）"
+							+ "+ body（query 同名键等价合并，body 覆盖 query）：limit_num/item_id/distributor_id 三键必填"
+							+ "（先非空校验各自文案，再 ≥1 整数校验各自文案；**limit_num 无上限**，与导入 1-9999 不同）。"
+							+ "四键（company+distributor+item+limit）查无 / UPDATE 0 行 / 重查消失 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=更新后限购商品行恒 14 键（id 类字符串化；导入行 item_name/pics/spec 恒空、price=0）。"
+							+ "副作用：UPDATE promotions_limit_item SET limit_num/updated=now（四键 WHERE）；无事务注解、无异步任务。PUT 触发 @ShopLog。"
+							+ "@Activated(promotions.limit_item.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit_item.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsLimitItemUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改店铺限购数量为 3",
+															value = "{\"limit_num\":3,\"item_id\":101,\"distributor_id\":5}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 14 键（limit_num/updated 新值）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsLimitItemUpdateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitItemUpdateSuccessEnvelopeDoc.class,
+													PromotionsLimitItemUpdateBizFailEnvelopeDoc.class,
+													PromotionsLimitItemUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（14 键行；导入行名称/图片/规格为空、price=0）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_id\":\"1\",\"distributor_id\":\"5\","
+																	+ "\"item_id\":\"101\",\"item_type\":\"normal\",\"limit_num\":3,\"company_id\":\"1\",\"item"
+																	+ "_name\":\"\",\"pics\":\"\",\"price\":0,\"item_spec_desc\":\"\",\"start_time\":1765296000"
+																	+ ",\"end_time\":1765555200,\"created\":1764892800,\"updated\":1764896400}}"),
+									@ExampleObject(
+											name = "fail-limit-num",
+											summary = "limit_num 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"限购数量不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit-num-invalid",
+											summary = "limit_num ＜1/非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"限购数量格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-item-id",
+											summary = "item_id ＜1/非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品ID必须为大于等于1的整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "四键查无/UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit_item.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "limitId", required = true,
+			description = "限购活动 ID（**必填正整数**；空白/非数字/≤0 → 嵌入 422「未查询到更新数据」；覆盖 body limit_id）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.limit_item.update")
 	@PutMapping(
 			value = "/limit_items/{limitId}",
 			name = "更新限购数量",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateLimitItem(
-			@PathVariable("limitId") String limitId,
-			@FlexibleBody Map<String, Object> body,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("limitId") String limitId,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Locale loc =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
