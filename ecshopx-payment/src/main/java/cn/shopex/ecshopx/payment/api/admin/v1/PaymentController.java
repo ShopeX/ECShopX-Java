@@ -26,10 +26,13 @@ import cn.shopex.ecshopx.common.payment.AdminPaymentSettingListPort;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.dto.PaymentOpenStatusSnapshot;
 import cn.shopex.ecshopx.payment.service.CompanyPaymentOpenStatusReadService;
 import cn.shopex.ecshopx.payment.service.admin.HfpayVersionStatusService;
@@ -134,11 +137,130 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "支付配置列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query distributor_id"
+							+ "（前导数字宽松解析 LeadingNumberParser；null/空白/无前导数字 → 0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 直接为行数组（非 {list,total_count} 信封）**，0-2 元素："
+							+ "adapay 行 3 键（pay_type_code=adapay/pay_channel=wx_lite/pay_type_name=微信支付；条件：adapay is_open 真值〔非 \"0\"/非空白即真〕"
+							+ "+ 开户 step=4；distributor_id=0 平台，>0 须 adapay_member distributor 审核 E 存在）；"
+							+ "wxpay 行 2 键（**仅 adapay 行未加入时**评估：wxpay Redis is_open Boolean true 或字符串 \"true\"）；"
+							+ "hfpay 行 2 键独立追加（hfPaymentSetting is_open 字符串严格 \"true\"；pay_type_name 同为「微信支付」）。"
+							+ "业务失败：hfPaymentSetting 存在但解析失败/空/证书同步失败 → Resource「汇付天下参数未配置」→ HTTP 200 嵌入 422。"
+							+ "副作用：**hfpay 证书文件同步写本地磁盘**（ensureCertificateFilesSynced）+ 只读 Redis/DB；GET 不触发 @ShopLog。"
+							+ "@Activated(trade.payment.setting.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.payment.setting.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 直接为行数组（0-2 元素）。"
+								+ "业务失败：data.status_code=422「汇付天下参数未配置」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PaymentSettingListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													PaymentSettingListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-wxpay-hfpay",
+											summary = "wxpay + hfpay 行（各 2 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"pay_type_code\":\"wxpay\",\"pay_type_name\":\"微信支付\"},"
+															+ "{\"pay_type_code\":\"hfpay\",\"pay_type_name\":\"微信支付\"}]}"),
+									@ExampleObject(
+											name = "success-adapay",
+											summary = "adapay 行（3 键，与 wxpay 互斥）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"pay_type_code\":\"adapay\","
+															+ "\"pay_channel\":\"wx_lite\",\"pay_type_name\":\"微信支付\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无可用支付方式（data []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-hfpay",
+											summary = "汇付配置损坏（嵌入 422）",
+											value = "{\"data\":{\"message\":\"汇付天下参数未配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.payment.setting.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.Parameter(
+			in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（前导数字宽松解析；null/空白/无前导数字 → 0；>0 时 adapay 行须店铺审核 E 存在，wxpay 用店铺级配置）",
+			schema = @Schema(type = "string"), example = "0")
 	@Activated(routeAlias = "trade.payment.setting.list")
 	@GetMapping(value = "/list", name = "支付配置列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getPaymentSettingList(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true) HttpServletRequest request,
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true)
+					@RequestParam(value = "distributor_id", required = false) String distributorIdParam) {
 		long companyId = paymentSettingInputResolver.requireCompanyId(request);
 		long distributorId = paymentSettingInputResolver.parseDistributorIdForPaymentList(distributorIdParam);
 		List<Map<String, Object>> data =
