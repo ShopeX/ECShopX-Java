@@ -28,10 +28,26 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDetailService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminListService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminReplyService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-交易评价", description = "评价列表/详情/回复/删除（orders trade rate）")
 @RestController("ordersAdminV1TradeRate")
 @RequestMapping("/api/v1/trade")
 public class TradeRateController {
@@ -121,6 +138,140 @@ public class TradeRateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "评价详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 path rate_id（trim；空白 → Resource「参数缺失」；"
+							+ "非数字 → BadRequest「参数格式错误」；**方法级 DINGO_400 被 OrdersAdminV1ExceptionAdvice 抢先接管，两者均 HTTP 200 + data.status_code=422**）。"
+							+ "查询 rate_id+company_id，查无 → Resource「评价不存在或无权限」（200 嵌入 422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 rateInfo（20 键；rate_pic 逗号拆分数组；"
+							+ "is_reply/disabled/anonymous 布尔化；username 查无「匿名」）/itemInfo（恒单元素数组：order_type=pointsmall → "
+							+ "pointsmall_items 原始行 58 列 + total_fee/total_point = 60 键；否则 items 原始行 84 列 + total_fee = 85 键；"
+							+ "**SELECT * resultType=map 键保持 snake_case**；item_id null/查无 → 空行仅覆盖键 null）/userReply（buyer 追评 created ASC LIMIT 100，"
+							+ "每行 12 键）+ 条件 replyInfo（is_reply=true 且 seller 回复查有，12 键含 operator_name）。"
+							+ "副作用：**无**（只读 + 会员/操作员/订单行 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(traderate.details.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "traderate.details.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 + 条件 replyInfo。"
+								+ "业务失败：data.status_code=422（评价不存在或无权限 / 参数缺失 / 参数格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersTradeRateDetailSuccessEnvelopeDoc.class,
+													OrdersTradeRateDetailBizFailEnvelopeDoc.class,
+													OrdersTradeRateDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "评价详情（普通商品行 85 键 + seller 回复 + 买家追评）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rateInfo\":{\"rate_id\":1,\"company_id\":1,\"item_id\":1,\"goods"
+																				+ "_id\":1,\"order_id\":\"202311010001\",\"user_id\":1,\"rate_pic_num\":1,\"content\":\"很好\",\"content_len\":2,\""
+																				+ "created\":1700000000,\"updated\":1700000000,\"unionid\":\"\",\"item_spec_desc\":\"红色 L\",\"order_type\":\"norm"
+																				+ "al\",\"rate_pic\":[\"https://example.com/r.jpg\"],\"is_reply\":true,\"disabled\":false,\"anonymous\":false,\"s"
+																				+ "tar\":5,\"username\":\"示例会员\"},\"itemInfo\":[{\"item_id\":1,\"item_type\":\"normal\",\"item_category\":\"\",\""
+																				+ "consume_type\":\"\",\"item_name\":\"示例商品\",\"item_bn\":\"BN001\",\"barcode\":\"\",\"brief\":\"\",\"company_id"
+																				+ "\":1,\"price\":9900,\"cost_price\":0,\"item_unit\":\"\",\"special_type\":\"\",\"item_address_province\":\"\","
+																				+ "\"item_address_city\":\"\",\"regions_id\":\"\",\"regions\":\"\",\"store\":100,\"sales\":10,\"rebate_conf\":\""
+																				+ "\",\"rebate\":0,\"rebate_type\":\"\",\"approve_status\":\"onsale\",\"audit_status\":\"\",\"audit_reason\":\"\""
+																				+ ",\"market_price\":9900,\"goods_function\":\"\",\"goods_series\":\"\",\"goods_color\":\"\",\"goods_brand\":\"\""
+																				+ ",\"is_default\":false,\"default_item_id\":0,\"goods_id\":1,\"nospec\":\"\",\"weight\":0.0,\"sort\":0,\"is_epid"
+																				+ "emic\":0,\"templates_id\":0,\"pics\":\"[\\\"https://example.com/p.jpg\\\"]\",\"other_product_materials\":\"\","
+																				+ "\"pics_create_qrcode\":\"\",\"video_type\":\"\",\"videos\":\"\",\"video_pic_url\":\"\",\"intro\":\"\",\"purcha"
+																				+ "se_agreement\":\"\",\"is_show_specimg\":false,\"enable_agreement\":false,\"date_type\":\"\",\"begin_date\":0,"
+																				+ "\"end_date\":0,\"fixed_term\":0,\"brand_logo\":\"\",\"is_point\":false,\"point\":100,\"distributor_id\":0,\"vo"
+																				+ "lume\":0.0,\"item_source\":\"\",\"brand_id\":0,\"tax_rate\":0,\"crossborder_tax_rate\":\"\",\"profit_type\":0,"
+																				+ "\"origincountry_id\":0,\"taxstrategy_id\":0,\"taxation_num\":0,\"profit_fee\":0,\"type\":0,\"is_profit\":false"
+																				+ ",\"is_medicine\":0,\"is_prescription\":0,\"created\":1700000000,\"updated\":1700000000,\"is_gift\":false,\"is_"
+																				+ "package\":false,\"tdk_content\":\"\",\"supplier_id\":0,\"supplier_item_id\":0,\"is_market\":0,\"goods_bn\":\""
+																				+ "\",\"supplier_goods_bn\":\"\",\"audit_date\":0,\"start_num\":0,\"delivery_time\":0,\"is_taobao\":0,\"total_fee"
+																				+ "\":9900}],\"replyInfo\":{\"reply_id\":1,\"rate_id\":1,\"company_id\":1,\"user_id\":0,\"operator_id\":1,\"conte"
+																				+ "nt\":\"感谢支持\",\"content_len\":4,\"role\":\"seller\",\"created\":1700000000,\"updated\":1700000000,\"unionid\":"
+																				+ "\"\",\"operator_name\":\"admin\"},\"userReply\":[{\"reply_id\":2,\"rate_id\":1,\"company_id\":1,\"user_id\":1,"
+																				+ "\"operator_id\":0,\"content\":\"用了几天不错\",\"content_len\":7,\"role\":\"buyer\",\"created\":1700003600,\"updated"
+																				+ "\":1700003600,\"unionid\":\"\",\"username\":\"示例会员\"}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "评价查无/公司不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评价不存在或无权限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bad-rate-id",
+											summary = "rate_id 非数字（DINGO_400 被 Advice 覆盖，仍嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【traderate.details.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "rate_id", required = true,
+			description = "评价 ID（trim；空白 → 嵌入 422「参数缺失」；非数字 → 嵌入 422「参数格式错误」；查无/公司不符 → 嵌入 422「评价不存在或无权限」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "traderate.details.get")
 	@GetMapping(value = "/{rate_id}/rate", name = "评价详情")
 	@DingoResponse(
@@ -129,7 +280,8 @@ public class TradeRateController {
 			unauthorized = true,
 			notFound = true)
 	public ApiResult<Map<String, Object>> getTradeRateInfo(
-			HttpServletRequest request, @PathVariable("rate_id") String rateId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
 		String trimmed = EspierAdminJwtControllerSupport.optionalTrimmedString(rateId);
 		if (rateId != null && trimmed == null) {
 			throw new ResourceException("参数缺失");
