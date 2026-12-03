@@ -106,6 +106,9 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 			String fallbackAppid =
 					weappAuthorizerAppidRepository.findAuthorizerAppid(companyId, TEMPLATE_YYKWEISHOP).orElse("");
 			String goodsName = presaleSubscribeGoodsPort.resolveGoodsName(companyId, goodsId, "zh-CN");
+			if (!StringUtils.hasText(goodsName)) {
+				goodsName = "预售商品";
+			}
 			String displayName = truncateByCodePoints(goodsName, 20);
 			Map<String, Object> dataFields = new LinkedHashMap<>();
 			dataFields.put("sale_start_time", formatSaleStartTime(targetEpochSeconds));

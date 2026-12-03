@@ -155,6 +155,9 @@ public class WxaTemplateMsgActivityRemindSendService {
 			@SuppressWarnings("unchecked")
 			Map<String, Object> dataRoot =
 					(Map<String, Object>) wxopenTemplatePayload.get("data");
+			if ("presaleStartNotice".equals(scenesName) && dataRoot != null) {
+				normalizePresaleStartNoticeData(dataRoot);
+			}
 			Map<String, Map<String, String>> subscribeData = buildSubscribeData(contentRows, dataRoot);
 
 			String pageBase = resolvePagePath(scenesName);
@@ -246,6 +249,13 @@ public class WxaTemplateMsgActivityRemindSendService {
 	}
 
 	private List<Map<String, String>> resolveContentRows(WxaNoticeTemplate notice, String scenesName) {
+		// 16235 固定 time6/thing4/thing3；库内旧 content（thing1/thing2）会导致 47003
+		if ("presaleStartNotice".equals(scenesName)) {
+			return contentRowsFromSceneDefinition(scenesName);
+		}
+		if ("presaleTailPayNotice".equals(scenesName)) {
+			return contentRowsFromSceneDefinition(scenesName);
+		}
 		List<Map<String, String>> parsed = parseContentRows(notice.getContent());
 		if (!parsed.isEmpty() && rowLooksModern(parsed)) {
 			return parsed;
@@ -259,6 +269,52 @@ public class WxaTemplateMsgActivityRemindSendService {
 			fallback.add(Map.copyOf(row));
 		}
 		return fallback;
+	}
+
+	private static List<Map<String, String>> contentRowsFromSceneDefinition(String scenesName) {
+		Optional<WxaTemplateSceneDefinition> def = WxaTemplateSceneDefinitions.findByScenesName(scenesName);
+		if (def.isEmpty()) {
+			return List.of();
+		}
+		List<Map<String, String>> out = new ArrayList<>();
+		for (Map<String, String> row : def.get().getValueAsMaps()) {
+			out.add(Map.copyOf(row));
+		}
+		return out;
+	}
+
+	/** 补齐发模板所需 data 键；商品名为空时 thing 类关键词不能传空串。 */
+	private static void normalizePresaleStartNoticeData(Map<String, Object> data) {
+		String item = stringVal(data.get("item_name"));
+		if (!StringUtils.hasText(item)) {
+			item = coalesceNonBlank(data, "goods_name", "title", "name");
+			if (StringUtils.hasText(item)) {
+				data.put("item_name", item);
+			}
+		}
+		if (!StringUtils.hasText(stringVal(data.get("item_name")))) {
+			data.put("item_name", "预售商品");
+		}
+		if (!StringUtils.hasText(stringVal(data.get("notice")))) {
+			data.put("notice", "您预约的商品即将发售");
+		}
+		String saleStart = stringVal(data.get("sale_start_time"));
+		if (!StringUtils.hasText(saleStart)) {
+			saleStart = coalesceNonBlank(data, "date", "activity_start_time");
+			if (StringUtils.hasText(saleStart)) {
+				data.put("sale_start_time", saleStart);
+			}
+		}
+	}
+
+	private static String coalesceNonBlank(Map<String, Object> data, String... keys) {
+		for (String key : keys) {
+			String v = stringVal(data.get(key));
+			if (StringUtils.hasText(v)) {
+				return v;
+			}
+		}
+		return "";
 	}
 
 	private static boolean rowLooksModern(List<Map<String, String>> rows) {
