@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveActiva
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveBodyDoc;
 import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallTemplateSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.admin.v1.doc.PointsmallTemplateSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallBaseSettingWriteService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallFrontSettingReadService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallTemplateSettingWriteService;
@@ -431,9 +433,112 @@ public class SettingController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "获取模板设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」→ 真实 401 包装信封 code=401001）。"
+							+ "**无 query/body 入参**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data = 缺省模板 + Redis pointsmall_template_setting hash"
+							+ "（field=companyId）JSON putAll 覆盖：pc_banner（缺省 3 个官方 CDN 图 URL 数组）/screen"
+							+ "（缺省 brand_openstatus true/cat_openstatus true/point_openstatus false/point_section []；"
+							+ "保存端 3 开关严格 \"true\" 归一 Boolean、point_section 归一二元组数组）；Redis 覆盖可含额外键（不列契约）。"
+							+ "副作用：**无**（Redis 读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(pointsmall.template.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pointsmall.template.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 模板设置（pc_banner + screen 4 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointsmallTemplateSettingGetSuccessEnvelopeDoc.class,
+													PointsmallTemplateSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（缺省模板，banner 节选 1 个）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pc_banner\":[\"https://b-img-cdn.yuanyuanke.cn/image/21/2021/03/05/f9d2d5928c7c9ec97f4b1e2a473f44078PjR2ONSsqs5xTza01jT53e437T35ILB\"],"
+															+ "\"screen\":{\"brand_openstatus\":true,\"cat_openstatus\":true,"
+															+ "\"point_openstatus\":false,\"point_section\":[]}}}"),
+									@ExampleObject(
+											name = "success-saved",
+											summary = "已保存（积分栏目开启 + 区间）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pc_banner\":[],"
+															+ "\"screen\":{\"brand_openstatus\":false,\"cat_openstatus\":true,"
+															+ "\"point_openstatus\":true,\"point_section\":[[0,100]]}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pointsmall.template.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pointsmall.template.setting.get")
 	@GetMapping(value = "/template/setting", name = "获取模板设置", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getTemplateSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTemplateSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
