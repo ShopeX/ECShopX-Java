@@ -27,9 +27,15 @@ import cn.shopex.ecshopx.common.crypto.SensitiveFieldEncryptor;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.port.MerchantPaymentTradeQueryPort;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.members.domain.Members;
 import cn.shopex.ecshopx.members.mapper.MembersMapper;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageCountReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageListReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeCashWithdrawalListReadService;
@@ -41,6 +47,15 @@ import cn.shopex.ecshopx.popularize.service.PopularizeTaskBrokerageCountListQuer
 import cn.shopex.ecshopx.popularize.service.PopularizeTaskBrokerageLogsListReadService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,6 +71,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-推广佣金", description = "佣金统计/记录/提现列表/提现处理（popularize brokerage）")
 @RestController("popularizeBrokerageAdminV1")
 @RequestMapping("/api/v1")
 public class BrokerageController {
@@ -209,12 +225,117 @@ public class BrokerageController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = false,
 			notFound = false)
+	@Operation(
+			summary = "获取佣金统计",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "方法内直接 Long.parseLong(jwt.company_id)（拦截器已保证存在；异常兜底 500）。入参仅 query："
+							+ "user_id（可选；非空白须 ^\\\\d+$ 否则 BadRequest「user_id 格式错误」；>0 → 单推广员统计，否则公司 SUM）、"
+							+ "distributor_id（可选缺省 \"0\"；非空白须 ^\\\\d+$ 否则「distributor_id 格式错误」；**仅格式校验，不参与过滤**）。"
+							+ "**方法级 DINGO_400 → 参数失败 HTTP 200 + data.status_code=400**（非 422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键：7 个 Long 统计"
+							+ "（payedRebate/itemTotalPrice/cashWithdrawalRebate/noCloseRebate/rebateTotal/freezeCashWithdrawalRebate/pointTotal，查无全 0）"
+							+ "+ countDataShop（恒 3 键 rebate_sum_noclose/price_sum/rebate_sum，复制自同级统计）。"
+							+ "副作用：**无**（只读 promoter_brokerage_statistics）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.brokerage.count) 失败 → **DINGO_FIXED 固定 HTTP 200 + data.status_code=422（无 code 键）**。",
+			operationId = "popularize.brokerage.count")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键统计。"
+								+ "参数失败：data.status_code=400（user_id/distributor_id 格式错误）。"
+								+ "@Activated 失败：DINGO_FIXED data.status_code=422（无 code）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeBrokerageCountSuccessEnvelopeDoc.class,
+													PopularizeBrokerageCountBizFailEnvelopeDoc.class,
+													PopularizeBrokerageCountActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "佣金统计（8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"payedRebate\":1000,\"itemTotalPrice\":99000,"
+															+ "\"cashWithdrawalRebate\":500,\"noCloseRebate\":300,\"rebateTotal\":1800,"
+															+ "\"freezeCashWithdrawalRebate\":200,\"pointTotal\":0,"
+															+ "\"countDataShop\":{\"rebate_sum_noclose\":300,\"price_sum\":99000,\"rebate_sum\":1800}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无（全 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"payedRebate\":0,\"itemTotalPrice\":0,"
+															+ "\"cashWithdrawalRebate\":0,\"noCloseRebate\":0,\"rebateTotal\":0,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"pointTotal\":0,"
+															+ "\"countDataShop\":{\"rebate_sum_noclose\":0,\"price_sum\":0,\"rebate_sum\":0}}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "user_id 非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"user_id 格式错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 失败（DINGO_FIXED 422 无 code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.brokerage.count】\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）。方法级 unauthorized=false 且方法不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "推广员用户 ID（可选；非空白须纯数字否则嵌入 400「user_id 格式错误」；>0 单推广员统计，否则公司 SUM）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（可选缺省 0；非空白须纯数字否则嵌入 400「distributor_id 格式错误」；**仅格式校验不参与过滤**）",
+			schema = @Schema(type = "string", defaultValue = "0"), example = "0")
 	@Activated(routeAlias = "popularize.brokerage.count")
 	@GetMapping(value = "/popularize/brokerage/count", name = "获取佣金统计")
 	public ResponseEntity<?> brokerageCount(
-			@RequestParam(value = "user_id", required = false) String userId,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorId,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userId,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		long companyId = Long.parseLong(String.valueOf(jwt.get("company_id")).trim());
