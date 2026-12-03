@@ -24,6 +24,13 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorCompanyActivation;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorLogsWrite;
@@ -37,6 +44,14 @@ import cn.shopex.ecshopx.merchant.service.MerchantTypeUpdateService;
 import cn.shopex.ecshopx.merchant.service.MerchantTypeVisibleListQueryService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -62,6 +77,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
+@Tag(name = "管理端-商户设置", description = "商户入驻基础设置/商户类型管理/可见类型列表（merchant setting）")
 @RestController("merchantAdminV1MerchantSetting")
 @RequestMapping("/api/v1/merchant")
 public class MerchantSettingController {
@@ -111,9 +127,117 @@ public class MerchantSettingController {
 		this.merchantTypeVisibleListQueryService = merchantTypeVisibleListQueryService;
 	}
 
+	@Operation(
+			summary = "获取基础设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**。"
+							+ "**无任何请求参数**（query/body 均不读取；company_id 取 Operator JWT）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 5 键 status（布尔）/display_on_pc（**字符串** \"true\"/\"false\"）/"
+							+ "settled_type（字符串数组 enterprise/soletrader）/content（字符串）/h5url（商户 H5 登录页地址）。"
+							+ "数据源：Redis settlementAgreement:{companyId}（缺失/解码失败回退缺省 false/\"false\"/[]/\"\"）+ "
+							+ "h5url=https://{companys.h5_domain 非空白 ? h5_domain : m+companyId+H5 域名后缀}/subpages/merchant/login。"
+							+ "副作用：**无**（只读 Redis + 可能的 companys SELECT，不写库、不调第三方）。"
+							+ "@Activated(merchant.basesetting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.basesetting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键 status/display_on_pc/settled_type/content/h5url。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantBaseSettingGetSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantBaseSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "获取成功（data 5 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"display_on_pc\":\"true\","
+															+ "\"settled_type\":[\"enterprise\",\"soletrader\"],\"content\":\"欢迎入驻本协议…\","
+															+ "\"h5url\":\"https://m1.example.com/subpages/merchant/login\"}}"),
+									@ExampleObject(
+											name = "success-defaults",
+											summary = "未保存过设置（Redis 缺省）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"display_on_pc\":\"false\","
+															+ "\"settled_type\":[],\"content\":\"\",\"h5url\":\"https://m1.example.com/subpages/merchant/login\"}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.basesetting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；如 JWT company_id 非数字 NumberFormatException、Redis 连接异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "merchant.basesetting.get")
 	@GetMapping(value = "/basesetting", name = "获取基础设置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getBase(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getBase(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireOperatorCompanyId(request);
 		shopOperatorCompanyActivation.assertShopOperatorCompanyActive(companyId);
 		Map<String, Object> data = merchantBaseSettingQueryService.getBaseSetting(companyId);
