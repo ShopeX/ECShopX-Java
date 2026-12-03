@@ -35,6 +35,21 @@ import cn.shopex.ecshopx.promotions.service.PromotionGroupsActivityListService;
 import cn.shopex.ecshopx.promotions.service.PromotionGroupsActivityUpdateService;
 import cn.shopex.ecshopx.promotions.service.PromotionGroupsTeamInfoService;
 import cn.shopex.ecshopx.promotions.service.PromotionGroupsTeamListService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteBizFailEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -58,6 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-拼团", description = "拼团活动列表/详情/创建/更新/结束/删除与拼团数据（promotions groups）")
 @RestController("promotionsAdminV1PromotionGroupsActivity")
 @RequestMapping("/api/v1/promotions/groups")
 public class PromotionGroupsActivityController {
@@ -265,10 +281,114 @@ public class PromotionGroupsActivityController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "删除拼团",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：groupId（空白/非数字 → 嵌入 422「未查询到更新数据」，本地化；**无独立格式错误文案**）。"
+							+ "id+company 查无 / UPDATE 0 行 → 同文案嵌入 422。"
+							+ "**成功为 HTTP 200 空响应体（ResponseEntity<Void>，Content-Type: application/json，无 ApiResult 信封、无 data）**。"
+							+ "副作用（@Transactional）：**软删除** disabled=true、updated=now（非物理删除）；"
+							+ "DELETE promotions_items_tag（promotion_id+company+tag_type=single_group）；"
+							+ "DELETE promotion_groups_rel_goods 关联行 + Redis DEL group_item_store:{actId}:{itemId}（逐 SKU）与 group_item_store:{actId}（legacy）；"
+							+ "事务提交后 ASYNC Redis default 队列入队 job:138 SalespersonItemsShelvesJob（activityType=group，分销员商品上下架）。"
+							+ "DELETE 触发 @ShopLog 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.groups.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.groups.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：空响应体（无 JSON、无信封）**。"
+								+ "业务失败：JSON {\"data\":{message,status_code:422}}（无 code 键；groupId 空白/非数字/查无/UPDATE 0 行 →「未查询到更新数据」）。"
+								+ "@Activated 失败：{\"data\":{message,status_code:500,code}}（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGroupsDeleteBizFailEnvelopeDoc.class,
+													PromotionsGroupsDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "删除成功（HTTP 200，**空响应体**，无任何 JSON）",
+											value = ""),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "groupId 非法/查无（嵌入 422，无 code 键）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.groups.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "groupId", required = true,
+			description = "拼团活动 ID（数字字符串；空白/非数字 → 嵌入 422「未查询到更新数据」，与查无同文案）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.groups.delete")
 	@DeleteMapping(value = "/{groupId}", name = "删除拼团")
 	public ResponseEntity<Void> deletePromotionGroupsActivity(
-			HttpServletRequest request, @PathVariable("groupId") String groupId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("groupId") String groupId) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		promotionGroupsActivityDeleteService.deletePromotionGroupsActivity(companyId, groupId);
 		return ResponseEntity.status(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON).build();
