@@ -25,11 +25,27 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.ActiveArticlesService;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityListService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -55,6 +71,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-自动化营销与活动文章", description = "自动化营销活动/活动文章/直播回放（promotions activity & article）")
 @RestController("promotionsAdminV1ActivityPromotions")
 @RequestMapping("/api/v1/promotions")
 public class ActivityPromotionsController {
@@ -187,10 +204,127 @@ public class ActivityPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "活动文章保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map **required=true**（空 body → 422「请求体不能为空」）；**query 首个非空白值先取，body 同名键覆盖**；company_id 由 JWT 强制覆盖。"
+							+ "校验（文案按请求 Locale 本地化，缺省中文）：article_title 必填 ≤200 码点；article_content/article_cover/directional_url trim 非空白必填；"
+							+ "is_show 缺省 1（非 0 → true）、sort 缺省 0，非数字 → 422「排序格式不正确」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 success（Boolean true）。"
+							+ "副作用：INSERT promotions_active_articles（created/updated=now；影响 ≠1 行 → 422「活动文章保存失败」）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.article.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.article.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "活动文章请求体（4 必填 + subtitle/is_show/sort；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsActiveArticleSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"article_title\":\"双12活动攻略\",\"article_content\":\"<p>活动详情</p>\","
+																	+ "\"article_cover\":\"https://example.com/cover.png\","
+																	+ "\"directional_url\":\"https://example.com/act\",\"is_show\":1,\"sort\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 success=true。"
+								+ "业务失败：data.status_code=422（请求体不能为空 / 标题・内容・封面・跳转链接必填文案 / 排序格式不正确 / 活动文章保存失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsActiveArticleSaveSuccessEnvelopeDoc.class,
+													PromotionsActiveArticleSaveBizFailEnvelopeDoc.class,
+													PromotionsActiveArticleSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data success=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "标题缺失/超长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"文章标题必填，且最大长度不超过200个汉字\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-sort",
+											summary = "is_show/sort 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"排序格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.article.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.article.save")
 	@PostMapping(value = "/activearticle", name = "活动文章保存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveActiveArticle(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
