@@ -25,11 +25,28 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSellerCreateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSellerCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminCreateService;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminDetailService;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminListService;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminUpdateService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-发票销售方", description = "发票销售方列表/详情/新增/修改（orders admin invoice-seller）")
 @RestController("ordersAdminV1InvoiceSeller")
 @RequestMapping("/api/v1/order/invoice-seller")
 public class InvoiceSellerController {
@@ -102,9 +120,162 @@ public class InvoiceSellerController {
 		return ApiResult.ok(invoiceSellerAdminDetailService.getSellerDetail(id));
 	}
 
+	@Operation(
+			summary = "新增销售方",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）；"
+							+ "company_id 由 JWT 覆写。请求 9 用户键：6 键必填非空（不 trim 原值存储）——seller_company_name（缺失/null/空串 → 嵌入 422「销售方名称不能为空」）、"
+							+ "seller_tax_no（「销售方税号不能为空」；全局唯一〔findOneBySellerTaxNo 现实现无 company 过滤〕已存在 → 422「销售方税号已存在」）、"
+							+ "seller_bank_name（「销售方开户行不能为空」）、seller_bank_account（「销售方银行账号不能为空」）、"
+							+ "seller_phone（「销售方电话不能为空」）、seller_address（「销售方地址不能为空」）；"
+							+ "3 键可选——seller_name 开票人/payee 收款人/reviewer 复核人（缺失/null/空串 → 空串存储）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 13 键新建行视图（id/company_id 数字；created_at/updated_at 本次写入 Unix 秒）。"
+							+ "副作用（@Transactional）：INSERT invoice_seller（id null/≤0 → 422「创建失败」）；无异步/第三方；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.invoice.seller.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "新增销售方请求体（6 键必填 + 3 键可选，可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 6 必填键齐全）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoiceSellerCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"seller_company_name\":\"示例科技有限公司\",\"seller_tax_no\":\"91310000MA1FL0000X\","
+																	+ "\"seller_bank_name\":\"示例银行上海分行\",\"seller_bank_account\":\"6222000000000000\","
+																	+ "\"seller_phone\":\"021-00000000\",\"seller_address\":\"上海市示例路 1 号\","
+																	+ "\"seller_name\":\"张三\",\"payee\":\"李四\",\"reviewer\":\"王五\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 13 键新建行视图。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：销售方名称不能为空 / 销售方税号不能为空 /"
+								+ " 销售方开户行不能为空 / 销售方银行账号不能为空 / 销售方电话不能为空 / 销售方地址不能为空 /"
+								+ " 销售方税号已存在 / 创建失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceSellerCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 13 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"seller_name\":\"张三\","
+															+ "\"payee\":\"李四\",\"reviewer\":\"王五\",\"seller_company_name\":\"示例科技有限公司\","
+															+ "\"seller_tax_no\":\"91310000MA1FL0000X\",\"seller_bank_name\":\"示例银行上海分行\","
+															+ "\"seller_bank_account\":\"6222000000000000\",\"seller_phone\":\"021-00000000\","
+															+ "\"seller_address\":\"上海市示例路 1 号\",\"created_at\":1700000000,\"updated_at\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "销售方名称缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"销售方名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-taxno-exists",
+											summary = "税号全局已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"销售方税号已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-create",
+											summary = "插入后无有效 ID（嵌入 422）",
+											value = "{\"data\":{\"message\":\"创建失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "seller_company_name", required = false,
+				description = "销售方名称（query/form 通道；业务必填非空，JSON body 同名键优先覆盖；缺失/null/空串 → 嵌入 422「销售方名称不能为空」）",
+				schema = @Schema(type = "string"), example = "示例科技有限公司"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_tax_no", required = false,
+				description = "销售方税号（query/form 通道；业务必填非空，全局唯一；缺失/null/空串 → 嵌入 422「销售方税号不能为空」；已存在 → 422「销售方税号已存在」）",
+				schema = @Schema(type = "string"), example = "91310000MA1FL0000X"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_bank_name", required = false,
+				description = "销售方开户行（query/form 通道；业务必填非空；缺失/null/空串 → 嵌入 422「销售方开户行不能为空」）",
+				schema = @Schema(type = "string"), example = "示例银行上海分行"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_bank_account", required = false,
+				description = "销售方银行账号（query/form 通道；业务必填非空；缺失/null/空串 → 嵌入 422「销售方银行账号不能为空」）",
+				schema = @Schema(type = "string"), example = "6222000000000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_phone", required = false,
+				description = "销售方电话（query/form 通道；业务必填非空；缺失/null/空串 → 嵌入 422「销售方电话不能为空」）",
+				schema = @Schema(type = "string"), example = "021-00000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_address", required = false,
+				description = "销售方地址（query/form 通道；业务必填非空；缺失/null/空串 → 嵌入 422「销售方地址不能为空」）",
+				schema = @Schema(type = "string"), example = "上海市示例路 1 号"),
+		@Parameter(in = ParameterIn.QUERY, name = "seller_name", required = false,
+				description = "开票人（query/form 通道；可选，缺失/null/空串 → 空串存储）",
+				schema = @Schema(type = "string"), example = "张三"),
+		@Parameter(in = ParameterIn.QUERY, name = "payee", required = false,
+				description = "收款人（query/form 通道；可选，缺失/null/空串 → 空串存储）",
+				schema = @Schema(type = "string"), example = "李四"),
+		@Parameter(in = ParameterIn.QUERY, name = "reviewer", required = false,
+				description = "复核人（query/form 通道；可选，缺失/null/空串 → 空串存储）",
+				schema = @Schema(type = "string"), example = "王五")
+	})
 	@PostMapping(value = "/create", name = "新增销售方", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> createSeller(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> createSeller(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
