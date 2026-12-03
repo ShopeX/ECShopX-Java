@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeRateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminDetailService;
 import cn.shopex.ecshopx.orders.service.admin.TradeRateAdminListService;
@@ -88,9 +90,138 @@ public class TradeRateController {
 		this.tradeRateAdminDeleteService = tradeRateAdminDeleteService;
 	}
 
+	@Operation(
+			summary = "评价列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query（GET 不读 body）。"
+							+ "过滤：company_id + order_id 精确（trim）+ item_id（parseLong，非法忽略）+ order_type 精确"
+							+ "+ rate_status（**键存在且非空白才生效，字符串原样 eq is_reply**，如 true/false/1/0）"
+							+ "+ time_start_begin/time_start_end（parseInt → created ≥/≤；**begin 非法/缺失则整组忽略**）。"
+							+ "产品模式 platform（companys.menu_type 映射，缺省 platform）且 JWT distributor_id 可解析 → JOIN 订单表限定店铺"
+							+ "并追加行键 distributor_id；否则 Simple 查询无该键。"
+							+ "分页：page 缺省 1（<1 归 1）；pageSize 缺省 20（**parseInt 原样，无 <1 归一、无上限**）；排序 created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）/list"
+							+ "（行 19 基础键 + 条件 distributor_id + username〔查无「匿名」〕+ item_name〔请求 order_type=pointsmall 选积分商品表；"
+							+ "查无空串〕；rate_pic 存储字符串原样**不拆分数组**；is_reply/disabled/anonymous 布尔化，见 OrdersTradeRateListRow）。"
+							+ "副作用：**无**（只读 + 会员/商品名 lookup）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径（过滤全宽松）。"
+							+ "@Activated(traderate.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "traderate.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 21/22 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersTradeRateListSuccessEnvelopeDoc.class,
+													OrdersTradeRateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "评价列表（Simple 查询 21 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"rate_id\":1,"
+															+ "\"company_id\":1,\"item_id\":1,\"goods_id\":1,\"order_id\":\"202311010001\",\"user_id\":1,"
+															+ "\"rate_pic\":\"https://example.com/r.jpg\",\"rate_pic_num\":1,\"content\":\"很好\","
+															+ "\"content_len\":2,\"is_reply\":false,\"disabled\":false,\"anonymous\":false,\"star\":5,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"unionid\":\"\",\"item_spec_desc\":\"红色 L\","
+															+ "\"order_type\":\"normal\",\"username\":\"示例会员\",\"item_name\":\"示例商品\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无评价（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【traderate.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（含 pageSize 负数 LIMIT）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；<1 归 1；非法归缺省；无上限）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；**parseInt 原样，无 <1 归一、无上限**；0 → 空页，负数 → SQL 错误 500）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号（trim → order_id 精确）", schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "item_id", required = false,
+			description = "商品 ID（parseLong 成功才精确匹配；非法忽略）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "order_type", required = false,
+			description = "订单类型（trim 精确匹配，如 normal/pointsmall；**并决定 item_name 查积分商品表还是 items 表**）",
+			schema = @Schema(type = "string"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "rate_status", required = false,
+			description = "回复状态（**键存在且非空白才生效；字符串原样 eq is_reply**，如 true/false/1/0）",
+			schema = @Schema(type = "string"), example = "false")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "创建时间起（Unix 秒；parseInt → created ≥ 值；非法/缺失则整组时间过滤忽略）",
+			schema = @Schema(type = "string"), example = "1698768000")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "创建时间止（Unix 秒；仅 time_start_begin 有效时生效；created ≤ 值；非法忽略）",
+			schema = @Schema(type = "string"), example = "1701360000")
 	@Activated(routeAlias = "traderate.list.get")
 	@GetMapping(value = "/rate", name = "评价列表")
-	public ApiResult<Map<String, Object>> getTradeRateList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getTradeRateList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
