@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentBizFailEnvelopeDo
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentBodyDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentForbiddenEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberPointCountIndexActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberPointCountIndexSuccessDoc;
 import cn.shopex.ecshopx.point.service.PointMemberListService;
@@ -90,18 +92,171 @@ public class PointMemberController {
 		this.pointMemberLogExportOrchestratorService = pointMemberLogExportOrchestratorService;
 	}
 
+	@Operation(
+			summary = "用户积分列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query。"
+							+ "过滤：company_id + 会员维度（mobile 精确/username 精确/name 模糊 → **user_id 集合交集**，交集空 → 空结果；"
+							+ "无维度过滤且 user_id>0 → 单会员）+ date_begin≠0 → created ≥ 值"
+							+ "（**date_end 缺失 → 1=0 恒空列表**；有值 → created ≤）。排序 created DESC。"
+							+ "page/pageSize 框架 int 绑定（缺省 1/20；**非数字 → 框架真实 400**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）/list；"
+							+ "**行双分支异构（各恒 20 键）**：达摩 CRM 积分集成开启 → DM 行（第三方逐会员分页合并，"
+							+ "total_count=Σ第三方 totalCount；journal_type 为文案字符串，多 effect_time/order_remark/remark）；"
+							+ "否则本地流水行（含 id/outin_type/journal_type_desc/s_point + 会员摘要 username/name/mobile）。"
+							+ "副作用：DM 分支第三方 CRM 调用；本地只读；GET 不触发 @ShopLog。"
+							+ "@Activated(point.member.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "point.member.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 20 键，本地/DM 异构）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointMemberListSuccessEnvelopeDoc.class,
+													PointMemberListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-local",
+											summary = "本地流水行（20 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"user_id\":1,"
+															+ "\"company_id\":1,\"journal_type\":1,\"point_desc\":\"下单获得积分，当前剩余积分：100\","
+															+ "\"income\":100,\"outcome\":0,\"order_id\":\"202311010001\",\"outin_type\":\"in\","
+															+ "\"point\":100,\"created\":1700000000,\"updated\":1700000000,\"operater\":\"\","
+															+ "\"operater_remark\":\"\",\"external_id\":\"\",\"journal_type_desc\":\"下单获得积分\","
+															+ "\"s_point\":100,\"username\":\"user1\",\"name\":\"张三\",\"mobile\":\"13800138000\"}]}}"),
+									@ExampleObject(
+											name = "success-dm",
+											summary = "达摩 CRM 行（20 键，journal_type 文案字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"user_id\":1,"
+															+ "\"company_id\":1,\"journal_type\":\"消费积分\",\"point_desc\":\"积分变更\","
+															+ "\"income\":0,\"outcome\":50,\"order_id\":\"202311010001\",\"created\":1700000000,"
+															+ "\"updated\":0,\"external_id\":\"\",\"operater\":\"\",\"operater_remark\":\"\","
+															+ "\"s_point\":950,\"point\":50,\"effect_time\":null,"
+															+ "\"order_remark\":\"202311010001--R1\",\"remark\":\"\","
+															+ "\"username\":\"user1\",\"name\":\"张三\",\"mobile\":\"13800138000\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据/维度交集空/date_end 缺失（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【point.member.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：page/pageSize/user_id/date_begin/date_end "
+								+ "非数字 → 标准 ApiResult {code:400,msg:\"参数类型错误: {参数名}\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（框架 int 绑定，缺省 1；非数字 → 绑定错误）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（框架 int 绑定，缺省 20；DM 分支按会员数均分）",
+			schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员用户 ID（缺省 0；>0 且无 mobile/username/name 维度时单会员过滤）",
+			schema = @Schema(type = "integer", defaultValue = "0"), example = "0")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+			description = "会员手机号（精确 → user_id 集合，与其他维度交集；交集空 → 空结果）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "username", required = false,
+			description = "会员用户名（精确 → user_id 集合交集）", schema = @Schema(type = "string"), example = "user1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "name", required = false,
+			description = "会员姓名（模糊 contains → user_id 集合交集）", schema = @Schema(type = "string"), example = "张")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "date_begin", required = false,
+			description = "创建时间起（Unix 秒；≠0 才生效 → created ≥ 值；**此时 date_end 缺失 → 恒空列表**）",
+			schema = @Schema(type = "integer"), example = "1698768000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "date_end", required = false,
+			description = "创建时间止（Unix 秒；仅 date_begin 生效时读取 → created ≤ 值）",
+			schema = @Schema(type = "integer"), example = "1701360000")
 	@Activated(routeAlias = "point.member.list")
 	@GetMapping(value = "/point/member", name = "用户积分列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> lists(
-			HttpServletRequest request,
-			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
-			@RequestParam(value = "user_id", required = false, defaultValue = "0") long userIdParam,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "username", required = false) String username,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "date_begin", required = false) Long dateBegin,
-			@RequestParam(value = "date_end", required = false) Long dateEnd) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false, defaultValue = "0") long userIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "username", required = false) String username,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "date_begin", required = false) Long dateBegin,
+			@Parameter(hidden = true) @RequestParam(value = "date_end", required = false) Long dateEnd) {
 		long companyId = parseCompanyIdFromJwt(request);
 		Map<String, Object> inner = pointMemberListService.lists(
 				companyId, page, pageSize, userIdParam, mobile, username, name, dateBegin, dateEnd);
