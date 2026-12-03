@@ -23,8 +23,23 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeSettingSaveService;
 import cn.shopex.ecshopx.popularize.service.PromoterGradeService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -42,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-分销配置", description = "分销配置/推广员等级读写（popularize setting）")
 @RestController("popularizeSettingAdminV1")
 @RequestMapping("/api/v1")
 public class SettingController {
@@ -59,11 +75,116 @@ public class SettingController {
 		this.promoterGradeService = promoterGradeService;
 	}
 
+	@Operation(
+			summary = "获取分销配置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map → UnauthorizedException「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。入参仅 query pathSource。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 分销配置（**24 键上限恒对象**，见 PopularizeConfigData）："
+							+ "Redis 配置（缺失/解析失败 → 21 键缺省模板）+ popularize_ratio/recharge 嵌套补全 + commission_type null→money"
+							+ "+ goods 归一（null→all/空 Map→[]）+ isOpenPopularize（字符串 true/false）+ 图片平台缺省"
+							+ "+ **is_open_point（Boolean 追加，积分双开关）** + internalOpenIdentity 布尔化。"
+							+ "**单层化**：operator_type=distributor/merchant 或 pathSource=/sellers/popularize/popularizegoods → "
+							+ "popularize_ratio 两分支 first_level.name=业绩、移除 second_level。"
+							+ "副作用：**无**（Redis 读 + 积分规则读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(popularize.config.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.config.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 分销配置 24 键上限。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeConfigGetSuccessEnvelopeDoc.class,
+													PopularizeConfigGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（缺省模板，节选示意完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_rebate\":1,\"limit_time\":0,"
+															+ "\"is_open_wechat\":false,\"goods\":\"all\",\"commission_type\":\"money\","
+															+ "\"change_promoter\":{\"type\":\"no_threshold\",\"filter\":{\"no_threshold\":0,"
+															+ "\"vip_grade\":\"vip\",\"consume_money\":0,\"order_num\":0}},"
+															+ "\"popularize_ratio\":{\"type\":\"profit\",\"profit\":{\"first_level\":{\"ratio\":0,\"name\":\"上级\"},"
+															+ "\"second_level\":{\"ratio\":0,\"name\":\"上上级\"}}},"
+															+ "\"isOpenPopularize\":\"false\",\"is_open_point\":false,\"internalOpenIdentity\":false}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.config.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "pathSource", required = false,
+			description = "来源路径（=/sellers/popularize/popularizegoods 时单层化 popularize_ratio；distributor/merchant 会话同效）",
+			schema = @Schema(type = "string"), example = "")
 	@Activated(routeAlias = "popularize.config.get")
 	@GetMapping(value = "/popularize/config", name = "获取分销配置信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getConfig(
-			HttpServletRequest request,
-			@RequestParam(value = "pathSource", required = false) String pathSource) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "pathSource", required = false) String pathSource) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Object rawUd = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		String operatorType = null;
