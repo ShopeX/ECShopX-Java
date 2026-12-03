@@ -47,6 +47,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeListSuccessEnvelo
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateBodyDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantVisibleTypeListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantVisibleTypeListRowDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantVisibleTypeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorCompanyActivation;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorLogsWrite;
@@ -1230,12 +1233,138 @@ public class MerchantSettingController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "可见商户类型列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。"
+							+ "**路由权限**（assertMerchantVisibleTypeListAllowed）：source=salesperson_workwechat 豁免；check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免；"
+							+ "其余按角色菜单别名校验，失败 → ForbiddenException「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "query 2 键均可选：parent_id（缺省 0；null/空白 → 0；trim parseLong 失败或 <0 → **真实 400 标准 ApiResult**「无效的 parent_id」）；"
+							+ "name（trim 非空 → LIKE %值%〔未转义〕；空白忽略）。**语言硬编码 zh-CN**（无 country_code/Accept-Language 入参）。"
+							+ "查询恒含 **is_show=true** 过滤；sort ASC + created ASC：parent_id>0 → 该父级直接子级（name 过滤生效）；"
+							+ "parent_id=0 → **仅返回有可见子级的顶级类型**（顶级 name 过滤 → 子级计数〔无 name 过滤〕→ 按有子级的顶级 ID 集合重查）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 直接为扁平数组**（行恒 10 键，无 children/cur_level；name 经 zh-CN 多语言解析）。"
+							+ "**本端点无 422 业务失败路径**。副作用：无（只读）。"
+							+ "@Activated(merchant.visibletype.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.visibletype.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为可见类型扁平数组（行恒 10 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 您没有此操作的权限 /"
+								+ " 帐号没有绑定角色，请联系管理员添加）。本端点无 422 业务失败路径。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantVisibleTypeListSuccessEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantVisibleTypeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "可见类型成功（扁平行恒 10 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":1,\"company_id\":1,\"name\":\"示例类型\",\"parent_id\":0,"
+															+ "\"path\":\"1\",\"sort\":0,\"level\":1,\"created\":1700000000,\"updated\":1700000000,\"is_show\":1}]}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-route",
+											summary = "路由权限不足（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.visibletype.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400 标准 ApiResult（类级 badRequest=NONE）：parent_id trim 后非数字或 <0 →「无效的 parent_id」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantBadRequestPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-parent-id",
+												value = "{\"code\":400,\"msg\":\"无效的 parent_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活/路由权限）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、"
+								+ "DB/多语言表异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "parent_id", required = false,
+			description = "父级 ID（可选；缺省 0；null/空白 → 0；>0 → 该父级直接可见子级；0 → 仅有可见子级的顶级类型；trim 后非数字或 <0 → 真实 400「无效的 parent_id」）",
+			schema = @Schema(type = "string", defaultValue = "0"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+			description = "类型名称筛选（可选；trim 非空 → LIKE %值%〔未转义〕；空白忽略）",
+			schema = @Schema(type = "string"), example = "示例类型")
 	@Activated(routeAlias = "merchant.visibletype.list")
 	@GetMapping(value = "/visibletype/list", name = "可见商户类型列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getVisibleTypeList(
-			HttpServletRequest request,
-			@RequestParam(value = "parent_id", required = false, defaultValue = "0") String parentIdRaw,
-			@RequestParam(value = "name", required = false) String name) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "parent_id", required = false, defaultValue = "0") String parentIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name) {
 		Map<String, Object> user = requireOperatorUserMap(request);
 		long companyId = toLong(user.get("company_id"));
 		shopOperatorCompanyActivation.assertShopOperatorCompanyActive(companyId);
