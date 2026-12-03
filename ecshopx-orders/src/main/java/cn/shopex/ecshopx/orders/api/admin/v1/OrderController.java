@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsSuccessEnvelo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliverySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderConfirmCancelService;
@@ -610,10 +613,177 @@ public class OrderController {
 	 * {@code DispatchMessage} field shapes plus {@code DispatchConsumerRuntime} consumption are locked in
 	 * {@code delivery_whenNormalPhysicalSalespersonBatch_event237_entry03_thenDmCrmParentAndChildDispatchMessage606505AndDispatchConsumerRuntimeConsumes}.</p>
 	 */
+	@Operation(
+			summary = "订单发货",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport（Operator/POS 双 JWT，POS 优先）：requireCompanyId 缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；requireActingOperatorId（POS pos_store_account_id 回退 id / "
+							+ "Operator operator_id）缺失/≤0 → 同 401；operator_type 宽松读取。"
+							+ "POS 会话写守卫（PosOrderDocAccessGuard）：跨门店 → **HTTP 200 嵌入 403「无权操作其他门店单据」**；"
+							+ "clerk 非本人经手/无经手 → 嵌入 403「无权操作该单据」；订单查无 → 嵌入 422「订单不存在」。"
+							+ "入参 **CT 依赖**：application/json → JSON body；其他 CT → form/query 参数 map（控制器不再额外合并 query）。"
+							+ "请求 10 用户键：order_id（必填 >0 数字字符串）、delivery_type（必填 batch/sep；supplier 会话非 sep 自动转 sep；其余值 → 500）、"
+							+ "delivery_corp（必填）、delivery_code（必填；merchant 自配空白 → Redis 自动生成 yyyyMMdd#_n）、"
+							+ "sepInfo（sep 必填，JSON 数组 [{id,delivery_num}]，delivery_num 正整数）、"
+							+ "self_delivery_status/self_delivery_operator_id（merchant 必填）、delivery_remark/delivery_pics/upload_remaining（可选；"
+							+ "upload_remaining=\"1\" 时 batch 仅发剩余）。company_id/operator_type/operator_id/supplier_id 由 JWT 注入。"
+							+ "校验失败均 HTTP 200 嵌入 422（订单号缺少！/供应商标识无效/此订单不存在！/订单号为{id}的订单不存在/当前订单类型不支持发货/"
+							+ "订单未支付・已取消・退款待处理・已发货不能发货/自配送必选配送状态・配送员/缺少类型・快递公司・物流单号・拆单发货信息/"
+							+ "拆单信息不正确/发货商品数量・不正确・已发货・大于购买数量/供应商商品请由供应商发货/订单商品明细不存在/没有可发货的商品/"
+							+ "创建发货单失败/订单关联信息不存在）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：normal 实体族 data 恒 35 键订单关联视图"
+							+ "（delivery_status=DONE/PARTAIL，DONE 时 order_status=WAIT_BUYER_CONFIRM）；"
+							+ "**service/bargain/非 normal 族 → 服务返回 null → data 省略（仅 code/msg，无副作用）**。"
+							+ "副作用（@Transactional）：INSERT orders_delivery/orders_delivery_items；UPDATE normal_orders_items/orders_normal_orders/"
+							+ "order_associations/条件 supplier_order；Redis 读 kuaidiTypeOpenConfig + merchant 自动单号自增；流程日志 publish（订单发货）；"
+							+ "提交后异步 dispatch：微信发货信息/营销中心 normal-order-delivery fan-out/SaasErp 同步（有 SUCCESS trade）/第三方 trade 更新；"
+							+ "发货成功通知（sep 逐商品）；@ShopLog 非 GET 操作员日志。"
+							+ "@Activated(order.delivery) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.delivery",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "订单发货请求体（order_id/delivery_type/delivery_corp/delivery_code 必填；sep 加 sepInfo；merchant 自配加 self_delivery_status/self_delivery_operator_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersDeliveryBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-batch",
+														summary = "整单发货",
+														value =
+																"{\"order_id\":\"202311010001\",\"delivery_type\":\"batch\",\"delivery_corp\":\"SF\","
+																		+ "\"delivery_code\":\"SF1234567890\"}"),
+												@ExampleObject(
+														name = "body-sep",
+														summary = "拆单发货",
+														value =
+																"{\"order_id\":\"202311010001\",\"delivery_type\":\"sep\",\"delivery_corp\":\"SF\","
+																		+ "\"delivery_code\":\"SF1234567890\",\"sepInfo\":\"[{\\\"id\\\":1,\\\"delivery_num\\\":2}]\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；normal 实体族 data 恒 35 键订单关联视图；"
+								+ "service/bargain/非 normal 族 data 省略（无副作用）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（订单号缺少！/ 供应商标识无效 / 此订单不存在！ /"
+								+ " 订单号为{id}的订单不存在 / 订单不存在 / 当前订单类型不支持发货 / 订单未支付，不能发货 / 订单已取消，不能发货 /"
+								+ " 订单有退款待处理，不能发货 / 订单已发货，不能重复发货 / 自配送订单发货必须选择配送状态 / 自配送订单发货必须选择配送员 /"
+								+ " 缺少类型 / 缺少快递公司 / 缺少物流单号 / 缺少拆单发货信息 / 缺少订单id / 拆单信息不正确 / 发货商品数量格式错误 /"
+								+ " 发货商品数量错误 / 发货商品不正确 / 发货商品已发货 / 供应商商品请由供应商发货 / 发货商品数量大于购买数量 /"
+								+ " 订单商品明细不存在 / 没有可发货的商品 / 创建发货单失败 / 订单关联信息不存在）；"
+								+ "403（POS 守卫：无权操作其他门店单据 / 无权操作该单据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDeliverySuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersDeliveryActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "整单发货成功（data 35 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":202311010001,\"authorizer_appid\":null,"
+															+ "\"wxa_appid\":\"wx1234567890\",\"title\":\"示例商品\",\"total_fee\":90,\"company_id\":1,"
+															+ "\"shop_id\":0,\"store_name\":\"示例店铺\",\"user_id\":1,\"salesman_id\":0,"
+															+ "\"promoter_user_id\":0,\"promoter_shop_id\":0,\"source_id\":0,\"monitor_id\":0,"
+															+ "\"mobile\":\"13800000000\",\"order_class\":\"normal\",\"order_type\":\"normal\","
+															+ "\"order_status\":\"WAIT_BUYER_CONFIRM\",\"create_time\":1700000000,\"update_time\":1700000000,"
+															+ "\"is_distribution\":false,\"total_rebate\":0,\"delivery_corp\":\"SF\","
+															+ "\"delivery_code\":\"SF1234567890\",\"member_discount\":0,\"coupon_discount\":10,"
+															+ "\"coupon_discount_desc\":[],\"member_discount_desc\":[],\"delivery_status\":\"DONE\","
+															+ "\"delivery_time\":1700000000,\"cancel_status\":\"NO_APPLY_CANCEL\",\"end_time\":null,"
+															+ "\"fee_type\":\"CNY\",\"fee_rate\":1.0,\"fee_symbol\":\"￥\"}}"),
+									@ExampleObject(
+											name = "success-nodata",
+											summary = "service/bargain/非 normal 族（data 省略，无副作用）",
+											value = "{\"code\":200,\"msg\":\"success\"}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "订单号缺少（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单号缺少！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-state",
+											summary = "订单已发货（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已发货，不能重复发货\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pos-403",
+											summary = "POS 跨门店守卫（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"无权操作其他门店单据\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.delivery】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 requireCompanyId/requireActingOperatorId 抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "注意：POS 写守卫 ForbiddenException 走 HTTP 200 嵌入 403（见 200 响应），非本形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；delivery_type 非 batch/sep 时拆单分支空指针、"
+								+ "DB/异步运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.delivery")
 	@PostMapping(value = "/delivery", name = "订单发货", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> delivery(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String orderIdRaw = deliveryOrderIdFromBody(body);
 		if (orderIdRaw == null) {
 			throw new ResourceException("订单号缺少！");
