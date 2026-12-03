@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountSuc
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPayInfoSuccessEnvelopeDoc;
@@ -277,15 +280,126 @@ public class BrokerageController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = false,
 			notFound = false)
+	@Operation(
+			summary = "获取佣金提现列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "入参仅 query：page/pageSize **必填**（缺失/空白/非整数 → 422「分页参数错误」；page<1 同文案；"
+							+ "pageSize 须 **1-100** 否则 422「每页最多查询100条数据」）；"
+							+ "mobile（可选非空白 trim → **加密后精确匹配**）；status（可选非空白 trim 精确：apply/process/success/reject）。"
+							+ "排序 created DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 total_count（Long）/list（行恒 14 键，"
+							+ "mobile 解密明文、created_date Asia/Shanghai 格式化，见 PopularizeCashWithdrawalRow）"
+							+ "/count（恒 4 键全局统计：apply/success 金额合计、userCount 去重推广员数、all 已结算佣金总额；**不受列表过滤影响**）。"
+							+ "@DataPass：请求属性 x-datapass-block 真值 → mobile 掩码（前3+******+第10位起）。"
+							+ "副作用：**无**（只读 + 4 聚合查询）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.cash_withdrawals.list.get) 失败 → **DINGO_FIXED 固定 HTTP 200 + data.status_code=422（无 code）**。",
+			operationId = "popularize.cash_withdrawals.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 total_count/list/count。"
+								+ "参数失败：data.status_code=422（分页参数错误 / 每页最多查询100条数据）。"
+								+ "@Activated 失败：DINGO_FIXED data.status_code=422（无 code）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeCashWithdrawalListSuccessEnvelopeDoc.class,
+													PopularizeCashWithdrawalListBizFailEnvelopeDoc.class,
+													PopularizeCashWithdrawalListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提现列表（行 14 键 + count 4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,"
+															+ "\"company_id\":1,\"user_id\":\"1\",\"pay_account\":\"oX123\",\"account_name\":\"张三\","
+															+ "\"mobile\":\"13800138000\",\"money\":1000,\"status\":\"apply\",\"remarks\":\"\","
+															+ "\"pay_type\":\"wechat\",\"wxa_appid\":\"wx1234567890\",\"created\":1700000000,"
+															+ "\"updated\":1700000000,\"created_date\":\"2023-11-15 06:13:20\"}],"
+															+ "\"count\":{\"apply\":1000,\"success\":5000,\"userCount\":3,\"all\":9000}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无申请（list []，count 仍全局统计）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],"
+															+ "\"count\":{\"apply\":0,\"success\":0,\"userCount\":0,\"all\":0}}}"),
+									@ExampleObject(
+											name = "fail-page-size",
+											summary = "pageSize 越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每页最多查询100条数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 失败（DINGO_FIXED 422 无 code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.cash_withdrawals.list.get】\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）。方法级 unauthorized=false，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填**正整数；缺失/非整数/<1 → 嵌入 422「分页参数错误」）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填 1-100**；违规 → 嵌入 422「每页最多查询100条数据」）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号（可选非空白 trim → 加密后精确匹配）", schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+			description = "状态（可选非空白 trim 精确：apply/process/success/reject）",
+			schema = @Schema(type = "string"), example = "apply")
 	@DataPass
 	@Activated(routeAlias = "popularize.cash_withdrawals.list.get")
 	@GetMapping(value = "/popularize/cashWithdrawals", name = "获取佣金提现列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "status", required = false) String status) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String status) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		long companyId = Long.parseLong(String.valueOf(jwt.get("company_id")).trim());
