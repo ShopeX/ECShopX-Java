@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityD
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentityListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentitySaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentitySaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterIdentitySaveBodyDoc;
@@ -92,10 +94,118 @@ public class PromoterIdentityController {
 		this.promoterIdentityQueryService = promoterIdentityQueryService;
 	}
 
+	@Operation(
+			summary = "获取推广员身份列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 2（经 request.getParameter 读取，query 或 form 参数均可）：page/pageSize——"
+							+ "LeadingNumberParser 前导数字解析（缺失→1/20；无前导数字→0）；"
+							+ "**pageSize≤0 → 不分页返回全量**；否则 LIMIT pageSize OFFSET (page-1)*pageSize"
+							+ "（page≤0 产生负 OFFSET → DB 异常真实 500）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long，全公司 COUNT）/list"
+							+ "（行恒 7 键，与详情同形）；过滤仅 company_id，无显式排序。"
+							+ "副作用：无（只读）；GET 不触发 @ShopLog；方法有 @DataPass 但本方法不做响应掩码。"
+							+ "@Activated(popularize.promoter.identity.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.identity.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行恒 7 键）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无参数校验失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterIdentityListSuccessEnvelopeDoc.class,
+													PopularizePromoterIdentityListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "身份列表（行恒 7 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"company_id\":1,\"name\":\"普通推广员\",\"is_subordinates\":0,"
+															+ "\"is_default\":1,\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无身份（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.identity.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；**page 解析后 ≤0 且 pageSize>0 时负 OFFSET SQL 异常也走此形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺失→1；前导数字解析，无前导数字→0；≤0 且 pageSize>0 → 负 OFFSET DB 异常真实 500）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺失→20；前导数字解析；**≤0 → 不分页返回全量**）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@DataPass
 	@Activated(routeAlias = "popularize.promoter.identity.list")
 	@GetMapping(value = "/popularize/promoter/identity/list", name = "获取推广员身份列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoteridentityList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoteridentityList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		String pageQuery = request.getParameter("page");
 		String pageSizeQuery = request.getParameter("pageSize");
