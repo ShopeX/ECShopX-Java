@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
@@ -63,6 +64,7 @@ public class SupplierItemsReviewGoodsService
 	private final SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService;
 	private final ObjectMapper objectMapper;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
+	private final SearchIndexSyncScheduler searchIndexSyncScheduler;
 
 	public SupplierItemsReviewGoodsService(
 			SupplierItemsRepository supplierItemsRepository,
@@ -73,7 +75,8 @@ public class SupplierItemsReviewGoodsService
 			ItemsBarcodeRepository itemsBarcodeRepository,
 			SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService,
 			ObjectMapper objectMapper,
-			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver) {
+			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
+			SearchIndexSyncScheduler searchIndexSyncScheduler) {
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
@@ -83,6 +86,7 @@ public class SupplierItemsReviewGoodsService
 		this.supplierItemsAttrPersistenceService = supplierItemsAttrPersistenceService;
 		this.objectMapper = objectMapper;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
+		this.searchIndexSyncScheduler = searchIndexSyncScheduler;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -269,6 +273,9 @@ public class SupplierItemsReviewGoodsService
 
 		supplierItemsRepository.updateIsSyncPlatformByGoodsId(companyId, supplierGoodsId, 1);
 		syncPreviouslyShopCopiedSupplierGoods(supplierGoods, pathItemId, supplierGoodsList);
+		if (defaultItemId > 0L) {
+			searchIndexSyncScheduler.scheduleUpsert(companyId, 0L, defaultItemId);
+		}
 	}
 
 	private void syncPreviouslyShopCopiedSupplierGoods(
@@ -324,6 +331,7 @@ public class SupplierItemsReviewGoodsService
 				}
 				itemsRepository.updateByItemId(rsItem.getItemId(), companyId, patch);
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
+				persistShopItemStore(rsItem.getItemId(), distributorId, v);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -334,6 +342,7 @@ public class SupplierItemsReviewGoodsService
 				itemsRepository.insert(row);
 				rsItem = row;
 				syncItemSpec(rsItem.getItemId(), supplierSkuId, companyId);
+				persistShopItemStore(rsItem.getItemId(), distributorId, v);
 				if (Boolean.TRUE.equals(v.getIsDefault())) {
 					defaultItemId = rsItem.getItemId();
 				}
@@ -372,6 +381,7 @@ public class SupplierItemsReviewGoodsService
 			syncRelCats(companyId, defaultItemId, supplierDefaultItemId);
 			syncRelBrand(companyId, defaultItemId, supplierDefaultItemId);
 			syncRelParams(companyId, defaultItemId, supplierDefaultItemId);
+			searchIndexSyncScheduler.scheduleUpsert(companyId, distributorId, defaultItemId);
 		}
 	}
 
@@ -486,6 +496,14 @@ public class SupplierItemsReviewGoodsService
 		}
 		int store = supplierSku.getStore() != null ? supplierSku.getStore() : 0;
 		itemStoreService.overwriteItemStore(poolItemId, store, 0L);
+	}
+
+	private void persistShopItemStore(long shopItemId, long distributorId, SupplierItems supplierSku) {
+		if (shopItemId <= 0L || distributorId <= 0L || supplierSku == null) {
+			return;
+		}
+		int store = supplierSku.getStore() != null ? supplierSku.getStore() : 0;
+		itemStoreService.overwriteItemStore(shopItemId, store, distributorId);
 	}
 
 	private Items mapSupplierToNewPoolItem(SupplierItems v, long supplierSkuId, long companyId) {

@@ -18,6 +18,7 @@ import cn.shopex.ecshopx.goods.repository.ItemRelAttributesRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsBarcodeRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
@@ -59,6 +60,9 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 	@Mock
 	private ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
+	@Mock
+	private SearchIndexSyncScheduler searchIndexSyncScheduler;
+
 	@InjectMocks
 	private SupplierItemsReviewGoodsService sut;
 
@@ -72,6 +76,7 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 		when(supplierItemsRepository.findByItemId(42L)).thenReturn(supplier);
 
 		Map<String, Object> params = new HashMap<>();
+		params.put("company_id", 7001L);
 		params.put("audit_status", "approved");
 		params.put("audit_reason", "ok");
 
@@ -111,6 +116,7 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 				.thenReturn(java.util.List.of(platform, shop));
 
 		Map<String, Object> params = new HashMap<>();
+		params.put("company_id", 7001L);
 		params.put("audit_status", "rejected");
 		params.put("audit_reason", "123");
 

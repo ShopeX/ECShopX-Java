@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.SearchIndexSourceMapper;
+import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import java.util.List;
@@ -42,6 +43,7 @@ class MybatisSearchIndexSourceLoaderStoreOwnedTest {
 	@Mock private SearchIndexMemberActivityRepository memberActivityRepository;
 	@Mock private ItemsRelTagsRepository itemsRelTagsRepository;
 	@Mock private ItemsTagsRepository itemsTagsRepository;
+	@Mock private ItemsRelCatsRepository itemsRelCatsRepository;
 
 	@Test
 	void fetchOne_storeOwnedWithoutShelfRow_stillMaterializes() {
@@ -52,7 +54,8 @@ class MybatisSearchIndexSourceLoaderStoreOwnedTest {
 						distributorItemsMapper,
 						memberActivityRepository,
 						itemsRelTagsRepository,
-						itemsTagsRepository);
+						itemsTagsRepository,
+						itemsRelCatsRepository);
 
 		Items anchor = new Items();
 		anchor.setItemId(8145L);
@@ -73,6 +76,7 @@ class MybatisSearchIndexSourceLoaderStoreOwnedTest {
 				.thenReturn(new SearchIndexMemberPriceMaterializer.Buckets(java.util.Map.of(), java.util.Map.of()));
 		when(memberActivityRepository.loadActivities(141L, 3361L, List.of(8145L))).thenReturn(List.of());
 		when(itemsRelTagsRepository.listRowsByCompanyIdAndItemIdIn(141L, List.of(8145L))).thenReturn(List.of());
+		when(itemsRelCatsRepository.listByCompanyIdAndItemId(141L, 8145L)).thenReturn(List.of());
 
 		Optional<SearchIndexSource> doc = loader.fetchOne(141L, 3361L, 8145L);
 

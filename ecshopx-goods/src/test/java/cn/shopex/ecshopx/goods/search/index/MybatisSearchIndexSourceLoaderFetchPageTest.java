@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.SearchIndexSourceMapper;
+import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import java.util.List;
@@ -43,6 +44,7 @@ class MybatisSearchIndexSourceLoaderFetchPageTest {
 	@Mock private SearchIndexMemberActivityRepository memberActivityRepository;
 	@Mock private ItemsRelTagsRepository itemsRelTagsRepository;
 	@Mock private ItemsTagsRepository itemsTagsRepository;
+	@Mock private ItemsRelCatsRepository itemsRelCatsRepository;
 
 	@Test
 	void fetchPageAdvancesPastFullyOrphanKeyPage() {
@@ -53,7 +55,8 @@ class MybatisSearchIndexSourceLoaderFetchPageTest {
 						distributorItemsMapper,
 						memberActivityRepository,
 						itemsRelTagsRepository,
-						itemsTagsRepository);
+						itemsTagsRepository,
+						itemsRelCatsRepository);
 
 		SearchIndexStoreItemKey orphanA = new SearchIndexStoreItemKey(20L, 16L);
 		SearchIndexStoreItemKey orphanB = new SearchIndexStoreItemKey(21L, 16L);

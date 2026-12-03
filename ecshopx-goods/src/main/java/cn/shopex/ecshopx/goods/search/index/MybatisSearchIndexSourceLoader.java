@@ -19,15 +19,18 @@ package cn.shopex.ecshopx.goods.search.index;
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
 import cn.shopex.ecshopx.goods.domain.Items;
+import cn.shopex.ecshopx.goods.domain.ItemsRelCats;
 import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.SearchIndexSourceMapper;
+import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,6 +46,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 	private final SearchIndexMemberActivityRepository memberActivityRepository;
 	private final ItemsRelTagsRepository itemsRelTagsRepository;
 	private final ItemsTagsRepository itemsTagsRepository;
+	private final ItemsRelCatsRepository itemsRelCatsRepository;
 
 	public MybatisSearchIndexSourceLoader(
 			SearchIndexSourceMapper searchIndexSourceMapper,
@@ -50,13 +54,15 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			DistributorItemsMapper distributorItemsMapper,
 			SearchIndexMemberActivityRepository memberActivityRepository,
 			ItemsRelTagsRepository itemsRelTagsRepository,
-			ItemsTagsRepository itemsTagsRepository) {
+			ItemsTagsRepository itemsTagsRepository,
+			ItemsRelCatsRepository itemsRelCatsRepository) {
 		this.searchIndexSourceMapper = searchIndexSourceMapper;
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
 		this.memberActivityRepository = memberActivityRepository;
 		this.itemsRelTagsRepository = itemsRelTagsRepository;
 		this.itemsTagsRepository = itemsTagsRepository;
+		this.itemsRelCatsRepository = itemsRelCatsRepository;
 	}
 
 	@Override
@@ -154,7 +160,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 						.tags(tagNames)
 						.approveStatus(anchor.getApproveStatus())
 						.auditStatus(anchor.getAuditStatus())
-						.categoryIds(parseCategoryIds(anchor.getItemCategory()))
+						.categoryIds(resolveCategoryIds(companyId, defaultItemId, anchor.getItemCategory()))
 						.hqPriceFen(hqPriceFen)
 						.distributorPriceFen(distributorPriceFen)
 						.marketPriceFen(marketPriceFen)
@@ -353,6 +359,21 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			}
 		}
 		return List.copyOf(names);
+	}
+
+	/**
+	 * 与店铺分类页对齐：优先 {@code items_rel_cats} 销售分类，再并入主类目 {@code items.item_category}。
+	 */
+	private List<Long> resolveCategoryIds(long companyId, long defaultItemId, String itemCategory) {
+		LinkedHashSet<Long> ids = new LinkedHashSet<>();
+		List<ItemsRelCats> rels = itemsRelCatsRepository.listByCompanyIdAndItemId(companyId, defaultItemId);
+		for (ItemsRelCats rel : rels) {
+			if (rel.getCategoryId() != null && rel.getCategoryId() > 0) {
+				ids.add(rel.getCategoryId());
+			}
+		}
+		ids.addAll(parseCategoryIds(itemCategory));
+		return List.copyOf(ids);
 	}
 
 	private static List<Long> parseCategoryIds(String itemCategory) {
