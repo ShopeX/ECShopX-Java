@@ -30,6 +30,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnv
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantSettlementApplyAuditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantSettlementApplyAuditBodyDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantSettlementApplyAuditSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantSettlementApplyDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantSettlementApplyDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
@@ -339,11 +342,155 @@ public class MerchantSettlementApplyController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "审核商户入驻申请",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。**无路由权限校验、无 @DataPass**。"
+							+ "入参 4 键 id/audit_status/audit_goods（均**必填**）+ audit_memo（可选），双通道：query/form（同名 key 或 key[] 别名，多值取首）"
+							+ "与 application/json body 同名键等价，**JSON body 逐键覆盖**；**JSON 解析失败/非对象 → IOException 未捕获 → 真实 500**。"
+							+ "校验：id null/空白 → 422「申请ID必填」、非正整数 → 422「申请ID无效」；audit_status 仅 2 通过/3 驳回（缺失 → 422「审核状态必填」、其他 → 422「审核状态无效」）；"
+							+ "audit_goods 布尔/0/1/\"true\"/\"false\"（缺失 → 422「审核商品必填」、其他 → 422「审核商品无效」）；audit_memo 非空串 ≤300 码点（超长 → 422「审核备注不能超过300个字符」）。"
+							+ "服务（@Transactional）：申请查无 → 422「入驻申请查询失败」；非审核中 → 422「入驻申请当前无需审核」；"
+							+ "**通过（2）**：INSERT merchant（复制申请字段）+ 多语言写入（merchant_name，**Accept-Language 生效**）+ 创建商户主账号（无密码）+ 异步成功短信（REDIS sms 队列）；"
+							+ "**驳回（3）**：异步驳回短信；UPDATE 申请（audit_status/audit_goods/updated，audit_memo 键存在时含该列）WHERE **company_id=JWT** AND id，0 行 → 422「未查询到更新数据」。"
+							+ "通用异常包装 → 嵌入 422（e.getMessage() 动态文案或「操作失败」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：上述写库/建号/异步短信 + 操作日志 addLogs（异常吞掉）；JWT operator_id/merchant_id 非数字 → 真实 500。"
+							+ "@Activated(merchant.settlement.apply.audit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.settlement.apply.audit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "审核商户入驻申请请求体（id/audit_status/audit_goods 必填，audit_memo 可选；同名 query/form 参数〔含 key[] 别名〕等价，JSON body 逐键覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantSettlementApplyAuditBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "approve",
+														summary = "审核通过",
+														value = "{\"id\":1,\"audit_status\":2,\"audit_goods\":true,\"audit_memo\":\"资料齐全，审核通过\"}"),
+												@ExampleObject(
+														name = "reject",
+														summary = "审核驳回",
+														value = "{\"id\":1,\"audit_status\":3,\"audit_goods\":false,\"audit_memo\":\"证照不清晰\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（申请ID必填 / 申请ID无效 / 审核状态必填 / 审核状态无效 / 审核商品必填 / 审核商品无效 /"
+								+ " 审核备注不能超过300个字符 / 入驻申请查询失败 / 入驻申请当前无需审核 / 入驻申请审核失败,请核实后再试 /"
+								+ " 未查询到更新数据 / 操作失败〔或通用异常动态文案〕）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantSettlementApplyAuditSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantSettlementApplyAuditActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "审核完成（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失/空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"申请ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "audit_status 非 2/3（嵌入 422）",
+											value = "{\"data\":{\"message\":\"审核状态无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ongoing",
+											summary = "申请非审核中（嵌入 422）",
+											value = "{\"data\":{\"message\":\"入驻申请当前无需审核\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-update",
+											summary = "公司范围 UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.settlement.apply.audit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；**请求体 JSON 解析失败/非对象（IOException 未包装）**、"
+								+ "JWT company_id/operator_id/merchant_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（可选；**审核通过时生效**：归一化为多语言表后缀〔缺省 zhCN〕，写入新商户 merchant_name 译文）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "merchant.settlement.apply.audit")
 	@PostMapping(value = "/audit", name = "审核商户入驻申请")
 	public ResponseEntity<ApiResult<Map<String, Object>>> auditData(
-			HttpServletRequest request,
-			@RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
 			throws IOException {
 		Map<String, Object> merged = collectAuditParams(request);
 
