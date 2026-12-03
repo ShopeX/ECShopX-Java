@@ -289,6 +289,16 @@ public class SupplierItemsRepository {
 	}
 
 	/** 同一公司下按 item_id 批量查询（商品详情 intro 组件等）。 */
+	public void updatePresaleStockByCompanyAndItem(long companyId, long itemId, int presaleStock) {
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
+		u.eq(SupplierItems::getCompanyId, companyId)
+				.eq(SupplierItems::getItemId, itemId)
+				.set(SupplierItems::getPresaleStock, presaleStock)
+				.set(SupplierItems::getUpdated, now);
+		mapper.update(null, u);
+	}
+
 	public List<SupplierItems> listByCompanyAndItemIds(long companyId, Collection<Long> itemIds) {
 		if (itemIds == null || itemIds.isEmpty()) {
 			return List.of();

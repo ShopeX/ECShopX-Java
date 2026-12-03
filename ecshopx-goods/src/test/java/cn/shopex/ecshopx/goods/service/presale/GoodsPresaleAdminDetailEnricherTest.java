@@ -8,6 +8,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,12 +30,14 @@ class GoodsPresaleAdminDetailEnricherTest {
 
 	@Mock GoodsPresaleConfigRepository presaleConfigRepository;
 	@Mock ItemsRepository itemsRepository;
+	@Mock SupplierItemsRepository supplierItemsRepository;
 
 	private GoodsPresaleAdminDetailEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		enricher = new GoodsPresaleAdminDetailEnricher(presaleConfigRepository, itemsRepository, new ObjectMapper());
+		enricher = new GoodsPresaleAdminDetailEnricher(
+				presaleConfigRepository, itemsRepository, supplierItemsRepository, new ObjectMapper());
 	}
 
 	@Test
@@ -93,6 +97,38 @@ class GoodsPresaleAdminDetailEnricherTest {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
 		assertThat(presale).doesNotContainKey("presale_stock");
+	}
+
+	@Test
+	void supplierDetail_usesSupplierItemsPresaleStockOnSpecRows() {
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("full");
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(cfg);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false))).thenReturn(List.of());
+
+		SupplierItems skuA = new SupplierItems();
+		skuA.setItemId(499L);
+		skuA.setPresaleStock(1);
+		SupplierItems skuB = new SupplierItems();
+		skuB.setItemId(500L);
+		skuB.setPresaleStock(2);
+		when(supplierItemsRepository.getByItemIdAndCompany(499L, COMPANY_ID)).thenReturn(skuA);
+		when(supplierItemsRepository.getByItemIdAndCompany(500L, COMPANY_ID)).thenReturn(skuB);
+
+		List<Map<String, Object>> specItems = new ArrayList<>();
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 499L)));
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 500L)));
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("data_source", "supplier_goods");
+		detail.put("nospec", false);
+		detail.put("spec_items", specItems);
+
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		assertThat(specItems.get(0)).containsEntry("presale_stock", 1);
+		assertThat(specItems.get(1)).containsEntry("presale_stock", 2);
 	}
 
 	@Test

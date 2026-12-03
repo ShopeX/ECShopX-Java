@@ -4,6 +4,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
@@ -25,14 +27,17 @@ public class GoodsPresaleAdminDetailEnricher {
 
 	private final GoodsPresaleConfigRepository presaleConfigRepository;
 	private final ItemsRepository itemsRepository;
+	private final SupplierItemsRepository supplierItemsRepository;
 	private final ObjectMapper objectMapper;
 
 	public GoodsPresaleAdminDetailEnricher(
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository,
 			ObjectMapper objectMapper) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.itemsRepository = itemsRepository;
+		this.supplierItemsRepository = supplierItemsRepository;
 		this.objectMapper = objectMapper;
 	}
 
@@ -58,11 +63,45 @@ public class GoodsPresaleAdminDetailEnricher {
 			int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
 			stockByItemId.put(sku.getItemId(), stock);
 		}
+		mergeSupplierPresaleStocks(companyId, detail, stockByItemId);
 		boolean multiSpec = isMultiSpec(detail.get("nospec"));
 		if (multiSpec) {
 			mergePresaleStockIntoSpecItems(detail, stockByItemId);
 		} else if (!skus.isEmpty()) {
 			presale.put("presale_stock", stockByItemId.getOrDefault(skus.get(0).getItemId(), 0));
+		} else if (stockByItemId.size() == 1) {
+			presale.put("presale_stock", stockByItemId.values().iterator().next());
+		}
+	}
+
+	/** 供应商详情 spec_items 使用 supplier_items.item_id，预售库存优先读 supplier_items。 */
+	private void mergeSupplierPresaleStocks(long companyId, Map<String, Object> detail, Map<Long, Integer> stockByItemId) {
+		if (!"supplier_goods".equals(String.valueOf(detail.get("data_source")))) {
+			return;
+		}
+		Object raw = detail.get("spec_items");
+		if (!(raw instanceof List<?> list) || list.isEmpty()) {
+			long itemId = toLong(detail.get("item_id"));
+			if (itemId > 0) {
+				putSupplierPresaleStock(companyId, itemId, stockByItemId);
+			}
+			return;
+		}
+		for (Object o : list) {
+			if (!(o instanceof Map<?, ?> rowMap)) {
+				continue;
+			}
+			long supplierItemId = toLong(rowMap.get("item_id"));
+			if (supplierItemId > 0) {
+				putSupplierPresaleStock(companyId, supplierItemId, stockByItemId);
+			}
+		}
+	}
+
+	private void putSupplierPresaleStock(long companyId, long supplierItemId, Map<Long, Integer> stockByItemId) {
+		SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+		if (row != null && row.getPresaleStock() != null) {
+			stockByItemId.put(supplierItemId, row.getPresaleStock());
 		}
 	}
 
