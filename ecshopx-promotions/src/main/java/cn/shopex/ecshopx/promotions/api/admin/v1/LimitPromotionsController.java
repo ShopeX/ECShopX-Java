@@ -43,6 +43,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCancelActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCancelBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitErrorDescActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitErrorDescBizFailEnvelopeDoc;
@@ -1657,10 +1660,119 @@ public class LimitPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(ok));
 	}
 
+	@Operation(
+			summary = "取消限购",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：limitId（**必填正整数**；空白/非数字/≤0 → 嵌入 422「取消失败」）。"
+							+ "**不校验活动状态（未开始/进行中/已结束均可取消，可重复）**；查无/UPDATE 0 行/重查消失/任何异常 → **统一 422「取消失败」**（服务 catch-all，本地化）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=取消后活动行恒 18 键（**无 items**；id 字符串化、数组已解析、"
+							+ "rule JSON 串、start_time/end_time 为 Unix 秒整数，end_time=now-1）。"
+							+ "副作用（@Transactional）：UPDATE promotions_limit end_time=now-1/updated=now + UPDATE 全部 promotions_limit_item 行同值；"
+							+ "不删行、不清计数、无异步任务。DELETE 触发 @ShopLog。"
+							+ "@Activated(promotions.limit.cancel) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit.cancel")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 18 键（end_time=now-1）。"
+								+ "业务失败：data.status_code=422「取消失败」（**所有失败统一文案**）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitCancelSuccessEnvelopeDoc.class,
+													PromotionsLimitCancelBizFailEnvelopeDoc.class,
+													PromotionsLimitCancelActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "取消成功（18 键；end_time=now-1，时间为 Unix 秒整数）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_id\":\"1\",\"company_id\":\"1\",\"li"
+																	+ "mit_name\":\"双12限购\",\"limit_type\":\"global\",\"total_item_num\":10,\"valid_item_num\":"
+																	+ "8,\"error_desc\":null,\"valid_grade\":[\"1\",\"2\"],\"rule\":\"{\\\"day\\\":1,\\\"limit"
+																	+ "\\\":2}\",\"start_time\":1765296000,\"end_time\":1764892799,\"use_bound\":1,\"tag_ids\":"
+																	+ "[],\"brand_ids\":[],\"created\":1764806400,\"updated\":1764892800,\"source_type\":\"admi"
+																	+ "n\",\"source_id\":\"0\"}}"),
+									@ExampleObject(
+											name = "fail-cancel",
+											summary = "limitId 非法/查无/任何异常（嵌入 422，统一文案）",
+											value = "{\"data\":{\"message\":\"取消失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit.cancel】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（本端点服务内 catch-all，业务异常均转 422「取消失败」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "limitId", required = true,
+			description = "限购活动 ID（**必填正整数**；空白/非数字/≤0 → 嵌入 422「取消失败」；查无同文案；可重复取消）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.limit.cancel")
 	@DeleteMapping(value = "/limit/cancel/{limitId}", name = "取消限购")
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancel(
-			HttpServletRequest request, @PathVariable("limitId") String limitId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("limitId") String limitId) {
 		Locale loc =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		long parsedLimitId;
