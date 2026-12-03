@@ -171,7 +171,8 @@ public class BargainPromotionCreateService {
 		entity.setLimitNum(readStrictPositiveInt(params.get("limit_num"), "promotions.bargain.limit_purchase_quantity_required", locale));
 		entity.setOrderNum(0);
 		entity.setCutdownRules(requiredTrim(params, "bargain_rules", "promotions.bargain.bargain_rules_required", locale));
-		entity.setCutdownRange(null);
+		// ECX-11589: cutdown_range is NOT NULL; PHP stores the request bargain_range as-is.
+		entity.setCutdownRange(cutdownRangeJson(params.get("bargain_range")));
 		try {
 			entity.setPeopleRange(
 					objectMapper.writeValueAsString(Map.of("min", minPeople, "max", maxPeople)));
@@ -312,7 +313,10 @@ public class BargainPromotionCreateService {
 		entity.setLimitNum(readStrictPositiveInt(params.get("limit_num"), "promotions.bargain.limit_purchase_quantity_required", locale));
 		entity.setOrderNum(existing.getOrderNum());
 		entity.setCutdownRules(requiredTrim(params, "bargain_rules", "promotions.bargain.bargain_rules_required", locale));
-		entity.setCutdownRange(existing.getCutdownRange());
+		// ECX-11589: keep existing range unless the request supplies a new bargain_range.
+		Object newRange = params.get("bargain_range");
+		entity.setCutdownRange(
+				newRange == null ? existing.getCutdownRange() : cutdownRangeJson(newRange));
 		try {
 			entity.setPeopleRange(objectMapper.writeValueAsString(Map.of("min", minPeople, "max", maxPeople)));
 			entity.setHelpPics(objectMapper.writeValueAsString(helpPicsList));
@@ -781,6 +785,21 @@ public class BargainPromotionCreateService {
 		} catch (JsonProcessingException e) {
 			throw new ResourceException("数据解析失败");
 		}
+	}
+
+	/**
+	 * ECX-11589: persist request {@code bargain_range} into cutdown_range (aligned with PHP
+	 * BargainPromotionsRepository). Column is NOT NULL, so fall back to {{min:0,max:0}}.
+	 */
+	private String cutdownRangeJson(Object raw) {
+		if (raw instanceof Map<?, ?> map && !map.isEmpty()) {
+			try {
+				return objectMapper.writeValueAsString(map);
+			} catch (JsonProcessingException e) {
+				throw new ResourceException("数据序列化失败");
+			}
+		}
+		return "{\"min\":0,\"max\":0}";
 	}
 
 	private Object cutdownRangeForResponse(String raw) {

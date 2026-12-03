@@ -105,6 +105,54 @@ class BargainPromotionCreateServiceMinPriceTest {
 	}
 
 	@Test
+	@DisplayName("createBargain persists request bargain_range into cutdown_range (ECX-11589)")
+	void createBargain_persistsBargainRange() {
+		doAnswer(
+						inv -> {
+							BargainPromotions row = inv.getArgument(0);
+							row.setBargainId(80L);
+							return 1;
+						})
+				.when(bargainPromotionsMapper)
+				.insert(any(BargainPromotions.class));
+
+		Map<String, Object> params = validCreateParams();
+		Map<String, Object> range = new LinkedHashMap<>();
+		range.put("min", 0);
+		range.put("max", 0);
+		params.put("bargain_range", range);
+
+		service.createBargain(params, "zh-CN");
+
+		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
+		verify(bargainPromotionsMapper).insert(captor.capture());
+		assertThat(captor.getValue().getCutdownRange()).contains("min").contains("max");
+	}
+
+	@Test
+	@DisplayName("createBargain defaults missing bargain_range to {min:0,max:0} (ECX-11589)")
+	void createBargain_missingBargainRange_defaultsToZeroRange() {
+		doAnswer(
+						inv -> {
+							BargainPromotions row = inv.getArgument(0);
+							row.setBargainId(81L);
+							return 1;
+						})
+				.when(bargainPromotionsMapper)
+				.insert(any(BargainPromotions.class));
+
+		Map<String, Object> params = validCreateParams();
+		params.remove("bargain_range");
+
+		service.createBargain(params, "zh-CN");
+
+		ArgumentCaptor<BargainPromotions> captor = ArgumentCaptor.forClass(BargainPromotions.class);
+		verify(bargainPromotionsMapper).insert(captor.capture());
+		assertThat(captor.getValue().getCutdownRange())
+				.isEqualTo("{\"min\":0,\"max\":0}");
+	}
+
+	@Test
 	@DisplayName("createBargain defaults empty min_price to 100 fen (PHP alignment, ECX-11589)")
 	void createBargain_emptyMinPrice_fallsBackTo100Fen() {
 		doAnswer(
