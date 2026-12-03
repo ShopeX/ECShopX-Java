@@ -69,6 +69,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskDetailS
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportOverviewActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportOverviewBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportOverviewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetryActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetryBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetrySuccessEnvelopeDoc;
@@ -1372,16 +1375,140 @@ public class MemberTasksController {
 								companyId, taskId, grantStatus, page, pageSize, locale)));
 	}
 
+	@Operation(
+			summary = "会员任务完成概览导出",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_id/merchant_id 缺失按 0 入队。"
+							+ "入参 6 query（同列表筛选）：task_id（CAST CHAR LIKE）、name（LIKE）、type_detail（精确）、"
+							+ "display_status（4 枚举，非法 → 422「任务状态无效」）、filter_begin/filter_end（前导数字 1..Integer.MAX；**须成对**否则 422；begin>end → 422）"
+							+ "+ Header x-datapass-block（原样入 payload）。**先按同筛选调列表（page=1,pageSize=1）预校验参数**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true（**已受理非已完成**）："
+							+ "**非 local profile → ASYNC Redis slow 队列** job:200 ExportFileJob（type=export_member_task_overview，filter=筛选原值+datapass_block）；"
+							+ "**local profile → SYNC**；supplierId 由 supplier 操作员查有判定；结果见导出记录列表。GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.member_task.export_overview.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_task.export_overview.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（已受理）。"
+								+ "参数失败：data.status_code=422（请同时选择开始和结束时间 / 结束时间必须晚于开始时间 / 任务状态无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberTaskExportOverviewSuccessEnvelopeDoc.class,
+													PromotionsMemberTaskExportOverviewBizFailEnvelopeDoc.class,
+													PromotionsMemberTaskExportOverviewActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "概览导出受理（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-time-pair",
+											summary = "时间筛选只传其一（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请同时选择开始和结束时间\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "display_status 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"任务状态无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_task.export_overview.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "task_id",
+			description = "任务 ID 模糊筛选（CAST(task_id AS CHAR) LIKE %值%；空白忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "name",
+			description = "任务名称模糊筛选（LIKE %值%，%/_ 未转义；空白忽略）",
+			schema = @Schema(type = "string"), example = "首单")
+	@Parameter(in = ParameterIn.QUERY, name = "type_detail",
+			description = "二级类型精确筛选（first_order/profile/single_spend/total_spend/share_order/invite_register/sign_in/browse/favorite）",
+			schema = @Schema(type = "string"), example = "first_order")
+	@Parameter(in = ParameterIn.QUERY, name = "display_status",
+			description = "展示态筛选（draft/pending_start/in_progress/expired；非枚举 → 嵌入 422「任务状态无效」）",
+			schema = @Schema(type = "string", allowableValues = {"draft", "pending_start", "in_progress", "expired"}), example = "in_progress")
+	@Parameter(in = ParameterIn.QUERY, name = "filter_begin",
+			description = "筛选区间起（Unix 秒；前导数字 1..Integer.MAX 否则视为未传；须与 filter_end 成对）",
+			schema = @Schema(type = "string"), example = "1765296000")
+	@Parameter(in = ParameterIn.QUERY, name = "filter_end",
+			description = "筛选区间止（校验同 filter_begin；begin>end → 422，相等允许）",
+			schema = @Schema(type = "string"), example = "1765555200")
+	@Parameter(in = ParameterIn.HEADER, name = "x-datapass-block",
+			description = "数据脱敏开关 Header（原样入异步 payload filter.datapass_block）",
+			schema = @Schema(type = "string"), example = "true")
 	@Activated(routeAlias = "promotions.member_task.export_overview.get")
 	@GetMapping(value = "/member-tasks/export-overview", name = "会员任务完成概览导出")
 	public ResponseEntity<ApiResult<Map<String, Object>>> exportOverview(
-			HttpServletRequest request,
-			@RequestParam(value = "task_id", required = false) String taskIdKeyword,
-			@RequestParam(value = "name", required = false) String nameKeyword,
-			@RequestParam(value = "type_detail", required = false) String typeDetail,
-			@RequestParam(value = "display_status", required = false) String displayStatus,
-			@RequestParam(value = "filter_begin", required = false) String filterBeginRaw,
-			@RequestParam(value = "filter_end", required = false) String filterEndRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "task_id", required = false) String taskIdKeyword,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String nameKeyword,
+			@Parameter(hidden = true) @RequestParam(value = "type_detail", required = false) String typeDetail,
+			@Parameter(hidden = true) @RequestParam(value = "display_status", required = false) String displayStatus,
+			@Parameter(hidden = true) @RequestParam(value = "filter_begin", required = false) String filterBeginRaw,
+			@Parameter(hidden = true) @RequestParam(value = "filter_end", required = false) String filterEndRaw) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		long operatorId = readOperatorId(jwt);
