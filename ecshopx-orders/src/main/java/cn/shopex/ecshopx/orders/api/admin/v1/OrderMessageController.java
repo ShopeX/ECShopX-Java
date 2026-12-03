@@ -26,7 +26,23 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.service.WorkWechatMessageService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -44,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-店务消息", description = "企业微信店务通知未读数/列表/已读更新（orders work wechat message）")
 @RestController("ordersAdminV1OrderMessage")
 @RequestMapping("/api/v1/order/message")
 public class OrderMessageController {
@@ -72,9 +89,138 @@ public class OrderMessageController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "店务消息列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map、company_id 或 operator_id 缺失/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。"
+							+ "入参仅 query/form（GET 不读 body）：msg_type/distributor_id/page/pageSize **均必填**（缺失 → 嵌入 422"
+							+ "「消息类型必填」/「店铺编号必填」/「页码必填」/「每页数量必填」；非数字 → 422「消息类型参数类型错误」/「店铺编号类型错误」/"
+							+ "「页码类型错误」/「每页数量类型错误」）；id 可选游标（null/空白/\"0\"/0/false → 忽略；非数字 → 422「消息id类型错误」；>0 → id<游标 过滤）。"
+							+ "过滤：distributor_id+company_id+operator_id+msg_type 精确匹配（company/operator 取 JWT）；id DESC；"
+							+ "pageSize>0 → Page(page,pageSize)（page 无 <1 归一，≤0 时 OFFSET 0）；**pageSize≤0 → 全量不分页**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list（行恒 9 键，见 OrdersMessageListRow；total=0 → []）。"
+							+ "副作用：**无**（只读 SELECT work_wechat_message）；GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(order.message.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.message.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（消息类型必填 / 消息类型参数类型错误 /"
+								+ " 店铺编号必填 / 店铺编号类型错误 / 页码必填 / 页码类型错误 / 每页数量必填 / 每页数量类型错误 / 消息id类型错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersMessageListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersMessageListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表成功（data 2 键，行 9 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":25,\"list\":[{\"id\":101,"
+															+ "\"company_id\":1,\"distributor_id\":0,\"operator_id\":1,\"msg_type\":2,"
+															+ "\"content\":\"{\\\"orderId\\\":\\\"202311010001\\\"}\",\"add_time\":1700000000,"
+															+ "\"is_read\":0,\"up_time\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无消息（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-msgtype",
+											summary = "msg_type 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"消息类型必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"页码类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.message.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id/operator_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "msg_type", required = true,
+			description = "消息类型（**必填**；1 售后订单 / 2 待发货订单 / 3 未妥投订单；严格 parseInt，非数字 → 422「消息类型参数类型错误」）",
+			schema = @Schema(type = "integer"), example = "2")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = true,
+			description = "店铺 ID（**必填**；严格 parseLong，非数字 → 422「店铺编号类型错误」；0=平台自营）",
+			schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填**；严格 parseInt；无 <1 归一，≤0 时 OFFSET 0；pageSize≤0 时忽略分页）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页数量（**必填**；严格 parseInt；**≤0 → 全量不分页**）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "id", required = false,
+			description = "消息 ID 游标（可选；null/空白/\"0\"/0/false → 忽略；非数字 → 422「消息id类型错误」；>0 → 仅返回 id<该值 的行）",
+			schema = @Schema(type = "integer", format = "int64"), example = "100")
 	@Activated(routeAlias = "order.message.list")
 	@GetMapping(value = "/list", name = "店务消息列表")
-	public ApiResult<Map<String, Object>> getList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getList(@Parameter(hidden = true) HttpServletRequest request) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 
