@@ -22,8 +22,22 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAliTemplateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.AliTemplateListService;
 import cn.shopex.ecshopx.promotions.service.AliTemplateOpenService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -43,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-阿里小程序通知模版", description = "支付宝小程序通知模版列表/开通（ali notice templates）")
 @RestController("promotionsAdminV1AliTemplate")
 @RequestMapping("/api/v1/ali/notice")
 public class AliTemplateController {
@@ -108,9 +123,139 @@ public class AliTemplateController {
 		}
 	}
 
+	@Operation(
+			summary = "阿里小程序通知模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。无请求参数。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 list：**对象非数组**，"
+							+ "键为固定 8 场景名（memberCreateSucc/paymentSucc/payOrdersRemind/orderDeliverySucc/aftersalesRefuse/"
+							+ "userGetCardSucc/registrationResultNotice/goodsArrivalNotice，声明顺序）；每行恒 10 键"
+							+ "（template_id/company_id/notice_type=alipay/tmpl_type/title/scenes_name/scene_desc/content[3 键]/is_open/send_time_desc）。"
+							+ "开通态来自 Redis（template_id 非空白 → is_open=true；payOrdersRemind 的 send_time>0 覆盖 send_time_desc.value）。"
+							+ "副作用：无（静态定义 + Redis GET ×8）；GET 不触发 @ShopLog。"
+							+ "@Activated(**wechat.wxa.notice.templates**，沿用 wechat 前缀别名) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "ali.notice.templates.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data.list 为固定 8 场景键对象（每行恒 10 键）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsAliTemplateListSuccessEnvelopeDoc.class,
+													PromotionsAliTemplateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全部 8 场景（未开通态；payOrdersRemind 含延迟分钟配置）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":{\"memberCreateSucc\":{\"template_id\":\"\",\"company_id\":1,\"not" +
+													"ice_type\":\"alipay\",\"tmpl_type\":\"会员提醒\",\"title\":\"注册成功提醒\",\"scenes_name\":\"memberCreateSucc\",\"scene_desc\"" +
+													":\"注册成功提醒\",\"content\":[{\"column\":\"date\",\"title\":\"注册时间\",\"keyword\":\"date\"},{\"column\":\"notice\",\"title\":\"温" +
+													"馨提示\",\"keyword\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"title\":\"会员注册成功后触发\"}},\"paymentSucc\":{\"tem" +
+													"plate_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"订单支付成功通知\",\"scenes_nam" +
+													"e\":\"paymentSucc\",\"scene_desc\":\"订单支付成功通知\",\"content\":[{\"column\":\"order_id\",\"title\":\"订单号\",\"keyword\":\"ch" +
+													"aracter_string\"},{\"column\":\"pay_money\",\"title\":\"订单金额\",\"keyword\":\"amount\"},{\"column\":\"item_name\",\"tit" +
+													"le\":\"订单商品\",\"keyword\":\"thing\"},{\"column\":\"pay_date\",\"title\":\"支付时间\",\"keyword\":\"date\"},{\"column\":\"recei" +
+													"pt_type\",\"title\":\"取货方式\",\"keyword\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"title\":\"订单支付后触发\"}},\"p" +
+													"ayOrdersRemind\":{\"template_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"" +
+													"订单待支付提醒\",\"scenes_name\":\"payOrdersRemind\",\"scene_desc\":\"订单待支付提醒\",\"content\":[{\"column\":\"order_id\",\"tit" +
+													"le\":\"订单号\",\"keyword\":\"character_string\"},{\"column\":\"pay_money\",\"title\":\"待支付金额\",\"keyword\":\"amount\"},{\"" +
+													"column\":\"item_name\",\"title\":\"商品名称\",\"keyword\":\"thing\"},{\"column\":\"created\",\"title\":\"下单时间\",\"keyword\":\"" +
+													"date\"},{\"column\":\"remarks\",\"title\":\"温馨提示\",\"keyword\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"tit" +
+													"le\":\"买家下单\",\"time_list\":[5,10,15,20,30,60,120,180],\"value\":10,\"end_title\":\"未付款触发\"}},\"orderDeliverySuc" +
+													"c\":{\"template_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"订单发货提醒\",\"scen" +
+													"es_name\":\"orderDeliverySucc\",\"scene_desc\":\"订单发货提醒\",\"content\":[{\"column\":\"order_id\",\"title\":\"订单号\",\"ke" +
+													"yword\":\"character_string\"},{\"column\":\"delivery_corp\",\"title\":\"物流公司\",\"keyword\":\"thing\"},{\"column\":\"de" +
+													"livery_code\",\"title\":\"快递单号\",\"keyword\":\"character_string\"},{\"column\":\"item_name\",\"title\":\"商品信息\",\"keyw" +
+													"ord\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"title\":\"商家发货后立即触发\"}},\"aftersalesRefuse\":{\"template" +
+													"_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"售后通知\",\"scenes_name\":\"after" +
+													"salesRefuse\",\"scene_desc\":\"售后通知\",\"content\":[{\"column\":\"order_id\",\"title\":\"订单编号\",\"keyword\":\"character" +
+													"_string\"},{\"column\":\"refund_fee\",\"title\":\"退款金额\",\"keyword\":\"amount\"},{\"column\":\"remarks\",\"title\":\"备注\"" +
+													",\"keyword\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"title\":\"商家售后操作后触发\"}},\"userGetCardSucc\":{\"tem" +
+													"plate_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"优惠券领取通知\",\"scenes_name" +
+													"\":\"userGetCardSucc\",\"scene_desc\":\"优惠券状态通知\",\"content\":[{\"column\":\"title\",\"title\":\"优惠券名称\",\"keyword\":\"t" +
+													"hing\"},{\"column\":\"active_date\",\"title\":\"有效期\",\"keyword\":\"character_string\"},{\"column\":\"used_action\",\"" +
+													"title\":\"使用方式\",\"keyword\":\"thing\"},{\"column\":\"remarks\",\"title\":\"温馨提醒\",\"keyword\":\"thing\"}],\"is_open\":fa" +
+													"lse,\"send_time_desc\":{\"title\":\"优惠券领取触发\"}},\"registrationResultNotice\":{\"template_id\":\"\",\"company_id\":" +
+													"1,\"notice_type\":\"alipay\",\"tmpl_type\":\"交易提醒\",\"title\":\"报名结果通知\",\"scenes_name\":\"registrationResultNotice" +
+													"\",\"scene_desc\":\"报名结果通知\",\"content\":[{\"column\":\"activity_name\",\"title\":\"报名活动\",\"keyword\":\"thing\"},{\"col" +
+													"umn\":\"review_result\",\"title\":\"报名结果\",\"keyword\":\"thing\"}],\"is_open\":false,\"send_time_desc\":{\"title\":\"报" +
+													"名审核结果通知\"}},\"goodsArrivalNotice\":{\"template_id\":\"\",\"company_id\":1,\"notice_type\":\"alipay\",\"tmpl_type\":" +
+													"\"会员提醒\",\"title\":\"商品到货通知\",\"scenes_name\":\"goodsArrivalNotice\",\"scene_desc\":\"商品到货通知\",\"content\":[{\"column" +
+													"\":\"item_name\",\"title\":\"商品名称\",\"keyword\":\"thing\"},{\"column\":\"notice\",\"title\":\"温馨提示\",\"keyword\":\"thing\"}" +
+													"],\"is_open\":false,\"send_time_desc\":{\"title\":\"缺货商品到货通知到会员\"}}}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.notice.templates】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 访问异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.notice.templates")
 	@GetMapping(value = "/templates", name = "阿里小程序通知模版")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getAliTemplateList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getAliTemplateList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Map<String, Object> data = aliTemplateListService.getAliTemplateList(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
