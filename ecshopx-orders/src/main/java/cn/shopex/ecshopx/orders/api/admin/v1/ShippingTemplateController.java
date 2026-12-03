@@ -28,11 +28,28 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminInfoService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminListService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.MediaType;
@@ -53,6 +70,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-运费模板", description = "运费模板列表/详情/创建/更新/删除（orders shipping templates）")
 @RestController("ordersAdminV1ShippingTemplate")
 @RequestMapping("/api/v1/shipping/templates")
 public class ShippingTemplateController {
@@ -107,10 +125,164 @@ public class ShippingTemplateController {
 		return ApiResult.ok(payload);
 	}
 
+	@Operation(
+			summary = "添加运费模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；distributor_id 宽松读（缺省 0）；"
+							+ "operator_type=supplier → supplier_id=operator_id，否则 0。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**；company_id/distributor_id/supplier_id 被 JWT 覆写）。"
+							+ "name **必填**（trim 空白 → 嵌入 422「模板名称不能为空!」；默认语言同公司/店铺/供应商重名 → 422「运费模板已存在」）；"
+							+ "valuation **必填** 1 重量/2 件数/3 金额/4 体积（否则 422「计价方式参数存在问题」）；"
+							+ "is_free/status 可选 0/1 缺省 0（越界 → 422「是否包邮参数存在问题」/「是否启用参数存在问题」）；"
+							+ "is_free=1 → 仅 nopost_conf 生效；valuation 1/2/4 非包邮 → fee_conf **必填数组**"
+							+ "（首行 add_fee/add_standard 缺失 → 422「默认运费必填」、start_fee/start_standard 缺失 → 422「增件运费必填」；"
+							+ "非首行 area 须数组否则 422「地区格式错误」）；valuation=3 fee_conf 可选 rules 结构"
+							+ "（down 非空须 >up 否则 422「运费金额上下限不合理」）；free_conf 可选（freetype **必填 1..3** 否则 422「包邮条件参数错误」）；"
+							+ "结构非法 → 422「fee_conf 格式错误」/「free_conf 格式错误」。"
+							+ "语言：country_code query 优先 / Accept-Language header → name 写对应语言切片（非默认语言不查重不改主表名）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=新建模板详情（恒 16 键，见 OrdersShippingTemplateDetailRow；"
+							+ "protect/protect_rate/minprice 恒 null）。"
+							+ "副作用（@Transactional）：INSERT shipping_templates（template_id 空 → 422「运费模板创建失败」回滚）+ "
+							+ "name 语言切片 saveLang；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(shipping.templates.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shipping.templates.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加运费模板请求体（name/valuation 必填；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersShippingTemplateCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "weight",
+														summary = "按重量计费 + 满重包邮",
+														value =
+																"{\"name\":\"全国模板\",\"valuation\":1,\"is_free\":0,\"status\":1,"
+																		+ "\"fee_conf\":[{\"add_fee\":\"10\",\"add_standard\":\"1\",\"start_fee\":\"5\",\"start_standard\":\"1\"}],"
+																		+ "\"free_conf\":[{\"freetype\":1,\"inweight\":\"5\",\"upmoney\":\"99\"}],\"nopost_conf\":[]}"),
+												@ExampleObject(
+														name = "money",
+														summary = "按金额阶梯计费",
+														value =
+																"{\"name\":\"金额模板\",\"valuation\":3,\"fee_conf\":[{\"rules\":[{\"up\":\"100\",\"down\":\"0\",\"basefee\":\"10\"}]}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=新建模板详情（16 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：模板名称不能为空! / 计价方式参数存在问题 /"
+								+ " 是否包邮参数存在问题 / 是否启用参数存在问题 / fee_conf 格式错误 / free_conf 格式错误 / 默认运费必填 /"
+								+ " 增件运费必填 / 地区格式错误 / 包邮条件参数错误 / 运费金额上下限不合理 / 运费模板已存在 / 运费模板创建失败。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersShippingTemplateCreateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersShippingTemplateCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data 16 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"template_id\":1,\"company_id\":1,\"distributor_id\":0,"
+															+ "\"supplier_id\":0,\"name\":\"全国模板\",\"is_free\":\"0\",\"valuation\":\"1\",\"protect\":null,"
+															+ "\"protect_rate\":null,\"minprice\":null,\"status\":true,"
+															+ "\"fee_conf\":\"[{\\\"add_fee\\\":\\\"10\\\",\\\"add_standard\\\":\\\"1\\\",\\\"start_fee\\\":\\\"5\\\",\\\"start_standard\\\":\\\"1\\\"}]\","
+															+ "\"nopost_conf\":\"[]\",\"free_conf\":\"[{\\\"freetype\\\":1,\\\"inweight\\\":\\\"5\\\",\\\"upmoney\\\":\\\"99\\\"}]\","
+															+ "\"create_time\":1700000000,\"update_time\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "名称缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模板名称不能为空!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "重名（嵌入 422）",
+											value = "{\"data\":{\"message\":\"运费模板已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-feeconf",
+											summary = "fee_conf 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"fee_conf 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shipping.templates.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言标签（query 优先于 Accept-Language header；决定 name 语言切片，非默认语言不查重）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（country_code 缺失时生效）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "shipping.templates.create")
 	@PostMapping(value = "/create", name = "添加运费模板", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> createShippingTemplates(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
