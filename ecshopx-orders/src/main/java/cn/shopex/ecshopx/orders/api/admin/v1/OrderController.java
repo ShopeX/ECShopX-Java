@@ -84,6 +84,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownSuccessEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
@@ -423,11 +425,133 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "订单操作详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ readCompanyIdFromJwt（DualJwtSupport.claims，Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001）；"
+							+ "operator_type/operator_id 宽松读 Operator JWT（缺失 → null/0）。"
+							+ "path orderId：**任意字符串**（trim 后字符串匹配 order_id 列，无数值校验；查无 → data []）。GET 不读 body。"
+							+ "过滤：company_id 精确 + operator_type=supplier 会话仅 supplier_id ∈ {0, JWT operator_id}（平台记录+本供应商）；"
+							+ "create_time DESC, id DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为行数组（每行恒 15 键，见 OrdersProcessLogRow）："
+							+ "operator_name 存储值解密，admin 且 operator_id>0 → 操作员 mobile 覆写；pics 存储 JSON 解码（null/空/失败 → null）；"
+							+ "params 存储 JSON 字符串原样透传。"
+							+ "**DataPass 遮罩**：请求属性或 query x-datapass-block 真值（非 0/false/空白）→ operator_name 为 CN 手机号时脱敏。"
+							+ "副作用：**无**（只读 SELECT orders_process_log + 操作员信息 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.process.log.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.process.log.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 行数组（15 键；无记录 []）。"
+								+ "本方法无 BadRequest/Resource 路径。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersProcessLogSuccessEnvelopeDoc.class,
+													OrdersProcessLogActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "操作记录（行 15 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":2,\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"supplier_id\":0,\"operator_type\":\"admin\",\"operator_id\":1,\"operator_name\":\"13800000000\","
+															+ "\"remarks\":\"订单改价\",\"detail\":\"订单号：202311010001，手动改价\","
+															+ "\"params\":\"{\\\"order_id\\\":202311010001,\\\"down_type\\\":\\\"total\\\",\\\"total_fee\\\":9900}\","
+															+ "\"is_show\":true,\"pics\":null,\"delivery_remark\":null,\"create_time\":1700000000,\"update_time\":1700000000}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（data []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-masked",
+											summary = "DataPass 遮罩（operator_name 脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":2,\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"supplier_id\":0,\"operator_type\":\"admin\",\"operator_id\":1,\"operator_name\":\"138****0000\","
+															+ "\"remarks\":\"订单改价\",\"detail\":\"订单号：202311010001，手动改价\",\"params\":null,"
+															+ "\"is_show\":true,\"pics\":null,\"delivery_remark\":null,\"create_time\":1700000000,\"update_time\":null}]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.process.log.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 claims/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "orderId", required = true,
+			description = "订单号（**任意字符串**，trim 后字符串匹配 order_id 列，无数值校验；查无 → data []）",
+			schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（真值〔非 0/false/空白〕→ operator_name 为 CN 手机号时脱敏；亦可由 DataPass 拦截器写请求属性）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@Activated(routeAlias = "order.process.log.get")
 	@GetMapping(value = "/order/process/{orderId}", name = "订单操作详情")
 	public ApiResult<List<Map<String, Object>>> getOrderProcessLog(
-			HttpServletRequest request, @PathVariable("orderId") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("orderId") String orderId) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		String operatorType = null;
