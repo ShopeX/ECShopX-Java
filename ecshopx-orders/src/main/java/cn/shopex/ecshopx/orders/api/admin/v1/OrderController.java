@@ -91,6 +91,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogSuccessEnvelope
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateSuccessEnvelopeDoc;
@@ -3780,10 +3782,131 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "自提核销信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.claims：null/company_id 缺失/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 code=401001；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "入参仅 path order_id（trim；空白/非数字/≤0 → Resource「此订单不存在！」嵌入 422）。"
+							+ "assoc（company_id+order_id）查无 → 同文案；effectiveOrderType（order_type 小写；normal/service 且 "
+							+ "order_class 异于自身且非 normal/service → ot_oc）空/supplier_order/membercard → 422「无此类型订单！」。"
+							+ "service 族（service/service_groups/groups/service_seckill）：service_orders 行查无 → 422「此订单不存在！」，"
+							+ "**items 恒 null**；normal 族：buildOrderBundle(checkaftersales=false)（BadRequest 转「此订单不存在！」），"
+							+ "items=**非 parity 原始行 79 键上限**（不经 PhpParityApplier；保留 add_service_info 等 5 键、ID/Float 原样、"
+							+ "无 aftersales 3 键；after_sales_fee 恒 0；无 supplier 过滤/DataPass 遮罩，见 OrdersWriteoffInfoItem）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 order_id（恒字符串）/items/pickupcode_status"
+							+ "（Boolean；Redis pickupcode_status 真值，**order_class=community 强制 false**）。"
+							+ "副作用：**无**（只读 + Redis 读）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.writeoff.info.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.writeoff.info.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 order_id/items/pickupcode_status。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（此订单不存在！ / 无此类型订单！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersWriteoffInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersWriteoffInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-normal",
+											summary = "normal 族（items 非 parity 行，节选 4 键示意完整行见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202311010001\","
+															+ "\"items\":[{\"id\":1,\"order_id\":202311010001,\"item_name\":\"示例商品\","
+															+ "\"num\":1,\"total_fee\":9900,\"after_sales_fee\":0,\"remain_fee\":9900,"
+															+ "\"item_holder\":\"self\",\"supplier_name\":\"\"}],\"pickupcode_status\":true}}"),
+									@ExampleObject(
+											name = "success-service",
+											summary = "service 族（items 恒 null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202311010002\","
+															+ "\"items\":null,\"pickupcode_status\":false}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "订单查无/path 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此订单不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "supplier_order/membercard 等（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.writeoff.info.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 DualJwtSupport.claims null/company_id 缺失/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+			description = "订单号（trim；空白/非数字/≤0 → 嵌入 422「此订单不存在！」；assoc 查无同文案）",
+			schema = @Schema(type = "string"), example = "202311010001")
 	@Activated(routeAlias = "order.writeoff.info.get")
 	@GetMapping(value = "/writeoff/{order_id}", name = "自提核销信息")
 	public ApiResult<Map<String, Object>> getOrderWriteoffInfo(
-			HttpServletRequest request, @PathVariable("order_id") String orderIdPath) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("order_id") String orderIdPath) {
 		long companyId = readCompanyIdFromJwt(request);
 		long orderId = parseWriteoffOrderIdOrNotFound(orderIdPath);
 		return ApiResult.ok(adminOrderWriteoffService.getOrderWriteoffInfo(companyId, orderId));
