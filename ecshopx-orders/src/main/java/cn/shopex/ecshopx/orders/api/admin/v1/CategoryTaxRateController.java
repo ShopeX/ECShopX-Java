@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDetailService;
@@ -318,9 +320,119 @@ public class CategoryTaxRateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "删除分类税率",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参仅 path id：trim 后 Long.parseLong，非数字/空白 → 嵌入 422「id 格式错误」。无 query/body。"
+							+ "服务：按 id 查找税率行（repository 现实现未附加 company_id 条件），查无 → 422「未查询到更新数据」；"
+							+ "tax_rate_type≠ALL 时 category_ids 须非 null 字符串、trim 非空、可解析为非空数字 JSON 数组"
+							+ "（任一不满足 → 422「未查询到更新数据」），并按分类集合清税（items_category 行查无 → 422「未查询到更新数据」）；"
+							+ "ALL 跳过分类清税直接删除。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 success（布尔，固定 true）。"
+							+ "副作用（@Transactional）：非 ALL 逐分类 UPDATE items_category SET invoice_tax_rate_id=0/invoice_tax_rate=\"0\"/updated"
+							+ "+ DELETE category_tax_rate 行；无异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(delete.category.taxrate) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "delete.category.taxrate")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 success=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：id 格式错误 / 未查询到更新数据"
+								+ "（税率行查无 / category_ids 缺失・空白・非法 JSON・空数组 / 分类行查无）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCategoryTaxRateDeleteSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersCategoryTaxRateDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（data success=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "path id 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"id 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "税率行/分类行查无或 category_ids 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【delete.category.taxrate】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "delete.category.taxrate")
 	@PostMapping(value = "/delete/{id}", name = "删除分类税率", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> deleteTaxRate(HttpServletRequest request,
+	public ApiResult<Map<String, Object>> deleteTaxRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+					description = "分类税率行 ID（path 必填；trim 后 Long.parseLong，非数字/空白 → 嵌入 422「id 格式错误」）",
+					schema = @Schema(type = "string"), example = "1")
 			@PathVariable("id") String id) {
 		long rateId;
 		try {
