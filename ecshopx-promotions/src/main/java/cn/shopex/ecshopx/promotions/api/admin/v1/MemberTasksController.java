@@ -42,6 +42,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskUpdateConflictEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBodyDoc;
@@ -594,11 +599,173 @@ public class MemberTasksController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "编辑会员任务",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：path taskId（类型化 long，非数字 → 真实 400）+ 标准 JSON @RequestBody（required=false；非法 JSON → 真实 400「请求体格式错误」）。"
+							+ "查无 → **嵌入 404「任务不存在」**；**仅 draft 可编辑**（否则 422「仅待发布状态可编辑」）；"
+							+ "**type_category/type_detail 须与 DB 一致**（否则 422「任务类型不可修改」）。"
+							+ "**config_version 乐观锁必填**：缺失/非法/≤0/与 DB 不等/UPDATE 0 行 → **真实 HTTP 409**"
+							+ "{data:{message:任务配置已被他人修改，请刷新后重试,status_code:409}}；成功后 +1。其余校验同创建。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键（config_version+1、draft）。"
+							+ "副作用（@Transactional）：UPDATE 全量业务列 + 版本+1 + updated=now（WHERE 含版本）；类型列不改；无异步。PUT 触发 @ShopLog。"
+							+ "@Activated(promotions.member_task.update.put) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_task.update.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsMemberTaskUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "带乐观锁版本的全量编辑（类型须原值）",
+													value =
+															"{\"config_version\":1,\"name\":\"首单奖励(改)\",\"begin_time\":1765296000,\"end_time\":176555"
+																	+ "5200,\"type_category\":\"newcomer\",\"type_detail\":\"first_order\",\"frequency_type\":"
+																	+ "\"once\",\"audience_mode\":\"unlimited\",\"task_rule\":\"完成首笔订单即可领取奖励\",\"reward_config"
+																	+ "\":{\"points\":20},\"rule_config\":{\"goods_scope\":\"unlimited\",\"need_receipt\":true}"
+																	+ "}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键（版本+1、draft）。"
+								+ "业务/参数失败：data.status_code=422（校验文案族）或 **404**（查无），HTTP 仍 200。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberTaskUpdateSuccessEnvelopeDoc.class,
+													PromotionsMemberTaskUpdateBizFailEnvelopeDoc.class,
+													PromotionsMemberTaskUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功（版本 1→2）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"task_id\":1,\"config_version\":2,\"display"
+																	+ "_status\":\"draft\",\"name\":\"首单奖励(改)\",\"type_category\":\"newcomer\",\"type_detail\":"
+																	+ "\"first_order\",\"begin_time\":1765296000,\"end_time\":1765555200}}"),
+									@ExampleObject(
+											name = "fail-not-draft",
+											summary = "非待发布状态（嵌入 422）",
+											value = "{\"data\":{\"message\":\"仅待发布状态可编辑\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type-immutable",
+											summary = "类型被修改（嵌入 422）",
+											value = "{\"data\":{\"message\":\"任务类型不可修改\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无（嵌入 404，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"任务不存在\",\"status_code\":404}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_task.update.put】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：path taskId 非数字（handleTypeMismatch）→ {code:400,msg:\"参数类型错误: taskId\"}；"
+								+ "body 非法 JSON（handleNotReadable）→ {code:400,msg:\"请求体格式错误\"}（均标准 ApiResult，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "type-mismatch-taskId",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: taskId\"}"),
+									@ExampleObject(
+											name = "not-readable",
+											value = "{\"code\":400,\"msg\":\"请求体格式错误\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "409",
+				description =
+						"**真实 HTTP 409**（ConflictException → handleConflict → dingoStyleErrorHttp）：config_version 缺失/非法/≤0/"
+								+ "与 DB 不等/带版本 UPDATE 0 行 → {\"data\":{message,status_code:409}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsMemberTaskUpdateConflictEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "conflict",
+												value =
+														"{\"data\":{\"message\":\"任务配置已被他人修改，请刷新后重试\",\"status_code\":409}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "taskId", required = true,
+			description = "任务 ID（类型化 long；非数字 → 真实 400；查无 → 嵌入 404「任务不存在」；仅 draft 可编辑）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
 	@Activated(routeAlias = "promotions.member_task.update.put")
 	@PutMapping(value = "/member-tasks/{taskId}", name = "编辑会员任务")
 	public ResponseEntity<ApiResult<Map<String, Object>>> update(
-			HttpServletRequest request,
-			@PathVariable("taskId") long taskId,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("taskId") long taskId,
 			@RequestBody(required = false) Map<String, Object> body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
