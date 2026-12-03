@@ -51,6 +51,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateA
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCompletionActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCompletionBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCompletionSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskDetailSuccessEnvelopeDoc;
@@ -818,14 +821,149 @@ public class MemberTasksController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "会员任务完成明细分页",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：path taskId（类型化 long，非数字 → 真实 400；查无 → **嵌入 404「任务不存在」**）"
+							+ "+ 3 query：grant_status（归一 all/granted/failed，**其他/空 → all 不报错**）、page（缺省 1，≥1 钳制）、page_size（缺省 20，钳制 1-100）。"
+							+ "SQL：member_task_completion（voided=0）LEFT JOIN member_task_reward_grant；granted/failed 精确过滤；completion_id DESC。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 6 键 task_id/grant_status_filter/total_count/page/page_size/list；"
+							+ "行恒 9 键（grant_id/grant_status 无发奖 → null；grant_status_label 中文；completed_at_text **固定 Asia/Shanghai**；"
+							+ "**nickname 当前实现恒 \"\"**——会员摘要无 nickname 键）。"
+							+ "副作用：无（只读 + 会员摘要 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.member_task.completions.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_task.completions.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 6 键（行 9 键）。"
+								+ "业务失败：**data.status_code=404**「任务不存在」（HTTP 仍 200）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberTaskCompletionSuccessEnvelopeDoc.class,
+													PromotionsMemberTaskCompletionBizFailEnvelopeDoc.class,
+													PromotionsMemberTaskCompletionActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "完成明细（6 键 data；行 9 键；nickname 恒空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"task_id\":1,\"grant_status_filter\":\"all\","
+															+ "\"total_count\":1,\"page\":1,\"page_size\":20,\"list\":[{\"completion_id\":1,\"user_id\":2,"
+															+ "\"nickname\":\"\",\"completed_at\":1765296000,\"completed_at_text\":\"2026-12-10 00:00:00\","
+															+ "\"grant_id\":1,\"grant_status\":\"granted\",\"grant_status_label\":\"已发放\",\"error_message\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无完成记录（list []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"task_id\":1,\"grant_status_filter\":\"all\","
+															+ "\"total_count\":0,\"page\":1,\"page_size\":20,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "任务查无（嵌入 404，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"任务不存在\",\"status_code\":404}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_task.completions.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：path taskId 非数字 → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: taskId\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch-taskId",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: taskId\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "taskId", required = true,
+			description = "任务 ID（类型化 long；非数字 → 真实 400；查无 → 嵌入 404「任务不存在」）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "grant_status",
+			description = "发奖状态 Tab（all 全部 / granted 已发放 / failed 发放失败；大小写不敏感；其他/空 → all，不报错）",
+			schema = @Schema(type = "string", allowableValues = {"all", "granted", "failed"}), example = "all")
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（缺省 1；前导数字；＜1 钳制 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size",
+			description = "每页条数（缺省 20；前导数字；钳制 1-100）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@Activated(routeAlias = "promotions.member_task.completions.get")
 	@GetMapping(value = "/member-tasks/{taskId}/completions", name = "会员任务完成明细分页")
 	public ResponseEntity<ApiResult<Map<String, Object>>> completions(
-			HttpServletRequest request,
-			@PathVariable("taskId") long taskId,
-			@RequestParam(value = "grant_status", required = false) String grantStatus,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "page_size", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("taskId") long taskId,
+			@Parameter(hidden = true) @RequestParam(value = "grant_status", required = false) String grantStatus,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false) String pageSizeRaw) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		int page = parseLeadingIntQueryParam(pageRaw, 1);
 		int pageSize = parseLeadingIntQueryParam(pageSizeRaw, 20);
