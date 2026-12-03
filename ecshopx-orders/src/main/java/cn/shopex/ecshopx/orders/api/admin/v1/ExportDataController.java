@@ -35,6 +35,22 @@ import cn.shopex.ecshopx.orders.service.rights.export.RightsExportResult;
 import cn.shopex.ecshopx.orders.service.rights.export.RightsExportService;
 import cn.shopex.ecshopx.orders.service.rights.export.consume.RightsConsumeLogExportService;
 import cn.shopex.ecshopx.orders.service.tradeexport.TradeExportService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportSuccessDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -52,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-数据导出", description = "订单/发票/权益/交易/财务销售报表等异步导出（orders admin export）；admin JWT（@AdminAuth，Operator JWT）")
 @RestController("ordersAdminV1ExportData")
 @RequestMapping("/api/v1")
 public class ExportDataController {
@@ -318,16 +335,149 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "财务销售报表",
+			operationId = "financial.salesreport.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id/operator_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）；无 ≤0 校验；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封。"
+							+ "入参 7 个可选 query（仅非空白进入过滤）：order_id（精确）、brand/main_category（商品 ID 约束解析；无匹配 → 空结果）、"
+							+ "time_start_begin/time_start_end（下单时间 Unix 秒；begin 非数字 → 422「参数格式错误」；有 begin 无 end → 「参数不完整」；"
+							+ "end 非数字 → 「下单时间格式错误」；跨度 >3 个月〔93 天〕→ 「导出有误，下单日期不能超过3个月」）、"
+							+ "delivery_time_start_begin/delivery_time_start_end（发货时间，同校验，文案为「发货时间格式错误」/「导出有误，发货日期不能超过3个月」）；"
+							+ "两组时间均缺省 → 默认近 30 天（Asia/Shanghai）。固定过滤 delivery_status=DONE。"
+							+ "**成功为裸 JSON {\"status\":true}（非 ApiResult 信封，无 code/msg/data）**——导出任务已受理；"
+							+ "count≤0 → 422「导出有误,暂无数据导出」。"
+							+ "副作用：SELECT count orders_normal_items + **异步导出文件任务**（local profile 同步执行；否则异步，任务异常吞掉记日志不影响响应）；"
+							+ "GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(financial.salesreport.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"status\":true}**（导出任务受理，非 ApiResult 信封）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：登录验证错误 / 参数不完整 / 参数格式错误 /"
+								+ " 下单时间格式错误 / 发货时间格式错误 / 导出有误，下单日期不能超过3个月 / 导出有误，发货日期不能超过3个月 /"
+								+ " 导出有误,暂无数据导出。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersFinancialSalesreportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersFinancialSalesreportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务受理（裸 JSON）",
+											value = "{\"status\":true}"),
+									@ExampleObject(
+											name = "fail-nodata",
+											summary = "暂无数据导出（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-span",
+											summary = "下单日期超 3 个月（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误，下单日期不能超过3个月\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-login",
+											summary = "company_id/operator_id 异常（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【financial.salesreport.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失 → UnauthorizedException「未登录」，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "注意：company_id/operator_id null/非数字走嵌入 422「登录验证错误」（见 200 响应），非本形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；响应序列化失败（IllegalStateException）/DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "financial.salesreport.export")
 	@GetMapping(value = "/financial/salesreport", name = "财务销售报表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportSalesreportData(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（可选；仅非空白进入过滤，精确匹配）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(in = ParameterIn.QUERY, name = "brand", required = false,
+					description = "品牌过滤（可选；解析为商品 ID 约束；与 main_category 无匹配 → 空结果 → 422「导出有误,暂无数据导出」）",
+					schema = @Schema(type = "string"), example = "示例品牌")
 			@RequestParam(name = "brand", required = false) String brand,
+			@Parameter(in = ParameterIn.QUERY, name = "main_category", required = false,
+					description = "主类目过滤（可选；解析为商品 ID 约束）",
+					schema = @Schema(type = "string"), example = "示例类目")
 			@RequestParam(name = "main_category", required = false) String mainCategory,
+			@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+					description = "下单开始时间（可选；Unix 秒字符串；非数字 → 422「参数格式错误」；提供时 end 必填；跨度 >3 个月 → 422；与发货时间均缺省 → 默认近 30 天）",
+					schema = @Schema(type = "string"), example = "1700000000")
 			@RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+					description = "下单结束时间（可选；Unix 秒字符串；begin 存在时必填，缺失 → 422「参数不完整」；非数字 → 「下单时间格式错误」）",
+					schema = @Schema(type = "string"), example = "1702592000")
 			@RequestParam(name = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(in = ParameterIn.QUERY, name = "delivery_time_start_begin", required = false,
+					description = "发货开始时间（可选；Unix 秒字符串；校验同下单时间，文案「发货时间格式错误」/「导出有误，发货日期不能超过3个月」）",
+					schema = @Schema(type = "string"), example = "1700000000")
 			@RequestParam(name = "delivery_time_start_begin", required = false) String deliveryTimeStartBegin,
+			@Parameter(in = ParameterIn.QUERY, name = "delivery_time_start_end", required = false,
+					description = "发货结束时间（可选；Unix 秒字符串；begin 存在时必填）",
+					schema = @Schema(type = "string"), example = "1702592000")
 			@RequestParam(name = "delivery_time_start_end", required = false) String deliveryTimeStartEnd) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
