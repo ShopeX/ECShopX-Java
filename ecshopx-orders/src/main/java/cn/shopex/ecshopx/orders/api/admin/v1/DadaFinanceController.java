@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDadaFinanceCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDadaFinanceCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDadaFinanceCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDadaFinanceInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDadaFinanceInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.dada.DadaFinanceBalanceService;
 import cn.shopex.ecshopx.orders.service.dada.DadaFinanceRechargeService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -76,9 +78,128 @@ public class DadaFinanceController {
 		this.dadaFinanceBalanceService = dadaFinanceBalanceService;
 	}
 
+	@Operation(
+			summary = "达达账户余额",
+			operationId = "dada.finance.info",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT（readCompanyIdFromJwt：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "POS JWT 不接受；company_id 无 ≤0 校验，可解析即通过；过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。**无显式入参**。"
+							+ "服务：driver 配置 common.local-delivery-dirver（缺省 dada；非法 → 422「同城配仅支持达达和闪送」）。"
+							+ "**dada**：POST /api/balance/query（http-enabled=true；body category=3；失败 → 422 达达开放平台未配置 appKey 或 appSecret/"
+							+ "接口请求超时或失败〔无响应/请求失败/解析异常重映射〕/达达接口调用异常/msg 动态/达达余额返回格式异常；"
+							+ "NoOp 缺省 → 422「达达接口未启用」）；**shansong**：POST /openapi/merchants/v5/getUserAccount（http-enabled=true；"
+							+ "失败 → 422 请先配置闪送应用信息/接口请求超时或失败/msg 动态/闪送余额返回格式异常/闪送账户余额格式错误；"
+							+ "NoOp 缺省 → 422「闪送接口未启用」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为**第三方返回透传（键名运行时决定）**："
+							+ "dada result 对象原样透传（result null → {}）；shansong data 透传 + balance 非 null 时恒追加 deliverBalance"
+							+ "（元字符串，balance 分 /100 保留 2 位小数）。"
+							+ "副作用：条件第三方达达/闪送 API（**无 DB 写**，仅 SELECT company_rel_dada/company_rel_shansong）；GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(dada.finance.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为第三方余额透传（dada result / shansong data+deliverBalance；dada result null → {}）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：同城配仅支持达达和闪送 / 达达接口未启用 / 闪送接口未启用 /"
+								+ " 请先配置闪送应用信息 / 达达开放平台未配置 appKey 或 appSecret / 接口请求超时或失败 / 达达接口调用异常 /"
+								+ " 达达余额返回格式异常 / 闪送余额返回格式异常 / 闪送账户余额格式错误 / 达达・闪送 msg 动态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDadaFinanceInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersDadaFinanceInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "余额查询成功（shansong 路径证实键样例；dada 路径键集以达达返回为准）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"balance\":\"10000\",\"deliverBalance\":\"100.00\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "dada result null（data 空对象）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{}}"),
+									@ExampleObject(
+											name = "fail-noop",
+											summary = "达达 HTTP 未启用（NoOp 缺省，嵌入 422）",
+											value = "{\"data\":{\"message\":\"达达接口未启用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-timeout",
+											summary = "第三方链路失败（嵌入 422，重映射文案）",
+											value = "{\"data\":{\"message\":\"接口请求超时或失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shansong-config",
+											summary = "闪送应用未配置（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请先配置闪送应用信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【dada.finance.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id 缺失或非数字 → UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "dada.finance.info")
 	@GetMapping(value = "/info", name = "达达账户余额", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> queryBalance(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> queryBalance(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ResponseEntity.ok(ApiResult.ok(dadaFinanceBalanceService.queryBalance(companyId)));
 	}
