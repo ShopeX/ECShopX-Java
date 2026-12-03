@@ -23,9 +23,24 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryListsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryListsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminDeliveryListsService;
 import cn.shopex.ecshopx.orders.service.admin.AdminDeliveryProcessLogListService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-发货单", description = "发货单列表/订单物流日志（orders admin delivery）；admin JWT（@AdminAuth，Operator JWT company_id）")
 @RestController("ordersAdminV1Delivery")
 @RequestMapping("/api/v1")
 public class DeliveryController {
@@ -57,10 +73,118 @@ public class DeliveryController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "发货单列表",
+			operationId = "order.delivery.lists",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT（readCompanyIdFromJwt：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "POS JWT 不接受；company_id 无 ≤0 校验；过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）；"
+							+ "operator_type/operator_id 宽松读取（supplier 会话按 supplier_id=operator_id 过滤，超 int 范围 → -1 → 空结果）。"
+							+ "入参仅 query order_id（可选，三态）：**缺失/空白 → 查 order_id IS NULL 的发货单**；数字 → 精确匹配；非数字 → 按 0 匹配（通常空结果）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为发货单行数组：行恒 17 键 + **条件键 supplier_name**"
+							+ "（仅 supplier_id>0 的行追加，supplier 查无 → 空串）；delivery_time 为格式化字符串 yyyy-MM-dd HH:mm:ss（Asia/Shanghai，null 按 0）；"
+							+ "无匹配 → []。"
+							+ "**只读**：SELECT orders_delivery + 条件 SELECT supplier；无 DB 写/异步/第三方调用；GET 不触发 @ShopLog 操作员日志。"
+							+ "本方法无 BadRequest/Resource 路径（**无嵌入 422**）；失败仅 @Activated(order.delivery.lists)"
+							+ "（HTTP 200 嵌入 500 + code 400500/400002/42014）、真实 401/403/500。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 发货单行数组（行恒 17 键 + 条件键 supplier_name；无匹配 → []）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDeliveryListsSuccessEnvelopeDoc.class,
+													OrdersDeliveryListsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发货单行（含条件键 supplier_name）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"orders_delivery_id\":1,\"company_id\":1,"
+															+ "\"supplier_id\":1,\"order_id\":202311010001,\"user_id\":1,\"delivery_corp\":\"SF\","
+															+ "\"delivery_corp_name\":\"顺丰\",\"delivery_code\":\"SF1234567890\","
+															+ "\"delivery_time\":\"2023-11-14 22:13:20\",\"delivery_corp_source\":\"kuaidi100\","
+															+ "\"receiver_mobile\":\"13800000000\",\"package_type\":\"batch\",\"created\":1700000000,"
+															+ "\"updated\":1700000000,\"self_delivery_operator_id\":0,\"delivery_remark\":\"已打包\","
+															+ "\"delivery_pics\":\"[]\",\"supplier_name\":\"示例供应商\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配发货单（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.delivery.lists】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失/company_id 缺失或非数字 → UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.delivery.lists")
 	@GetMapping(value = "/delivery/lists", name = "发货单列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<List<LinkedHashMap<String, Object>>> lists(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号（可选，三态：缺失/空白 → 查 order_id IS NULL 的发货单；数字 → 精确匹配；非数字 → 按 0 匹配，通常空结果）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderIdParam) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
