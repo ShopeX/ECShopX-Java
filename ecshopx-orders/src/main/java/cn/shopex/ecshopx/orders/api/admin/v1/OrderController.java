@@ -75,6 +75,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceNumberSuccessEnvel
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugActivatedFailEnvelopeDoc;
@@ -3474,11 +3477,176 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "订单改价",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ readCompanyIdFromJwt（DualJwtSupport.claims，Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "**本端点为改价预览（previewOnly），不落库**；确认落库走 POST /api/v1/order/markdown/confirm。"
+							+ "入参双通道：merged=query/form 参数先入 + @FlexibleBody body 后入（**同名键 body 覆盖 query/form**）。"
+							+ "order_id **必填**（缺失/null/trim 空白/\"0\" → 嵌入 422「订单号必填」；Long.parseLong 失败 → 422「参数错误」）。"
+							+ "down_type **可选**（键缺失 → 仅运费预览；键存在须 total/items，否则 422「确认整单还是按件改价」）；"
+							+ "total 模式 total_fee 必填可 parseLong（否则 422「整单改价金额必填」；负数忽略整单改价）；"
+							+ "items 模式 items 须非空数组、每行 item_id 非空（否则 422「按件改价商品ID必填」）、"
+							+ "每行 total_fee/discount 至少一个有效值（0/\"0\"/null/false/空串无效，否则 422「按件改价商品总价和折扣必须设置一个」）；"
+							+ "freight_fee 可选非 null 生效（<0 → 422「运费不能为负」）。"
+							+ "校验链：POS 会话写守卫（PosOrderDocAccessGuard）——跨门店 → **嵌入 403「无权操作其他门店单据」**、"
+							+ "clerk 非本人经手/无经手 → 嵌入 403「无权操作该单据」、POS 下订单查无 → 422「订单不存在」；"
+							+ "assoc 查无 → 422「订单不存在」；order_status≠NOTPAY → 422「只有未支付的订单才能改价」；"
+							+ "类型不支持（membercard/supplier_order/非 normal 实体族；normal/normal_*/service/service_*/bargain/normal_bargain 放行）→ 422「无此类型订单！」；"
+							+ "主单查无 → **嵌入 500**「订单号为{id}的订单不存在」（BadRequest 嵌入码）；改价超原价 → 422「改价金额不能超过商品原价」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=改价预览订单信息树（155 键上限，见 OrdersMarkdownData；"
+							+ "与 OrdersFapiaolistOrderInfo 同源 + point_freight_fee/item_total_fee；total_fee 改价后为 Long；"
+							+ "discount_info 改价发生时为 Map 含 mark_down 条目）。"
+							+ "副作用：**无持久化**（只读 SELECT assoc/orders/items/trade/cancel/rel_dada/rel_ziti/delivery + 目录/规格/企业购；"
+							+ "无 DB 写/异步/第三方）；@ShopLog 非 GET 操作员日志（尽力而为）；@DataPass 注解存在但本方法无遮罩应用。"
+							+ "@Activated(order.markdown) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.markdown",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "订单改价预览请求体（order_id 必填，可经 query/form 传递；JSON body 同名键覆盖 query/form）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersMarkdownBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "total",
+														summary = "整单改价",
+														value = "{\"order_id\":\"202311010001\",\"down_type\":\"total\",\"total_fee\":9900,\"freight_fee\":0}"),
+												@ExampleObject(
+														name = "items",
+														summary = "按件改价（discount 百分比优先）",
+														value =
+																"{\"order_id\":\"202311010001\",\"down_type\":\"items\","
+																		+ "\"items\":[{\"item_id\":1,\"discount\":90},{\"item_id\":2,\"total_fee\":5000}]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=改价预览订单信息树（155 键上限，见 OrdersMarkdownData）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（订单号必填 / 参数错误 / 确认整单还是按件改价 /"
+								+ " 整单改价金额必填 / 按件改价商品ID必填 / 按件改价商品总价和折扣必须设置一个 / 运费不能为负 / 订单不存在 /"
+								+ " 只有未支付的订单才能改价 / 无此类型订单！ / 改价金额不能超过商品原价）；"
+								+ "403（POS 守卫：无权操作其他门店单据 / 无权操作该单据）；"
+								+ "500（订单号为{id}的订单不存在，BadRequest 嵌入码）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersMarkdownSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersMarkdownActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "改价预览成功（data 展示代表键，全量 155 键见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202311010001\",\"company_id\":1,"
+															+ "\"user_id\":1,\"order_status\":\"NOTPAY\",\"pay_status\":\"NOTPAY\",\"order_type\":\"normal\","
+															+ "\"order_class\":\"normal\",\"item_fee\":\"9900\",\"total_fee\":9900,\"freight_fee\":0,"
+															+ "\"discount_fee\":100,\"point_freight_fee\":0,\"item_total_fee\":9900,"
+															+ "\"discount_info\":{\"mark_down\":{\"type\":\"mark_down\",\"info\":\"订单改价\","
+															+ "\"rule\":\"订单改价优惠\",\"discount_fee\":100}},"
+															+ "\"items\":[{\"id\":1,\"item_id\":1,\"num\":2,\"price\":5000,\"total_fee\":9900,"
+															+ "\"discount_fee\":100,\"discount_info\":[{\"type\":\"mark_down\",\"info\":\"订单改价\","
+															+ "\"rule\":\"订单改价优惠\",\"discount_fee\":100}]}],\"can_apply_cancel\":1,"
+															+ "\"can_apply_aftersales\":0,\"refund_freight\":0,\"refund_freight_amount\":0,"
+															+ "\"estimate_get_points\":0,\"latest_aftersale_time\":0,\"delivery_type\":\"new\",\"dada\":{}}}}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "订单号缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单号必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-state",
+											summary = "非未支付订单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只有未支付的订单才能改价\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-overprice",
+											summary = "改价超原价（嵌入 422）",
+											value = "{\"data\":{\"message\":\"改价金额不能超过商品原价\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pos-403",
+											summary = "POS 跨门店守卫（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"无权操作其他门店单据\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-order-row",
+											summary = "主单查无（嵌入 500，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"订单号为202311010001的订单不存在\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.markdown】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 claims/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "POS 守卫 ForbiddenException 不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "order.markdown")
 	@PostMapping(value = "/order/markdown", name = "订单改价", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> markDown(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
