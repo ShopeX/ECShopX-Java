@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersNormalExportActivatedFail
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersNormalExportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportEmptyShopDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportSuccessDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -530,20 +533,157 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出权益",
+			operationId = "rights.list.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id/operator_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）。"
+							+ "入参 8 个可选 query + header x-datapass-block（原串入 filter 透传导出任务）："
+							+ "mobile（**纯数字非 0** 才生效：查会员 → user_id；查无 → 加密 mobile 列匹配）、"
+							+ "user_id（逗号分隔多值 in / 单值 eq；非法串原样入 filter）、valid（**键存在即生效**：1 → status=valid，"
+							+ "0/非法 → status≠valid；键缺失不过滤）、date_begin/date_end（**end_time 范围 gt/lt**，日期表达式 Asia/Shanghai，"
+							+ "begin 非空且非 \"0\" 才生效）、rights_from（非 \"0\" 精确）、order_id（非 \"0\" parseLong 精确）、"
+							+ "shop_id（逗号分隔多店铺；查**同时属于所有店铺**的会员 user_id 交集〔与 user_id 过滤取交〕；"
+							+ "**交集为空 → 直接返回 ApiResult 空列表形态，不入队不报错**）。"
+							+ "**成功双形态（均 HTTP 200）**：① 入队 → **裸 JSON {\"status\":true}**（enqueueRightsExport，type=rights，"
+							+ "ASYNC Redis slow 队列）；② 空店铺 → **标准 ApiResult {code:200,msg:success,data:{list:[],total_count:0}}**。"
+							+ "前置：count≤0 → 422「导出有误,暂无数据导出」。"
+							+ "副作用：SELECT count rights + 会员/店铺交集 lookup + 异步导出任务入队；GET 不触发 @ShopLog。"
+							+ "@Activated(rights.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "会员手机号（**纯数字非 0** 才生效；查得会员 → user_id 过滤；查无 → 加密 mobile 列匹配）",
+			schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "用户 ID（逗号分隔多值 in / 单值 eq；非法元素忽略）", schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "valid", required = false,
+			description = "有效性过滤（**键存在即生效**：1 → 有效权益 status=valid；0/非法 → 非 valid；键缺失不过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "date_begin", required = false,
+			description = "到期时间起（**end_time > 解析秒**；日期表达式 Asia/Shanghai；非空且非 \"0\" 才生效）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "date_end", required = false,
+			description = "到期时间止（end_time < 解析秒；仅 date_begin 生效时参与）", schema = @Schema(type = "string"), example = "2023-12-31")
+	@Parameter(in = ParameterIn.QUERY, name = "rights_from", required = false,
+			description = "权益来源（非 \"0\" 精确匹配，如 管理员手动添加）", schema = @Schema(type = "string"), example = "管理员手动添加")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单 ID（非 \"0\" parseLong 精确匹配）", schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "店铺 ID（逗号分隔；查同时属于所有店铺的会员交集；**交集为空 → ApiResult 空列表形态**）",
+			schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.HEADER, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（原串入 filter 透传导出任务，导出文件按此脱敏；缺失 → 空串）",
+			schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：① 入队 **裸 JSON {\"status\":true}**；② 空店铺 **ApiResult {code:200,msg:success,data:{list:[],total_count:0}}**。"
+								+ "失败走 HTTP 200 Dingo 信封：422（导出有误,暂无数据导出 / 登录验证错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsExportSuccessDoc.class,
+													OrdersRightsExportEmptyShopDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersRightsExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-queued",
+											summary = "导出任务入队（裸 JSON）",
+											value = "{\"status\":true}"),
+									@ExampleObject(
+											name = "success-empty-shop",
+											summary = "店铺会员交集为空（ApiResult 空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-auth-422",
+											summary = "company_id/operator_id 非法（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【rights.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "**company_id/operator_id 非法不走本形态（嵌入 422「登录验证错误」）**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化 IllegalStateException/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "rights.list.export")
 	@GetMapping(value = "/rights/exportdata", name = "导出权益", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportRightData(
-			HttpServletRequest request,
-			@RequestParam(name = "mobile", required = false) String mobile,
-			@RequestParam(name = "user_id", required = false) String userId,
-			@RequestParam(name = "valid", required = false) String valid,
-			@RequestParam(name = "date_begin", required = false) String dateBegin,
-			@RequestParam(name = "date_end", required = false) String dateEnd,
-			@RequestParam(name = "rights_from", required = false) String rightsFrom,
-			@RequestParam(name = "order_id", required = false) String orderId,
-			@RequestParam(name = "shop_id", required = false) String shopId,
-			@RequestHeader(value = "x-datapass-block", required = false) String datapassBlockHeader) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(name = "user_id", required = false) String userId,
+			@Parameter(hidden = true) @RequestParam(name = "valid", required = false) String valid,
+			@Parameter(hidden = true) @RequestParam(name = "date_begin", required = false) String dateBegin,
+			@Parameter(hidden = true) @RequestParam(name = "date_end", required = false) String dateEnd,
+			@Parameter(hidden = true) @RequestParam(name = "rights_from", required = false) String rightsFrom,
+			@Parameter(hidden = true) @RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(hidden = true) @RequestParam(name = "shop_id", required = false) String shopId,
+			@Parameter(hidden = true) @RequestHeader(value = "x-datapass-block", required = false) String datapassBlockHeader) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
 		RightsExportResult r =
