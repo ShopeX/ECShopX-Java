@@ -48,6 +48,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingItemList
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityDeleteService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityInfoService;
@@ -600,10 +604,142 @@ public class MarketingActivityController {
 		return false;
 	}
 
+	@Operation(
+			summary = "修改满减满折",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map **required=true**（空 body → 422「请求体不能为空」）；**query 首个非空白值先取，body 同名键覆盖**；"
+							+ "company_id/operator_type/source_id/source_type 由 JWT 强制覆盖；8 键 JSON 字符串自动解析（同创建）。"
+							+ "**marketing_id 必填正整数**（缺失/非数字/≤0 → 422「marketing_id 必填」）。"
+							+ "校验链与创建一致（use_bound 归一 **update 互斥清空 tag_ids/brand_ids** → 8 必填 → 皮肤 → 时间 → 枚举 → 商品/店铺/时段 → 分类型规则 → 跨促销冲突）"
+							+ "+ 活动存在性（查无 422「编辑的活动不存在」）+ **已结束（now>end_time）422「活动已结束，不允许修改」**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=更新后活动行（与创建同构 41 键基础+条件 last_seconds；created/release_time 保留原值）。"
+							+ "副作用（@Transactional）：删旧分类关联 → updateById（0 行 → 422「未查询到更新数据」；参数与实体不符 → 422「活动数据不一致」）"
+							+ "→ 重建分类/商品/赠品关联 + 多语言 upsert + 促销标签 Job；afterCommit 导购上架 Job + 活动事件；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(marketing.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "marketing.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "修改活动请求体（marketing_id + 创建全量键；query 同名键被 body 覆盖；逐键校验见 schema）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsMarketingUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"marketing_id\":1,\"marketing_name\":\"双12满减(改)\",\"marketing_type\":\"full_minus\","
+																	+ "\"marketing_desc\":\"满100减15\",\"start_time\":\"2026-12-10 00:00:00\","
+																	+ "\"end_time\":\"2026-12-13 00:00:00\",\"condition_type\":\"totalfee\","
+																	+ "\"condition_value\":[{\"full\":\"100\",\"minus\":\"15\"}],"
+																	+ "\"use_bound\":\"goods\",\"item_ids\":[101],\"use_shop\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=更新后活动行（41 键基础，上限 42）。"
+								+ "业务失败：data.status_code=422（创建文案族 + marketing_id 必填 / 编辑的活动不存在 / 活动已结束，不允许修改 /"
+								+ " 活动数据不一致 / 未查询到更新数据）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMarketingUpdateSuccessEnvelopeDoc.class,
+													PromotionsMarketingUpdateBizFailEnvelopeDoc.class,
+													PromotionsMarketingUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（waiting 态，行 41 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"marketing_id\":1,\"marketing_type\":\"full_minus\",\"rel_marketing_id" +
+													"\":0,\"marketing_name\":\"双12满减\",\"marketing_desc\":\"满100减10\",\"start_time\":1765296000,\"end_time\":176555520" +
+													"0,\"start_date\":\"2026/12/10 00:00:00\",\"end_date\":\"2026/12/13 00:00:00\",\"release_time\":null,\"used_plat" +
+													"form\":0,\"use_bound\":1,\"use_shop\":0,\"shop_ids\":[\"\",\"0\",\"\"],\"company_id\":1,\"condition_type\":\"totalfee\"" +
+													",\"condition_value\":[{\"full\":\"100.00\",\"minus\":\"10.00\"}],\"check_status\":null,\"reason\":null,\"tag_ids\":[" +
+													"],\"brand_ids\":[],\"valid_grade\":[],\"member_tag_ids\":[],\"member_tag_mode\":null,\"ad_pic\":null,\"item_typ" +
+													"e\":null,\"in_proportion\":false,\"canjoin_repeat\":false,\"free_postage\":false,\"navbar_color\":null,\"activ" +
+													"ity_background\":null,\"timeBackgroundColor\":null,\"is_increase_purchase\":false,\"promotion_tag\":null,\"j" +
+													"oin_limit\":0,\"created\":1764806400,\"created_date\":\"2026/12/04 08:00:00\",\"updated\":1764806400,\"source_" +
+													"id\":0,\"source_type\":\"admin\",\"status\":\"waiting\"}}"),
+									@ExampleObject(
+											name = "fail-ended",
+											summary = "活动已结束（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动已结束，不允许修改\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"编辑的活动不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【marketing.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "marketing.update")
 	@PutMapping(value = "/update", name = "修改满减满折")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateMarketingActivity(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
