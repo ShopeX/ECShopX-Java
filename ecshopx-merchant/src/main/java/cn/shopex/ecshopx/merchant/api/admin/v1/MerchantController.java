@@ -33,6 +33,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBadRequestPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantDetailGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantDetailGetRowDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantDetailGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantUpdateActivatedFailEnvelopeDoc;
@@ -236,14 +239,175 @@ public class MerchantController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "merchant.detail.get",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。"
+							+ "path id：trim 后 parseLong 失败或 ≤0 → **真实 400 标准 ApiResult**「无效的商户ID」（类级 badRequest=NONE（缺省））。"
+							+ "query action=edit（trim 比较）→ 编辑模式：**无 datapass_block 键且不脱敏**；其余值/缺省 → 默认模式。"
+							+ "Accept-Language 归一化（缺省 zhCN）后查多语言表，仅 merchant_name 可被译文覆盖。"
+							+ "**@DataPass 敏感数据审计**：admin/商户主号/自配送员工豁免；其余账号 datapass 校验未通过 → request 属性 x-datapass-block=1，"
+							+ "通过 → INSERT operator_data_pass_log（副作用）。datapass_block 回显优先级：query x-datapass-block → request 属性 →"
+							+ " header X-Datapass-Block → 缺省 0；非 0/非空触发 7 键脱敏（legal_cert_id/contact_mobile/bank_mobile/card_id_mask/"
+							+ "legal_certid_front_url/legal_cert_id_back_url/bank_card_front_url）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为详情行：默认 30 固定键 + 2 条件键"
+							+ "（mobile/contact_mobile：settlement_apply_id 非空且申请 mobile 非空时才有，列原值不解密）；"
+							+ "legal_cert_id/card_id_mask/bank_mobile 库内密文先解密；类目 3 键恒在（选择节点 5 键）。"
+							+ "商户查无 → 嵌入 422「商户数据查询失败」；存储类目 JSON 非法 → 嵌入 422（商户类目格式不正确/商户类目必填/商户类目级别不正确）。"
+							+ "副作用：仅 datapass 审计日志（其余只读）。"
+							+ "@Activated(merchant.detail.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.detail.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为详情行（默认 30 固定 + 2 条件键；edit 模式无 datapass_block）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（商户数据查询失败 / 商户类目格式不正确 / 商户类目必填 / 商户类目级别不正确）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantDetailGetSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantDetailGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（默认模式全键，datapass_block=0 未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"settlement_apply_id\":1,"
+															+ "\"merchant_name\":\"示例商户\",\"contact_name\":\"张三\",\"settled_type\":\"enterprise\","
+															+ "\"social_credit_code_id\":\"91310000MA1FL0000X\",\"license_registered_address\":\"上海市示例路 1 号\","
+															+ "\"license_legal_representative\":\"张三\",\"legal_cert_id\":\"310000199001010000\","
+															+ "\"email\":\"merchant@example.com\",\"bank_acct_type\":\"1\",\"card_id_mask\":\"6222020000000000000\","
+															+ "\"bank_name\":\"示例银行\",\"bank_mobile\":\"13800000000\",\"license_url\":\"https://example.com/license.jpg\","
+															+ "\"legal_certid_front_url\":\"https://example.com/front.jpg\",\"legal_cert_id_back_url\":\"https://example.com/back.jpg\","
+															+ "\"bank_card_front_url\":\"https://example.com/bankcard.jpg\",\"contract_url\":\"https://example.com/contract.pdf\","
+															+ "\"settled_succ_sendsms\":\"1\",\"audit_goods\":true,\"source\":\"h5\",\"disabled\":false,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"mobile\":\"13800000000\",\"contact_mobile\":\"13800000000\","
+															+ "\"main_category_selection\":[{\"category_id\":100,\"level\":3,\"name\":\"示例类目\",\"parent_id\":0,\"path\":\"0,100\"}],"
+															+ "\"main_category_names\":[\"示例类目\"],\"main_category_resolved_level3_ids\":[100],\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-edit",
+											summary = "action=edit 编辑模式（节选；无 datapass_block 键、不脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"merchant_name\":\"示例商户\","
+															+ "\"legal_cert_id\":\"310000199001010000\",\"main_category_selection\":[],\"main_category_names\":[],"
+															+ "\"main_category_resolved_level3_ids\":[]}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "商户查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商户数据查询失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-category",
+											summary = "存储类目 JSON 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商户类目格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.detail.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400 标准 ApiResult（类级 badRequest=NONE）：path id trim 后非数字或 ≤0 →「无效的商户ID」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantBadRequestPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-id",
+												value = "{\"code\":400,\"msg\":\"无效的商户ID\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、"
+								+ "DB/多语言表异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "商户 ID（trim 后 parseLong 且 >0，否则真实 400「无效的商户ID」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "action", required = false,
+			description = "动作（可选；trim 后等于 edit → 编辑模式：无 datapass_block 键且不脱敏；其余值/缺省 → 默认模式）",
+			schema = @Schema(type = "string"), example = "edit")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "datapass 屏蔽标记回显（可选；原样字符串回显，优先级最高；非 0/非空触发 7 键脱敏）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（可选；归一化为多语言表后缀，缺省/undefined/null/非法 → zhCN；仅 merchant_name 可被译文覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "X-Datapass-Block", required = false,
+			description = "datapass 屏蔽标记回退通道（可选；trim 字符串；query x-datapass-block 与 request 属性均无时生效）",
+			schema = @Schema(type = "string"), example = "0")
 	@DataPass
 	@Activated(routeAlias = "merchant.detail.get")
 	@GetMapping(value = "/detail/{id}", name = "merchant.detail.get")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDetail(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@RequestParam(value = "action", required = false) String action,
-			@RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @RequestParam(value = "action", required = false) String action,
+			@Parameter(hidden = true) @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage) {
 		Object rawJwt = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
