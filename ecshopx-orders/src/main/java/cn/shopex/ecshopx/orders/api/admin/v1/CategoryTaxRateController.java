@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDeleteSucc
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCategoryTaxRateUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.categorytaxrate.CategoryTaxRateAdminDetailService;
@@ -521,11 +524,169 @@ public class CategoryTaxRateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "修改分类税率",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参：path id 必填（trim 后 Long.parseLong，非数字/空白 → 嵌入 422「id 格式错误」）；"
+							+ "merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）；"
+							+ "company_id 由 JWT 覆写。**部分更新**，4 用户键均可选，仅更新出现的键：sales_party_id（String.valueOf 原样存储，null → 置 null）、"
+							+ "tax_rate_type（ALL/SPECIFIED；改为 ALL 时全局唯一校验，findFirstByTaxRateTypeAll 现实现无 company 过滤，"
+							+ "他行已存在 ALL → 422「全部分类税率配置已存在」）、invoice_tax_rate（**更新无格式/范围校验**，原样存储含 %，区别于新增）、"
+							+ "category_ids（数组形态：元素数字/数字字符串，否则 422「category_ids 格式错误」；绑定其他税率的分类 → "
+							+ "422「以下分类已绑定发票税率：{分类名列表}」；先清本税率旧绑定再回写新分类，空数组 → 422「未查询到更新数据」；存 JSON 文本；"
+							+ "非数组形态（字符串/null）原样存储，不清税不回写；query/form 用 category_ids[] 括号数组）。"
+							+ "行查无/更新后重读查无 → 422「未查询到更新数据」（repository 按 id 全局查找，现实现未附加 company_id 条件）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键更新后重读行视图（updated_at 本次写入 Unix 秒）。"
+							+ "副作用：category_ids 数组分支 UPDATE items_category 清旧绑定（invoice_tax_rate_id=0/invoice_tax_rate=\"0\"）+ 逐分类回写新绑定"
+							+ "（回写值取本次 invoice_tax_rate，未传则 null）；UPDATE category_tax_rate 部分列 + updated_at；"
+							+ "服务方法无 @Transactional（现实现）；无异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(update.category.taxrate) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "update.category.taxrate",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "修改分类税率请求体（部分更新，4 键均可选，仅更新出现的键；可改经 query/form 传递，JSON body 同名键覆盖 query/form；body 可省）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersCategoryTaxRateUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-rate",
+														summary = "仅改税率",
+														value = "{\"invoice_tax_rate\":\"9%\"}"),
+												@ExampleObject(
+														name = "body-categories",
+														summary = "改分类集合（清旧绑定并回写）",
+														value = "{\"category_ids\":[1,2,3],\"invoice_tax_rate\":\"13%\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键更新后行视图。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：id 格式错误 / category_ids 格式错误 /"
+								+ " 以下分类已绑定发票税率：{分类名列表} / 全部分类税率配置已存在 / 未查询到更新数据（行查无/空数组回写/重读查无）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCategoryTaxRateUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersCategoryTaxRateUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 8 键，updated_at 本次写入）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,"
+															+ "\"sales_party_id\":\"1\",\"tax_rate_type\":\"SPECIFIED\",\"category_ids\":\"[1,2,3]\","
+															+ "\"invoice_tax_rate\":\"13%\",\"created_at\":1700000000,\"updated_at\":1700000100}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "path id 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"id 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-occupied",
+											summary = "分类已绑定其他税率（嵌入 422，文案含分类名）",
+											value = "{\"data\":{\"message\":\"以下分类已绑定发票税率：示例分类\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-all-exists",
+											summary = "改为 ALL 但全局已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"全部分类税率配置已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "行查无/空数组回写（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【update.category.taxrate】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "sales_party_id", required = false,
+				description = "销售方 ID（query/form 通道；可选，出现即更新；JSON body 同名键优先覆盖）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "tax_rate_type", required = false,
+				description = "税率分类（query/form 通道；可选，ALL/SPECIFIED；改为 ALL 触发全局唯一校验）",
+				schema = @Schema(type = "string"), example = "SPECIFIED"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_tax_rate", required = false,
+				description = "发票税率（query/form 通道；可选，更新无格式校验，原样存储含 %）",
+				schema = @Schema(type = "string"), example = "13%"),
+		@Parameter(in = ParameterIn.QUERY, name = "category_ids", required = false,
+				description = "分类 ID 数组（query/form 通道用 category_ids[]=1&category_ids[]=2 括号数组形式；可选，数组形态触发清旧绑定/回写）",
+				schema = @Schema(type = "string"), example = "1")
+	})
 	@Activated(routeAlias = "update.category.taxrate")
 	@PostMapping(value = "/update/{id}", name = "修改分类税率", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> updateTaxRate(HttpServletRequest request,
+	public ApiResult<Map<String, Object>> updateTaxRate(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+					description = "分类税率行 ID（path 必填；trim 后 Long.parseLong，非数字/空白 → 嵌入 422「id 格式错误」）",
+					schema = @Schema(type = "string"), example = "1")
 			@PathVariable("id") String id,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long rateId;
 		try {
 			rateId = Long.parseLong(id == null ? "" : id.trim());
