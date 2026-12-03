@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyDadaCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyDadaCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyDadaCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyDadaInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyDadaInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.companyreldada.CompanyRelDadaAdminCreateService;
 import cn.shopex.ecshopx.orders.service.companyreldada.CompanyRelDadaAdminInfoService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -250,9 +252,129 @@ public class CompanyRelDadaController {
 		}
 	}
 
+	@Operation(
+			summary = "达达同城配信息",
+			operationId = "company.dada.info",
+			description =
+					"admin JWT（@AdminAuth 拦截器；方法内仅读 Operator JWT company_id，缺失/非法 → UnauthorizedException(\"未登录\")，"
+							+ "unauthorized=true → 包装 401）。无业务入参。**只读**：无 DB 写；GET 不触发 @ShopLog 操作员日志。"
+							+ "行存在时返回 15 行键（**freight_type/status/is_open 为 \"1\"/\"0\" 字符串**，与 create 端点的布尔不同）；行不存在时无行键。"
+							+ "city_list 恒在：Redis dada_city_list 缓存（TTL 86400s）→ 无行/source_id 空白时本地 classpath 字典 → "
+							+ "否则达达 /api/cityCode/list（成功后回写缓存）；**链路任何异常 catch 降级**：city_list=[]、is_open=\"0\"、error_message=异常文案，"
+							+ "仍为 HTTP 200 成功信封。business_list 恒在（静态 23 键类目字典）。"
+							+ "副作用：Redis 读/条件写 + 条件第三方达达城市列表 API。"
+							+ "本端点无 BadRequestException/ResourceException 逃逸 → **无嵌入 422**；失败仅 @Activated(company.dada.info)"
+							+ "（HTTP 200 嵌入 500）、真实 401/403/500。无真实 400/422。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"双形态：① 成功标准 ApiResult（data=行键条件 + city_list/business_list 恒在 + error_message 条件键；"
+								+ "城市列表链路异常时降级为 city_list=[]、is_open=\"0\"、error_message，仍走此形态）；"
+								+ "② @Activated 激活/菜单权限失败（status_code=500 + code 400500/400002/42014）。无嵌入 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCompanyDadaInfoSuccessEnvelopeDoc.class,
+													OrdersCompanyDadaInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "行存在（15 行键 + 城市列表 + 类目字典；位值字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,"
+															+ "\"source_id\":\"1239307635\",\"enterprise_name\":\"示例企业有限公司\","
+															+ "\"enterprise_address\":\"示例路 1 号\",\"mobile\":\"13800000000\","
+															+ "\"city_name\":\"上海市\",\"contact_name\":\"张三\",\"contact_phone\":\"13900000000\","
+															+ "\"email\":\"shop@example.com\",\"freight_type\":\"0\","
+															+ "\"created\":1700000000,\"updated\":1700000000,\"status\":\"0\",\"is_open\":\"1\","
+															+ "\"city_list\":[{\"cityName\":\"上海\",\"cityCode\":\"021\"}],"
+															+ "\"business_list\":{\"1\":\"食品小吃\",\"2\":\"饮料\",\"3\":\"鲜花绿植\","
+															+ "\"8\":\"文印票务\",\"9\":\"便利店\",\"13\":\"水果生鲜\",\"19\":\"同城电商\","
+															+ "\"20\":\"医药\",\"21\":\"蛋糕\",\"24\":\"酒品\",\"25\":\"小商品市场\","
+															+ "\"26\":\"服装\",\"27\":\"汽修零配\",\"28\":\"数码家电\",\"29\":\"小龙虾\","
+															+ "\"50\":\"个人\",\"51\":\"火锅\",\"53\":\"个护美妆\",\"55\":\"母婴\","
+															+ "\"57\":\"家居家纺\",\"59\":\"手机\",\"61\":\"家装\",\"5\":\"其他\"}}}"),
+									@ExampleObject(
+											name = "success-degraded",
+											summary = "城市列表链路异常降级（无行键；city_list=[]、is_open=\"0\"、error_message）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"city_list\":[],\"is_open\":\"0\","
+															+ "\"error_message\":\"达达开放平台未配置 appKey 或 appSecret\","
+															+ "\"business_list\":{\"1\":\"食品小吃\",\"2\":\"饮料\",\"3\":\"鲜花绿植\","
+															+ "\"8\":\"文印票务\",\"9\":\"便利店\",\"13\":\"水果生鲜\",\"19\":\"同城电商\","
+															+ "\"20\":\"医药\",\"21\":\"蛋糕\",\"24\":\"酒品\",\"25\":\"小商品市场\","
+															+ "\"26\":\"服装\",\"27\":\"汽修零配\",\"28\":\"数码家电\",\"29\":\"小龙虾\","
+															+ "\"50\":\"个人\",\"51\":\"火锅\",\"53\":\"个护美妆\",\"55\":\"母婴\","
+															+ "\"57\":\"家居家纺\",\"59\":\"手机\",\"61\":\"家装\",\"5\":\"其他\"}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【company.dada.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 缺失或非数字 "
+								+ "抛 UnauthorizedException(\"未登录\")，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；行查询 DB 异常（try 块外）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.dada.info")
 	@GetMapping(value = "/info", name = "达达同城配信息", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanyRelDadaInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanyRelDadaInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		Map<String, Object> data = companyRelDadaAdminInfoService.getCompanyRelDadaInfo(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
