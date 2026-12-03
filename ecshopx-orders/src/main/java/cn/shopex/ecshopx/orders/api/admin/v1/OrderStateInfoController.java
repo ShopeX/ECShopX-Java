@@ -29,6 +29,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPayOrderInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPayOrderInfoBadFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersPayOrderInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundOrderInfoBadFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRefundOrderInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.OrderStateInfoPayOrderInfoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -225,12 +227,151 @@ public class OrderStateInfoController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "退款单状态",
+			operationId = "order.refundorderinfo.get",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "path refund_bn：null/空白/trim 后 \"0\" → 嵌入 422「无单号!」；query pay_type **必填**（trim+lowercase；"
+							+ "**缺失/未知 → BadRequest 嵌入 500「无此类型支付！」**，与支付单状态端点的 400 不同）。"
+							+ "**data 五形态（ApiResult<Object>）**：① wxpay 系 → 微信 V2 **refundquery** XML 顶层扁平字符串 Map"
+							+ "（distributor 取 aftersales_refund 首行〔**跨公司查询**，仅用于配置定位〕，查无 0）；"
+							+ "② alipay 系/point/deposit/hfpay/offline_pay/pos → **恒 []**；③ **adapay/bspay 也恒 []**（与支付单状态不同）；"
+							+ "④ chinaums → 公司内退款单查无 → 嵌入 400「退款单不存在」、refund_id 空 → 400「退款缺少 refund_id」，"
+							+ "否则银联商务退款查询响应顶层键 Map；⑤ paypal → refund_id 空 → {id,status:ERROR,error:缺少 refund_id，无法查询 PayPal 退款}；"
+							+ "否则 v2 refunds 原生 Map（任何失败 → ERROR 3 键，仍 code=200）。"
+							+ "失败：微信配置缺失 → 嵌入 400「不支持支付服务，请联系商家」、查询失败 → 400「支付失败」；"
+							+ "chinaums → 400「请检查银联支付相关配置是否完成」/「银联商务退款查询签名失败」等。"
+							+ "副作用：**无 DB 写**（只读 aftersales_refund + 通道查询 HTTP/SDK）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.info.get，与订单详情/支付单状态共用别名) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 五形态（微信 refundquery 扁平 Map / [] / 银联 Map / PayPal Map）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（无单号!）；"
+								+ "**500（无此类型支付！，pay_type 缺失/未知的 BadRequest 嵌入码）**；"
+								+ "400（不支持支付服务，请联系商家 / 支付失败 / 退款单不存在 / 退款缺少 refund_id /"
+								+ " 请检查银联支付相关配置是否完成 / 银联商务退款查询签名失败〔及参数错误/无响应〕）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRefundOrderInfoSuccessEnvelopeDoc.class,
+													OrdersRefundOrderInfoBadFailEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersPayOrderInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-wechat",
+											summary = "微信通道（refundquery 扁平字符串 Map）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"return_code\":\"SUCCESS\",\"result_code\":\"SUCCESS\","
+															+ "\"transaction_id\":\"4200001234202311010001\",\"out_trade_no\":\"1001\",\"total_fee\":\"9900\","
+															+ "\"refund_fee\":\"9900\",\"refund_count\":\"1\",\"out_refund_no_0\":\"20231101000101\","
+															+ "\"refund_id_0\":\"50000000382019052709732678859\",\"refund_status_0\":\"SUCCESS\",\"refund_fee_0\":\"9900\"}}"),
+									@ExampleObject(
+											name = "success-empty-list",
+											summary = "alipay 系/point/deposit/hfpay/offline_pay/pos/adapay/bspay（data []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-paypal-missing-rid",
+											summary = "PayPal 缺 refund_id（仍 code=200，ERROR 3 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":\"20231101000101\",\"status\":\"ERROR\","
+															+ "\"error\":\"缺少 refund_id，无法查询 PayPal 退款\"}}"),
+									@ExampleObject(
+											name = "fail-noid",
+											summary = "refund_bn 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无单号!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-paytype-500",
+											summary = "pay_type 缺失/未知（BadRequest **嵌入 500**）",
+											value = "{\"data\":{\"message\":\"无此类型支付！\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-chinaums",
+											summary = "银联退款单查无（嵌入 400）",
+											value = "{\"data\":{\"message\":\"退款单不存在\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.info.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "service JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；通道 SDK 未包装运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "refund_bn", required = true,
+			description = "退款单号（null/空白/trim 后 \"0\" → 嵌入 422「无单号!」；微信通道查无退款行也可查询；chinaums 须公司内存在且 refund_id 非空）",
+			schema = @Schema(type = "string"), example = "20231101000101")
+	@Parameter(in = ParameterIn.QUERY, name = "pay_type", required = true,
+			description = "支付通道（**必填**，trim+lowercase）：wxpay/wxpaypc/wxpayh5/wxpayjs/wxpayapp/wxpaypos（微信 refundquery）/ "
+					+ "alipay/alipayh5/alipayapp/alipaypos/alipaymini/point/deposit/hfpay/offline_pay/pos/adapay/bspay（恒 []）/ chinaums/paypal；"
+					+ "**缺失/未知 → BadRequest 嵌入 500「无此类型支付！」**",
+			schema = @Schema(type = "string"), example = "wxpaypos")
 	@Activated(routeAlias = "order.info.get")
 	@GetMapping(value = "/refundorderinfo/{refund_bn}", name = "退款单状态", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> getRefundOrderInfo(
-			HttpServletRequest request,
-			@PathVariable("refund_bn") String refundBn,
-			@RequestParam(value = "pay_type", required = false) String payType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("refund_bn") String refundBn,
+			@Parameter(hidden = true) @RequestParam(value = "pay_type", required = false) String payType) {
 		return ApiResult.ok(orderStateInfoPayOrderInfoService.getRefundOrderInfo(request, refundBn, payType));
 	}
 }
