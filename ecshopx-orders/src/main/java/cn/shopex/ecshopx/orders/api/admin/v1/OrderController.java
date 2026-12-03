@@ -45,6 +45,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliverySuccessEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderConfirmCancelService;
@@ -75,6 +77,7 @@ import cn.shopex.ecshopx.orders.service.userinvoice.UserOrderInvoiceAdminSetInvo
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -1076,9 +1079,141 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "物流详情",
+			operationId = "order.delivery.details",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参仅 query（toObjectMap）：delivery_corp（必填，空白 → 422「快递公司编码不能为空」）、"
+							+ "delivery_code（必填，空白 → 422「快递单号编码不能为空」）、"
+							+ "delivery_corp_source（可选，trim 后恰为 \"kuaidi100\" → 快递100 分支，否则快递鸟分支）。"
+							+ "**kdniao**：Redis kdniaoKuaidiSetting 配置（EBusinessID/ApiKey〔回退 appkey〕缺失 → 422「无效的快递查询配置」；"
+							+ "request_type 缺省 8001）→ POST api.kdniao.com EbusinessOrderHandle（MD5+Base64 签名）；"
+							+ "Success=true → Traces 归一 AcceptTime/AcceptStation（HTML 剥离，AcceptStation 空白回退 Station），**按 AcceptTime 降序**；"
+							+ "失败 → 422 Reason 动态或「查询失败，请到快递公司官网查询」。"
+							+ "**kuaidi100**：Redis kuaidi100KuaidiSetting 配置（app_key/app_secret 缺失 → 422「无效的快递查询配置」）"
+							+ "+ SELECT orders_delivery 取 receiver_mobile（查无 → 空串）+ 全大写 corp 查 logistics 映射 kuaidi_code（查无 → 原值）"
+							+ "→ POST poll.kuaidi100.com/poll/query.do（MD5 大写签名）；result=false 或 status_code≠200 → 422 message 动态或"
+							+ "「查询失败，请到快递公司官网查询」；data 数组 ftime/context 归一同 2 键（保持 API 顺序）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为轨迹数组（元素恒 2 键 AcceptTime/AcceptStation，均字符串；无轨迹 → []）。"
+							+ "副作用：第三方快递鸟/快递100 API + Redis 配置读 + SELECT orders_delivery/logistics（**无 DB 写**）；GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(order.delivery.details) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 轨迹数组（元素恒 2 键 AcceptTime/AcceptStation；无轨迹 → []）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：快递公司编码不能为空 / 快递单号编码不能为空 /"
+								+ " 无效的快递查询配置 / 查询失败，请到快递公司官网查询 / kdniao Reason 动态 / kuaidi100 message 动态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDeliveryDetailsSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersDeliveryDetailsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "轨迹查询成功（元素 2 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"AcceptTime\":\"2023-11-14 22:13:20\","
+															+ "\"AcceptStation\":\"快件已签收\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无轨迹（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-corp",
+											summary = "快递公司编码不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"快递公司编码不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-config",
+											summary = "快递查询配置缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的快递查询配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-query",
+											summary = "第三方查询失败（嵌入 422，Reason/message 动态或固定文案）",
+											value = "{\"data\":{\"message\":\"查询失败，请到快递公司官网查询\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.delivery.details】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "delivery_corp", required = true,
+				description = "快递公司编码（必填；trim 空白 → 嵌入 422「快递公司编码不能为空」；kuaidi100 分支全大写值查 logistics 映射 kuaidi_code）",
+				schema = @Schema(type = "string"), example = "SF"),
+		@Parameter(in = ParameterIn.QUERY, name = "delivery_code", required = true,
+				description = "快递单号（必填；trim 空白 → 嵌入 422「快递单号编码不能为空」）",
+				schema = @Schema(type = "string"), example = "SF1234567890"),
+		@Parameter(in = ParameterIn.QUERY, name = "delivery_corp_source", required = false,
+				description = "快递代码来源（可选；trim 后恰为 \"kuaidi100\" → 快递100 分支，其余/缺失 → 快递鸟分支）",
+				schema = @Schema(type = "string"), example = "kuaidi100")
+	})
 	@Activated(routeAlias = "order.delivery.details")
 	@GetMapping(value = "/delivery/details", name = "物流详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<List<LinkedHashMap<String, String>>> trackerpull(HttpServletRequest request) {
+	public ApiResult<List<LinkedHashMap<String, String>>> trackerpull(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		Map<String, Object> merged = FlexibleHttpServletParameterMap.toObjectMap(request);
 		String deliveryCorp =
