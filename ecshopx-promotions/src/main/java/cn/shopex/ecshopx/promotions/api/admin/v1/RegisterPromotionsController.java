@@ -37,6 +37,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetA
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSaveBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointSaveBizFailEnvelopeDoc;
@@ -266,10 +270,140 @@ public class RegisterPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "保存注册引导营销",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：**ad_title 必填非空**（null/空白/\"0\"/0 → 422）；"
+							+ "is_open 宽松真时 ad_pic 必填（422「请选择广告图」）；**is_open 键缺失控制器补 \"false\"**。"
+							+ "id 有效 → 更新（非数字 422/查无 422），否则新建；register_type 缺省 general；"
+							+ "**distributor 类型须 distributor_id 非空列表**（元素 Long），全删重建 distributor_promotions（promotion_type=register）。"
+							+ "promotions_value 键存在才写（JSON 序列化）；register_jump_path 恒写（null → \"[]\"，须对象/数组）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status=true。"
+							+ "副作用（@Transactional）：UPSERT register_promotions + 多语言 ad_title/ad_pic + distributor 关联重建；无异步。POST 触发 @ShopLog。"
+							+ "@Activated(**Promotions.register.add**，别名首字母大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.register.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsRegisterConfigSaveBodyDoc.class),
+											examples = {
+													@ExampleObject(
+															name = "save-general",
+															summary = "普通注册开启送 10 积分",
+															value =
+																	"{\"ad_title\":\"注册有礼\",\"ad_pic\":\"https://cdn.example.com/ad.jpg\",\"is_open\":\"true\","
+																			+ "\"register_type\":\"general\",\"promotions_value\":{\"point\":10},\"register_jump_path\":[]}"),
+													@ExampleObject(
+															name = "save-distributor",
+															summary = "分销商注册（须分销商列表）",
+															value =
+																	"{\"ad_title\":\"分销商招募\",\"ad_pic\":\"https://cdn.example.com/ad.jpg\",\"is_open\":true,"
+																			+ "\"register_type\":\"distributor\",\"distributor_id\":[5,6]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务/参数失败：data.status_code=422（8 条文案族见 BizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRegisterConfigSaveSuccessEnvelopeDoc.class,
+													PromotionsRegisterConfigSaveBizFailEnvelopeDoc.class,
+													PromotionsRegisterConfigSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "广告标题缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写广告标题\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ad-pic",
+											summary = "开启但无广告图（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择广告图\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-distributor",
+											summary = "distributor 未选分销商（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择分销商\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.register.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.register.add")
 	@PostMapping(value = "/register", name = "保存注册引导营销")
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveRegisterPromotionsConfig(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		if (!merged.containsKey("is_open")) {
 			merged.put("is_open", "false");
