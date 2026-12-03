@@ -45,6 +45,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliverySuccessEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
@@ -260,15 +262,144 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "发票列表",
+			operationId = "invoice.list.get",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；company_id 无 ≤0 校验。"
+							+ "入参 6 个可选 query（宽松解析，非法归缺省）：user_id/id/status（缺省 0=不过滤，非 0 精确匹配；非数字按 0）、"
+							+ "order_id（缺省 \"0\"；空白/\"0\" 不过滤，否则字符串精确匹配）、page（缺省 1，<1 归 1）、pageSize（缺省 20，<1 归 20，无上限）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 list/total_count（id 降序分页）。"
+							+ "行 = **存储 invoice JSON 原样透传（键名运行时决定；证实键 fapiaoinfo/fapiaoinfo_red/fapiaoinfo_query/fapiaoinfo_query_red）**"
+							+ "+ 固定追加 10 键：orderInfo（**三态**：false〔order_id 空白/非数字/关联查无〕/ {}〔详情构建「订单不存在」降级〕/ 153 键订单详情树）、"
+							+ "id/order_id/user_id/status、type_hz 恒「电子发票」、tax_rate 恒 \"0.13\"、user_name 恒「李健」、download_url 恒固定 COS URL（代码硬编码）、"
+							+ "amount（元字符串 2 位小数：orderInfo.total_fee/100；fapiaoinfo 为 list/map 时覆写 Σ price×num）。"
+							+ "失败：关联存在但订单行缺失 → BadRequest 嵌入 **500**「订单号为{id}的订单不存在」；其余 Resource 上抛 → 嵌入 422；"
+							+ "@Activated(invoice.list.get) 失败 → 嵌入 500 + code（400500/400002/42014）；真实 401/403/500。"
+							+ "**只读**：SELECT orders_user_invoice + 逐行订单详情构建（orders/items/assoc/trade/cancel/rel_dada/rel_ziti/delivery/商品目录/规格/企业购）；"
+							+ "无 DB 写/异步/第三方；GET 不触发 @ShopLog 操作员日志。")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：500（订单号为{id}的订单不存在，BadRequest 嵌入码）/"
+								+ " 422（其余 Resource 文案）；@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersFapiaolistSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersFapiaolistActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发票行（orderInfo 降级 {} 形态；对象形态见 OrdersFapiaolistOrderInfo 153 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"orderInfo\":{},\"id\":1,"
+															+ "\"order_id\":\"202311010001\",\"user_id\":1,\"status\":0,\"type_hz\":\"电子发票\","
+															+ "\"tax_rate\":\"0.13\",\"user_name\":\"李健\","
+															+ "\"download_url\":\"https://erp-test-1300056727.cos.ap-chengdu.myqcloud.com/pc/JPG/15b9aecdf66b4f4fb40e36784f6eb3db-_MG_9228.JPG\","
+															+ "\"amount\":\"0.00\",\"fapiaoinfo\":[{\"price\":0.9,\"num\":1}]}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配发票（list 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-order-notfound",
+											summary = "关联存在但订单行缺失（嵌入 500）",
+											value = "{\"data\":{\"message\":\"订单号为202311010001的订单不存在\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【invoice.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "invoice.list.get")
 	@GetMapping(value = "/fapiaolist", name = "发票列表")
 	public ApiResult<Map<String, Object>> getInvoiceList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+					description = "用户 ID 过滤（缺省 \"0\"=不过滤；非数字按 0；非 0 精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "user_id", required = false, defaultValue = "0") String userIdStr,
+			@Parameter(in = ParameterIn.QUERY, name = "id", required = false,
+					description = "发票记录 ID 过滤（缺省 \"0\"=不过滤；非数字按 0；非 0 精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "id", required = false, defaultValue = "0") String idStr,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号过滤（缺省 \"0\"；空白/\"0\" 不过滤；否则字符串精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "order_id", required = false, defaultValue = "0") String orderIdStr,
+			@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+					description = "开票状态过滤（缺省 \"0\"=不过滤；非数字按 0；非 0 精确匹配）",
+					schema = @Schema(type = "string"), example = "0")
 			@RequestParam(name = "status", required = false, defaultValue = "0") String statusStr,
+			@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+					description = "页码（缺省 1；非数字/<1 归 1）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "page", required = false, defaultValue = "1") String pageStr,
+			@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+					description = "每页条数（缺省 20；非数字/<1 归 20；无上限）",
+					schema = @Schema(type = "string"), example = "20")
 			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeStr) {
 		long companyId = readCompanyIdFromJwt(request);
 		long uid = parseLongDefault(userIdStr, 0L);
