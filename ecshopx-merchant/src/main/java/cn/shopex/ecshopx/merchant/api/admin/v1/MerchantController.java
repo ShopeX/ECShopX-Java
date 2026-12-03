@@ -26,6 +26,15 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ForbiddenException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBadRequestPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantUpdateBodyDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorCompanyActivation;
 import cn.shopex.ecshopx.merchant.port.ShopOperatorDatapassApplyPort;
@@ -45,6 +54,15 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -68,6 +86,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
+@Tag(name = "管理端-商户", description = "商户列表/详情/创建/更新/禁用/审核商品（merchant admin）")
 @RestController("merchantAdminV1Merchant")
 @RequestMapping("/api/v1/merchant")
 public class MerchantController {
@@ -366,12 +385,164 @@ public class MerchantController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "更新商户",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**。"
+							+ "path id：trim 后 parseLong 失败或 ≤0 → **真实 400 标准 ApiResult**「无效的商户ID」（类级 badRequest=NONE（缺省））。"
+							+ "入参双通道：query/form（含 key[] 数组变体）与 application/json body 同名等价，**JSON body 覆盖 query/form**；"
+							+ "白名单恒 20 键（见 MerchantUpdateBody），全部可选，仅提交且非 null 的键参与 UPDATE；"
+							+ "JSON 非对象 → 嵌入 422「请求体须为JSON对象」；解析失败 → 嵌入 422「请求体JSON格式错误」。"
+							+ "校验：contact_mobile 须 CN 手机号；legal_cert_id trim 后 18 位；bank_acct_type=\"2\" 且同时提交 bank_mobile 非空须 CN 手机号；"
+							+ "audit_goods 归一 !\"false\"（其余含 null → true）；main_category_selection 校验主类目/级别 2/3。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "商户查无/UPDATE 0 行 → 422「未查询到更新数据」；手机号被其他申请占用 → 422「账号的手机号已经存在，请确认后再重试」；"
+							+ "被其他商户登录账号占用 → 422「该手机号已被使用」。"
+							+ "副作用（@Transactional）：UPDATE merchant（legal_cert_id/card_id_mask/bank_mobile 加密存储）+ "
+							+ "contact_mobile 提交时同步 UPDATE merchant_settlement_apply.mobile + merchant_name 按 Accept-Language 写多语言表"
+							+ "（outside_item_multi_lang_mod_lang_{suffix} DELETE+INSERT，缺省 zhCN）+ 操作日志（失败吞掉，IP 取 X-Forwarded-For 首段）。"
+							+ "@Activated(merchant.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"更新商户请求体（20 键白名单，全部可选；同名 query/form 参数等价，JSON body 覆盖。"
+											+ "Content-Type 含 application/json 时读取 body；否则仅取 query/form）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"merchant_name\":\"示例商户\",\"contact_name\":\"李四\",\"contact_mobile\":\"13800138000\","
+																			+ "\"main_category_selection\":[{\"category_id\":1001,\"level\":2}],\"audit_goods\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（请求体须为JSON对象 / 请求体JSON格式错误 / 未查询到更新数据 / 手机号格式不正确，请确认后再重试 / 身份证号码必须是18位 /"
+								+ " 银行预留手机号格式不正确，请确认后再重试 / 账号的手机号已经存在，请确认后再重试 / 该手机号已被使用 /"
+								+ " 商户类目必填 / 商户类目不存在或不可用 / 请选择管理分类下的商户类目 / 商户类目级别不正确 / 商户类目格式不正确）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantUpdateSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "商户查无/UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号格式错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"手机号格式不正确，请确认后再重试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400 标准 ApiResult（类级 badRequest=NONE）：path id trim 后非数字或 ≤0 →「无效的商户ID」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantBadRequestPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-id",
+												value = "{\"code\":400,\"msg\":\"无效的商户ID\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；如多语言分表不存在等 DB 异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "商户 ID（trim 后 parseLong 且 >0，否则真实 400「无效的商户ID」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "多语言标签（仅 merchant_name 提交时用于多语言分表后缀，如 zh-CN→zhCN；缺省/非法→zhCN。证据：OutsideMultiLangTableSupport.normalizeLangTableSuffix）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "X-Forwarded-For", required = false,
+			description = "客户端 IP 链（仅操作日志取首段；缺省用 remoteAddr。不影响业务）",
+			schema = @Schema(type = "string"), example = "203.0.113.1")
 	@Activated(routeAlias = "merchant.update")
 	@PostMapping(value = "/{id}", name = "更新商户")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateMerchant(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
 			throws IOException {
 		Object rawJwt = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
