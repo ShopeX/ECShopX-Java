@@ -60,6 +60,10 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterMemberRem
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterMemberRemoveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterMemberRemoveBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterMemberRemoveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveBodyDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueSuccessEnvelopeDoc;
@@ -1873,13 +1877,139 @@ public class PromoterController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "调整推广员上下级关系",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：user_id/new_user_id 双通道（**query 非空白优先于 body**）——user_id 均空白/≤0 → 422「参数错误」，"
+							+ "**非数字 → 422「当前不是推广员-」**；new_user_id 可选：空白或 0 → **顶级化**，非数字/<0 → 422「参数错误」。"
+							+ "业务校验：user_id==new_user_id → 422「自己不能调到自己」；按 user_id LIMIT 1 查无 → 422「当前不是推广员-」；"
+							+ "company 不符 → 422「无效的推广员」。换绑（new_user_id>0）：新上级祖先链上溯 ≤100 层含本人 → 422「不能移动到下级」；"
+							+ "新上级查无 → 422「无效的上级！」；新上级 company 不符 → 422「无效的上级。」；"
+							+ "**被调整者本人 disabled≠0 → 422「无效的上级-」（当前实现检查 userInfo 而非新上级）**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用（@Transactional）：换绑 UPDATE pid=新上级记录 id、pmobile=新上级存储手机号、pname=新上级 promoter_name"
+							+ "（WHERE user_id，不带 company 条件）；顶级化 UPDATE pid/pmobile/pname=NULL（幂等）；影响 0 行 → 422「更新失败」回滚；"
+							+ "随后异步等级升级 Job 入队（换绑：新上级/本会员/旧 pid>0；顶级化：本会员/旧 pid>0）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(popularize.promoter.remove) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.remove",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "调整上下级请求体（user_id/new_user_id；query 同名非空白值优先；new_user_id 缺省顶级化）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizePromoterRemoveBodyDoc.class),
+											examples = {
+												@ExampleObject(name = "body-rebind", value = "{\"user_id\":2,\"new_user_id\":1}"),
+												@ExampleObject(name = "body-top-level", value = "{\"user_id\":2}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（换绑/顶级化同形）。"
+								+ "业务失败：data.status_code=422（参数错误 / 当前不是推广员- / 自己不能调到自己 / 无效的推广员 /"
+								+ " 不能移动到下级 / 无效的上级！ / 无效的上级。 / 无效的上级- / 更新失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterRemoveSuccessEnvelopeDoc.class,
+													PopularizePromoterRemoveBizFailEnvelopeDoc.class,
+													PopularizePromoterRemoveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "调整成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-cycle",
+											summary = "移动到下级（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能移动到下级\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-promoter",
+											summary = "非推广员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前不是推广员-\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.remove】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "被调整推广员的会员用户 ID（**query 非空白优先于 body**；均空白/≤0 → 嵌入 422「参数错误」；非数字 → 嵌入 422「当前不是推广员-」）",
+			schema = @Schema(type = "string"), example = "2")
+	@Parameter(in = ParameterIn.QUERY, name = "new_user_id", required = false,
+			description = "新上级的会员用户 ID（可选；query 非空白优先于 body；空白或 0 → 顶级化 pid/pmobile/pname=NULL；非数字/<0 → 嵌入 422「参数错误」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "popularize.promoter.remove")
 	@PutMapping(value = "/popularize/promoter/remove", name = "调整推广员上下级关系")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updatePromoterRemove(
-			HttpServletRequest request,
-			@RequestParam(value = "user_id", required = false) String userIdParam,
-			@RequestParam(value = "new_user_id", required = false) String newUserIdParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "new_user_id", required = false) String newUserIdParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 
 		String userIdResolved = userIdParam;
