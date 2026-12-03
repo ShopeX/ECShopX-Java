@@ -38,6 +38,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -270,10 +274,129 @@ public class RecommendLikeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "添加猜你喜欢",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：items **必填非空数组**（422 请选择商品/items必须是数组/商品数据格式错误）；"
+							+ "每行 item_id/sort 必填可解析（各自 422 文案；sort 允许 0 但 **0 不落库**）、distributor_id 可选 ≠0 才落库。"
+							+ "**既有不在本次请求中的商品数 + 本次行数 >30 → 422「不能超过30件商品」**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 company_id/items（**请求行原样回显**）。"
+							+ "副作用：逐行 upsert promotions_recommend_like_items（同 company+item_id 查有 UPDATE 否则 INSERT）；"
+							+ "**无 @Transactional、无异步任务**。POST 触发 @ShopLog。"
+							+ "@Activated(recommendlike.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "recommendlike.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsRecommendLikeCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "添加 2 个商品",
+													value =
+															"{\"items\":[{\"item_id\":101,\"sort\":1},{\"item_id\":102,\"sort\":2}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（items 请求回显）。"
+								+ "业务失败：data.status_code=422（7 条硬编码文案见 BizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRecommendLikeCreateSuccessEnvelopeDoc.class,
+													PromotionsRecommendLikeCreateBizFailEnvelopeDoc.class,
+													PromotionsRecommendLikeCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "添加成功（items 回显）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"items\":[{\"item_id\":101"
+																	+ ",\"sort\":1,\"distributor_id\":0}]}}"),
+									@ExampleObject(
+											name = "fail-max-30",
+											summary = "超 30 件（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能超过30件商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-items",
+											summary = "items 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【recommendlike.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "recommendlike.save")
 	@PostMapping(value = "/recommendlike", name = "添加猜你喜欢")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createRecommendLike(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
