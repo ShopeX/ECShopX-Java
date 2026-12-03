@@ -60,6 +60,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskDetailS
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetryActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetryBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskGrantRetrySuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -810,12 +813,147 @@ public class MemberTasksController {
 				ApiResult.ok(memberTaskLifecycleService.offShelf(companyId, taskId, now, locale)));
 	}
 
+	@Operation(
+			summary = "会员任务补发奖励",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 2 path：taskId/grantId（均类型化 long，非数字 → 真实 400「参数类型错误: {name}」）；无 body/query。"
+							+ "任务查无 → 嵌入 404「任务不存在」；grant（grant_id+task_id+company）或对应 completion 查无 → 嵌入 404「发奖记录不存在」；"
+							+ "**completion.voided≠0 或 grant.status≠failed → 422「当前奖励不可补发」（仅 failed 可补发）**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 5 键 grant_id/task_id/status/retry_count/attempt_result；"
+							+ "**HTTP 200 不代表补发成功**（attempt_result=failed 仍成功信封，失败原因见完成明细 error_message）。"
+							+ "副作用（@Transactional）：UPDATE failed→pending（retry_count+1、error_message 清空）→ **同步执行发奖**"
+							+ "（claim pending→granted + 按 reward_snapshot 调积分/优惠券发放端口；异常 → failed + error_message ≤512）；不新建 completion。POST 触发 @ShopLog。"
+							+ "@Activated(promotions.member_task.grant_retry.post) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_task.grant_retry.post")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键（attempt_result 可为 failed）。"
+								+ "业务失败：data.status_code=404（任务/发奖记录不存在）或 422（当前奖励不可补发）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberTaskGrantRetrySuccessEnvelopeDoc.class,
+													PromotionsMemberTaskGrantRetryBizFailEnvelopeDoc.class,
+													PromotionsMemberTaskGrantRetryActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-granted",
+											summary = "补发成功（status=granted、attempt_result=granted）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"grant_id\":1,\"task_id\":1,"
+															+ "\"status\":\"granted\",\"retry_count\":2,\"attempt_result\":\"granted\"}}"),
+									@ExampleObject(
+											name = "success-failed-again",
+											summary = "再次发放失败（仍 200 成功信封，attempt_result=failed）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"grant_id\":1,\"task_id\":1,"
+															+ "\"status\":\"failed\",\"retry_count\":3,\"attempt_result\":\"failed\"}}"),
+									@ExampleObject(
+											name = "fail-not-failed",
+											summary = "非 failed 状态/已作废（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前奖励不可补发\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-grant-not-found",
+											summary = "发奖记录查无（嵌入 404）",
+											value = "{\"data\":{\"message\":\"发奖记录不存在\",\"status_code\":404}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_task.grant_retry.post】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：path taskId/grantId 非数字 → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: {name}\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "type-mismatch-taskId",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: taskId\"}"),
+									@ExampleObject(
+											name = "type-mismatch-grantId",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: grantId\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（发奖端口异常已被捕获转 failed，不落此形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "taskId", required = true,
+			description = "任务 ID（类型化 long；查无 → 嵌入 404「任务不存在」）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = ParameterIn.PATH, name = "grantId", required = true,
+			description = "发奖记录 ID（类型化 long；grant_id+task_id+company 查无 → 嵌入 404「发奖记录不存在」；仅 failed 可补发）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
 	@Activated(routeAlias = "promotions.member_task.grant_retry.post")
 	@PostMapping(value = "/member-tasks/{taskId}/grants/{grantId}/retry", name = "会员任务补发奖励")
 	public ResponseEntity<ApiResult<Map<String, Object>>> retryGrant(
-			HttpServletRequest request,
-			@PathVariable("taskId") long taskId,
-			@PathVariable("grantId") long grantId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("taskId") long taskId,
+			@Parameter(hidden = true) @PathVariable("grantId") long grantId) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Locale locale = LocaleContextHolder.getLocale();
 		RequestLangTag.current(langueProperties);
