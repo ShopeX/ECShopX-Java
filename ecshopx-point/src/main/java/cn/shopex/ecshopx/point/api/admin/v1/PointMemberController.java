@@ -26,6 +26,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
@@ -34,6 +35,8 @@ import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentBizFailEnvelopeDo
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentBodyDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentForbiddenEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointAdjustmentSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberExportSuccessDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.point.api.admin.v1.doc.PointMemberPointCountIndexActivatedFailEnvelopeDoc;
@@ -263,18 +266,158 @@ public class PointMemberController {
 		return ResponseEntity.ok(ApiResult.ok(inner));
 	}
 
+	@Operation(
+			summary = "导出用户积分列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_id/operator_type 宽松读。"
+							+ "过滤与列表一致但走**导出专用 wrapper**：company_id + 会员维度交集（mobile/username/name；交集空 → 空）"
+							+ "/user_id>0 单会员 + date_begin≠0 → created ≥、date_end≠0 → created ≤（**两端独立生效，无 1=0 陷阱**）。"
+							+ "page/pageSize 声明但**导出编排不消费**（全量分批）。"
+							+ "should_queue：**缺省 true → ASYNC Redis slow 队列** EXPORT_FILE_JOB_MEMBER_POINT_LOGS；"
+							+ "显式空白/false/0/其他非真值 → **当前线程同步 CSV 导出**（true/1/yes 忽略大小写为真）。"
+							+ "前置：**本地流水 count≤0 → Resource「导出有误,暂无数据导出」→ HTTP 200 嵌入 422**（DM 集成公司也按本地计数）。"
+							+ "**成功为裸 JSON {\"data\":{\"status\":true}}（非 ApiResult 信封）**。"
+							+ "副作用：count 查询 + 入队/同步 CSV 导出（datapass_block：admin/staff → 导出脱敏；supplier 会话查表识别）；"
+							+ "GET 不触发 @ShopLog。"
+							+ "@Activated(point.member.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "point.member.list.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"data\":{\"status\":true}}**（入队或同步导出受理）。"
+								+ "业务失败：data.status_code=422「导出有误,暂无数据导出」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PointMemberExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													PointMemberExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出受理（裸 JSON）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【point.member.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：page/pageSize/user_id/date_begin/date_end "
+								+ "非数字 → 标准 ApiResult {code:400,msg:\"参数类型错误: {参数名}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；同步导出/入队异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（声明但导出编排不消费；框架 int 绑定缺省 1）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（声明但导出编排不消费，全量分批；缺省 20）",
+			schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+			description = "会员用户 ID（缺省 0；>0 且无维度过滤时单会员）",
+			schema = @Schema(type = "integer", defaultValue = "0"), example = "0")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+			description = "会员手机号（精确 → user_id 集合交集）", schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "username", required = false,
+			description = "会员用户名（精确 → 集合交集）", schema = @Schema(type = "string"), example = "user1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "name", required = false,
+			description = "会员姓名（模糊 contains → 集合交集）", schema = @Schema(type = "string"), example = "张")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "date_begin", required = false,
+			description = "创建时间起（Unix 秒；≠0 → created ≥ 值；**与 date_end 独立生效**）",
+			schema = @Schema(type = "integer"), example = "1698768000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "date_end", required = false,
+			description = "创建时间止（Unix 秒；≠0 → created ≤ 值；可独立于 date_begin 生效）",
+			schema = @Schema(type = "integer"), example = "1701360000")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "should_queue", required = false,
+			description = "是否入队（**缺省 true → ASYNC Redis slow**；显式空白/false/0/其他 → 当前线程同步 CSV；true/1/yes 忽略大小写为真）",
+			schema = @Schema(type = "string", defaultValue = "true"), example = "true")
 	@Activated(routeAlias = "point.member.list.export")
 	@GetMapping(value = "/point/member/export", name = "导出用户积分列表")
 	public ResponseEntity<Map<String, Object>> exportData(
-			HttpServletRequest request,
-			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
-			@RequestParam(value = "user_id", required = false, defaultValue = "0") long userIdParam,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "username", required = false) String username,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "date_begin", required = false) Long dateBegin,
-			@RequestParam(value = "date_end", required = false) Long dateEnd) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false, defaultValue = "0") long userIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "username", required = false) String username,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "date_begin", required = false) Long dateBegin,
+			@Parameter(hidden = true) @RequestParam(value = "date_end", required = false) Long dateEnd) {
 		long companyId = parseCompanyIdFromJwt(request);
 		boolean shouldQueue = resolveShouldQueue(request);
 		@SuppressWarnings("unchecked")
