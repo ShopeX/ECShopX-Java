@@ -29,6 +29,22 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.promotions.service.RegisterDistributorCreateService;
 import cn.shopex.ecshopx.promotions.service.RegisterPointConfigService;
 import cn.shopex.ecshopx.promotions.service.RegisterPromotionsConfigReadService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -47,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-注册有礼", description = "注册积分/返佣配置与注册分销员活动（promotions register）")
 @RestController("promotionsAdminV1RegisterPromotions")
 @RequestMapping("/api/v1/promotions")
 public class RegisterPromotionsController {
@@ -143,11 +160,119 @@ public class RegisterPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "注册积分配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 query：type（可选，**原样拼 Redis 键 registerPoint:{companyId}:{type}**，缺省空串；不校验枚举）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态："
+							+ "键缺失/空 → **默认恒 3 键 {is_open:false,point:0,type:\"point\"}**；"
+							+ "命中 → 保存 payload JSON 原样透传（恒含 point/rebate；is_open/type 保存时传过才有；字符串输入保留整数字符串形态）。"
+							+ "Redis 读失败 → 422「注册积分配置读取失败」；JSON 非法 → 422「注册积分配置格式错误」（硬编码中文）。"
+							+ "副作用：无（只读 Redis）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.register.point.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.register.point.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data 未配置默认 3 键 / 已配置保存 payload 透传。"
+								+ "业务失败：data.status_code=422（注册积分配置读取失败 / 注册积分配置格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRegisterPointGetSuccessEnvelopeDoc.class,
+													PromotionsRegisterPointGetBizFailEnvelopeDoc.class,
+													PromotionsRegisterPointGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已配置（保存 payload 透传；数字输入形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":true,\"type\":\"point\",\"point\":10,\"rebate\":5}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（默认 3 键，无 rebate）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":false,\"point\":0,\"type\":\"point\"}}"),
+									@ExampleObject(
+											name = "fail-read",
+											summary = "Redis 读失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"注册积分配置读取失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.register.point.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "type",
+			description = "配置类型（原样拼 Redis 键 registerPoint:{companyId}:{type}；缺省空串；不校验枚举，保存/读取须一致）",
+			schema = @Schema(type = "string"), example = "point")
 	@Activated(routeAlias = "promotions.register.point.get")
 	@GetMapping(value = "/point", name = "注册积分配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRegisterPointConfig(
-			HttpServletRequest request,
-			@RequestParam(value = "type", required = false) String type) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String type) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Map<String, Object> data = registerPointConfigService.getRegisterPointConfig(companyId, type);
 		return ResponseEntity.ok(ApiResult.ok(data));
