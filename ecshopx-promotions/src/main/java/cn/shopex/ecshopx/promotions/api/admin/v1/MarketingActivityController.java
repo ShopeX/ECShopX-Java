@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteAc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityDeleteService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityInfoService;
@@ -50,6 +53,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -671,11 +675,132 @@ public class MarketingActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "满减满折详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 query：marketing_id **必填正整数**（首字符非数字/+-、前导数字解析失败或 ≤0 → 422「marketing_id 必填」）。"
+							+ "查无活动 → 422「活动不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：基座 40 键（start_time/end_time 覆盖为字符串 yyyy-MM-dd HH:mm:ss）"
+							+ "+ ad_pic + items（活动商品行+valid/invalid）+ itemTreeLists（SKU 多规格树，spec_items 嵌套）"
+							+ "+ gifts/giftsItemLists（full_gift 价0桶 / plus_price_buy 按价分组 {price,gift_item} / 其他 []）"
+							+ "+ 条件 storeLists（shop_ids 含非0店铺时，店铺行+selfDeliveryRule）+ rel_category_ids/item_category（分类层级拆分）"
+							+ "+ rel_tag_ids/tag_list + rel_brand_ids/brand_list + 条件 last_seconds（ongoing）。"
+							+ "副作用：无（只读 + 多表 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(marketing.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "marketing.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=详情对象（基座 40 + 复合树，见 schema）。"
+								+ "业务失败：data.status_code=422（marketing_id 必填 / 活动不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMarketingInfoSuccessEnvelopeDoc.class,
+													PromotionsMarketingInfoBizFailEnvelopeDoc.class,
+													PromotionsMarketingInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（基座+items+itemTreeLists 摘要；SKU 行全量键见 PromotionsMarketingInfoSkuRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"marketing_id\":\"1\",\"marketing_type\":\"full_minus\",\"rel_marketing_" +
+													"id\":\"0\",\"marketing_name\":\"双12满减\",\"marketing_desc\":\"满100减10\",\"start_time\":\"2026-12-10 00:00:00\",\"end_" +
+													"time\":\"2026-12-13 00:00:00\",\"start_date\":\"2026/12/10 00:00:00\",\"end_date\":\"2026/12/13 00:00:00\",\"rel" +
+													"ease_time\":null,\"used_platform\":0,\"use_bound\":1,\"tag_ids\":[],\"brand_ids\":[],\"use_shop\":0,\"shop_ids\":" +
+													"[],\"valid_grade\":[],\"member_tag_ids\":[],\"member_tag_mode\":null,\"condition_type\":\"totalfee\",\"conditio" +
+													"n_value\":[{\"full\":\"100.00\",\"minus\":\"10.00\"}],\"in_proportion\":false,\"canjoin_repeat\":false,\"join_limi" +
+													"t\":0,\"free_postage\":false,\"promotion_tag\":null,\"check_status\":null,\"activity_background\":null,\"navba" +
+													"r_color\":null,\"timeBackgroundColor\":null,\"reason\":null,\"item_type\":null,\"is_increase_purchase\":false" +
+													",\"company_id\":\"1\",\"created\":1764806400,\"created_date\":\"2026/12/04 08:00:00\",\"updated\":1764806400,\"so" +
+													"urce_type\":\"admin\",\"source_id\":\"0\",\"status\":\"waiting\",\"ad_pic\":null,\"items\":[{\"id\":1,\"marketing_id\":" +
+													"1,\"item_id\":101,\"goods_id\":100,\"is_show\":true,\"item_spec_desc\":\"\",\"marketing_type\":\"full_minus\",\"ite" +
+													"m_type\":\"normal\",\"item_name\":\"示例商品\",\"price\":1234,\"item_brief\":\"\",\"pics\":[],\"promotion_tag\":null,\"sta" +
+													"rt_time\":1765296000,\"end_time\":1765555200,\"company_id\":1,\"created\":1764806400,\"updated\":1764806400,\"" +
+													"status\":\"valid\"}],\"itemTreeLists\":[{\"item_id\":101,\"goods_id\":100,\"item_name\":\"示例商品\",\"price\":1234,\"st" +
+													"ore\":10,\"nospec\":true,\"default_item_id\":101,\"item_type\":\"normal\",\"pics\":[],\"type_labels\":[],\"medicin" +
+													"e_data\":{},\"logistics_store\":0}],\"gifts\":[],\"giftsItemLists\":[],\"rel_category_ids\":[],\"item_category" +
+													"\":[],\"rel_tag_ids\":[],\"tag_list\":[],\"rel_brand_ids\":[],\"brand_list\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【marketing.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_id", required = true,
+			description = "活动 ID（**必填正整数**；首字符非数字/+- 或解析失败/≤0 → 嵌入 422「marketing_id 必填」；前导数字宽松解析）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "marketing.info")
 	@GetMapping(value = "/getinfo", name = "满减满折详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMarketingActivityInfo(
-			HttpServletRequest request,
-			@RequestParam(name = "marketing_id", required = false) String marketingIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "marketing_id", required = false) String marketingIdRaw) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Long marketingId = parseOptionalLong(marketingIdRaw);
