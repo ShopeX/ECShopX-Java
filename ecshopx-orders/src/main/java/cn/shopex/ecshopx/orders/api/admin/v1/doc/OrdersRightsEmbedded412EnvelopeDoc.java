@@ -23,7 +23,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * RightsController.dingoEmbeddedError:380-385 直接构造 {data:{message,status_code:412}} 返回（不经异常处理器）。
  * 新增权益：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员；
  * 权益延期：权益id必填 / 请填写延期日期 / 请填写此次操作备注；
- * 转赠权益：权益id必填 及 TransferRightsResult.Embedded412 文案。
+ * 转赠权益：权益id必填 / 请填写手机号（权益 user_id null/0）/ 请填写转让手机号 / 当前转让手机号不是会员。
  */
 @Schema(
 		name = "OrdersRightsEmbedded412Envelope",
@@ -39,7 +39,7 @@ public class OrdersRightsEmbedded412EnvelopeDoc {
 		@Schema(
 				description =
 						"错误文案：请填写手机号 / 请选择新增权益的商品 / 当前手机号不是会员 / 权益id必填 /"
-								+ " 请填写延期日期 / 请填写此次操作备注（及转赠权益 Embedded412 文案）",
+								+ " 请填写延期日期 / 请填写此次操作备注 / 请填写转让手机号 / 当前转让手机号不是会员",
 				example = "请填写手机号")
 		public String message;
 

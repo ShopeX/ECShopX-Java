@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsInfoActivatedFailEn
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsTransferSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminCreateRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminDelayRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminGetRightsInfoService;
@@ -698,10 +701,140 @@ public class RightsController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "转赠权益",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；仅读 4 键："
+							+ "rights_id（**必填**：null/Number 0/空白/\"0\" → **控制器直写嵌入 412「权益id必填」**；"
+							+ "非数字 → ResourceException「rights_id={值}的权益不存在」嵌入 422；查无同文案；公司不符 → 422「权益不存在」）、"
+							+ "transfer_mobile（**实际必填**：trim 空白/\"0\" → 412「请填写转让手机号」；公司内非会员 → 412「当前转让手机号不是会员」）、"
+							+ "mobile（可选，**通常被忽略**：该会员有权益行〔end_time ASC 首条〕时用其解密手机号记日志，仅无行时回退本值）、"
+							+ "remark（可选，String.valueOf 原样不 trim 入日志）。权益 user_id null/0 → 412「请填写手机号」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：INSERT rights_transfer_logs + UPDATE rights SET mobile=转让手机号明文・user_id=转让会员・updated"
+							+ "（0 行 → 422「权益不存在」；≠1 行 → 422「更新权益失败」）；**无 @Transactional**（日志先插入，UPDATE 失败不回滚日志）；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.rights.transfer) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.rights.transfer",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "转赠权益请求体（rights_id/transfer_mobile 必填；mobile/remark 可选；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersRightsTransferBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"rights_id\":1,\"transfer_mobile\":\"13900139000\","
+																			+ "\"mobile\":\"13800138000\",\"remark\":\"客户申请转让\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：**412**（权益id必填 / 请填写手机号 /"
+								+ " 请填写转让手机号 / 当前转让手机号不是会员，控制器直写）；"
+								+ "422（rights_id={值}的权益不存在 / 权益不存在 / 更新权益失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsTransferSuccessEnvelopeDoc.class,
+													OrdersRightsEmbedded412EnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersRightsTransferActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "转赠成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-rightsid",
+											summary = "权益id缺失（嵌入 412）",
+											value = "{\"data\":{\"message\":\"权益id必填\",\"status_code\":412}}"),
+									@ExampleObject(
+											name = "fail-transfer-mobile",
+											summary = "转让手机号缺失（嵌入 412）",
+											value = "{\"data\":{\"message\":\"请填写转让手机号\",\"status_code\":412}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "权益非数字/查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"rights_id=abc的权益不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.rights.transfer】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.rights.transfer")
 	@PutMapping(value = "/transfer/rights", name = "转赠权益", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<?> transferRights(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
