@@ -33,6 +33,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSave
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.ActiveArticlesService;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityCreateService;
@@ -377,10 +381,128 @@ public class ActivityPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row.get()));
 	}
 
+	@Operation(
+			summary = "活动文章更新",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map **required=true**（空 body → 422「请求体不能为空」）；**query 首个非空白值先取，body 同名键覆盖**；company_id 由 JWT 强制覆盖。"
+							+ "id **必填正整数**（宽松解析，缺失/非数字/≤0 → 422「请选择文章」）；核心字段校验与保存一致（标题 ≤200 码点、内容/封面/跳转链接必填、is_show/sort 非数字 → 422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 success（Boolean）："
+							+ "**UPDATE 0 行（查无/跨公司）→ success=false，仍 HTTP 200 成功信封**，不校验存在性。"
+							+ "副作用：UPDATE promotions_active_articles SET 全字段 + **is_delete=false（更新即恢复软删）** WHERE company_id+id"
+							+ "（**不更新 updated 列**）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.article.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.article.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "活动文章更新请求体（id + 保存全量键；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsActiveArticleUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"id\":1,\"article_title\":\"双12活动攻略(改)\",\"article_content\":\"<p>新详情</p>\","
+																	+ "\"article_cover\":\"https://example.com/cover2.png\","
+																	+ "\"directional_url\":\"https://example.com/act2\",\"is_show\":1,\"sort\":5}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 success（true 有影响行 / **false 更新 0 行仍 200**）。"
+								+ "业务失败：data.status_code=422（请求体不能为空 / 请选择文章 / 标题・内容・封面・跳转链接必填文案 / 排序格式不正确）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsActiveArticleUpdateSuccessEnvelopeDoc.class,
+													PromotionsActiveArticleUpdateBizFailEnvelopeDoc.class,
+													PromotionsActiveArticleUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（success=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "更新 0 行（success=false，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":false}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择文章\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.article.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.article.update")
 	@PutMapping(value = "/activearticle", name = "活动文章更新")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateActiveArticle(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
