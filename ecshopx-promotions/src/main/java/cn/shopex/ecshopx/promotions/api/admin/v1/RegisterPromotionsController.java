@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRegisterPointSaveBizFailEnvelopeDoc;
@@ -137,11 +139,125 @@ public class RegisterPromotionsController {
 		}
 	}
 
+	@Operation(
+			summary = "注册引导营销配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 query：register_type（**\"all\" → {general,membercard} 双键对象**（id DESC LIMIT 100 内每类型取最新；"
+							+ "缺失类型补 7 键占位行；公司无任何行 → []）；其他值/缺省 → 单类型（空白回退 general；id ASC LIMIT 1；查无 → []）；"
+							+ "general/membercard 行做 ad_pic/ad_title 多语言覆盖（**distributor 不覆盖**；langTag 由 CountryCodeLocaleFilter）。"
+							+ "**本端点无业务 422**。**成功为标准 ApiResult {code:200,msg:success,data}**，data 三形态（all 对象/单类型 8 键行/[]）；"
+							+ "行恒 8 键（is_open 字符串；promotions_value/register_jump_path DB JSON 解析，空/非法 → []）。"
+							+ "副作用：无（只读 + 多语言 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.register.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.register.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data all → {general,membercard}（DB 行/占位行）；单类型 → 8 键行；查无 → []。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRegisterConfigSuccessEnvelopeDoc.class,
+													PromotionsRegisterConfigActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-single",
+											summary = "单类型（缺省 general；8 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"is_open\":\"true\","
+															+ "\"register_type\":\"general\",\"ad_title\":\"注册有礼\",\"ad_pic\":\"https://cdn.example.com/ad.jpg\","
+															+ "\"promotions_value\":{\"point\":10},\"register_jump_path\":[]}}"),
+									@ExampleObject(
+											name = "success-all",
+											summary = "all（general DB 行 + membercard 占位 7 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"general\":{\"id\":1,\"company_id\":1,\"is_open\":\"true\","
+															+ "\"register_type\":\"general\",\"ad_title\":\"注册有礼\",\"ad_pic\":\"https://cdn.example.com/ad.jpg\","
+															+ "\"promotions_value\":{\"point\":10},\"register_jump_path\":[]},\"membercard\":{\"ad_pic\":\"\","
+															+ "\"ad_title\":\"\",\"company_id\":\"\",\"id\":\"\",\"is_open\":\"false\",\"promotions_value\":[],\"register_type\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "查无（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.register.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "register_type",
+			description = "注册类型（\"all\" → general+membercard 双键对象；general/membercard/distributor 单类型；空白/缺省回退 general；查无 → []）",
+			schema = @Schema(type = "string", defaultValue = "general"), example = "general")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（CountryCodeLocaleFilter：query 优先于 Accept-Language；general/membercard 行 ad_pic/ad_title 非空翻译覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "promotions.register.get")
 	@GetMapping(value = "/register", name = "注册引导营销配置")
 	public ResponseEntity<ApiResult<Object>> getRegisterPromotionsConfig(
-			HttpServletRequest request,
-			@RequestParam(value = "register_type", required = false) String registerType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "register_type", required = false) String registerType) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		String requestLangTag = RequestLangTag.current(langueProperties);
 		Object data =
