@@ -36,6 +36,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingCreateAc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingCreateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityDeleteService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityInfoService;
@@ -394,10 +398,145 @@ public class MarketingActivityController {
 		}
 	}
 
+	@Operation(
+			summary = "删除满减满折",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map（required=false）；**双通道 mergeInput：query 首个非空白值先取，body 同名键覆盖**。"
+							+ "marketing_id **必填正整数**（缺失/非数字/≤0 → 422「marketing_id 必填」）。"
+							+ "**isEnd 分支判定**：合并值缺失/null/false/0/空串/字符串 0 或 false → **物理删除**；"
+							+ "或 query 阶段 isEnd 恰为字符串 false → 也物理删除（即使 body 覆盖为真值）；其余 → **提前结束**。"
+							+ "物理删除：查无 → 422「活动不存在」；**status 非 waiting → 422「该活动不能删除」**；"
+							+ "通过后 DELETE 活动/活动商品/赠品/促销标签四表，返回删除前快照（恒 40 键，marketing_name/desc 经多语言覆盖）。"
+							+ "提前结束：查无 → 422「未查询到更新数据」；UPDATE 活动与活动商品 end_time/updated=now + 删促销标签；"
+							+ "**UPDATE 影响 0 行 → status=false（setRollbackOnly，仍 HTTP 200 成功信封）**。"
+							+ "错误文案经 MessageSource 按请求语言本地化（country_code 决定，缺省 zh-CN）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status：提前结束 Boolean / 物理删除快照对象。"
+							+ "副作用（@Transactional）：见分支；两分支 afterCommit 均发导购上架 Job + 活动事件；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(marketing.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "marketing.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "删除请求体（marketing_id/isEnd/country_code；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsMarketingDeleteBodyDoc.class),
+											examples = {
+												@ExampleObject(name = "body-end", value = "{\"marketing_id\":1,\"isEnd\":true}"),
+												@ExampleObject(name = "body-physical", value = "{\"marketing_id\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data.status 提前结束为 Boolean（false=更新 0 行回滚）、"
+								+ "物理删除为快照对象（恒 40 键）。业务失败：data.status_code=422（marketing_id 必填 / 活动不存在 / 该活动不能删除 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMarketingDeleteSuccessEnvelopeDoc.class,
+													PromotionsMarketingDeleteBizFailEnvelopeDoc.class,
+													PromotionsMarketingDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-end",
+											summary = "提前结束成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-end-noop",
+											summary = "提前结束更新 0 行（status=false，回滚仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "success-physical",
+											summary = "物理删除成功（status=删除前快照，恒 40 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"marketing_id\":1,\"marketing_type\":\"full_minus\",\"rel_ma" +
+													"rketing_id\":0,\"marketing_name\":\"双12满减\",\"marketing_desc\":\"满100减10\",\"start_time\":1765296000,\"end_time\"" +
+													":1765555200,\"start_date\":\"2026/12/10 00:00:00\",\"end_date\":\"2026/12/13 00:00:00\",\"release_time\":null," +
+													"\"used_platform\":0,\"use_bound\":1,\"tag_ids\":[],\"brand_ids\":[],\"use_shop\":0,\"shop_ids\":[\"\",\"0\",\"\"],\"val" +
+													"id_grade\":[],\"member_tag_ids\":[],\"member_tag_mode\":null,\"condition_type\":\"totalfee\",\"condition_value" +
+													"\":[{\"full\":\"100.00\",\"minus\":\"10.00\"}],\"in_proportion\":false,\"canjoin_repeat\":false,\"join_limit\":0,\"f" +
+													"ree_postage\":false,\"promotion_tag\":null,\"check_status\":null,\"activity_background\":null,\"navbar_color" +
+													"\":null,\"timeBackgroundColor\":null,\"reason\":null,\"item_type\":null,\"is_increase_purchase\":false,\"compa" +
+													"ny_id\":1,\"created\":1764806400,\"created_date\":\"2026/12/04 08:00:00\",\"updated\":1764806400,\"source_type" +
+													"\":\"admin\",\"source_id\":0,\"status\":\"waiting\"}}}"),
+									@ExampleObject(
+											name = "fail-not-waiting",
+											summary = "非 waiting 不可物理删除（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该活动不能删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【marketing.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "marketing.delete")
 	@DeleteMapping(value = "/delete", name = "删除满减满折")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteMarketingActivity(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body == null ? Map.of() : body);
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		requirePositiveMarketingId(merged);
