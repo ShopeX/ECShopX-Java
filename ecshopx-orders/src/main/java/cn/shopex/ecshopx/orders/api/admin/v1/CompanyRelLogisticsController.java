@@ -44,6 +44,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongc
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongcodeSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongcodeSetBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongcodeSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeLogisticsListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersTradeLogisticsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminCreateService;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminListService;
@@ -491,11 +493,118 @@ public class CompanyRelLogisticsController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "可用物流列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.requireCompanyId / requireDualJwtClaims：缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。"
+							+ "query 仅 distributor_id（可选缺省 0；POS 会话用 JWT distributor_id〔>0〕，operator_type=distributor 用 JWT/激活上下文值〔>0〕，"
+							+ "否则用本值 parseInt，非数字/空白 → 0）。"
+							+ "supplier 会话（operator_type=supplier 且 operator_id 非 null）→ supplier_id=operator_id，否则 0；"
+							+ "过滤 company_id+distributor_id+supplier_id。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long，COUNT 不含虚拟行）/list"
+							+ "（**首元素恒虚拟 {value:\"OTHER\",name:\"其他\"}**；DB 行恒 2 键 value/name，id DESC **LIMIT 100 可少于 total_count**；"
+							+ "value：Redis kuaidiTypeOpenConfig=kuaidi100 → kuaidi_code，否则 corp_code；name=corp_name）。"
+							+ "本方法无 BadRequest/Resource 路径（distributor_id 全宽松）。"
+							+ "副作用：**无**（只读 Redis + SELECT）；GET 不触发 @ShopLog。"
+							+ "@Activated(trade.logistics.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.logistics.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（首元素恒虚拟其他行）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersTradeLogisticsListSuccessEnvelopeDoc.class,
+													OrdersTradeLogisticsListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "可用物流（虚拟其他行 + DB 行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":["
+															+ "{\"value\":\"OTHER\",\"name\":\"其他\"},{\"value\":\"SF\",\"name\":\"顺丰\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无关联（total_count=0，仅虚拟其他行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":["
+															+ "{\"value\":\"OTHER\",\"name\":\"其他\"}]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.logistics.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 requireCompanyId/requireDualJwtClaims 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "分销商/门店 ID（缺省 0；POS/distributor 会话用 JWT/激活上下文值〔>0〕，否则用本值 parseInt，非数字/空白 → 0）",
+			schema = @Schema(type = "string", defaultValue = "0"), example = "0")
 	@Activated(routeAlias = "trade.logistics.list")
 	@GetMapping(value = "/trade/logistics/list", name = "可用物流列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getLogisticsList(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		Map<String, Object> jwt = requireDualJwtClaims(request);
 		String operatorType = EspierAdminJwtControllerSupport.optionalTrimmedString(jwt.get("operator_type"));
