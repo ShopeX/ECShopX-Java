@@ -12,6 +12,7 @@ import io.modelcontextprotocol.server.transport.WebMvcStreamableServerTransportP
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.ai.mcp.McpToolUtils;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
@@ -51,12 +52,14 @@ public class UserMcpServerConfiguration {
 	UserWhoamiAuthGate userWhoamiAuthGate(
 			UserAuthUrlBuilder authUrlBuilder,
 			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper) {
+			@Qualifier("objectMapper") ObjectMapper objectMapper) {
 		return new UserWhoamiAuthGate(authUrlBuilder, loopbackClient, objectMapper);
 	}
 
 	@Bean(destroyMethod = "closeGracefully")
-	WebMvcStreamableServerTransportProvider userMcpTransportProvider(ObjectMapper mapper, McpProperties props) {
+	WebMvcStreamableServerTransportProvider userMcpTransportProvider(
+			@Qualifier("objectMapper") ObjectMapper objectMapper,
+			McpProperties props) {
 		String endpoint = props.getUser().getPath();
 		if (!StringUtils.hasText(endpoint)) {
 			endpoint = "/api/mcp-user";
@@ -65,16 +68,16 @@ public class UserMcpServerConfiguration {
 			endpoint = "/" + endpoint;
 		}
 		return WebMvcStreamableServerTransportProvider.builder()
-				.jsonMapper(new JacksonMcpJsonMapper(mapper))
+				.jsonMapper(new JacksonMcpJsonMapper(objectMapper))
 				.mcpEndpoint(endpoint)
 				.build();
 	}
 
 	@Bean
 	McpSyncServer userMcpSyncServer(
-			WebMvcStreamableServerTransportProvider userMcpTransportProvider,
+			@Qualifier("userMcpTransportProvider") WebMvcStreamableServerTransportProvider userMcpTransportProvider,
 			UserWhoamiAuthGate gate,
-			ObjectMapper objectMapper) {
+			@Qualifier("objectMapper") ObjectMapper objectMapper) {
 		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
 		return McpServer.sync(userMcpTransportProvider)
@@ -86,8 +89,8 @@ public class UserMcpServerConfiguration {
 
 	@Bean("userMcpRouterFunction")
 	RouterFunction<ServerResponse> userMcpRouterFunction(
-			WebMvcStreamableServerTransportProvider userMcpTransportProvider,
-			McpSyncServer userMcpSyncServer) {
+			@Qualifier("userMcpTransportProvider") WebMvcStreamableServerTransportProvider userMcpTransportProvider,
+			@Qualifier("userMcpSyncServer") McpSyncServer userMcpSyncServer) {
 		Objects.requireNonNull(userMcpSyncServer);
 		return userMcpTransportProvider.getRouterFunction();
 	}
