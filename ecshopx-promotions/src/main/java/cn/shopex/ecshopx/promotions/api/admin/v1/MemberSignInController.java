@@ -24,6 +24,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActiv
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityUpdateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityUpdateConflictEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninCouponCandidateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninCouponCandidateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberSigninActivityCreateBodyDoc;
@@ -802,13 +804,122 @@ public class MemberSignInController {
 				ApiResult.ok(activityService.stopActivity(companyId, id, locale)));
 	}
 
+	@Operation(
+			summary = "会员签到阶梯券候选",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 3 query 全可选：keyword（卡券名 LIKE 模糊，%/_/\\ 转义）、page（缺省/最小 1）、page_size（缺省 20，钳制 1-100）。"
+							+ "SQL 过滤：本公司 + kq_status=0 正常 + end_date null/0/>now（未过期）；card_id DESC，DB 分页。"
+							+ "**分页后逐卡计算剩余库存 stock=max(0,quantity-已发放数)，≤0 剔除**；"
+							+ "**total_count=当前页过滤后行数（list.size()），非 DB 总数**（页内可少于 page_size）。"
+							+ "**本端点无业务 422**。**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 4 键 list/total_count/page/page_size；行恒 5 键。"
+							+ "副作用：无（只读 + 已发放数 COUNT）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.member_signin.coupons.candidates) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_signin.coupons.candidates")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键（行 5 键；total_count 为页内过滤后行数）。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberSigninCouponCandidateSuccessEnvelopeDoc.class,
+													PromotionsMemberSigninCouponCandidateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "候选券（5 键行；stock>0；total_count=页内行数）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":10,\"title\":\"满100减10券\","
+															+ "\"stock\":90,\"valid_begin\":1765296000,\"valid_end\":1765555200}],\"total_count\":1,\"page\":1,\"page_size\":20}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无候选/页内全被库存剔除（list []、total_count 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,\"page\":1,\"page_size\":20}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_signin.coupons.candidates】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "keyword",
+			description = "卡券名模糊筛选（title LIKE %值%，%/_/\\ 已转义；空白忽略）",
+			schema = @Schema(type = "string"), example = "满100")
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（缺省 1；非数字回退 1；＜1 钳制 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page_size",
+			description = "每页条数（缺省 20；非数字回退 20；钳制 1-100；**库存剔除在分页后，页内可少于此值**）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@Activated(routeAlias = "promotions.member_signin.coupons.candidates")
 	@GetMapping(value = "/coupons/candidates", name = "会员签到阶梯券候选", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> listCouponCandidates(
-			HttpServletRequest request,
-			@RequestParam(name = "keyword", required = false) String keyword,
-			@RequestParam(name = "page", required = false) String page,
-			@RequestParam(name = "page_size", required = false) String pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "keyword", required = false) String keyword,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(name = "page_size", required = false) String pageSize) {
 		long companyId =
 				MemberSignInAdminSupport.readCompanyIdFromOperatorJwtMap(
 						MemberSignInAdminSupport.readOperatorJwtMap(request));
