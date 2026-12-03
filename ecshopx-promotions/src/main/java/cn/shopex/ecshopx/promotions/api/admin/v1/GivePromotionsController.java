@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveLogListActiva
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveErrorLogActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveErrorLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.give.CouponGiveErrorLogListService;
@@ -352,14 +354,130 @@ public class GivePromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "发券失败记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：path id（发券批次，前导数字解析，非法→0 → 空结果不报错）+ query page/pageSize（宽松回退 1/20，最小 1）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list（行恒 11 键：失败记录 8 + title 联查 + username/mobile 解密）。"
+							+ "username/mobile 查无 → **字符串 null**；coupon_give_error_log LEFT JOIN kaquan_discount_cards；created DESC。"
+							+ "@DataPass：**Header X-Datapass-Block > 请求属性 > query x-datapass-block**（非空白非0非false 即真）→ mobile maskMobile、username maskTruename（字符串 null 跳过）。"
+							+ "副作用：无（只读 + 联系人解密）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.give.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.give.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行恒 11 键）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。本方法自身无 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGiveErrorLogListSuccessEnvelopeDoc.class,
+													PromotionsGiveErrorLogActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "失败记录（行恒 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"give_log_id\":1,\"give_id\":1,\"uid\":2,\"company_id\":1,\"card_id\":10,"
+															+ "\"note\":\"优惠券已过期\",\"created\":1764806400,\"updated\":1764806400,"
+															+ "\"title\":\"满100减10\",\"username\":\"user2\",\"mobile\":\"13800138000\"}]}}"),
+									@ExampleObject(
+											name = "success-contact-missing",
+											summary = "联系人查无（username/mobile 为字符串 null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"give_log_id\":2,\"give_id\":1,\"uid\":9,\"company_id\":1,\"card_id\":10,"
+															+ "\"note\":\"用户不存在\",\"created\":1764806400,\"updated\":1764806400,"
+															+ "\"title\":\"满100减10\",\"username\":\"null\",\"mobile\":\"null\"}]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.give.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "发券批次 ID（前导数字解析；非法 → 0 → 空结果，不报错）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（前导数字宽松解析；非法回退 1；最小 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（非法回退 20；最小 1）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "数据屏蔽开关（Header X-Datapass-Block 与请求属性优先；本 query 兜底；真值 → mobile/username 掩码）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@Activated(routeAlias = "promotions.give.info")
 	@GetMapping(value = "/activity/give/{id}", name = "发券失败记录")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getGiveErrorLog(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
 		long giveId = LeadingNumberParser.parseAsLong(id);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
