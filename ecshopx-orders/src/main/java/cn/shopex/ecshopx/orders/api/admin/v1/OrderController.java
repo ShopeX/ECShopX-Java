@@ -26,7 +26,14 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderConfirmCancelService;
@@ -55,6 +62,15 @@ import cn.shopex.ecshopx.orders.service.localdelivery.LocalDeliveryConfirmGoodsS
 import cn.shopex.ecshopx.orders.service.userinvoice.UserOrderInvoiceAdminGetInvoiceListService;
 import cn.shopex.ecshopx.orders.service.userinvoice.UserOrderInvoiceAdminSetInvoiceService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,6 +92,7 @@ import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-订单", description = "订单发票/同城配接单/确认退回/发货/改价/取消/核销/详情/列表等（orders admin）")
 @RestController("ordersAdminV1Order")
 @RequestMapping("/api/v1")
 public class OrderController {
@@ -1021,6 +1038,126 @@ public class OrderController {
 		return out;
 	}
 
+	@Operation(
+			summary = "达达商家接单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport（Operator/POS 双 JWT）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → **真实 401 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}**（原文案不透出）；"
+							+ "operator_id 宽松读取（缺失/非法 → 0，仅用于流程日志）。"
+							+ "入参仅 path orderId：**任意字符串**（trim 后 SQL CAST(order_id AS CHAR) 字符串匹配，无数值校验；不匹配 → 422「未查询到达达相关数据」）。无 query/body。"
+							+ "服务：driver 配置 common.local-delivery-dirver（缺省 dada，仅 dada/shansong，否则 422「同城配仅支持达达和闪送」）；"
+							+ "公司范围 rel_dada 查无 → 422「未查询到达达相关数据」/shansong「未查询到闪送订单」；dada_status≠0 → 422「订单状态不正确，无需此操作」/shansong 变体；"
+							+ "**dada**：距 update_time 超 175 秒 → 重新询价（queryDeliverFee，运费 buyerPays 时累加）+ 发单 addAfterQuery；窗口内用既有运单号发单（空 → 422「达达发单缺少运单号」）；"
+							+ "询价/发单失败 → 422（达达询价参数构造失败/请求异常/达达询价失败或 msg 动态/无结果/未返回运单号/运费格式错误/source_id 未配置/达达接口未启用〔NoOp 缺省〕/达达发单失败或 msg 动态）；"
+							+ "**shansong**：orderPlaceApi（失败 → 422 闪送发单缺少订单号/请求失败/无响应/闪送发单失败或 msg 动态/调用异常/闪送接口未启用〔NoOp 缺省〕）；"
+							+ "UPDATE rel_dada SET dada_status=1/accept_time/update_time（+新运单号）WHERE company+orderId，0 行 → 422「未查询到更新数据」；订单流程日志 publish（商家接单）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：第三方达达/闪送 API 调用 + UPDATE rel_dada + 订单流程日志。"
+							+ "@Activated(order.businessreceipt) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.businessreceipt")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：同城配仅支持达达和闪送 / 未查询到达达相关数据 / 未查询到闪送订单 /"
+								+ " 订单状态不正确，无需此操作 / 闪送订单状态不正确，无需此操作 / 达达询价・发单链路文案（含动态 msg）/ 闪送发单链路文案（含动态 msg）/"
+								+ " 达达接口未启用 / 闪送接口未启用 / 达达商户 source_id 未配置 / 未查询到更新数据。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersBusinessReceiptSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersBusinessReceiptActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "接单成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "公司内达达关联查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到达达相关数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "dada_status≠0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单状态不正确，无需此操作\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-dada",
+											summary = "达达发单失败（嵌入 422，msg 动态）",
+											value = "{\"data\":{\"message\":\"达达发单失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-noop",
+											summary = "达达 HTTP 未启用（NoOp 缺省，嵌入 422）",
+											value = "{\"data\":{\"message\":\"达达接口未启用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.businessreceipt】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "orderId", required = true,
+			description = "订单号（**任意字符串**，trim 后 CAST(order_id AS CHAR) 字符串匹配，无数值校验；公司内查无 → 嵌入 422「未查询到达达相关数据」/shansong「未查询到闪送订单」）",
+			schema = @Schema(type = "string"), example = "202311010001")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -1029,7 +1166,8 @@ public class OrderController {
 	@Activated(routeAlias = "order.businessreceipt")
 	@PostMapping(value = "/businessreceipt/{orderId}", name = "达达商家接单")
 	public ApiResult<Map<String, Object>> businessReceipt(
-			HttpServletRequest request, @PathVariable("orderId") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("orderId") String orderId) {
 		String raw = orderId == null ? "" : orderId.trim();
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
