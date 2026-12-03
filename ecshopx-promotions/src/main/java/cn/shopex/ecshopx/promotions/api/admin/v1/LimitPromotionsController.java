@@ -61,6 +61,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadA
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBodyDoc;
@@ -455,10 +458,127 @@ public class LimitPromotionsController {
 		return ResponseEntity.ok(body);
 	}
 
+	@Operation(
+			summary = "限购详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：limitId（**必填正整数**；空白/非数字/≤0 → 嵌入 422「未查询到更新数据」；id+company 查无同文案）。"
+							+ "country_code query 经 CountryCodeLocaleFilter 决定 limit_name 多语言覆盖。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 26 键：id 类字符串化、valid_grade/tag_ids/brand_ids 已解析数组、"
+							+ "rule 原始 JSON 串、error_desc 原文（空白 null）；**start_time/end_time 覆盖为 yyyy-MM-dd HH:mm:ss 字符串（固定 Asia/Shanghai）**；"
+							+ "items=平台限购 SKU 行（item_type=normal 且 distributor_id=0，created DESC LIMIT 1000 → 去富化 SKU 行，复用 PromotionsMarketingInfoSkuRow）；"
+							+ "itemTreeLists=多规格树（同 SKU 行 + spec_items 嵌套）；rel_category_ids/item_category 按 category_level 拆分；"
+							+ "rel_tag_ids=tag_ids、rel_brand_ids=brand_ids 别名；tag_list 13 键/brand_list 7 键（复用 marketing 标签/品牌行）。"
+							+ "副作用：无（只读 + SKU/标签/品牌/多语言 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.limit.info.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit.info.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 26 键。"
+								+ "业务失败：data.status_code=422「未查询到更新数据」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitInfoSuccessEnvelopeDoc.class,
+													PromotionsLimitInfoBizFailEnvelopeDoc.class,
+													PromotionsLimitInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（26 键；items/itemTreeLists 仅示意部分键，全量见 PromotionsMarketingInfoSkuRow）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_id\":\"1\",\"company_id\":\"1\",\"li"
+																	+ "mit_name\":\"双12限购\",\"limit_type\":\"global\",\"total_item_num\":10,\"valid_item_num\":"
+																	+ "8,\"error_desc\":null,\"valid_grade\":[\"1\",\"2\"],\"rule\":\"{\\\"day\\\":1,\\\"limit"
+																	+ "\\\":2}\",\"start_time\":\"2026-12-10 00:00:00\",\"end_time\":\"2026-12-13 00:00:00\",\""
+																	+ "use_bound\":1,\"tag_ids\":[],\"brand_ids\":[],\"created\":1764806400,\"updated\":1764806"
+																	+ "400,\"source_type\":\"admin\",\"source_id\":\"0\",\"items\":[{\"item_id\":101,\"goods_id"
+																	+ "\":11,\"item_name\":\"口罩\",\"price\":10000}],\"itemTreeLists\":[{\"item_id\":101,\"goods"
+																	+ "_id\":11,\"item_name\":\"口罩\"}],\"rel_category_ids\":[],\"item_category\":[],\"rel_tag_i"
+																	+ "ds\":[],\"tag_list\":[],\"rel_brand_ids\":[],\"brand_list\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "limitId 非法/查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit.info.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "limitId", required = true,
+			description = "限购活动 ID（**必填正整数**；空白/非数字/≤0 → 嵌入 422「未查询到更新数据」；id+company 查无同文案）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（CountryCodeLocaleFilter：query 优先于 Accept-Language；仅非空翻译覆盖 limit_name）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "promotions.limit.info.get")
 	@GetMapping(value = "/limit/{limitId}", name = "限购详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> info(
-			HttpServletRequest request, @PathVariable("limitId") String limitId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("limitId") String limitId) {
 		Locale loc =
 				Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		long parsedLimitId;
