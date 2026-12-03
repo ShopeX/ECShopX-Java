@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListActivatedFailE
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceProtocolGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceProtocolSetBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceProtocolSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -951,9 +953,134 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "设置发票协议",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）。"
+							+ "请求 3 用户键均必填：special_invoice_confirm_open（键缺失/null/非法值 → 嵌入 422「专用发票确认书不能为空」；"
+							+ "合法值：布尔/数字 0|1/字符串 trim \"0\"|\"1\"）、title（loose 空〔null/false/0/\"0\"/空串/空集合/空 Map〕→ 422「发票协议标题不能为空」）、"
+							+ "content（loose 空 → 422「发票协议信息不能为空」）。**整包 merged 原样 JSON 存储**，其余键透传（键名运行时决定）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：写 Redis 键 invoice_protocol_{company_id}（序列化失败 → 422「保存失败」；Redis 连接异常未捕获 → 真实 500）；"
+							+ "无 DB/异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.invoice.protocol.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置发票协议请求体（3 键必填，整包原样存储其余键透传；可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 3 键齐全）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoiceProtocolSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"special_invoice_confirm_open\":\"1\",\"title\":\"发票协议\","
+																	+ "\"content\":\"<p>示例协议内容</p>\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：专用发票确认书不能为空 /"
+								+ " 发票协议标题不能为空 / 发票协议信息不能为空 / 保存失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceProtocolSetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-confirm-open",
+											summary = "专用发票确认书缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"专用发票确认书不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "标题 loose 空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票协议标题不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-content",
+											summary = "内容 loose 空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票协议信息不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "special_invoice_confirm_open", required = false,
+				description = "专用发票确认书开关（query/form 通道；业务必填，布尔/数字 0|1/字符串 \"0\"|\"1\"；JSON body 同名键优先覆盖；缺失/非法 → 嵌入 422「专用发票确认书不能为空」）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "title", required = false,
+				description = "发票协议标题（query/form 通道；业务必填非 loose 空；缺失/空 → 嵌入 422「发票协议标题不能为空」）",
+				schema = @Schema(type = "string"), example = "发票协议"),
+		@Parameter(in = ParameterIn.QUERY, name = "content", required = false,
+				description = "发票协议内容（query/form 通道；业务必填非 loose 空；缺失/空 → 嵌入 422「发票协议信息不能为空」）",
+				schema = @Schema(type = "string"), example = "<p>示例协议内容</p>")
+	})
 	@PostMapping(value = "/protocol", name = "设置发票协议", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> setInvoiceProtocol(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> setInvoiceProtocol(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
