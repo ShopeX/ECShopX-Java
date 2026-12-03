@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetS
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceLogListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -463,8 +464,110 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "发票日志列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参 query 3 键（服务从 request.getParameter 读取）：invoice_id（trim；缺失/空白/非数字/发票查无〔id+company_id〕→ "
+							+ "**空载荷 {list:[],total_count:0}，不报错**）、page（缺省 1；非数字/空白 → 1；<1 → 1）、"
+							+ "page_size（缺省 20；非数字/空白 → 20；<1 → 20；上限 200）。无 body。"
+							+ "查询 orders_invoice_log（invoice_id 过滤，ORDER BY id DESC，MyBatis-Plus 分页）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 {list,total_count}："
+							+ "total_count=该发票日志全局总数（selectCount）；list 元素恒 8 键（id/invoice_id/operator_type/user_id/operator_id/"
+							+ "operator_content〔JSON 文本，null/空白 → null〕/create_time/update_time）。"
+							+ "副作用：无（只读 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。本端点无业务 422 文案。本方法无 @Activated。",
+			operationId = "order.invoice.log.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 {list,total_count}；"
+								+ "invoice_id 无效/发票查无 → {list:[],total_count:0}（不报错）。本端点无业务 422 文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersInvoiceLogListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中日志（行 8 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"invoice_id\":1,\"operator_type\":\"user\","
+															+ "\"user_id\":1,\"operator_id\":1,\"operator_content\":null,\"create_time\":1700000000,"
+															+ "\"update_time\":1700000000}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "invoice_id 无效/发票查无/空页（list []，total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_id", required = false,
+				description = "发票行 ID（query；trim；缺失/空白/非数字/发票查无 → 空载荷 {list:[],total_count:0}，不报错）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+				description = "页码（可选，缺省 1；非数字/空白 → 1；<1 → 1）",
+				schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "page_size", required = false,
+				description = "每页行数（可选，缺省 20；非数字/空白 → 20；<1 → 20；上限 200）",
+				schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	})
 	@GetMapping(value = "/log/list", name = "发票日志列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getInvoiceLogList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getInvoiceLogList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(orderInvoiceLogListService.getInvoiceLogList(companyId, request));
 	}
