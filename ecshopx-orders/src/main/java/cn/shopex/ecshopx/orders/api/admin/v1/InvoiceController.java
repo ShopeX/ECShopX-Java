@@ -45,6 +45,7 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceResendBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceResendSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -862,8 +863,99 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "开票配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "无 query/body 入参。只读 Redis 键 InvoiceSetting:{company_id}。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 两形态："
+							+ "① 非空 JSON 对象 → 11 键上限透传（写侧白名单 invoice_status/invoice_limit/invoice_method/freight_invoice/freight_name/"
+							+ "apply_type/invoice_open_term/special_invoice/apply_node/invoice_seller_type/freight_tax_rate，仅写入出现且非 null 的键）；"
+							+ "② 未设置/空白/非对象/空对象/读取或解析异常 → data=[] 空数组。"
+							+ "本端点无业务 422 文案（Redis/解析异常均归一为空数组）。"
+							+ "副作用：无（只读 Redis；GET 不触发 @ShopLog 操作员日志；无异步/第三方/DB）。本方法无 @Activated。",
+			operationId = "order.invoice.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data 两形态：11 键上限配置对象 / [] 空数组"
+								+ "（未设置/非对象/空对象/读取或解析异常）。本端点无业务 422 文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersInvoiceSettingGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "配置命中（11 键上限透传）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"invoice_status\":\"1\",\"invoice_limit\":\"order\","
+															+ "\"invoice_method\":\"online\",\"freight_invoice\":\"1\",\"freight_name\":\"运费\",\"apply_type\":\"1\","
+															+ "\"invoice_open_term\":30,\"special_invoice\":\"1\",\"apply_node\":\"1\",\"invoice_seller_type\":\"1\","
+															+ "\"freight_tax_rate\":6}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置/异常（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/setting", name = "开票配置", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Object> getInvoiceSetting(HttpServletRequest request) {
+	public ApiResult<Object> getInvoiceSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object payload = invoiceSettingRedisService.getInvoiceSetting(companyId);
 		return ApiResult.ok(payload);
