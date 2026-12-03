@@ -19,11 +19,15 @@ package cn.shopex.ecshopx.goods.service.items;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.search.DefaultItemIdResolver;
+import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.promotions.service.ItemCreatePromotionGuardService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -32,14 +36,17 @@ public class ItemsIsGiftBatchUpdateService {
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final ItemCreatePromotionGuardService itemCreatePromotionGuardService;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
 	public ItemsIsGiftBatchUpdateService(
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
-			ItemCreatePromotionGuardService itemCreatePromotionGuardService) {
+			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemCreatePromotionGuardService = itemCreatePromotionGuardService;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 	}
 
 	public void batchUpdateItemGift(long companyId, String operatorType, List<Long> goodsIds, String statusRaw) {
@@ -112,6 +119,7 @@ public class ItemsIsGiftBatchUpdateService {
 				.distinct()
 				.toList();
 		itemsRepository.updateIsGiftByCompanyAndItemIds(companyId, platformItemIds, isGift);
+		scheduleSearchIndexUpserts(companyId, linked);
 	}
 
 	private void updateOneGoodsGift(long companyId, long goodsId, String statusRaw) {
@@ -122,6 +130,7 @@ public class ItemsIsGiftBatchUpdateService {
 				throw new ResourceException("存在价格设置为0元的商品无法设置为非赠品，请检查后再次提交");
 			}
 			itemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, false);
+			scheduleSearchIndexUpserts(companyId, listAll);
 			return;
 		}
 		if ("true".equals(statusRaw)) {
@@ -136,6 +145,23 @@ public class ItemsIsGiftBatchUpdateService {
 					.toList();
 			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
 			itemsRepository.updateIsGiftByCompanyAndGoodsId(companyId, goodsId, true);
+			scheduleSearchIndexUpserts(companyId, listAll);
+		}
+	}
+
+	private void scheduleSearchIndexUpserts(long companyId, List<Items> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		Set<Long> defaultItemIds = new LinkedHashSet<>();
+		for (Items row : rows) {
+			long def = DefaultItemIdResolver.resolve(row);
+			if (def > 0) {
+				defaultItemIds.add(def);
+			}
+		}
+		for (long defaultItemId : defaultItemIds) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
 		}
 	}
 }
