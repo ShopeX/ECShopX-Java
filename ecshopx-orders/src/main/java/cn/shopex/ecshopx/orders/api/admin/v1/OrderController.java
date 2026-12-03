@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.admin.v1.EspierAdminJwtControllerSupport;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptActivatedFailEnvelopeDoc;
@@ -985,12 +988,194 @@ public class OrderController {
 	 * which schedules {@link cn.shopex.ecshopx.common.dispatch.TradeRefundDispatchPublisher#publish} only after the
 	 * surrounding database transaction commits (dispatch bus fan-out for SaaS ERP trade refund).
 	 */
+	@Operation(
+			summary = "取消订单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；"
+							+ "operator_type/operator_id 宽松读 Operator JWT（缺失/非法 → \"\"/0）。supplier 会话（operator_type=supplier）以 operator_id 为 "
+							+ "supplier_id 走供应商子单取消（>Integer.MAX_VALUE → 嵌入 422「供应商ID无效」）。"
+							+ "入参：path order_id 必填数字字符串（Long.parseLong trim 失败 → 嵌入 422「订单号格式错误」）；"
+							+ "merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）；"
+							+ "body/query 的 order_id 被 path 值覆写、cancel_from 整单路径强制 shop，均非用户输入。"
+							+ "请求 2 用户键：cancel_reason（必填，1..12 整数：1 客户现在不想购买/2 客户商品价格较贵/3 客户价格波动/4 客户商品缺货/5 客户重复下单/"
+							+ "6 客户订单商品选择有误/7 客户支付方式选择有误/8 客户收货信息填写有误/9 客户发票信息填写有误/10 客户无法支付订单/11 客户长时间未付款/12 客户其他原因；"
+							+ "缺失/越界/非数字 → 嵌入 422「取消原因无效」）、other_reason（可选，仅整单已付分支读取，随流程日志 params 透传）。"
+							+ "路由：assoc 查无 → 422「订单号为{id}的订单不存在」；order_type≠normal → 422「实体类订单才能取消订单！」；"
+							+ "delivery_status（supplier 会话按 supplier_order.delivery_status，子单查无 → 422「供应商订单不存在」）"
+							+ "PENDING → AdminNormalOrderFullCancelService 整单取消（cancel_from=shop）；非 PENDING → AdminNormalOrderPartialCancelService "
+							+ "部分取消（剩余未发货仅退款售后，要求主单 PAYED+PARTAIL）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 两形态：整单取消恒 21 键取消单视图（cancelToMap；"
+							+ "NOTPAY → progress=3/refund_status=SUCCESS 直接关单；PAYED → progress=0/refund_status=WAIT_CHECK 建退款单待审核；"
+							+ "dada 收货单 bypass 状态校验，dada_status∉{0,1,2,9,100} → 422「骑手已取货，订单不能取消」）；"
+							+ "部分取消恒 7 键售后视图（aftersales_bn/company_id/order_id/user_id/refund_fee/refund_point/supplier_id）。"
+							+ "副作用（@Transactional）：整单 INSERT orders_cancel_orders（repeat_cancel 开启或商家已驳回可 UPDATE 重申，否则 422「不能重复取消订单」）；"
+							+ "NOTPAY 关单（UPDATE 主单/关联单 CANCEL+SUCCESS）+ 库存/优惠恢复 + 积分退还/抵扣积分扣回；"
+							+ "PAYED 先校验无待审核子单取消（否则 422「存在待审核的子单取消，请先处理后再整单取消」）+ 创建退款单（无 SUCCESS trade → 422「支付信息未找到！」）"
+							+ "+ 条件达达 formalCancel 第三方调用 + 主单 WAIT_PROCESS + 发票状态 cancel + 流程日志 publish（申请取消订单/取消订单）"
+							+ "+ 聚水潭/旺店通 trade-cancel dispatch + WdtErp SpringEvent；SaasErpRefundSpringEvent 同步发布；"
+							+ "提交后 TradeRefund（SaaS ERP 退款 fan-out）+ NormalOrderCancel dispatch。"
+							+ "部分取消 INSERT aftersales/aftersales_detail/aftersales_refund（ONLY_REFUND，READY）+ 流程日志（订单售后）+ Redis 售后统计"
+							+ "+ UPDATE items.cancel_item_num 累加 + 供应商子单收口（CANCEL/WAIT_BUYER_CONFIRM）/平台子单收口 + 主单全部明细处理完 reconcile 推进待收货"
+							+ "+ 售后待处理通知 dispatch；auto_aftersales=true 自动审核（同意退款）并注册退款完成/发票红冲/聚水潭售后提交后调度；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.cancel) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.cancel",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "取消订单请求体（cancel_reason 必填 1..12，可改经 query/form 传递；JSON body 同名键覆盖 query/form；body 可省）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersCancelBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body",
+														summary = "按原因键取消",
+														value = "{\"cancel_reason\":1}"),
+												@ExampleObject(
+														name = "body-other-reason",
+														summary = "附其他原因文案（随流程日志透传）",
+														value = "{\"cancel_reason\":12,\"other_reason\":\"客户要求取消\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；整单取消 data 恒 21 键取消单视图；部分取消 data 恒 7 键售后视图。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：订单号格式错误 / 订单号为{id}的订单不存在 /"
+								+ " 实体类订单才能取消订单！ / 取消原因无效 / 供应商ID无效 / 供应商订单不存在 / 订单已取消 / 订单状态已不能申请取消 /"
+								+ " 已发货订单不能取消 / 订单已审核成功，不能取消 / 骑手已取货，订单不能取消 / 存在待审核的子单取消，请先处理后再整单取消 /"
+								+ " 不能重复取消订单 / 订单取消失败！ / 支付信息未找到！ / 订单状态不能申请取消 / 非部分发货订单不能取消 /"
+								+ " 没有可退款商品 / 查询订单明细错误。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCancelSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersCancelActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-full-notpay",
+											summary = "未付整单取消成功（data 21 键，progress=3/refund_status=SUCCESS）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cancel_id\":\"1001\",\"order_id\":\"202311010001\","
+															+ "\"company_id\":\"1\",\"shop_id\":0,\"user_id\":\"1\",\"distributor_id\":\"0\","
+															+ "\"order_type\":\"normal\",\"total_fee\":\"90\",\"progress\":3,\"cancel_from\":\"shop\","
+															+ "\"cancel_reason\":\"客户现在不想购买\",\"shop_reject_reason\":null,\"refund_status\":\"SUCCESS\","
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,\"fee_type\":\"CNY\",\"fee_rate\":1,"
+															+ "\"fee_symbol\":\"￥\",\"point\":0,\"pay_type\":\"\",\"supplier_id\":0}}"),
+									@ExampleObject(
+											name = "success-full-payed",
+											summary = "已付整单取消申请成功（data 21 键，progress=0/refund_status=WAIT_CHECK 待审核）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cancel_id\":\"1002\",\"order_id\":\"202311010001\","
+															+ "\"company_id\":\"1\",\"shop_id\":0,\"user_id\":\"1\",\"distributor_id\":\"0\","
+															+ "\"order_type\":\"normal\",\"total_fee\":\"90\",\"progress\":0,\"cancel_from\":\"shop\","
+															+ "\"cancel_reason\":\"客户重复下单\",\"shop_reject_reason\":null,\"refund_status\":\"WAIT_CHECK\","
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,\"fee_type\":\"CNY\",\"fee_rate\":1,"
+															+ "\"fee_symbol\":\"￥\",\"point\":0,\"pay_type\":\"wechat\",\"supplier_id\":0}}"),
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分发货订单部分取消成功（data 7 键售后视图）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"aftersales_bn\":202311141234567,\"company_id\":1,"
+															+ "\"order_id\":202311010001,\"user_id\":1,\"refund_fee\":90,\"refund_point\":0,\"supplier_id\":0}}"),
+									@ExampleObject(
+											name = "fail-reason",
+											summary = "cancel_reason 缺失/越界/非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"取消原因无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "订单不存在（嵌入 422，文案含入参订单号）",
+											value = "{\"data\":{\"message\":\"订单号为202311010001的订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-delivered",
+											summary = "整单路径已发货（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已发货订单不能取消\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.cancel】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "cancel_reason", required = false,
+				description = "取消原因键（query/form 通道；业务必填 1..12 整数，JSON body 同名键优先覆盖；缺失/越界/非数字 → 嵌入 422「取消原因无效」）",
+				schema = @Schema(type = "integer", minimum = "1", maximum = "12"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "other_reason", required = false,
+				description = "其他原因文案（query/form 通道；可选，仅整单已付分支读取，随流程日志 params 透传）",
+				schema = @Schema(type = "string"), example = "客户要求取消")
+	})
 	@Activated(routeAlias = "order.cancel")
 	@PostMapping(value = "/order/{order_id}/cancel", name = "取消订单", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> cancelOrder(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+					description = "订单号（path 必填；trim 后 Long.parseLong，非数字 → 嵌入 422「订单号格式错误」；覆写 body/query 同名键）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@PathVariable("order_id") String orderId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		String operatorType = "";
