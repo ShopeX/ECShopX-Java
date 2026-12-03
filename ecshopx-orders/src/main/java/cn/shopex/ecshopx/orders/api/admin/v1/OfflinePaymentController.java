@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentDoCheckSucc
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentGetInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderPaySuccessDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.OrdersDispatchEventNames;
 import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentDoCheckService;
@@ -107,9 +109,133 @@ public class OfflinePaymentController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "线下转账详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。"
+							+ "**注意：数据公司取转账单行 company_id（service 忽略 JWT company，跨公司 id 可查）**。"
+							+ "入参仅 query/form（GET 不读 body）：id **必填**（缺失/空白 → 嵌入 422「ID缺少！」，数组取首值；"
+							+ "非数字 → 422「凭证不存在」）。"
+							+ "校验链：转账单查无 → 422「凭证不存在」；订单关联查无 → 422「此订单不存在！」；"
+							+ "类型不支持（membercard/supplier_order/非 normal 实体族；normal/normal_*/service/service_*/bargain/normal_bargain 放行）→ 422「无此类型订单！」；"
+							+ "订单 bundle ResourceException → 归一 422「此订单不存在！」（BadRequest「订单号为{id}的订单不存在」嵌入 500 原样上抛）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 26 键：24 行键（**voucher_pic 解码数组**，失败 → []）"
+							+ "+ order_info（156 键上限，153 同源订单树 + distributor_name/distributor_info/offline_pay_name enrichment，"
+							+ "app_pay_type_desc 覆写「微信小程序」缺省）+ tradeInfo（**camelCase 51 键**最新交易行；无交易 → **[]**）。"
+							+ "副作用：**无**（只读 SELECT + Redis offlinePay 设置读 + 店铺信息读）；GET 不触发 @ShopLog 操作员日志。"
+							+ "@Activated(order.offline_payment.get_info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.offline_payment.get_info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 26 键（见 OrdersOfflinePaymentGetInfoData）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（ID缺少！ / 凭证不存在 / 此订单不存在！ / 无此类型订单！）；"
+								+ "500（订单号为{id}的订单不存在，BadRequest 嵌入码）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersOfflinePaymentGetInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersOfflinePaymentGetInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（data 展示代表键，全量见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"user_id\":1,\"total_fee\":9900,\"pay_fee\":9900,\"check_status\":0,\"bank_account_id\":1,"
+															+ "\"bank_account_name\":\"示例公司\",\"voucher_pic\":[\"https://cdn.example.com/voucher.jpg\"],"
+															+ "\"create_time\":1700000000,\"order_info\":{\"order_id\":\"202311010001\",\"order_status\":\"NOTPAY\","
+															+ "\"pay_type\":\"offline_pay\",\"offline_pay_name\":\"线下转账\",\"app_pay_type_desc\":\"微信小程序\","
+															+ "\"distributor_name\":\"平台自营\",\"distributor_info\":{\"distributor_id\":0,\"name\":\"平台自营\"},"
+															+ "\"items\":[],\"can_apply_aftersales\":0},\"tradeInfo\":{\"tradeId\":\"tx1\",\"orderId\":\"202311010001\","
+															+ "\"tradeState\":\"NOTPAY\",\"totalFee\":9900,\"payDate\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-no-trade",
+											summary = "无交易行（tradeInfo []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"order_id\":202311010001,\"tradeInfo\":[]}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"ID缺少！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "凭证查无/非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"凭证不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.offline_payment.get_info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = true,
+			description = "线下转账单 ID（**必填**；缺失/空白 → 422「ID缺少！」，数组取首值；非数字 → 422「凭证不存在」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "order.offline_payment.get_info")
 	@GetMapping(value = "/get_info", name = "线下转账详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getInfo(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> query = FlexibleHttpServletParameterMap.toObjectMap(request);
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(offlinePaymentGetInfoService.getInfo(companyId, query));
