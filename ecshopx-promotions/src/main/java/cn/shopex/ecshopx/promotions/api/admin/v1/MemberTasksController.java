@@ -37,10 +37,15 @@ import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskStatsService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysParamTypeMismatchEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMemberTaskCreateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -303,10 +308,152 @@ public class MemberTasksController {
 				ApiResult.ok(memberTaskDetailService.detail(companyId, taskId, locale)));
 	}
 
+	@Operation(
+			summary = "新建会员任务",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：**标准 JSON @RequestBody（required=false，null 按空 Map 校验；不读取 query）**；"
+							+ "body 非法 JSON → 真实 400「请求体格式错误」（handleNotReadable）。"
+							+ "校验链：name 1-100 → begin/end Unix 秒（begin<end、end>now）→ 类型已知对（创建后不可改）→ frequency once/cycle(+period) → "
+							+ "audience unlimited/visible/hidden（后两者标签+combine 必填）→ task_rule 非空 → reward_config points/coupon 至少一项 → "
+							+ "rule_config 类型专属（购买类 goods_scope/need_receipt 必填；分享类 3 分享键；browse page；profile/sign_in 须空对象；展示键剔除）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 8 键（**新建恒 draft、config_version=1**）。"
+							+ "副作用（@Transactional）：INSERT member_task（published=0/off_shelf=0）；无异步任务。POST 触发 @ShopLog。"
+							+ "@Activated(promotions.member_task.create.post) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.member_task.create.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsMemberTaskCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "新人首单任务（积分+券奖励）",
+													value =
+															"{\"name\":\"首单奖励\",\"begin_time\":1765296000,\"end_time\":1765555200,\"type_category\":"
+																	+ "\"newcomer\",\"type_detail\":\"first_order\",\"frequency_type\":\"once\",\"audience_mode"
+																	+ "\":\"unlimited\",\"task_rule\":\"完成首笔订单即可领取奖励\",\"reward_config\":{\"points\":10,\"coupo"
+																	+ "n_id\":10},\"rule_config\":{\"goods_scope\":\"unlimited\",\"need_receipt\":true},\"jump_"
+																	+ "page\":\"pages/index\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键（draft、config_version=1）。"
+								+ "业务/参数失败：data.status_code=422（12 条文案族见 BizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMemberTaskCreateSuccessEnvelopeDoc.class,
+													PromotionsMemberTaskCreateBizFailEnvelopeDoc.class,
+													PromotionsMemberTaskCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（draft、version 1）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"task_id\":1,\"config_version\":1,\"display"
+																	+ "_status\":\"draft\",\"name\":\"首单奖励\",\"type_category\":\"newcomer\",\"type_detail\":\"f"
+																	+ "irst_order\",\"begin_time\":1765296000,\"end_time\":1765555200}}"),
+									@ExampleObject(
+											name = "fail-reward",
+											summary = "奖励未配置（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请至少配置一种奖励\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型对无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"任务类型无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-end-past",
+											summary = "结束时间不大于当前（嵌入 422）",
+											value = "{\"data\":{\"message\":\"结束时间必须晚于当前时间\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.member_task.create.post】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleNotReadable）：body 非法 JSON → "
+								+ "标准 ApiResult {code:400,msg:\"请求体格式错误\"}（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "not-readable",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.member_task.create.post")
 	@PostMapping(value = "/member-tasks", name = "新建会员任务")
 	public ResponseEntity<ApiResult<Map<String, Object>>> create(
-			HttpServletRequest request, @RequestBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestBody(required = false) Map<String, Object> body) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Locale locale = LocaleContextHolder.getLocale();
