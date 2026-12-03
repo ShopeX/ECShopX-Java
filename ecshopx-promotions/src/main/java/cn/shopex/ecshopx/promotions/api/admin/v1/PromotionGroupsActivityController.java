@@ -53,6 +53,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsUpdateBodyD
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsTeamListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsTeamListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsTeamInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsTeamInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -482,16 +484,167 @@ public class PromotionGroupsActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "拼团成员",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：path teamId（**原样字符串匹配**，无格式校验）+ 5 query 全可选：page（缺省 1）/pageSize（缺省 20；非数字回退；无最小值钳制）、"
+							+ "start_time/end_time（**均筛 m.join_time**：≥start、≤end；0/null 忽略）、order_id（精确匹配 m.order_id；空串/0 忽略）。"
+							+ "**start_time/end_time 类型化 Long：非数字 → 真实 HTTP 400「参数类型错误: {name}」**。"
+							+ "**本端点无业务 422**。**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 total_count/list/teamInfo；"
+							+ "成员行恒 43 键（SQL m_*10 + o_*35 去前缀合并，**order_id/company_id 被订单值覆盖**；LEFT JOIN 无单 o_* 全 null）；"
+							+ "join_time DESC；member_info DB JSON 解析（恒 {headimgurl,nickname}；nickname 空白/\"-\"/\"微信用户\" → 会员 username 解密 → mobile 解密回退，不掩码）；"
+							+ "订单 mobile 原样 DB 值（不解密）。teamInfo 查有为 13 键团行（**无 username**），查无 → []。"
+							+ "副作用：无（只读 + 会员解密 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.groups.teaminfo) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.groups.teaminfo")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键（成员行 43 键 + 团行 13 键或 []）。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGroupsTeamInfoSuccessEnvelopeDoc.class,
+													PromotionsGroupsTeamInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "成员行 43 键 + 团行 13 键（无单时 o_* 全 null）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"team"
+																	+ "_id\":\"T202612100001\",\"act_id\":1,\"member_id\":2,\"join_time\":1765296000,\"group_go"
+																	+ "ods_type\":\"normal\",\"member_info\":{\"headimgurl\":\"https://wx.example.com/avatar.jp"
+																	+ "g\",\"nickname\":\"小明\"},\"disabled\":false,\"order_id\":1001,\"authorizer_appid\":null,"
+																	+ "\"wxa_appid\":\"wxabcdef1234\",\"title\":\"口罩拼团订单\",\"total_fee\":9900,\"company_id\":1,"
+																	+ "\"shop_id\":5,\"store_name\":\"旗舰店\",\"user_id\":2,\"promoter_user_id\":0,\"promoter_sho"
+																	+ "p_id\":0,\"source_id\":0,\"monitor_id\":0,\"mobile\":\"13800138000\",\"order_class\":\"g"
+																	+ "roups\",\"order_type\":\"normal\",\"order_status\":\"PAYED\",\"is_distribution\":false,"
+																	+ "\"total_rebate\":0,\"delivery_corp\":null,\"delivery_code\":null,\"delivery_time\":null,"
+																	+ "\"member_discount\":0,\"coupon_discount\":0,\"coupon_discount_desc\":\"\",\"member_disco"
+																	+ "unt_desc\":\"\",\"delivery_status\":\"PENDING\",\"cancel_status\":\"NO_APPLY_CANCEL\",\""
+																	+ "create_time\":1765296000,\"end_time\":null,\"update_time\":1765296000,\"fee_type\":\"CNY"
+																	+ "\",\"fee_rate\":1.0,\"fee_symbol\":\"￥\",\"salesman_id\":0}],\"teamInfo\":{\"id\":1,\"te"
+																	+ "am_id\":\"T202612100001\",\"company_id\":1,\"act_id\":1,\"head_mid\":2,\"begin_time\":17"
+																	+ "65296000,\"end_time\":1765382400,\"join_person_num\":2,\"team_status\":1,\"group_goods_t"
+																	+ "ype\":\"normal\",\"disabled\":false,\"created\":1765296000,\"updated\":1765296000}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "团查无（list []、teamInfo []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"teamInfo\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.groups.teaminfo】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（GlobalExceptionHandler.handleTypeMismatch）：start_time/end_time 非数字 → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: {name}\"}（NON_NULL，data 省略；不受 DingoResponse 影响）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysParamTypeMismatchEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "type-mismatch-start-time",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: start_time\"}"),
+									@ExampleObject(
+											name = "type-mismatch-end-time",
+											value = "{\"code\":400,\"msg\":\"参数类型错误: end_time\"}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "teamId", required = true,
+			description = "团 ID 号（字符串原样匹配 company+team_id；无格式校验，查无 → list []、teamInfo []）",
+			schema = @Schema(type = "string"), example = "T202612100001")
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（缺省 1；非数字回退 1；无最小值钳制）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize",
+			description = "每页条数（缺省 20；非数字回退 20；无最小值钳制）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "start_time",
+			description = "参团时间下界（Unix 秒，m.join_time≥值；0/缺省忽略；非数字 → 真实 400）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1765296000")
+	@Parameter(in = ParameterIn.QUERY, name = "end_time",
+			description = "参团时间上界（Unix 秒，**同样筛 m.join_time**≤值；0/缺省忽略；非数字 → 真实 400）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1765555200")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id",
+			description = "订单编号精确筛选（字符串匹配 m.order_id；空串/0/缺省忽略）",
+			schema = @Schema(type = "string"), example = "1001")
 	@Activated(routeAlias = "promotions.groups.teaminfo")
 	@GetMapping(value = "/team/{teamId}", name = "拼团成员")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromotionGroupsTeamInfo(
-			HttpServletRequest request,
-			@PathVariable("teamId") String teamId,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "start_time", required = false) Long startTime,
-			@RequestParam(value = "end_time", required = false) Long endTime,
-			@RequestParam(value = "order_id", required = false) String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("teamId") String teamId,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "start_time", required = false) Long startTime,
+			@Parameter(hidden = true) @RequestParam(value = "end_time", required = false) Long endTime,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderId) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Map<String, Object> data =
