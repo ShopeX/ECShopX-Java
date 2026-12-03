@@ -596,11 +596,16 @@ public class BargainPromotionCreateService {
 	/**
 	 * ECX-11445: request {@code min_price} is yuan; persist fen. Must be &gt; 0, ≤ purchase price, &lt;
 	 * market price.
+	 *
+	 * <p>ECX-11589: align with PHP — admin frontend may send an empty {@code min_price}; PHP ignores
+	 * the request value and defaults to 100 fen (¥1). Empty/missing now falls back to that default
+	 * instead of failing validation.
 	 */
+	private static final int DEFAULT_MIN_PRICE_FEN = 100;
+
 	private int parseMinPriceFen(Object raw, int priceFen, int mktPriceFen, Locale locale) {
 		if (raw == null || !StringUtils.hasText(String.valueOf(raw).trim())) {
-			throw new BadRequestException(
-					messageSource.getMessage("promotions.bargain.min_price_required_min_0", null, locale));
+			return DEFAULT_MIN_PRICE_FEN;
 		}
 		int minPriceFen;
 		try {
