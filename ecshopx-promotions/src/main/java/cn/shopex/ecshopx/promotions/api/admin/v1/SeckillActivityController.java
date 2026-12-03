@@ -33,6 +33,22 @@ import cn.shopex.ecshopx.promotions.service.SeckillActivityItemListService;
 import cn.shopex.ecshopx.promotions.service.SeckillActivityListService;
 import cn.shopex.ecshopx.promotions.service.SeckillActivitySearchItemsService;
 import cn.shopex.ecshopx.promotions.service.SeckillActivityWxaCodeService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillCreateSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,6 +75,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-秒杀特惠", description = "秒杀/限时特惠创建/更新/列表/详情/商品/搜索/小程序码（promotions seckill）")
 @RestController("promotionsAdminV1SeckillActivity")
 @RequestMapping("/api/v1/promotions/seckillactivity")
 public class SeckillActivityController {
@@ -94,10 +111,151 @@ public class SeckillActivityController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "创建秒杀",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id/source_id/source_type 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：activity_name/三时间/validity_period(数字>1)/items 必填；"
+							+ "时间弹性（秒/毫秒/yyyy-MM-dd 系统时区/datetime **固定 Asia/Shanghai**）；release≤start<end；"
+							+ "items 行 item_id/item_title/activity_price(元>0)/activity_store/limit_num(>0) 必填（normal 库存>0）；赠品拒绝；"
+							+ "distributor_id 归一链 body 数组→CSV→query→Activated 属性→JWT，落库 \",csv,\"；"
+							+ "limit_*_money 元 ≤13 位 ×100 DOWN；特惠 member_tag_ids 校验平台标签。跨活动 guard（排除类型互斥）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 26 键（items 行 21 键，目录查无行跳过）。"
+							+ "副作用（@Transactional）：INSERT 活动+多语言+rel_goods + **normal hset Redis 库存（TTL=end+1 天）** + job:143（slow）；"
+							+ "AFTER_COMMIT job:138（seckill/limited_time_sale）+ CommittedEvent。POST 触发 @ShopLog。"
+							+ "@Activated(**Promotions.seckill.add** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.seckill.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsSeckillCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "双店铺秒杀 1 SKU（datetime 北京时间）",
+													value =
+															"{\"activity_name\":\"双12秒杀\",\"activity_start_time\":\"2026-12-10 10:00:00\",\"activity_"
+																	+ "end_time\":\"2026-12-10 12:00:00\",\"activity_release_time\":\"2026-12-10 09:00:00\",\"v"
+																	+ "alidity_period\":30,\"seckill_type\":\"normal\",\"distributor_id\":[5,6],\"items\":[{\"i"
+																	+ "tem_id\":101,\"item_title\":\"口罩\",\"activity_price\":\"9.90\",\"activity_store\":100,\""
+																	+ "limit_num\":2}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 26 键。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsSeckillCreateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSeckillCreateSuccessEnvelopeDoc.class,
+													PromotionsSeckillCreateBizFailEnvelopeDoc.class,
+													PromotionsSeckillCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（26 键；distributor_id CSV 包装、items 21 键）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"seckill_id\":1,\"company_id\":1,\"activity"
+																	+ "_name\":\"双12秒杀\",\"activity_start_time\":1765332000,\"activity_end_time\":1765339200,\""
+																	+ "activity_release_time\":1765328400,\"distributor_id\":\",5,6,\",\"seckill_type\":\"norma"
+																	+ "l\",\"member_tag_ids\":[],\"member_tag_mode\":null,\"limit_total_money\":0,\"limit_money"
+																	+ "\":0,\"validity_period\":30,\"ad_pic\":\"https://cdn.example.com/seckill.jpg\",\"descrip"
+																	+ "tion\":\"限时秒杀\",\"is_activity_rebate\":false,\"is_free_shipping\":true,\"item_type\":\"n"
+																	+ "ormal\",\"use_bound\":1,\"otherext\":null,\"source_type\":\"admin\",\"source_id\":0,\"cr"
+																	+ "eated\":1764892800,\"updated\":1764892800,\"disabled\":false,\"items\":[{\"id\":1,\"seck"
+																	+ "ill_id\":1,\"seckill_type\":\"normal\",\"item_id\":101,\"item_type\":\"normal\",\"is_sho"
+																	+ "w\":true,\"item_spec_desc\":null,\"company_id\":1,\"activity_start_time\":1765332000,\"a"
+																	+ "ctivity_end_time\":1765339200,\"activity_release_time\":1765328400,\"item_title\":\"口罩\""
+																	+ ",\"item_pic\":\"https://cdn.example.com/item.jpg\",\"activity_price\":990,\"activity_sto"
+																	+ "re\":100,\"limit_num\":2,\"sales_store\":0,\"sort\":0,\"created\":1764892800,\"updated\""
+																	+ ":1764892800,\"disabled\":false}]}}"),
+									@ExampleObject(
+											name = "fail-price",
+											summary = "秒杀价 ≤0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品「口罩」秒杀价格须大于0\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-release",
+											summary = "发布晚于开始（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发布时间不能晚于开始时间\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-gift",
+											summary = "含赠品（嵌入 422）",
+											value = "{\"data\":{\"message\":\"存在赠品SKU，不可参加秒杀活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.seckill.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.seckill.add")
 	@PostMapping(value = "/create", name = "创建秒杀")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createSeckillActivity(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
