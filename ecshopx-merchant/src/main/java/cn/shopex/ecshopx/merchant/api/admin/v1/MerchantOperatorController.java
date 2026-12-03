@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveBodyDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetPort;
 import cn.shopex.ecshopx.merchant.port.MerchantOperatorPasswordResetResult;
@@ -327,9 +330,139 @@ public class MerchantOperatorController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "商户修改密码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。**无路由权限校验**（不同于列表端点）。"
+							+ "入参 2 键 operator_id/password（均**必填**），双通道：query/form 首值与 application/json body 同名键等价，**JSON body 覆盖（显式 null 也覆盖为 null）**；空 body 回落 query。"
+							+ "operator_id：null/空白 → 嵌入 422「operator_id必填」；trim parseLong 失败或 ≤0 → 嵌入 422「未查询到更新数据」。"
+							+ "password：null/空白/长度非 6-16 → 嵌入 422「密码必须6-16位」；正则 (?i)^[_0-9a-z]{6,16}$（字母/数字/下划线）不匹配 → 嵌入 422「密码格式不正确」。"
+							+ "JSON 非对象 → 嵌入 422「请求体须为JSON对象」；解析失败 → 嵌入 422「请求体JSON格式错误」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "账号查无 → 422「未查询到更新数据」。"
+							+ "副作用：UPDATE operators SET password=BCrypt(明文) WHERE operator_id（无 @Transactional；**不校验 company 归属/operator_type**）。"
+							+ "@Activated(merchant.operator.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.operator.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "商户修改密码请求体（operator_id/password 2 键均必填；同名 query/form 参数等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantOperatorSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"operator_id\":1,\"password\":\"abc123456\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（operator_id必填 / 密码必须6-16位 / 密码格式不正确 / 未查询到更新数据 / 请求体须为JSON对象 / 请求体JSON格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantOperatorSaveSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantOperatorSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-operatorid",
+											summary = "operator_id 缺失/空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"operator_id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-password",
+											summary = "密码缺失/长度不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"密码必须6-16位\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-password-format",
+											summary = "密码含字母/数字/下划线以外字符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"密码格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "operator_id 非数字/≤0 或账号查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.operator.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "merchant.operator.save")
 	@PostMapping(value = "/operator", name = "商户修改密码")
-	public ResponseEntity<ApiResult<Map<String, Object>>> updateOperatorAccount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> updateOperatorAccount(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawJwt = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
