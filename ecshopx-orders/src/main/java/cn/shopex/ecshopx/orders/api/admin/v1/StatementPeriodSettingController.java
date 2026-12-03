@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodDistributo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSupplierActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSupplierSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetDefaultSettingService;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetDistributorSettingService;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetSupplierSettingService;
@@ -330,9 +332,124 @@ public class StatementPeriodSettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "供应商结算周期",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query（GET 不读 body）。"
+							+ "过滤：company_id + merchant_type=supplier + supplier_id>0。"
+							+ "**supplier_id 实际必填才有数据**：无 supplier_name 时 supplier_id 缺失/空白/非数字/≤0 → 直接空结果（仍 200）；"
+							+ "有 supplier_name（转义 LIKE 模糊查供应商名，无公司过滤）时查无 → 空结果，"
+							+ "查有则 supplier_id 须非空且**字符串精确等于**名称命中的某个 ID，否则空结果；最终按该 supplier_id 精确过滤。"
+							+ "分页：page 缺省 1（<1 归 1）；pageSize 缺省 20（<1 归缺省，无上限）；无显式排序。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int 截断）/list"
+							+ "（行恒 10 键：9 存储键〔period 解码数组 [周期数, day/week/month]，失败 null〕+ supplier_name〔查无空串〕，"
+							+ "见 OrdersStatementPeriodSupplierRow）。"
+							+ "副作用：**无**（只读 + 供应商名称 lookup）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(statement.period.supplier.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "statement.period.supplier.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 10 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersStatementPeriodSupplierSuccessEnvelopeDoc.class,
+													OrdersStatementPeriodSupplierActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "供应商周期列表（行 10 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":3,\"company_id\":1,"
+															+ "\"merchant_id\":0,\"distributor_id\":0,\"supplier_id\":1,\"merchant_type\":\"supplier\","
+															+ "\"period\":[30,\"day\"],\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"supplier_name\":\"示例供应商\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "supplier_id 缺失/非法或名称不匹配（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【statement.period.supplier.setting.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；<1 归 1；非法归缺省）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；<1 归缺省；无上限）", schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "supplier_name", required = false,
+			description = "供应商名称（转义 LIKE 模糊查询，无公司过滤；查无 → 空结果；查有时 supplier_id 须字符串精确命中结果集）",
+			schema = @Schema(type = "string"), example = "示例供应商")
+	@Parameter(in = ParameterIn.QUERY, name = "supplier_id", required = false,
+			description = "供应商 ID（实际必填才有数据：无 supplier_name 时缺失/空白/非数字/≤0 → 空结果；有 supplier_name 时须字符串精确等于名称命中 ID 之一）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "statement.period.supplier.setting.get")
 	@GetMapping(value = "/supplier/setting", name = "供应商结算周期")
-	public ApiResult<Map<String, Object>> getSupplierSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getSupplierSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		Map<String, Object> data =
 				statementPeriodSettingAdminGetSupplierSettingService.getSupplierSetting(
