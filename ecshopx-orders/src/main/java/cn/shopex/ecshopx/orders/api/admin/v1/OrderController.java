@@ -68,6 +68,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessDrugSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
@@ -1224,15 +1227,178 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "处方单处理",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；"
+							+ "operator_type/operator_id 宽松读 Operator JWT（缺失/非法 → \"\"/0，仅拒绝取消链使用；拒绝恒按平台 scope supplier_id=0）。"
+							+ "入参：path order_id 必填（trim 空白/assoc 查无 → 嵌入 422「无效的订单号」；**无数值校验**，SQL 字符串绑定比较）；"
+							+ "merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）；"
+							+ "body/query 的 order_id 被 path 值覆写。assoc.order_type（trim 小写）service/supplier_order/membercard/15 类白名单外 → 422「无此类型订单！」。"
+							+ "请求 5 用户键：status（可选；缺失/null → 同意；布尔原值；字符串 trim 忽略大小写 \"true\" → 同意；\"false\"/数字/其他 → 拒绝）、"
+							+ "receipt_type（可选，缺省 ziti；忽略大小写 ziti → 同意时写自提门店；其他值仅置 ziti_status=APPROVE）、"
+							+ "shop_id（同意且 ziti（含缺省）时必填；truthy 且 Long.parseLong 非 0，否则 422「请选择自提门店」）、"
+							+ "reject_reason（可选，拒绝原因 trim 写入取消单 cancel_reason）、other_reason（可选，拒绝整单已付兜底原因；"
+							+ "已付拒绝两者均空 → 422「取消原因必选，」）。拒绝路径 cancel_reason/cancel_from=shop 由服务覆写，"
+							+ "company_id/user_id/mobile 缺省由 JWT/assoc 注入（用户同名键仅透传流程日志）。"
+							+ "同意：assoc.order_status=CANCEL → 422「订单已被取消，不要审核」；UPDATE 主单 ziti_status=APPROVE 0 行 → 422「订单号为{id}的订单不存在」。"
+							+ "拒绝：按 assoc.delivery_status PENDING → 整单取消（cancel_from=shop）/非 PENDING → 部分取消，复用取消链全部校验文案"
+							+ "（订单已取消/订单状态已不能申请取消/已发货订单不能取消/订单已审核成功，不能取消/骑手已取货，订单不能取消/"
+							+ "存在待审核的子单取消，请先处理后再整单取消/不能重复取消订单/订单取消失败！/支付信息未找到！/订单状态不能申请取消/"
+							+ "非部分发货订单不能取消/没有可退款商品/查询订单明细错误）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true；同意/拒绝成功同形）。"
+							+ "副作用（@Transactional）：同意 UPDATE orders_normal_orders.ziti_status=APPROVE（ziti 时加 shop_id/receipt_type）"
+							+ "+ 条件 order_associations.shop_id/update_time + 条件 supplier_order 同写（无异步/第三方/流程日志）；"
+							+ "拒绝复用整单/部分取消写链（取消单/退款单/售后单/主单关单/库存优惠积分恢复/发票状态/佣金/ERP dispatch/提交后 TradeRefund 等/流程日志）；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.process.drug) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.process.drug",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "处方单处理请求体（status 缺省同意；同意且 receipt_type=ziti（缺省）时 shop_id 必填；拒绝可加 reject_reason；可改经 query/form 传递，body 可省）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersProcessDrugBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-approve",
+														summary = "同意（自提门店）",
+														value = "{\"status\":true,\"receipt_type\":\"ziti\",\"shop_id\":1}"),
+												@ExampleObject(
+														name = "body-reject",
+														summary = "拒绝（走取消订单链路）",
+														value = "{\"status\":false,\"reject_reason\":\"处方审核不通过\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（同意/拒绝同形）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：无效的订单号 / 无此类型订单！ /"
+								+ " 订单已被取消，不要审核 / 请选择自提门店 / 订单号为{id}的订单不存在 / 取消原因必选， / 订单已取消 /"
+								+ " 订单状态已不能申请取消 / 已发货订单不能取消 / 订单已审核成功，不能取消 / 骑手已取货，订单不能取消 /"
+								+ " 存在待审核的子单取消，请先处理后再整单取消 / 不能重复取消订单 / 订单取消失败！ / 支付信息未找到！ /"
+								+ " 订单状态不能申请取消 / 非部分发货订单不能取消 / 没有可退款商品 / 查询订单明细错误。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersProcessDrugSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersProcessDrugActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "处理成功（data status=true，同意/拒绝同形）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "订单号空白/查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的订单号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ziti-shop",
+											summary = "同意自提未选门店（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择自提门店\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-canceled",
+											summary = "订单已取消不可审核（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已被取消，不要审核\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.process.drug】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+				description = "审核动作（query/form 通道；可选，缺失/null → 同意；\"true\" 忽略大小写 → 同意；\"false\"/数字/其他 → 拒绝；JSON body 同名键优先覆盖）",
+				schema = @Schema(type = "string"), example = "true"),
+		@Parameter(in = ParameterIn.QUERY, name = "receipt_type", required = false,
+				description = "收货方式（query/form 通道；可选，缺省 ziti；ziti → 同意时写自提门店；其他值仅置 ziti_status=APPROVE）",
+				schema = @Schema(type = "string"), example = "ziti"),
+		@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+				description = "自提门店 ID（query/form 通道；同意且 receipt_type=ziti（含缺省）时业务必填，非 0 数字，否则 → 嵌入 422「请选择自提门店」）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "reject_reason", required = false,
+				description = "拒绝原因（query/form 通道；可选，拒绝分支写入取消单 cancel_reason；已付拒绝与 other_reason 均空 → 嵌入 422「取消原因必选，」）",
+				schema = @Schema(type = "string"), example = "处方审核不通过"),
+		@Parameter(in = ParameterIn.QUERY, name = "other_reason", required = false,
+				description = "其他原因文案（query/form 通道；可选，拒绝整单已付兜底原因校验，随流程日志 params 透传）",
+				schema = @Schema(type = "string"), example = "处方信息有误")
+	})
 	@Activated(routeAlias = "order.process.drug")
 	@PutMapping(
 			value = "/order/{order_id}/processdrug",
 			name = "处方单处理",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> processDrugOrders(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+					description = "订单号（path 必填；trim 空白/assoc 查无 → 嵌入 422「无效的订单号」；无数值校验，SQL 字符串绑定比较；覆写 body/query 同名键）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@PathVariable("order_id") String orderId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		String operatorType = "";
