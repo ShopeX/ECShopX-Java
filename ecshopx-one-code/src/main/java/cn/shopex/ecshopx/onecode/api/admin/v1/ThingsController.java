@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListActivatedFail
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListRowDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsListValidationPlainEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsUpdateBodyDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeThingsUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.service.OneCodeShopOperatorContextGate;
 import cn.shopex.ecshopx.onecode.service.ThingsAddService;
 import cn.shopex.ecshopx.onecode.service.ThingsDeleteService;
@@ -961,12 +964,153 @@ public class ThingsController {
 		}
 	}
 
+	@Operation(
+			summary = "更新物品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（gate/方法内属性缺失 → UnauthorizedException「未登录」，unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）。"
+							+ "**gate（assertUpdateThings）**：company_id≤0 → Forbidden「未激活」、公司查无/禁用（source≠salesperson）→「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "operator_type 空白 → BadRequest「operator_type 不能为空」→ **HTTP 200 嵌入 422**；distributor 类型无店铺 →「权限信息有误」、JWT 选中店铺越权 →「您没有权限管理此店铺」；"
+							+ "staff 带店铺列表时校验 **merged distributor_id**（query/body）范围，越权 →「您没有权限管理此店铺」（HTTP 200 Dingo 403）；"
+							+ "路由权限（onecode.things.update）：salesperson_workwechat 豁免、check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免，"
+							+ "失败 →「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "path thing_id：null/空白/非数字/<1 → BadRequest「请确认您所编辑的物品是否存在」→ **HTTP 200 嵌入 422**。"
+							+ "**@FlexibleBody(required=false) Map 双通道**：application/json 时 query 参数 + body 合并（**body 覆盖 query**）；非 JSON 时仅 body（form 经解析器）。"
+							+ "校验（均嵌入 422）：thing_name 必填非空「物品名称必填」；pic 必填非空「请上传物品图片」；"
+							+ "**price 输入单位为元**（BigDecimal ≥0.01；null/空白/非数字/<0.01/×100 HALF_UP 转分 int 溢出 →「价格必填,且要大于0」）；"
+							+ "**intro 键必填**（服务层缺失 →「缺少必填字段: intro」；键存在但 null/空白 → 不更新该列〔保留原值〕；非空白 → 更新）；distributor_id 仅 gate 读取不落库。"
+							+ "服务（TransactionTemplate）：selectById 查无 → 422「数据不存在」；company 不符 → 422「请确认您的物品信息后再提交.」；"
+							+ "UPDATE thing_name/pic/price/updated（+intro 仅非空白）WHERE thing_id AND company_id，0 行/重载查无 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 为更新后重载的物品行（恒 10 键，复用列表行结构；**price 输出单位为分**）。"
+							+ "副作用：UPDATE + 操作日志 addLogs（异常吞掉）。"
+							+ "@Activated(onecode.things.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014；类级 DINGO，无方法级覆盖）。",
+			operationId = "onecode.things.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新物品请求体（thing_name/pic/price/intro 键必填，distributor_id 可选；price 单位元；intro null/空白保留原值；application/json 时同名 query 参数等价，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OneCodeThingsUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"thing_name\":\"示例物品\",\"pic\":\"https://example.com/thing.jpg\","
+																			+ "\"price\":99.00,\"intro\":\"<p>示例详情</p>\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为更新后重载的物品行（恒 10 键，price 单位分）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 权限信息有误 /"
+								+ " 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、"
+								+ "422（请确认您所编辑的物品是否存在 / 物品名称必填 / 请上传物品图片 / 价格必填,且要大于0 / 缺少必填字段: intro /"
+								+ " operator_type 不能为空 / 数据不存在 / 请确认您的物品信息后再提交. / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OneCodeThingsUpdateSuccessEnvelopeDoc.class,
+													OneCodeBizFailDingoEnvelopeDoc.class,
+													OneCodeForbiddenDingoEnvelopeDoc.class,
+													OneCodeThingsUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data 恒 10 键，重载库内实际值；price 单位分）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"thing_id\":1,\"thing_name\":\"示例物品\",\"company_id\":1,"
+															+ "\"price\":9900,\"pic\":\"https://example.com/thing.jpg\",\"intro\":\"<p>示例详情</p>\","
+															+ "\"batch_total_count\":1,\"batch_total_quantity\":100,\"created\":1700000000,\"updated\":1700000001}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "thing_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请确认您所编辑的物品是否存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-intro",
+											summary = "intro 键缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少必填字段: intro\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请确认您的物品信息后再提交.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【onecode.things.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "gate/方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（gate）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id/operator_id/merchant_id 非数字"
+								+ "（NumberFormatException）、DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "thing_id", required = true,
+			description = "物品 ID（正整数或数字字符串；null/空白/非数字/<1 → 嵌入 422「请确认您所编辑的物品是否存在」；查无 → 422「数据不存在」；company 不符 → 422「请确认您的物品信息后再提交.」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "onecode.things.update")
 	@PutMapping(value = "/onecode/things/{thing_id}", name = "更新物品")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateThings(
-			HttpServletRequest request,
-			@PathVariable("thing_id") String thingId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("thing_id") String thingId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		merged.put("thing_id", thingId);
 		oneCodeShopOperatorContextGate.assertUpdateThings(request, merged);
