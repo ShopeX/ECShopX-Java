@@ -35,6 +35,9 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterAddActiva
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterAddBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterChildrenActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterChildrenBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterChildrenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PromoterAdminListOrchestratorService;
 import cn.shopex.ecshopx.popularize.service.PromoterAddService;
 import cn.shopex.ecshopx.popularize.service.PromoterChildrenListService;
@@ -352,6 +355,128 @@ public class PromoterController {
 		}
 	}
 
+	@Operation(
+			summary = "获取推广员直属下级列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 3 query：page/pageSize（缺省 1/20；空白/非整数/<1 → 嵌入 422「参数错误」）；"
+							+ "promoter_id（缺省 \"1\"；空白→1；非数字或 ≤0 → 嵌入 422「参数错误」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（Long）/list；"
+							+ "行 30 键基础（OEM identity_name / 统计覆盖 rechargePoint・cashWithdrawalPoint 上限 32，见 PopularizePromoterChildRow）。"
+							+ "过滤 company_id+pid=parent，created DESC，**内存分页**（全量 SELECT 后 subList）。"
+							+ "@DataPass：x-datapass-block 真值 → mobile/pmobile maskMobile、username/nickname maskTruename（末位保留）。"
+							+ "副作用：无（只读 + 会员/微信/统计批量 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.promoter.children.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.children.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 30 键基础，上限 32）。"
+								+ "业务失败：data.status_code=422「参数错误」（page/pageSize 空白/非整数/<1；promoter_id 非数字或 ≤0）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterChildrenSuccessEnvelopeDoc.class,
+													PopularizePromoterChildrenBizFailEnvelopeDoc.class,
+													PopularizePromoterChildrenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "直属下级列表（行 30 键基础）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"relationship_depth\":1,\"promoter_id\":2,\"id\":2,\"company_id\":1,\"user_id\":2,"
+															+ "\"pid\":1,\"grade_level\":1,\"shop_status\":0,\"is_promoter\":1,\"disabled\":0,\"is_buy\":0,"
+															+ "\"created\":1700000000,\"pmobile\":\"\",\"children_count\":0,\"bind_date\":\"2023-11-15\","
+															+ "\"mobile\":\"13800138000\",\"username\":\"user2\",\"nickname\":\"\",\"headimgurl\":\"\","
+															+ "\"promoter_grade_name\":\"一级推广员\",\"is_open_promoter_grade\":\"false\","
+															+ "\"itemTotalPrice\":0,\"rebateTotal\":0,\"noCloseRebate\":0,\"cashWithdrawalRebate\":0,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"rechargeRebate\":0,\"payedRebate\":0,"
+															+ "\"noClosePoint\":0,\"pointTotal\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无直属下级（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "参数错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.children.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；空白/非整数/<1 → 嵌入 422「参数错误」；内存分页 subList）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；空白/非整数/<1 → 嵌入 422「参数错误」）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_id", required = false,
+			description = "上级推广员 ID（缺省 1；空白→1；非数字或 ≤0 → 嵌入 422「参数错误」；过滤 pid=该值）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -361,10 +486,10 @@ public class PromoterController {
 	@Activated(routeAlias = "popularize.promoter.children.list")
 	@GetMapping(value = "/popularize/promoter/children", name = "获取推广员直属下级列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoterchildrenList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@RequestParam(value = "promoter_id", required = false, defaultValue = "1") String promoterIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "promoter_id", required = false, defaultValue = "1") String promoterIdRaw) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		int page = parsePositiveIntParam(pageRaw);
 		int pageSize = parsePositiveIntParam(pageSizeRaw);
