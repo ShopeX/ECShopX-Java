@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersShippingTemplateDeleteFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminCreateService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.shippingtemplate.ShippingTemplateAdminInfoService;
@@ -346,9 +348,113 @@ public class ShippingTemplateController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "删除运费模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001）；distributor_id 宽松读（缺省 0）；"
+							+ "operator_type=supplier → supplier_id=operator_id，否则 0。"
+							+ "path id：trim 后**字符串匹配 template_id 列**（无数值校验）+ company_id/distributor_id/supplier_id 四键精确。"
+							+ "校验链：商品关联计数 >0 → 嵌入 422「有商品关联, 不能删除」；DELETE 0 行 → 422「删除的数据不存在」。"
+							+ "**成功为 HTTP 200 空响应体（ResponseEntity<Void>，无 ApiResult 信封、无 JSON）**。"
+							+ "副作用（@Transactional）：逐语言删除 name 语言切片（common_lang_mod deleteLang，500 条分页遍历）+ "
+							+ "DELETE shipping_templates；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(shipping.templates.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shipping.templates.delete")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**空响应体**（无 JSON）。"
+								+ "失败走 HTTP 200 Dingo 信封 {data:{message,status_code:422}}：有商品关联, 不能删除 / 删除的数据不存在。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersShippingTemplateDeleteFailEnvelopeDoc.class,
+													OrdersShippingTemplateDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-relation",
+											summary = "有商品关联（嵌入 422）",
+											value = "{\"data\":{\"message\":\"有商品关联, 不能删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "模板查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除的数据不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shipping.templates.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "模板 ID（trim 后字符串匹配 template_id 列，无数值校验；四键查无 → 嵌入 422「删除的数据不存在」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "shipping.templates.delete")
 	@DeleteMapping(value = "/delete/{id}", name = "删除运费模板", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<Void> deleteShippingTemplates(@PathVariable("id") String id, HttpServletRequest request) {
+	public ResponseEntity<Void> deleteShippingTemplates(
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
