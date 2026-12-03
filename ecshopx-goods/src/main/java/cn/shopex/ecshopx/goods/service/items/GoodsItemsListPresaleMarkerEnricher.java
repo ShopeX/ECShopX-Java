@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,33 +46,32 @@ public class GoodsItemsListPresaleMarkerEnricher {
 	 * 每行写入 {@code is_presale}；存在有效预售配置时另含 {@code presale_type}、{@code presale_status}
 	 *（{@code not_started} / {@code in_progress} / {@code ended}，按订金或全款窗口计算）。
 	 *
-	 * <p>供应商池（{@code operate_source=supplier}）行上 {@code goods_id} 可能为供应商侧 SPU；存在已同步的
-	 * {@code main_item_id} 时，按平台池 {@code items.goods_id} 解析预售配置，与 {@code item_source=platform} 列表一致。
+	 * <p>解析 {@code goods_presale_config} 的候选 ID 与 {@link GoodsPresaleAdminDetailEnricher} 一致：
+	 * 行内 {@code goods_id} → {@code item_id} → 已同步平台 {@code items.goods_id}（{@code main_item_id}）→
+	 * {@code default_item_id}（单规格常见落库）。
 	 */
 	public void enrichListRows(long companyId, List<Map<String, Object>> rows) {
 		if (rows == null || rows.isEmpty()) {
 			return;
 		}
 		Map<Long, Long> platformGoodsByMainItemId = resolvePlatformGoodsIdsByMainItemId(companyId, rows);
-		Set<Long> goodsIds = new HashSet<>();
-		Map<Map<String, Object>, Long> lookupGoodsIdByRow = new HashMap<>();
+		Set<Long> allCandidates = new HashSet<>();
+		List<List<Long>> candidatesByRow = new ArrayList<>(rows.size());
 		for (Map<String, Object> row : rows) {
-			long gid = resolvePresaleLookupGoodsId(row, platformGoodsByMainItemId);
-			lookupGoodsIdByRow.put(row, gid);
-			if (gid > 0) {
-				goodsIds.add(gid);
-			}
+			List<Long> candidates = presaleLookupCandidates(row, platformGoodsByMainItemId);
+			candidatesByRow.add(candidates);
+			allCandidates.addAll(candidates);
 		}
 		Map<Long, GoodsPresaleConfig> byGoods = new HashMap<>();
-		if (!goodsIds.isEmpty()) {
-			for (GoodsPresaleConfig c : goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, goodsIds)) {
+		if (!allCandidates.isEmpty()) {
+			for (GoodsPresaleConfig c : goodsPresaleConfigRepository.findActivePresaleConfigs(companyId, allCandidates)) {
 				byGoods.put(c.getGoodsId(), c);
 			}
 		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
-		for (Map<String, Object> row : rows) {
-			long gid = lookupGoodsIdByRow.getOrDefault(row, 0L);
-			GoodsPresaleConfig cfg = byGoods.get(gid);
+		for (int i = 0; i < rows.size(); i++) {
+			Map<String, Object> row = rows.get(i);
+			GoodsPresaleConfig cfg = resolveConfig(candidatesByRow.get(i), byGoods);
 			if (cfg == null) {
 				row.put("is_presale", false);
 				continue;
@@ -87,10 +87,44 @@ public class GoodsItemsListPresaleMarkerEnricher {
 		}
 	}
 
+	private static GoodsPresaleConfig resolveConfig(List<Long> candidates, Map<Long, GoodsPresaleConfig> byGoods) {
+		if (candidates == null || candidates.isEmpty()) {
+			return null;
+		}
+		for (Long id : candidates) {
+			GoodsPresaleConfig cfg = byGoods.get(id);
+			if (cfg != null) {
+				return cfg;
+			}
+		}
+		return null;
+	}
+
+	private static List<Long> presaleLookupCandidates(Map<String, Object> row, Map<Long, Long> platformGoodsByMainItemId) {
+		LinkedHashSet<Long> ordered = new LinkedHashSet<>();
+		addPositive(ordered, parseId(row.get("goods_id")));
+		addPositive(ordered, parseId(row.get("item_id")));
+		long mainItemId = parseId(row.get("main_item_id"));
+		if (mainItemId > 0) {
+			Long platformGoodsId = platformGoodsByMainItemId.get(mainItemId);
+			if (platformGoodsId != null && platformGoodsId > 0) {
+				addPositive(ordered, platformGoodsId);
+			}
+		}
+		addPositive(ordered, parseId(row.get("default_item_id")));
+		return List.copyOf(ordered);
+	}
+
+	private static void addPositive(Set<Long> target, long id) {
+		if (id > 0) {
+			target.add(id);
+		}
+	}
+
 	private Map<Long, Long> resolvePlatformGoodsIdsByMainItemId(long companyId, List<Map<String, Object>> rows) {
 		List<Long> mainItemIds = new ArrayList<>();
 		for (Map<String, Object> row : rows) {
-			long mainItemId = parseGoodsId(row.get("main_item_id"));
+			long mainItemId = parseId(row.get("main_item_id"));
 			if (mainItemId > 0) {
 				mainItemIds.add(mainItemId);
 			}
@@ -110,18 +144,7 @@ public class GoodsItemsListPresaleMarkerEnricher {
 		return out;
 	}
 
-	private static long resolvePresaleLookupGoodsId(Map<String, Object> row, Map<Long, Long> platformGoodsByMainItemId) {
-		long mainItemId = parseGoodsId(row.get("main_item_id"));
-		if (mainItemId > 0) {
-			Long platformGoodsId = platformGoodsByMainItemId.get(mainItemId);
-			if (platformGoodsId != null && platformGoodsId > 0) {
-				return platformGoodsId;
-			}
-		}
-		return parseGoodsId(row.get("goods_id"));
-	}
-
-	private static long parseGoodsId(Object g) {
+	private static long parseId(Object g) {
 		if (g instanceof Number n && n.longValue() > 0) {
 			return n.longValue();
 		}
