@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGroupsDeleteBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -129,10 +132,159 @@ public class PromotionGroupsActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "拼团详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 1 path：groupId（**非数字 → 嵌入 422「参数格式错误」**，Long.parseLong(trim)）。"
+							+ "只查 disabled=false；id+company 查无 → 嵌入 422「拼团活动不存在」（硬编码中文）。"
+							+ "goods 子构建另读 query（透传商品详情 Facade）：distributor_id（standard 模型+distributor 操作员+>0 → 分销合并分支）、"
+							+ "operate_source（缺省 platform；supplier 且 page_from 空 → 供应商分支）、page_from、attribute_ids（重复参数或逗号分隔；非数字忽略）。"
+							+ "多语言：country_code query 优先，其次 Accept-Language（CountryCodeLocaleFilter）；act_name/pics/share_desc 非空翻译覆盖。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 25 键；"
+							+ "show_status=nostart/noend（**与列表 notstart/online/expire 口径不同**）；remaining_time=last_seconds；"
+							+ "items 恒非空（无 rel_goods → 1 条合成旧版行）；goods 查有为商品详情行（GoodsItemsDetailRow），否则 []。"
+							+ "副作用：无（只读 + 多语言/商品详情 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.groups.detail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.groups.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 25 键（goods 可为详情对象或 []）。"
+								+ "业务失败：data.status_code=422（参数格式错误 / 拼团活动不存在）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGroupsDetailSuccessEnvelopeDoc.class,
+													PromotionsGroupsDetailBizFailEnvelopeDoc.class,
+													PromotionsGroupsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情成功（25 键；goods 仅示意部分键，全量见 GoodsItemsDetailRow）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"groups_activity_id\":1,\"company_id\":1,\""
+																	+ "act_name\":\"双12拼团\",\"goods_id\":11,\"group_goods_type\":\"services\",\"pics\":\"https:"
+																	+ "//cdn.example.com/cover.jpg\",\"act_price\":9900,\"person_num\":3,\"begin_time\":1765296"
+																	+ "000,\"end_time\":1765555200,\"limit_buy_num\":2,\"limit_time\":24,\"store\":100,\"free_p"
+																	+ "ost\":true,\"rig_up\":true,\"robot\":true,\"share_desc\":\"快来拼团\",\"disabled\":false,\"c"
+																	+ "reated\":1764806400,\"updated\":1764806400,\"remaining_time\":259200,\"last_seconds\":25"
+																	+ "9200,\"show_status\":\"noend\",\"items\":[{\"item_id\":101,\"act_price\":9900,\"store\":"
+																	+ "100,\"item_spec_desc\":\"红色 L\",\"item_title\":\"口罩 红色 L\",\"item_pic\":\"https://cdn.ex"
+																	+ "ample.com/sku.jpg\"}],\"goods\":{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\""
+																	+ "price\":10000,\"item_type\":\"normal\",\"item_category\":[10],\"spec_items\":[],\"item_t"
+																	+ "otal_store\":100,\"item_total_sales\":0,\"distributor_sale_status\":true,\"tagList\":[]}"
+																	+ "}}"),
+									@ExampleObject(
+											name = "success-goods-empty",
+											summary = "商品详情查无/异常（goods=[]，其余 24 键不变）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"groups_activity_id\":1,\"company_id\":1,"
+															+ "\"act_name\":\"双12拼团\",\"goods_id\":11,\"group_goods_type\":\"services\","
+															+ "\"pics\":\"https://cdn.example.com/cover.jpg\",\"act_price\":9900,\"person_num\":3,"
+															+ "\"begin_time\":1765296000,\"end_time\":1765555200,\"limit_buy_num\":2,\"limit_time\":24,"
+															+ "\"store\":100,\"free_post\":true,\"rig_up\":true,\"robot\":true,\"share_desc\":\"快来拼团\","
+															+ "\"disabled\":false,\"created\":1764806400,\"updated\":1764806400,\"remaining_time\":259200,"
+															+ "\"last_seconds\":259200,\"show_status\":\"noend\",\"items\":[{\"item_id\":11,"
+															+ "\"act_price\":9900,\"store\":100,\"item_spec_desc\":\"\",\"item_title\":\"\",\"item_pic\":\"\"}],\"goods\":[]}}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "groupId 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无/已禁用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"拼团活动不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.groups.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "groupId", required = true,
+			description = "拼团活动 ID（数字字符串；非数字 → 嵌入 422「参数格式错误」；查无/已禁用 → 422「拼团活动不存在」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id",
+			description = "分销员 ID（透传商品详情子构建：standard 模型 + distributor 操作员 + >0 → 分销合并分支；其余分支忽略）",
+			schema = @Schema(type = "string"), example = "5")
+	@Parameter(in = ParameterIn.QUERY, name = "operate_source",
+			description = "商品详情来源（缺省 platform；supplier 且 page_from 空 → 供应商分支，item_params_list 兜底 []；platform → tagList 富化）",
+			schema = @Schema(type = "string", allowableValues = {"platform", "supplier"}), example = "platform")
+	@Parameter(in = ParameterIn.QUERY, name = "page_from",
+			description = "页面来源（非空时 supplier 分支失效，走平台/分销分支）",
+			schema = @Schema(type = "string"), example = "admin")
+	@Parameter(in = ParameterIn.QUERY, name = "attribute_ids",
+			description = "属性 ID 筛选（可重复参数或逗号分隔；非数字忽略；非空 → item_params_list/item_spec_list 富化）",
+			schema = @Schema(type = "string"), example = "1,2")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（query 优先于 Accept-Language；仅非空翻译覆盖 act_name/pics/share_desc 及商品详情多语言）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "promotions.groups.detail")
 	@GetMapping(value = "/{groupId}", name = "拼团详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromotionGroupsActivityDetail(
-			HttpServletRequest request, @PathVariable("groupId") String groupId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("groupId") String groupId) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		String requestLangTag = RequestLangTag.current(langueProperties);
