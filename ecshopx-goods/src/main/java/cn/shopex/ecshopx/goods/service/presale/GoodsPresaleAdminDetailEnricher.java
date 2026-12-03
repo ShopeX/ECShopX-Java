@@ -7,8 +7,10 @@ import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -38,19 +40,19 @@ public class GoodsPresaleAdminDetailEnricher {
 		if (detail == null || detail.isEmpty()) {
 			return;
 		}
-		long goodsId = toLong(detail.get("goods_id"));
-		if (goodsId <= 0) {
-			goodsId = toLong(detail.get("item_id"));
-		}
-		if (goodsId <= 0) {
+		List<Long> lookupIds = presaleLookupCandidateGoodsIds(detail);
+		if (lookupIds.isEmpty()) {
 			return;
 		}
-		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+		GoodsPresaleConfig config = findFirstPresaleConfig(companyId, lookupIds);
+		long stockGoodsId = config != null && config.getGoodsId() != null && config.getGoodsId() > 0
+				? config.getGoodsId()
+				: lookupIds.get(0);
 		Map<String, Object> presale = configToSaveShape(config);
 		detail.put("presale", presale);
 		detail.put("member_level_options", List.of());
 
-		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, stockGoodsId, false);
 		Map<Long, Integer> stockByItemId = new LinkedHashMap<>();
 		for (Items sku : skus) {
 			int stock = sku.getPresaleStock() == null ? 0 : sku.getPresaleStock();
@@ -140,6 +142,42 @@ public class GoodsPresaleAdminDetailEnricher {
 	private static void putIfNotNull(Map<String, Object> target, String key, Object value) {
 		if (value != null) {
 			target.put(key, value);
+		}
+	}
+
+	/** 与列表 {@code GoodsItemsListPresaleMarkerEnricher} 候选顺序对齐（详情节省 supplier_item 分支）。 */
+	List<Long> presaleLookupCandidateGoodsIds(Map<String, Object> detail) {
+		LinkedHashSet<Long> ordered = new LinkedHashSet<>();
+		addPositiveId(ordered, detail.get("goods_id"));
+		addPositiveId(ordered, detail.get("item_id"));
+		addPositiveId(ordered, detail.get("default_item_id"));
+		long itemId = toLong(detail.get("item_id"));
+		if (itemId > 0) {
+			Items platformSku = itemsRepository.findByItemId(itemId);
+			if (platformSku != null && platformSku.getGoodsId() != null && platformSku.getGoodsId() > 0) {
+				ordered.add(platformSku.getGoodsId());
+			}
+		}
+		return List.copyOf(ordered);
+	}
+
+	private GoodsPresaleConfig findFirstPresaleConfig(long companyId, List<Long> goodsIds) {
+		for (Long goodsId : goodsIds) {
+			if (goodsId == null || goodsId <= 0) {
+				continue;
+			}
+			GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+			if (config != null) {
+				return config;
+			}
+		}
+		return null;
+	}
+
+	private static void addPositiveId(Set<Long> target, Object raw) {
+		long id = toLong(raw);
+		if (id > 0) {
+			target.add(id);
 		}
 	}
 

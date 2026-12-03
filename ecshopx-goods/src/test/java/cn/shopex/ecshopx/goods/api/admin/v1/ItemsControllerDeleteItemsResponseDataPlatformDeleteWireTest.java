@@ -122,6 +122,7 @@ class ItemsControllerDeleteItemsResponseDataPlatformDeleteWireTest {
 				mock(cn.shopex.ecshopx.goods.service.presale.GoodsPresaleStockService.class),
 				mock(cn.shopex.ecshopx.goods.service.presale.GoodsPresaleAdminDetailEnricher.class),
 				mock(cn.shopex.ecshopx.goods.repository.ItemsRepository.class),
+				mock(cn.shopex.ecshopx.goods.service.presale.GoodsPresaleEmbedGoodsIdResolver.class),
 				itemsAuditUpdateService,
 				operatorLogsWriteService,
 				objectMapper,

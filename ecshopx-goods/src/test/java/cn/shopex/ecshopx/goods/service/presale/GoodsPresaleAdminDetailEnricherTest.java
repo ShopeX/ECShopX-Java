@@ -96,6 +96,29 @@ class GoodsPresaleAdminDetailEnricherTest {
 	}
 
 	@Test
+	void supplierDetailResolvesConfigOnGoodsIdWhenOnlyItemIdPresent() {
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("full");
+		long supplierGoodsId = 7101L;
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, supplierGoodsId)).thenReturn(cfg);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(supplierGoodsId), eq(false)))
+				.thenReturn(List.of());
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("item_id", supplierGoodsId);
+		detail.put("goods_id", supplierGoodsId);
+		detail.put("data_source", "supplier_goods");
+		detail.put("nospec", false);
+		detail.put("spec_items", List.of(new LinkedHashMap<>(Map.of("item_id", supplierGoodsId))));
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("enabled", true).containsEntry("presale_type", "full");
+	}
+
+	@Test
 	void noConfig_returnsEnabledFalse() {
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(null);
 		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
