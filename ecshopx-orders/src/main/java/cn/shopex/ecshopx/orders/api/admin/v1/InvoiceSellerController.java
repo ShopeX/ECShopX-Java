@@ -32,6 +32,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSellerCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSellerCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSellerDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminCreateService;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminDetailService;
 import cn.shopex.ecshopx.orders.service.invoiceseller.InvoiceSellerAdminListService;
@@ -115,8 +116,93 @@ public class InvoiceSellerController {
 				sellerTaxNoEq, page, pageSize));
 	}
 
+	@Operation(
+			summary = "发票销售方详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "方法内不读取 JWT company_id（无方法级 401 包装形态）；按 id 全局查找销售方行（repository 现实现未附加 company_id 条件）。"
+							+ "入参仅 path id：trim 后 Long.parseLong，非数字/空白 → 嵌入 422「未找到销售方信息」；行查无 → 同文案。无 query/body。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 13 键行视图（id/company_id 数字；"
+							+ "seller_name/payee/reviewer 可空串；created_at/updated_at Unix 秒）。"
+							+ "副作用：无（只读 1 次 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。本方法无 @Activated。",
+			operationId = "order.invoice.seller.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 13 键行视图。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：未找到销售方信息（id 非数字/空白/行查无）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceSellerDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情命中（data 13 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"seller_name\":\"张三\","
+															+ "\"payee\":\"李四\",\"reviewer\":\"王五\",\"seller_company_name\":\"示例科技有限公司\","
+															+ "\"seller_tax_no\":\"91310000MA1FL0000X\",\"seller_bank_name\":\"示例银行上海分行\","
+															+ "\"seller_bank_account\":\"6222000000000000\",\"seller_phone\":\"021-00000000\","
+															+ "\"seller_address\":\"上海市示例路 1 号\",\"created_at\":1700000000,\"updated_at\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "id 非数字/行查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未找到销售方信息\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 writeUnauthorized）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内不抛 UnauthorizedException，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/info/{id}", name = "发票销售方详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getSellerDetail(@PathVariable("id") String id) {
+	public ApiResult<Map<String, Object>> getSellerDetail(
+			@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+					description = "销售方行 ID（path 必填；trim 后 Long.parseLong，非数字/空白/行查无 → 嵌入 422「未找到销售方信息」）",
+					schema = @Schema(type = "string"), example = "1")
+			@PathVariable("id") String id) {
 		return ApiResult.ok(invoiceSellerAdminDetailService.getSellerDetail(id));
 	}
 
