@@ -43,6 +43,7 @@ import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsListValidationPla
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsUpdateBodyDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBatchsWxaCodeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeBizFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.onecode.api.admin.v1.doc.OneCodeServerErrorEnvelopeDoc;
@@ -1248,6 +1249,129 @@ public class BatchsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取物品批次小程序码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（gate/方法内属性缺失 → UnauthorizedException「未登录」，unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）。"
+							+ "**gate（assertWxaOneCodeStream）**：company_id≤0 → Forbidden「未激活」、公司查无/禁用（source≠salesperson）→「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "operator_type 空白 → BadRequest「operator_type 不能为空」→ **HTTP 200 嵌入 422**；distributor 类型无店铺 →「权限信息有误」、JWT 选中店铺越权 →「您没有权限管理此店铺」；"
+							+ "路由权限（onecode.batchs.wxacode）：salesperson_workwechat 豁免、check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免，"
+							+ "失败 →「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "query 2 键 batch_id/num：**必填存在且为签名整数串**（null/空白 →「<字段>不能为空。」、非整数 →「<字段>必须是整数。」→ 统一抛「获取小程序码参数出错，请检查.」嵌入 422）；"
+							+ "**0 合法**（校验层不拒绝 0，历史 parity 行为）；Long.parseLong→toString 归一化后拼 scene=\"id=<batch_id>&num=<num>\"。"
+							+ "服务：公司 yykweishop 模板 appid 查无 → 422「没有开通此小程序，不能下载.」；微信 createWxaCodeUnlimitBytes（page=pages/onecode，width 430，auto_color，release）："
+							+ "WxError 41030 / JSON errcode 41030 → 422「小程序页面尚未发布或未通过审核」；响应空 → 422「获取小程序码失败：响应为空」；"
+							+ "JSON 错误载荷 → 422（errmsg 动态或「获取小程序码失败」）；其他 WxError → 422（微信文案动态）。"
+							+ "**成功为 HTTP 200 image/jpeg 二进制流**（ResponseEntity<byte[]>，无 ApiResult 包装）。"
+							+ "副作用：第三方微信生成调用（无本地写库；请求/响应日志）；**无操作日志**。"
+							+ "@Activated(onecode.batchs.wxacode) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "onecode.batchs.wxacode")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：image/jpeg 二进制流**（小程序码 JPEG，无 ApiResult 包装）。"
+								+ "失败走 HTTP 200 application/json（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 权限信息有误 /"
+								+ " 您没有权限管理此店铺 / 您没有此操作的权限 / 帐号没有绑定角色，请联系管理员添加）、"
+								+ "422（获取小程序码参数出错，请检查. / 没有开通此小程序，不能下载. / 小程序页面尚未发布或未通过审核 /"
+								+ " 获取小程序码失败：响应为空 / 获取小程序码失败 / 微信 errmsg〔动态〕 / operator_type 不能为空）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content = {
+					@Content(
+							mediaType = "image/jpeg",
+							schema = @Schema(type = "string", format = "binary", description = "小程序码 JPEG 二进制")),
+					@Content(
+							mediaType = "application/json",
+							schema =
+									@Schema(
+											oneOf = {
+												OneCodeBizFailDingoEnvelopeDoc.class,
+												OneCodeForbiddenDingoEnvelopeDoc.class,
+												OneCodeBatchsWxaCodeActivatedFailEnvelopeDoc.class
+											}),
+							examples = {
+								@ExampleObject(
+										name = "fail-params",
+										summary = "batch_id/num 缺失/非整数（嵌入 422）",
+										value = "{\"data\":{\"message\":\"获取小程序码参数出错，请检查.\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-appid",
+										summary = "公司未开通 yykweishop 小程序（嵌入 422）",
+										value = "{\"data\":{\"message\":\"没有开通此小程序，不能下载.\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-page",
+										summary = "微信 41030 页面未发布（嵌入 422）",
+										value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-forbidden",
+										summary = "未激活（嵌入 403）",
+										value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+								@ExampleObject(
+										name = "fail-activated",
+										summary = "@Activated 菜单权限失败（status_code=500 + code）",
+										value =
+												"{\"data\":{\"message\":\"您没有操作权限【onecode.batchs.wxacode】\","
+														+ "\"status_code\":500,\"code\":400500}}")
+							})
+				}),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "gate/方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（gate）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、"
+								+ "微信 SDK 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OneCodeServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "batch_id", required = true,
+			description = "批次 ID（**必填存在且为签名整数串**；**0 合法**〔parity〕；null/空白/非整数 → 嵌入 422「获取小程序码参数出错，请检查.」；归一化后拼 scene id=<值>）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "num", required = true,
+			description = "码数量（**必填存在且为签名整数串**；**0 合法**〔parity〕；null/空白/非整数 → 嵌入 422「获取小程序码参数出错，请检查.」；归一化后拼 scene num=<值>）",
+			schema = @Schema(type = "string"), example = "1")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422
@@ -1255,9 +1379,9 @@ public class BatchsController {
 	@Activated(routeAlias = "onecode.batchs.wxacode")
 	@GetMapping(value = "/onecode/wxaOneCodeStream", name = "获取物品批次小程序码")
 	public ResponseEntity<byte[]> getWxaOneCodeStream(
-			HttpServletRequest request,
-			@RequestParam(value = "batch_id", required = false) String batchIdRaw,
-			@RequestParam(value = "num", required = false) String numRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "batch_id", required = false) String batchIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "num", required = false) String numRaw) {
 		Map<String, Object> merged = RequestParamToMapResolver.toMergedMap(request);
 		oneCodeShopOperatorContextGate.assertWxaOneCodeStream(request, merged);
 
