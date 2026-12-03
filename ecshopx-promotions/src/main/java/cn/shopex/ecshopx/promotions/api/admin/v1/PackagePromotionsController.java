@@ -37,6 +37,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPackageUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -284,12 +288,151 @@ public class PackagePromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "更新组合商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "入参：path packageId（**必填正整数**，否则 422「组合活动ID无效」）+ JSON body（query 同名键等价合并，body 覆盖 query）。"
+							+ "校验序（update 专属）：package_name → **main_item 对象前置校验** → items 行/valid_grade 数组形/used_platform/时间 → "
+							+ "main_items/items 全量 → 子商品不得含首主 SKU → SKU 存在/普通跨境不混/处方药拒绝/去重货品≤10 → 跨活动 guard（排除自身）。"
+							+ "价格均元（×100 HALF_UP 存分）；时间 Unix 秒正整数（**不校验与 now 关系**）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=重查行恒 18 键（valid_grade **逗号串**；"
+							+ "**free_postage=true/package_status=AGREE/reason=\"\" 重置**；无 items 复合键）。"
+							+ "副作用（@Transactional）：UPDATE 主表（**WHERE 仅 package_id**）+ DELETE/重建主/子关联 + 总价重算（is_show 首行求和）；"
+							+ "AFTER_COMMIT ASYNC Redis default 队列 job:138 SalespersonItemsShelvesJob（activityType=package）。PUT 触发 @ShopLog。"
+							+ "@Activated(promotions.package.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.package.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsPackageUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "1 主 1 子全量更新（价格元）",
+													value =
+															"{\"package_name\":\"口罩套装(改)\",\"main_item\":{\"item_id\":101,\"item_price\":\"99.00\"},"
+																	+ "\"main_items\":[{\"item_id\":101,\"item_price\":\"99.00\"}],\"items\":[{\"item_id\":102,"
+																	+ "\"new_price\":\"99.00\",\"default_item_id\":102}],\"valid_grade\":[\"1\",\"2\"],\"used_p"
+																	+ "latform\":0,\"start_time\":1765296000,\"end_time\":1765555200,\"country_code\":\"zh-CN\""
+																	+ "}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 18 键（AGREE/free_postage=true/reason 空）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsPackageUpdateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsPackageUpdateSuccessEnvelopeDoc.class,
+													PromotionsPackageUpdateBizFailEnvelopeDoc.class,
+													PromotionsPackageUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（18 键；valid_grade 逗号串、AGREE）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"package_id\":1,\"company_id\":1,\"goods_id"
+																	+ "\":11,\"main_item_id\":101,\"main_item_price\":9900,\"package_name\":\"口罩套装(改)\",\"valid"
+																	+ "_grade\":\"1,2\",\"used_platform\":0,\"free_postage\":true,\"package_total_price\":9900,"
+																	+ "\"start_time\":1765296000,\"end_time\":1765555200,\"package_status\":\"AGREE\",\"reason"
+																	+ "\":\"\",\"created\":1764806400,\"updated\":1764892800,\"source_type\":\"admin\",\"source"
+																	+ "_id\":0}}"),
+									@ExampleObject(
+											name = "fail-contains-main",
+											summary = "子商品含主商品（嵌入 422）",
+											value = "{\"data\":{\"message\":\"组合商品不能包含主商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-invalid-id",
+											summary = "path id 非正整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"组合活动ID无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max-10",
+											summary = "去重货品超 10（嵌入 422）",
+											value = "{\"data\":{\"message\":\"组合商品最多关联10个商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-cross-package",
+											summary = "同时段组合促销冲突（嵌入 422，硬编码中文）",
+											value = "{\"data\":{\"message\":\"相同时间内已经存在组合商品促销\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.package.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "packageId", required = true,
+			description = "组合促销 ID（**必填正整数**；空白/非数字/≤0 → 嵌入 422「组合活动ID无效」；UPDATE 0 行 → 422「未查询到更新数据」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "promotions.package.update")
 	@PutMapping(value = "/{packageId}", name = "更新组合商品")
 	public ResponseEntity<ApiResult<Map<String, Object>>> update(
-			HttpServletRequest request,
-			@PathVariable("packageId") String packageId,
-			@FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("packageId") String packageId,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		merged.put("company_id", readCompanyIdFromOperatorJwtMap(jwt));
