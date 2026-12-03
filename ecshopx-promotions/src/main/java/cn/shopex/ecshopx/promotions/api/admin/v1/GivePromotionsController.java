@@ -31,7 +31,11 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveLogListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveLogListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsGiveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.give.CouponGiveErrorLogListService;
 import cn.shopex.ecshopx.promotions.service.give.CouponGiveLogListService;
 import cn.shopex.ecshopx.promotions.service.give.PromotionActivityGiveService;
@@ -88,10 +92,126 @@ public class GivePromotionsController {
 		this.couponGiveErrorLogListService = couponGiveErrorLogListService;
 	}
 
+	@Operation(
+			summary = "后台发券",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map **required=true**（空 body → 422「请求体不能为空」）；**query 首个非空白值先取，body 同名键覆盖**。"
+							+ "userids/couponsids **必填**（逗号分隔串/数组/单个正数；空/非法/≤0 → 422「请选择用户」/「请选择优惠券」）。"
+							+ "sender 由 JWT 组装（staff → 员工-用户名-手机号；其他 → 用户名）；distributor_id 取 JWT（非法→0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}，data 直接为 Boolean true（非对象）**，语义为发券任务已入队："
+							+ "ASYNC Redis slow 队列（SCHEDULE_GIVE_PROMOTIONS_ACTIVITY，source_from=商城后台发放），HTTP 不等待发券结果（结果见发券日志/失败记录）。"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.give.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.give.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "发券请求体（userids/couponsids；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsGiveBodyDoc.class),
+											examples = {
+												@ExampleObject(name = "body-array", value = "{\"userids\":[2,3],\"couponsids\":[10]}"),
+												@ExampleObject(name = "body-csv", value = "{\"userids\":\"2,3\",\"couponsids\":\"10\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，**data=true（Boolean，任务已入队）**。"
+								+ "参数失败：data.status_code=422（请求体不能为空 / 请选择用户 / 请选择优惠券）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsGiveSuccessEnvelopeDoc.class,
+													PromotionsGiveBizFailEnvelopeDoc.class,
+													PromotionsGiveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-enqueued",
+											summary = "发券任务已入队（data=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":true}"),
+									@ExampleObject(
+											name = "fail-users",
+											summary = "userids 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择用户\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-coupons",
+											summary = "couponsids 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择优惠券\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.give.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 入队异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.give.create")
 	@PostMapping(value = "/activity/give", name = "后台发券")
 	public ResponseEntity<ApiResult<Boolean>> give(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
