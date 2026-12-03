@@ -39,6 +39,11 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageCountSuc
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeBrokerageLogsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessBodyDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessForbiddenEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageCountReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageListReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeCashWithdrawalListReadService;
@@ -121,14 +126,138 @@ public class BrokerageController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = false,
 			notFound = false)
+	@Operation(
+			summary = "处理推广员佣金提现申请",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 前置门禁（JWT 属性缺失 → Unauthorized 401；company_id 缺失/空白/非数字 → Forbidden「未激活」、"
+							+ "公司激活校验失败 → Forbidden「未激活或者被禁止登入」→ **HTTP 200 嵌入 403**）。"
+							+ "入参：path cash_withdrawal_id（parseLong 失败 → 422「处理的佣金提现申请不存在」）"
+							+ "+ process_type/remarks 双通道（**query 非空白优先于 body**）："
+							+ "process_type **必填**（缺失/空白/非 argee〔原文拼写〕・reject → Resource「参数错误」）；remarks 可选（仅 reject 非空白 trim 写库）。"
+							+ "申请须 status=apply（查无 →「处理的佣金提现申请不存在」；否则「当前佣金提现正在处理或已完成」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用：argee——置 process → 渠道打款（wechat 商家转账/hfpay 汇付/bankcard 银行卡/其他直接 SUCCESS）→ "
+							+ "SUCCESS 事务置 success + 统计（异常「付款成功，服务器异常，请通过异常处理重试」）；PROCESS 保持；"
+							+ "失败回退 apply + 渠道错误文案；reject——事务置 reject + remarks + 统计（异常「系统错误，请稍后再试」）；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "**Resource 失败经 DINGO_FIXED 固定 HTTP 200 + data.status_code=422（无 code）**；"
+							+ "@Activated(popularize.cash_withdrawals.process) 失败同形态。",
+			operationId = "popularize.cash_withdrawals.process",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "处理提现请求体（process_type 必填；query 同名非空白值优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeCashWithdrawalProcessBodyDoc.class),
+											examples = {
+												@ExampleObject(name = "body-agree", value = "{\"process_type\":\"argee\"}"),
+												@ExampleObject(name = "body-reject", value = "{\"process_type\":\"reject\",\"remarks\":\"资料不全\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（参数错误 / 申请不存在 / 正在处理或已完成 /"
+								+ " 未查询到更新数据 / 付款成功服务器异常 / 系统错误 / 渠道错误文案）；**403（未激活/未激活或者被禁止登入，门禁）**。"
+								+ "@Activated 失败：DINGO_FIXED 422（无 code）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeCashWithdrawalProcessSuccessEnvelopeDoc.class,
+													PopularizeCashWithdrawalProcessBizFailEnvelopeDoc.class,
+													PopularizeCashWithdrawalProcessForbiddenEnvelopeDoc.class,
+													PopularizeCashWithdrawalProcessActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "处理成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "申请非 apply（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前佣金提现正在处理或已完成\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-gate",
+											summary = "门禁 company_id 缺失（嵌入 403，HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-channel",
+											summary = "渠道打款失败（嵌入 422，回退 apply）",
+											value = "{\"data\":{\"message\":\"请检查微信支付相关配置是否完成\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 失败（DINGO_FIXED 422 无 code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.cash_withdrawals.process】\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；门禁 JWT 属性缺失抛 UnauthorizedException，"
+								+ "方法级 unauthorized=false → GlobalExceptionHandler 默认 Dingo 401 信封（无包装 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "**门禁「未激活」不走本形态（HTTP 200 嵌入 403）**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "cash_withdrawal_id", required = true,
+			description = "提现申请 ID（parseLong；失败 → 嵌入 422「处理的佣金提现申请不存在」；查无同文案）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "process_type", required = false,
+			description = "处理类型（**必填语义**：query 非空白优先于 body；argee/reject；缺失/非法 → 嵌入 422「参数错误」）",
+			schema = @Schema(type = "string", allowableValues = {"argee", "reject"}), example = "argee")
+	@Parameter(in = ParameterIn.QUERY, name = "remarks", required = false,
+			description = "备注（可选；query 非空白 trim 优先于 body；仅 reject 分支写库）",
+			schema = @Schema(type = "string"), example = "资料不全")
 	@Activated(routeAlias = "popularize.cash_withdrawals.process")
 	@PutMapping(value = "/popularize/cash_withdrawals/{cash_withdrawal_id}", name = "处理推广员佣金提现申请")
 	public ResponseEntity<?> processCashWithdrawal(
-			@PathVariable("cash_withdrawal_id") String cashWithdrawalId,
-			@RequestParam(value = "process_type", required = false) String processTypeQuery,
-			@RequestParam(value = "remarks", required = false) String remarksQuery,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("cash_withdrawal_id") String cashWithdrawalId,
+			@Parameter(hidden = true) @RequestParam(value = "process_type", required = false) String processTypeQuery,
+			@Parameter(hidden = true) @RequestParam(value = "remarks", required = false) String remarksQuery,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		String processType =
 				PopularizeCashWithdrawalProcessParamSupport.resolveProcessType(processTypeQuery, body);
 		String remarks = PopularizeCashWithdrawalProcessParamSupport.resolveRemarks(remarksQuery, body);
