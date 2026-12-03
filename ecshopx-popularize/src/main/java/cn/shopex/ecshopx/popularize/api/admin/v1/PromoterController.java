@@ -64,6 +64,10 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveAct
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterRemoveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterShopActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterShopBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterShopBodyDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizePromoterShopSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeStaticExportEnqueueSuccessEnvelopeDoc;
@@ -2072,14 +2076,140 @@ public class PromoterController {
 		}
 	}
 
+	@Operation(
+			summary = "对推广员的店铺状态进行更新",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：user_id/status/reason 双通道（**query 非空白优先于 body**）——user_id 均空白/非数字/≤0 → 422「参数错误」；"
+							+ "status 均缺失默认 \"0\"，LeadingNumberParser 前导数字解析 clamp int 存储（**不校验 0-4 枚举**；语义 0 未开店 1 已开店 2 申请中 3 禁用 4 审核拒绝）；"
+							+ "reason 可选，trim 后非空白才更新 reason 列。"
+							+ "前置校验：company_id+user_id+is_promoter=1+disabled=0 LIMIT 1 查无 → 422「当前推广员无权限」。"
+							+ "**status==2 且当前 shop_status==1 → 直接成功不写库**（已开店不可回到申请中）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用（@Transactional）：UPDATE popularize_promoter SET shop_status（reason 非空白时一并 SET）WHERE id"
+							+ "（影响行数不校验）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(popularize.promoter.shop.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.promoter.shop.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "店铺状态更新请求体（user_id/status/reason；query 同名非空白值优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizePromoterShopBodyDoc.class),
+											examples = {
+												@ExampleObject(name = "body-approve", value = "{\"user_id\":2,\"status\":\"1\"}"),
+												@ExampleObject(name = "body-reject", value = "{\"user_id\":2,\"status\":\"4\",\"reason\":\"资料不全\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（含 status=2 且已开店的无操作成功）。"
+								+ "业务失败：data.status_code=422（参数错误 / 当前推广员无权限）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizePromoterShopSuccessEnvelopeDoc.class,
+													PopularizePromoterShopBizFailEnvelopeDoc.class,
+													PopularizePromoterShopActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-no-permission",
+											summary = "推广员查无/被禁用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前推广员无权限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "user_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.promoter.shop.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "推广员的会员用户 ID（**query 非空白优先于 body**；均空白/非数字/≤0 → 嵌入 422「参数错误」）",
+			schema = @Schema(type = "string"), example = "2")
+	@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+			description = "目标开店状态（query 非空白优先于 body；均缺失默认 0；前导数字解析 clamp int，不校验枚举；0 未开店 1 已开店 2 申请中 3 禁用 4 审核拒绝）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "reason", required = false,
+			description = "审核拒绝原因（可选；query 非空白优先，否则 body 非 null 即取；trim 后非空白才更新 reason 列）",
+			schema = @Schema(type = "string"), example = "资料不全")
 	@Activated(routeAlias = "popularize.promoter.shop.update")
 	@PutMapping(value = "/popularize/promoter/shop", name = "对推广员的店铺状态进行更新")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updatePromoterShop(
-			HttpServletRequest request,
-			@RequestParam(value = "user_id", required = false) String userIdParam,
-			@RequestParam(value = "status", required = false) String statusParam,
-			@RequestParam(value = "reason", required = false) String reasonParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String statusParam,
+			@Parameter(hidden = true) @RequestParam(value = "reason", required = false) String reasonParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 
 		String userIdResolved = userIdParam;
