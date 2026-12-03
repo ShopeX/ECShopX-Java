@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentHfpayVersionStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentOpenStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.admin.v1.doc.PaymentSettingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.dto.PaymentOpenStatusSnapshot;
@@ -125,9 +127,111 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "支付开关",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。**无 query/body 入参**（GET 不读 body）。"
+							+ "读**平台级** Redis 配置（wxpay/alipay distributor_id=0；chinaums subKey=\"\"），is_open 归一化"
+							+ "（Boolean 原样 / 字符串 true・1・yes・on 忽略大小写 / Number≠0 → true；缺失/解析失败 → false）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 3 键 wxpay/alipay/chinaumspay，"
+							+ "各恒 1 键 is_open（Boolean）。"
+							+ "副作用：**无**（Redis 读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(trade.payment.open.status.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "trade.payment.open.status.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 wxpay/alipay/chinaumspay（各 1 键 is_open）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PaymentOpenStatusSuccessEnvelopeDoc.class,
+													PaymentOpenStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "三渠道开关",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"wxpay\":{\"is_open\":true},"
+															+ "\"alipay\":{\"is_open\":false},\"chinaumspay\":{\"is_open\":false}}}"),
+									@ExampleObject(
+											name = "success-all-closed",
+											summary = "未配置（全 false）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"wxpay\":{\"is_open\":false},"
+															+ "\"alipay\":{\"is_open\":false},\"chinaumspay\":{\"is_open\":false}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【trade.payment.open.status.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "trade.payment.open.status.get")
 	@GetMapping(value = "/open-status", name = "支付开关")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getPaymentOpenStatus(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getPaymentOpenStatus(
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = paymentSettingInputResolver.requireCompanyId(request);
 		PaymentOpenStatusSnapshot s = companyPaymentOpenStatusReadService.getOpenStatus(companyId);
 		Map<String, Object> body = new LinkedHashMap<>();
