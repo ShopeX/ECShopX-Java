@@ -4,7 +4,7 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePresalePort;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderPrepareParams;
-import cn.shopex.ecshopx.common.order.normal.PresalePurchasedQtyPort;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
@@ -36,7 +36,7 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 
 	private final GoodsPresaleMemberGradeChecker memberGradeChecker;
 
-	private final PresalePurchasedQtyPort purchasedQtyPort;
+	private final PresaleLimitReservationPort limitReservationPort;
 
 	private final ItemsRepository itemsRepository;
 
@@ -46,13 +46,13 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			GoodsPresaleStockService stockService,
 			GoodsPresaleMemberGradeChecker memberGradeChecker,
-			PresalePurchasedQtyPort purchasedQtyPort,
+			PresaleLimitReservationPort limitReservationPort,
 			ItemsRepository itemsRepository,
 			ObjectMapper objectMapper) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.stockService = stockService;
 		this.memberGradeChecker = memberGradeChecker;
-		this.purchasedQtyPort = purchasedQtyPort;
+		this.limitReservationPort = limitReservationPort;
 		this.itemsRepository = itemsRepository;
 		this.objectMapper = objectMapper;
 	}
@@ -107,6 +107,18 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 		}
 
 		String snapshotJson = buildSnapshot(config, params, itemPrices, itemTotalFee, depositAmount, tailAmount, limitRemain);
+
+		if (Boolean.TRUE.equals(config.getLimitEnabled())) {
+			long orderId = parseOrderId(params.idempotentKey());
+			if (orderId <= 0) {
+				releaseStocks(List.copyOf(params.qtyByItemId().entrySet()));
+				throw new ResourceException("预售限购占坑缺少订单号");
+			}
+			int requested =
+					params.qtyByItemId().values().stream().mapToInt(Integer::intValue).sum();
+			limitReservationPort.reserve(
+					params.companyId(), params.userId(), params.goodsId(), orderId, requested);
+		}
 
 		return new PresaleOrderContext(
 				params.companyId(),
@@ -175,14 +187,24 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 		if (limitNum == null || limitNum < 1) {
 			throw new ResourceException("限购配置异常");
 		}
-		long purchased = purchasedQtyPort.purchasedQtyAfterDepositPaid(
-				params.companyId(), params.userId(), params.goodsId());
-		int remain = limitNum - (int) purchased;
 		int requested = params.qtyByItemId().values().stream().mapToInt(Integer::intValue).sum();
-		if (requested > remain) {
-			throw new ResourceException("超过限购数量，剩余可购 " + Math.max(remain, 0));
+		limitReservationPort.ensureWithinLimit(
+				params.companyId(), params.userId(), params.goodsId(), limitNum, requested);
+		long used =
+				limitReservationPort.sumActiveQty(
+						params.companyId(), params.userId(), params.goodsId());
+		return limitNum - (int) used - requested;
+	}
+
+	private static long parseOrderId(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return 0L;
 		}
-		return remain;
+		try {
+			return Long.parseLong(raw.trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private List<Long> parseGradeIds(String gradeIdsJson) {

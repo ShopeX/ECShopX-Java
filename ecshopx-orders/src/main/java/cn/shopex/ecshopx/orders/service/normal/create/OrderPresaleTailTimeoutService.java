@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.common.port.order.OrderProcessLogPublishPort;
 import cn.shopex.ecshopx.orders.domain.CancelOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -57,6 +59,8 @@ public class OrderPresaleTailTimeoutService {
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 	private final NormalOrderCronService normalOrderCronService;
 
+	private final ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort;
+
 	public OrderPresaleTailTimeoutService(
 			OrderPresalePaymentNodeMapper nodeMapper,
 			NormalOrdersMapper orderMapper,
@@ -66,7 +70,8 @@ public class OrderPresaleTailTimeoutService {
 			OrderPresaleStockReleasePort presaleStockReleasePort,
 			CancelOrdersMapper cancelOrdersMapper,
 			OrderProcessLogPublishPort orderProcessLogPublishPort,
-			NormalOrderCronService normalOrderCronService) {
+			NormalOrderCronService normalOrderCronService,
+			ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.objectMapper = objectMapper;
@@ -76,6 +81,7 @@ public class OrderPresaleTailTimeoutService {
 		this.cancelOrdersMapper = cancelOrdersMapper;
 		this.orderProcessLogPublishPort = orderProcessLogPublishPort;
 		this.normalOrderCronService = normalOrderCronService;
+		this.presaleLimitReservationPort = presaleLimitReservationPort;
 	}
 
 	/** 扫描并处理超时订单，返回处理条数。 */
@@ -146,6 +152,10 @@ public class OrderPresaleTailTimeoutService {
 						.set(OrderAssociations::getOrderStatus, "CANCEL"));
 
 		writeTimeoutCancelRecord(order, now);
+		PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
+		if (limitPort != null) {
+			limitPort.release(order.getCompanyId(), order.getOrderId());
+		}
 		normalOrderCronService.applyPresaleTimeoutCancelSideEffects(order);
 		publishTimeoutCancelLog(order);
 		releasePresaleStock(order.getPresaleSnapshot());

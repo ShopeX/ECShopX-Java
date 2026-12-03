@@ -86,6 +86,8 @@ class NormalOrderCronServiceTest {
 	@Mock OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
 	@Mock OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
 	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
+	@Mock org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort>
+			presaleLimitReservationPort;
 	@Mock OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	@Mock NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	@Mock OfflinePaymentMapper offlinePaymentMapper;

@@ -2,12 +2,15 @@ package cn.shopex.ecshopx.goods.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,12 +28,13 @@ class GoodsPresaleStockServiceTest {
 	private static final long GOODS_ID = 2002L;
 
 	@Mock ItemsRepository itemsRepository;
+	@Mock SupplierItemsRepository supplierItemsRepository;
 
 	GoodsPresaleStockService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleStockService(itemsRepository);
+		service = new GoodsPresaleStockService(itemsRepository, supplierItemsRepository);
 	}
 
 	/** F-205 AC-003：负数、超上限、缺失值都拒绝。 */
@@ -88,6 +92,30 @@ class GoodsPresaleStockServiceTest {
 		when(itemsRepository.increasePresaleStock(9L, 2)).thenReturn(1);
 
 		assertThat(service.release(9L, 2)).isEqualTo(1);
+	}
+
+	@Test
+	void saveStocksFromGoodsSave_supplierWritesSupplierItemsPresaleStock() {
+		SupplierItems a = new SupplierItems();
+		a.setItemId(499L);
+		SupplierItems b = new SupplierItems();
+		b.setItemId(500L);
+		when(supplierItemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID)).thenReturn(List.of(a, b));
+		when(itemsRepository.listByCompanyIdAndSupplierItemIds(eq(COMPANY_ID), eq(List.of(499L))))
+				.thenReturn(List.of());
+
+		Map<String, Object> presale = Map.of("enabled", true);
+		String specItemsJson =
+				"[{\"item_id\":499,\"presale_stock\":1},{\"item_id\":500,\"presale_stock\":2}]";
+		Map<String, Object> merged = Map.of(
+				"spec_items", specItemsJson,
+				"operator_type", "supplier");
+
+		int n = service.saveStocksFromGoodsSave(COMPANY_ID, GOODS_ID, presale, merged);
+
+		assertThat(n).isEqualTo(2);
+		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 499L, 1);
+		verify(supplierItemsRepository).updatePresaleStockByCompanyAndItem(COMPANY_ID, 500L, 2);
 	}
 
 	/** 商品保存：spec_items 为 JSON 字符串时仍能读出 presale_stock 并落库。 */

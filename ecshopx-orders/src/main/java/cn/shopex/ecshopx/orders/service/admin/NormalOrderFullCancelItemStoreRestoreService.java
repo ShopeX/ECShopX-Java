@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.port.order.EmployeePurchaseOrderCancelRestorePor
 import cn.shopex.ecshopx.common.port.order.LimitedTimeSaleQuotaFen;
 import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.common.port.order.PointsmallPartialCancelItemStorePort;
@@ -31,6 +32,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 /**
@@ -51,6 +53,8 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 	private final PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	private final EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 
+	private final ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort;
+
 	public NormalOrderFullCancelItemStoreRestoreService(
 			NormalOrdersMapper normalOrdersMapper,
 			NormalOrdersItemsMapper normalOrdersItemsMapper,
@@ -58,7 +62,8 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 			OrderPresaleStockReleasePort orderPresaleStockReleasePort,
 			PointsmallPartialCancelItemStorePort pointsmallPartialCancelItemStorePort,
 			PartialCancelPromotionRestorePort partialCancelPromotionRestorePort,
-			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort) {
+			EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort,
+			ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.normalOrdersItemsMapper = normalOrdersItemsMapper;
 		this.orderCancelItemStoreRestorePort = orderCancelItemStoreRestorePort;
@@ -66,6 +71,7 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 		this.pointsmallPartialCancelItemStorePort = pointsmallPartialCancelItemStorePort;
 		this.partialCancelPromotionRestorePort = partialCancelPromotionRestorePort;
 		this.employeePurchaseOrderCancelRestorePort = employeePurchaseOrderCancelRestorePort;
+		this.presaleLimitReservationPort = presaleLimitReservationPort;
 	}
 
 	/**
@@ -98,37 +104,38 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 		if (items.isEmpty()) {
 			return;
 		}
-			String orderClass = order.getOrderClass() == null ? "" : order.getOrderClass().trim();
-			String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
-			boolean seckill = "seckill".equals(orderClass);
-			boolean pointsmall = "pointsmall".equals(orderClass);
-			boolean presale = Boolean.TRUE.equals(order.getIsPresale());
-			List<PartialCancelOrderItemRow> limitedTimeSaleRows = new ArrayList<>();
-			for (NormalOrdersItems item : items) {
-				int num = item.getNum() == null ? 0 : item.getNum();
-				int delivered = item.getDeliveryItemNum() == null ? 0 : item.getDeliveryItemNum();
-				int cancelled = item.getCancelItemNum() == null ? 0 : item.getCancelItemNum();
-				int pending = Math.max(0, num - delivered - cancelled);
-				if (item.getItemId() == null || pending <= 0) {
-					continue;
+		String orderClass = order.getOrderClass() == null ? "" : order.getOrderClass().trim();
+		String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
+		boolean seckill = "seckill".equals(orderClass);
+		boolean pointsmall = "pointsmall".equals(orderClass);
+		boolean presale = Boolean.TRUE.equals(order.getIsPresale());
+		List<PartialCancelOrderItemRow> limitedTimeSaleRows = new ArrayList<>();
+		for (NormalOrdersItems item : items) {
+			int num = item.getNum() == null ? 0 : item.getNum();
+			int delivered = item.getDeliveryItemNum() == null ? 0 : item.getDeliveryItemNum();
+			int cancelled = item.getCancelItemNum() == null ? 0 : item.getCancelItemNum();
+			int pending = Math.max(0, num - delivered - cancelled);
+			if (item.getItemId() == null || pending <= 0) {
+				continue;
+			}
+			if (!seckill) {
+				if (presale) {
+					orderPresaleStockReleasePort.release(item.getItemId(), pending);
+				} else if (pointsmall) {
+					pointsmallPartialCancelItemStorePort.minusItemStore(companyId, item.getItemId(), -pending, true);
+				} else {
+					orderCancelItemStoreRestorePort.restoreStore(
+							ItemInventoryLineContext.fromOrderLine(
+									companyId,
+									item.getItemId(),
+									item.getSupplierId(),
+									item.getDistributorId(),
+									item.getIsTotalStore(),
+									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
+									receiptType),
+							pending);
 				}
-				if (!seckill) {
-					if (presale) {
-						orderPresaleStockReleasePort.release(item.getItemId(), pending);
-					} else if (pointsmall) {
-						pointsmallPartialCancelItemStorePort.minusItemStore(companyId, item.getItemId(), -pending, true);
-					} else {
-						orderCancelItemStoreRestorePort.restoreStore(
-								ItemInventoryLineContext.fromOrderLine(
-										companyId,
-										item.getItemId(),
-										item.getSupplierId(),
-										item.getDistributorId(),
-										item.getIsTotalStore(),
-										receiptType),
-								pending);
-					}
-				}
+			}
 			long rowCompany = item.getCompanyId() == null ? companyId : item.getCompanyId();
 			long rowUserId = item.getUserId() == null ? 0L : item.getUserId();
 			partialCancelPromotionRestorePort.reduceLimitPerson(rowCompany, rowUserId, item.getItemId(), pending);
@@ -181,35 +188,42 @@ public class NormalOrderFullCancelItemStoreRestoreService {
 			}
 			return;
 		}
-			String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
-			boolean seckill = "seckill".equals(orderClass);
-			boolean pointsmall = "pointsmall".equals(orderClass);
-			boolean presale = Boolean.TRUE.equals(order.getIsPresale());
-			for (NormalOrdersItems item : items) {
-				if (item.getItemId() == null || item.getNum() == null || item.getNum() <= 0) {
-					continue;
+		String receiptType = order.getReceiptType() != null ? order.getReceiptType() : "";
+		boolean seckill = "seckill".equals(orderClass);
+		boolean pointsmall = "pointsmall".equals(orderClass);
+		boolean presale = Boolean.TRUE.equals(order.getIsPresale());
+		if (presale) {
+			PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
+			if (limitPort != null) {
+				limitPort.release(companyId, orderId);
+			}
+		}
+		for (NormalOrdersItems item : items) {
+			if (item.getItemId() == null || item.getNum() == null || item.getNum() <= 0) {
+				continue;
+			}
+			int num = item.getNum();
+			// 对齐 PHP AbstractNormalOrder::update：
+			// employee_purchase 仅当 if_share_store 时还通用库存；非共享扣的是 activity_store。
+			// 预售单下单只扣 items.presale_stock，取消必须原池归还，不得回补普通库存。
+			if (!seckill) {
+				if (presale) {
+					orderPresaleStockReleasePort.release(item.getItemId(), num);
+				} else if (pointsmall) {
+					pointsmallPartialCancelItemStorePort.minusItemStore(companyId, item.getItemId(), -num, true);
+				} else if (!employeePurchase || shareStore) {
+					orderCancelItemStoreRestorePort.restoreStore(
+							ItemInventoryLineContext.fromOrderLine(
+									companyId,
+									item.getItemId(),
+									item.getSupplierId(),
+									item.getDistributorId(),
+									item.getIsTotalStore(),
+									item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
+									receiptType),
+							num);
 				}
-				int num = item.getNum();
-				// 对齐 PHP AbstractNormalOrder::update：
-				// employee_purchase 仅当 if_share_store 时还通用库存；非共享扣的是 activity_store。
-				// 预售单下单只扣 items.presale_stock，取消必须原池归还，不得回补普通库存。
-				if (!seckill) {
-					if (presale) {
-						orderPresaleStockReleasePort.release(item.getItemId(), num);
-					} else if (pointsmall) {
-						pointsmallPartialCancelItemStorePort.minusItemStore(companyId, item.getItemId(), -num, true);
-					} else if (!employeePurchase || shareStore) {
-						orderCancelItemStoreRestorePort.restoreStore(
-								ItemInventoryLineContext.fromOrderLine(
-										companyId,
-										item.getItemId(),
-										item.getSupplierId(),
-										item.getDistributorId(),
-										item.getIsTotalStore(),
-										receiptType),
-								num);
-					}
-				}
+			}
 			long rowCompany = item.getCompanyId() == null ? companyId : item.getCompanyId();
 			long rowUserId = item.getUserId() == null ? 0L : item.getUserId();
 			partialCancelPromotionRestorePort.reduceLimitPerson(rowCompany, rowUserId, item.getItemId(), num);

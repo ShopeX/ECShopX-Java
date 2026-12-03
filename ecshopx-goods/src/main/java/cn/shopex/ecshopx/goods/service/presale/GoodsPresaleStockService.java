@@ -1,9 +1,27 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package cn.shopex.ecshopx.goods.service.presale;
 
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +34,9 @@ import org.springframework.util.StringUtils;
  * <p>单扣独立池（2026-11-05 拍板）：预售下单只校验/扣减/释放预售库存，
  * 普通库存不参与；机制对齐现有现货库存（DB 条件原子 UPDATE，下单即扣，无 Redis 计数器）。
  * 预售结束清零由结束处理 job（10820 遗留部分）调用 {@link #clearByGoods}。
+ *
+ * <p>供应商编辑态（ECX-11603）：无平台 SKU 时落 {@code supplier_items.presale_stock}，
+ * 已有平台副本时双写 {@code items.presale_stock}。
  */
 @Service
 public class GoodsPresaleStockService {
@@ -25,9 +46,11 @@ public class GoodsPresaleStockService {
 	private static final ObjectMapper SPEC_ITEMS_JSON = new ObjectMapper();
 
 	private final ItemsRepository itemsRepository;
+	private final SupplierItemsRepository supplierItemsRepository;
 
-	public GoodsPresaleStockService(ItemsRepository itemsRepository) {
+	public GoodsPresaleStockService(ItemsRepository itemsRepository, SupplierItemsRepository supplierItemsRepository) {
 		this.itemsRepository = itemsRepository;
+		this.supplierItemsRepository = supplierItemsRepository;
 	}
 
 	/**
@@ -67,10 +90,90 @@ public class GoodsPresaleStockService {
 		if (!truthy(presale.get("enabled"))) {
 			return 0;
 		}
+		List<Map<String, Object>> specItems = asMapList(merged.get("spec_items"));
+		if (isSupplierOperator(merged)) {
+			return saveSupplierPresaleStocks(companyId, goodsId, specItems, presale, merged);
+		}
 		List<cn.shopex.ecshopx.goods.domain.Items> skus =
 				itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-		Map<Long, Integer> stockByItemId = new java.util.LinkedHashMap<>();
-		List<Map<String, Object>> specItems = asMapList(merged.get("spec_items"));
+		Map<Long, Integer> stockByItemId = collectPlatformStocks(specItems, skus, presale, merged);
+		if (stockByItemId.isEmpty()) {
+			return 0;
+		}
+		validateStockRange(stockByItemId);
+		for (Map.Entry<Long, Integer> e : stockByItemId.entrySet()) {
+			itemsRepository.updatePresaleStockByCompanyAndItem(companyId, e.getKey(), e.getValue());
+		}
+		return stockByItemId.size();
+	}
+
+	private int saveSupplierPresaleStocks(
+			long companyId,
+			long goodsId,
+			List<Map<String, Object>> specItems,
+			Map<?, ?> presale,
+			Map<?, ?> merged) {
+		Map<Long, Integer> stockBySupplierItemId = collectSupplierStocks(specItems, presale, merged);
+		if (stockBySupplierItemId.isEmpty()) {
+			return 0;
+		}
+		validateStockRange(stockBySupplierItemId);
+		List<Long> allSupplierSkuIds = supplierItemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId).stream()
+				.map(s -> s.getItemId())
+				.filter(id -> id != null && id > 0)
+				.toList();
+		if (!allSupplierSkuIds.isEmpty()
+				&& !Set.copyOf(allSupplierSkuIds).equals(stockBySupplierItemId.keySet())) {
+			throw new ResourceException("请为全部 SKU 填写 0-999999 的预售库存");
+		}
+		int n = 0;
+		for (Map.Entry<Long, Integer> e : stockBySupplierItemId.entrySet()) {
+			long supplierItemId = e.getKey();
+			int stock = e.getValue();
+			supplierItemsRepository.updatePresaleStockByCompanyAndItem(companyId, supplierItemId, stock);
+			for (cn.shopex.ecshopx.goods.domain.Items platformSku :
+					itemsRepository.listByCompanyIdAndSupplierItemIds(companyId, List.of(supplierItemId))) {
+				if (platformSku.getItemId() != null && platformSku.getItemId() > 0) {
+					itemsRepository.updatePresaleStockByCompanyAndItem(companyId, platformSku.getItemId(), stock);
+				}
+			}
+			n++;
+		}
+		return n;
+	}
+
+	private Map<Long, Integer> collectSupplierStocks(
+			List<Map<String, Object>> specItems, Map<?, ?> presale, Map<?, ?> merged) {
+		Map<Long, Integer> stockBySupplierItemId = new LinkedHashMap<>();
+		if (!specItems.isEmpty()) {
+			for (Map<String, Object> row : specItems) {
+				Object stockRaw = row.get("presale_stock");
+				if (stockRaw == null) {
+					continue;
+				}
+				long supplierItemId = supplierItemIdFromRow(row);
+				if (supplierItemId > 0) {
+					stockBySupplierItemId.put(supplierItemId, toInt(stockRaw));
+				}
+			}
+			return stockBySupplierItemId;
+		}
+		Object stockRaw = presale.get("presale_stock") != null ? presale.get("presale_stock") : merged.get("presale_stock");
+		if (stockRaw != null) {
+			long supplierItemId = toLong(merged.get("item_id"));
+			if (supplierItemId > 0) {
+				stockBySupplierItemId.put(supplierItemId, toInt(stockRaw));
+			}
+		}
+		return stockBySupplierItemId;
+	}
+
+	private Map<Long, Integer> collectPlatformStocks(
+			List<Map<String, Object>> specItems,
+			List<cn.shopex.ecshopx.goods.domain.Items> skus,
+			Map<?, ?> presale,
+			Map<?, ?> merged) {
+		Map<Long, Integer> stockByItemId = new LinkedHashMap<>();
 		if (!specItems.isEmpty()) {
 			for (Map<String, Object> row : specItems) {
 				Object stockRaw = row.get("presale_stock");
@@ -83,20 +186,46 @@ public class GoodsPresaleStockService {
 				}
 			}
 		} else if (skus.size() == 1) {
-			// 单规格：预售库存收在 presale.presale_stock（2026-11-06 联调拍板），兼容顶层
-			Object stockRaw = presale.get("presale_stock") != null
-					? presale.get("presale_stock") : merged.get("presale_stock");
+			Object stockRaw = presale.get("presale_stock") != null ? presale.get("presale_stock") : merged.get("presale_stock");
 			if (stockRaw != null) {
 				stockByItemId.put(skus.get(0).getItemId(), toInt(stockRaw));
 			}
 		}
-		if (stockByItemId.isEmpty()) {
-			return 0;
+		return stockByItemId;
+	}
+
+	private static void validateStockRange(Map<Long, Integer> stockByItemId) {
+		for (Integer stock : stockByItemId.values()) {
+			if (stock == null || stock < MIN_STOCK || stock > MAX_STOCK) {
+				throw new ResourceException("请输入 0-999999 的预售库存");
+			}
 		}
-		for (Map.Entry<Long, Integer> e : stockByItemId.entrySet()) {
-			itemsRepository.updatePresaleStockByCompanyAndItem(companyId, e.getKey(), e.getValue());
+	}
+
+	private static boolean isSupplierOperator(Map<?, ?> merged) {
+		Object op = merged.get("operator_type");
+		return op != null && "supplier".equals(op.toString().trim());
+	}
+
+	private static long supplierItemIdFromRow(Map<String, Object> row) {
+		Object idRaw = row.get("item_id");
+		if (idRaw instanceof Number n && n.longValue() > 0) {
+			return n.longValue();
 		}
-		return stockByItemId.size();
+		if (idRaw != null && StringUtils.hasText(idRaw.toString()) && idRaw.toString().trim().matches("\\d+")) {
+			return Long.parseLong(idRaw.toString().trim());
+		}
+		return 0L;
+	}
+
+	private static long toLong(Object raw) {
+		if (raw instanceof Number n) {
+			return n.longValue();
+		}
+		if (raw != null && StringUtils.hasText(raw.toString()) && raw.toString().trim().matches("\\d+")) {
+			return Long.parseLong(raw.toString().trim());
+		}
+		return 0L;
 	}
 
 	private static List<Map<String, Object>> asMapList(Object raw) {
@@ -109,7 +238,6 @@ public class GoodsPresaleStockService {
 			}
 			return out;
 		}
-		// 管理端历史报文：spec_items 为 JSON 字符串（与商品编辑 save 同形）
 		if (raw instanceof String s && StringUtils.hasText(s)) {
 			try {
 				List<Map<String, Object>> parsed =

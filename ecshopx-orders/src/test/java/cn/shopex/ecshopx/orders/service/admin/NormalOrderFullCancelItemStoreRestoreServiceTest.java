@@ -40,6 +40,9 @@ class NormalOrderFullCancelItemStoreRestoreServiceTest {
 	@Mock PartialCancelPromotionRestorePort partialCancelPromotionRestorePort;
 	@Mock EmployeePurchaseOrderCancelRestorePort employeePurchaseOrderCancelRestorePort;
 
+	@Mock org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort>
+			presaleLimitReservationPort;
+
 	private NormalOrderFullCancelItemStoreRestoreService service;
 
 	@BeforeEach
@@ -52,7 +55,8 @@ class NormalOrderFullCancelItemStoreRestoreServiceTest {
 						orderPresaleStockReleasePort,
 						pointsmallPartialCancelItemStorePort,
 						partialCancelPromotionRestorePort,
-						employeePurchaseOrderCancelRestorePort);
+						employeePurchaseOrderCancelRestorePort,
+						presaleLimitReservationPort);
 	}
 
 	@Test

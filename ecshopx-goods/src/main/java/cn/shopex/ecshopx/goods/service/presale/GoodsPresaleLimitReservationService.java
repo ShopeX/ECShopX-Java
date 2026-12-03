@@ -1,0 +1,116 @@
+package cn.shopex.ecshopx.goods.service.presale;
+
+import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.goods.domain.GoodsPresaleLimitReservation;
+import cn.shopex.ecshopx.goods.mapper.GoodsPresaleLimitReservationMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.time.Instant;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 预售限购占坑读写（ECX-11608）。 */
+@Service
+public class GoodsPresaleLimitReservationService {
+
+	private final GoodsPresaleLimitReservationMapper mapper;
+
+	public GoodsPresaleLimitReservationService(GoodsPresaleLimitReservationMapper mapper) {
+		this.mapper = mapper;
+	}
+
+	public long sumActiveQty(long companyId, long userId, long goodsId) {
+		return mapper.sumActiveQty(companyId, userId, goodsId);
+	}
+
+	public void ensureWithinLimit(long companyId, long userId, long goodsId, int limitNum, int requestedQty) {
+		withUserGoodsLock(
+				companyId,
+				userId,
+				goodsId,
+				() -> {
+					long used = mapper.sumActiveQty(companyId, userId, goodsId);
+					int remain = limitNum - (int) used;
+					if (requestedQty > remain) {
+						throw new ResourceException("超过限购数量，剩余可购 " + Math.max(remain, 0));
+					}
+				});
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void reserve(long companyId, long userId, long goodsId, long orderId, int qty) {
+		if (qty < 1 || orderId <= 0) {
+			return;
+		}
+		withUserGoodsLock(companyId, userId, goodsId, () -> {
+			GoodsPresaleLimitReservation existing =
+					mapper.selectOne(
+							new LambdaQueryWrapper<GoodsPresaleLimitReservation>()
+									.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+									.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+									.last("LIMIT 1"));
+			if (existing != null) {
+				return;
+			}
+			int now = (int) Instant.now().getEpochSecond();
+			GoodsPresaleLimitReservation row = new GoodsPresaleLimitReservation();
+			row.setCompanyId(companyId);
+			row.setUserId(userId);
+			row.setGoodsId(goodsId);
+			row.setOrderId(orderId);
+			row.setQty(qty);
+			row.setStatus(GoodsPresaleLimitReservation.STATUS_RESERVED);
+			row.setCreated(now);
+			row.setUpdated(now);
+			mapper.insert(row);
+		});
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void consume(long companyId, long orderId) {
+		if (orderId <= 0) {
+			return;
+		}
+		int now = (int) Instant.now().getEpochSecond();
+		mapper.update(
+				null,
+				new LambdaUpdateWrapper<GoodsPresaleLimitReservation>()
+						.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+						.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+						.eq(GoodsPresaleLimitReservation::getStatus, GoodsPresaleLimitReservation.STATUS_RESERVED)
+						.set(GoodsPresaleLimitReservation::getStatus, GoodsPresaleLimitReservation.STATUS_CONSUMED)
+						.set(GoodsPresaleLimitReservation::getUpdated, now));
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public void release(long companyId, long orderId) {
+		if (orderId <= 0) {
+			return;
+		}
+		int now = (int) Instant.now().getEpochSecond();
+		mapper.update(
+				null,
+				new LambdaUpdateWrapper<GoodsPresaleLimitReservation>()
+						.eq(GoodsPresaleLimitReservation::getCompanyId, companyId)
+						.eq(GoodsPresaleLimitReservation::getOrderId, orderId)
+						.in(
+								GoodsPresaleLimitReservation::getStatus,
+								GoodsPresaleLimitReservation.STATUS_RESERVED,
+								GoodsPresaleLimitReservation.STATUS_CONSUMED)
+						.set(GoodsPresaleLimitReservation::getStatus, GoodsPresaleLimitReservation.STATUS_RELEASED)
+						.set(GoodsPresaleLimitReservation::getUpdated, now));
+	}
+
+	private void withUserGoodsLock(long companyId, long userId, long goodsId, Runnable action) {
+		String lockName = "presale_limit:" + companyId + ":" + userId + ":" + goodsId;
+		Integer got = mapper.acquireNamedLock(lockName, 10);
+		if (got == null || got != 1) {
+			throw new ResourceException("预售限购校验繁忙，请重试");
+		}
+		try {
+			action.run();
+		} finally {
+			mapper.releaseNamedLock(lockName);
+		}
+	}
+}

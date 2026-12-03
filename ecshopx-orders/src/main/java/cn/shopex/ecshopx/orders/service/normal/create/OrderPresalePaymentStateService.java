@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.orders.service.normal.create;
 
 import cn.shopex.ecshopx.common.dispatch.PresaleTailPayNoticeSchedulePort;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.OrderPresalePaymentNode;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
@@ -35,13 +36,17 @@ public class OrderPresalePaymentStateService {
 
 	private final ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
 
+	private final ObjectProvider<PresaleLimitReservationPort> limitReservationPort;
+
 	public OrderPresalePaymentStateService(
 			OrderPresalePaymentNodeMapper nodeMapper,
 			NormalOrdersMapper orderMapper,
-			ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort) {
+			ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort,
+			ObjectProvider<PresaleLimitReservationPort> limitReservationPort) {
 		this.nodeMapper = nodeMapper;
 		this.orderMapper = orderMapper;
 		this.tailPayNoticeSchedulePort = tailPayNoticeSchedulePort;
+		this.limitReservationPort = limitReservationPort;
 	}
 
 	/** 定金节点支付完成：PAYED + 订单流转（全额覆盖时联动完成尾款，C5 边界）。 */
@@ -56,6 +61,7 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
+		consumeLimitReservationIfPresent(companyId, orderId);
 		// 0 元节点由 10824 分摊产生：不建渠道支付单（AC-003），直接流转
 		updateOrderPayStatus(orderId, "ADVANCE_PAY");
 		completeTailIfFullyCovered(companyId, orderId);
@@ -96,6 +102,7 @@ public class OrderPresalePaymentStateService {
 		if (!markNodePayed(node, tradeId)) {
 			return;
 		}
+		consumeLimitReservationIfPresent(companyId, orderId);
 		updateOrderPayStatus(orderId, "PAYED");
 	}
 
@@ -217,6 +224,13 @@ public class OrderPresalePaymentStateService {
 		}
 		u.set(NormalOrders::getUpdateTime, (int) (Instant.now().getEpochSecond()));
 		orderMapper.update(null, u);
+	}
+
+	private void consumeLimitReservationIfPresent(long companyId, long orderId) {
+		PresaleLimitReservationPort port = limitReservationPort.getIfAvailable();
+		if (port != null) {
+			port.consume(companyId, orderId);
+		}
 	}
 
 	private OrderPresalePaymentNode requireNode(long companyId, long orderId, String nodeType) {

@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.common.port.order.OrderCancelItemStoreRestorePort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelMarketingJoinCountPort;
 import cn.shopex.ecshopx.common.port.order.OrderCancelSeckillTicketPort;
 import cn.shopex.ecshopx.common.port.order.OrderPresaleStockReleasePort;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderCancelDispatchPublisher;
@@ -49,6 +50,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -85,6 +87,7 @@ public class NormalOrderCronService {
 	private final OrderCancelMarketingJoinCountPort orderCancelMarketingJoinCountPort;
 	private final OrderCancelItemStoreRestorePort orderCancelItemStoreRestorePort;
 	private final OrderPresaleStockReleasePort orderPresaleStockReleasePort;
+	private final ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort;
 	private final OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	private final OfflinePaymentMapper offlinePaymentMapper;
@@ -235,6 +238,13 @@ public class NormalOrderCronService {
 
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
+				if (Boolean.TRUE.equals(order.getIsPresale())) {
+					PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
+					if (limitPort != null) {
+						limitPort.release(companyId, orderId);
+					}
+				}
+
 				// 内购活动恢复
 				if ("employee_purchase".equals(order.getOrderClass())) {
 					employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
@@ -264,6 +274,7 @@ public class NormalOrderCronService {
 										item.getSupplierId(),
 										item.getDistributorId(),
 										item.getIsTotalStore(),
+										item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 										receiptType),
 								item.getNum());
 					}
@@ -415,6 +426,13 @@ public class NormalOrderCronService {
 
 				publishNormalOrderCancelMarketingDispatch(orderId, companyId);
 
+				if (Boolean.TRUE.equals(order.getIsPresale())) {
+					PresaleLimitReservationPort limitPort = presaleLimitReservationPort.getIfAvailable();
+					if (limitPort != null) {
+						limitPort.release(companyId, orderId);
+					}
+				}
+
 				// 4-A-6: 内购活动恢复
 				if ("employee_purchase".equals(order.getOrderClass())) {
 					employeePurchaseOrderCancelRestorePort.restoreOnOrderCancel(orderId, companyId);
@@ -443,6 +461,7 @@ public class NormalOrderCronService {
 										item.getSupplierId(),
 										item.getDistributorId(),
 										item.getIsTotalStore(),
+										item.getStorePoolNum() == null ? 0 : item.getStorePoolNum(),
 										receiptType),
 								item.getNum());
 					}

@@ -41,6 +41,8 @@ class OrderPresalePaymentStateServiceTest {
 
 	@Mock ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
 
+	@Mock ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort> limitReservationPort;
+
 	@Mock PresaleTailPayNoticeSchedulePort schedulePort;
 
 	OrderPresalePaymentStateService service;
@@ -51,8 +53,10 @@ class OrderPresalePaymentStateServiceTest {
 		TableInfoHelper.initTableInfo(assistant, OrderPresalePaymentNode.class);
 		TableInfoHelper.initTableInfo(assistant, NormalOrders.class);
 		when(tailPayNoticeSchedulePort.getIfAvailable()).thenReturn(null);
+		when(limitReservationPort.getIfAvailable()).thenReturn(null);
 		service =
-				new OrderPresalePaymentStateService(nodeMapper, orderMapper, tailPayNoticeSchedulePort);
+				new OrderPresalePaymentStateService(
+						nodeMapper, orderMapper, tailPayNoticeSchedulePort, limitReservationPort);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 	}

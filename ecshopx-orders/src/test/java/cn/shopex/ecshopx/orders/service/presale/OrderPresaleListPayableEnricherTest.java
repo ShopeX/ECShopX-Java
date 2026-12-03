@@ -30,13 +30,16 @@ class OrderPresaleListPayableEnricherTest {
 	@Mock
 	ObjectProvider<PresaleTailPayNoticeSchedulePort> tailPayNoticeSchedulePort;
 
+	@Mock
+	ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort> limitReservationPort;
+
 	OrderPresalePaymentStateService paymentStateService;
 	OrderPresaleListPayableEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
 		paymentStateService =
-				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort);
+				new OrderPresalePaymentStateService(nodeMapper, null, tailPayNoticeSchedulePort, limitReservationPort);
 		enricher = new OrderPresaleListPayableEnricher(nodeMapper, paymentStateService);
 	}
 

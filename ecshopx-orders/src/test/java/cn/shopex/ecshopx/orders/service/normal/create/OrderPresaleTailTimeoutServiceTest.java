@@ -59,6 +59,9 @@ class OrderPresaleTailTimeoutServiceTest {
 
 	@Mock cn.shopex.ecshopx.orders.service.NormalOrderCronService normalOrderCronService;
 
+	@Mock org.springframework.beans.factory.ObjectProvider<cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort>
+			presaleLimitReservationPort;
+
 	OrderPresaleTailTimeoutService service;
 
 	@BeforeEach
@@ -70,7 +73,7 @@ class OrderPresaleTailTimeoutServiceTest {
 		service = new OrderPresaleTailTimeoutService(
 				nodeMapper, orderMapper, new ObjectMapper(), refundExecutor,
 				orderAssociationsMapper, presaleStockReleasePort, cancelOrdersMapper, orderProcessLogPublishPort,
-				normalOrderCronService);
+				normalOrderCronService, presaleLimitReservationPort);
 		when(refundExecutor.execute(anyLong(), anyLong(), any(), any())).thenReturn(777777L);
 		when(nodeMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 		when(orderMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);

@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderPrepareParams;
-import cn.shopex.ecshopx.common.order.normal.PresalePurchasedQtyPort;
+import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
@@ -46,7 +46,7 @@ class OrderCreatePresalePortImplTest {
 
 	@Mock GoodsPresaleMemberGradeChecker memberGradeChecker;
 
-	@Mock PresalePurchasedQtyPort purchasedQtyPort;
+	@Mock PresaleLimitReservationPort limitReservationPort;
 
 	@Mock ItemsRepository itemsRepository;
 
@@ -57,7 +57,7 @@ class OrderCreatePresalePortImplTest {
 	@BeforeEach
 	void setUp() {
 		service = new OrderCreatePresalePortImpl(
-				presaleConfigRepository, stockService, memberGradeChecker, purchasedQtyPort, itemsRepository, objectMapper);
+				presaleConfigRepository, stockService, memberGradeChecker, limitReservationPort, itemsRepository, objectMapper);
 	}
 
 	/** 定金比例预售配置（窗口覆盖当前时间）。 */
@@ -87,7 +87,7 @@ class OrderCreatePresalePortImplTest {
 	}
 
 	private PresaleOrderPrepareParams params(int qty) {
-		return new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, Map.of(ITEM_A, qty), "idem-1");
+		return new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, Map.of(ITEM_A, qty), "9000001");
 	}
 
 	/** AC-005：窗口未开始时拒单并返回开始时间。 */
@@ -141,7 +141,9 @@ class OrderCreatePresalePortImplTest {
 		c.setLimitEnabled(true);
 		c.setLimitNum(5);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
-		when(purchasedQtyPort.purchasedQtyAfterDepositPaid(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(4L);
+		org.mockito.Mockito.doThrow(new ResourceException("超过限购数量，剩余可购 1"))
+				.when(limitReservationPort)
+				.ensureWithinLimit(COMPANY_ID, USER_ID, GOODS_ID, 5, 2);
 		mockSku(10000);
 
 		assertThatThrownBy(() -> service.preparePresaleOrder(params(2)))
@@ -171,7 +173,7 @@ class OrderCreatePresalePortImplTest {
 		qty.put(3002L, 1);
 
 		assertThatThrownBy(() -> service.preparePresaleOrder(
-						new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, qty, "idem-2")))
+						new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, qty, "9000002")))
 				.isInstanceOf(ResourceException.class)
 				.hasMessageContaining("预售库存不足");
 
@@ -185,7 +187,7 @@ class OrderCreatePresalePortImplTest {
 		int now = (int) java.time.Instant.now().getEpochSecond();
 		GoodsPresaleConfig c = depositConfig(now - 3600, now + 86400);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
-		when(purchasedQtyPort.purchasedQtyAfterDepositPaid(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
+		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
 		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
 		mockSku(12345);
 
@@ -212,7 +214,7 @@ class OrderCreatePresalePortImplTest {
 		c.setDepositAmount(500);
 		c.setDepositRatio(null);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
-		when(purchasedQtyPort.purchasedQtyAfterDepositPaid(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
+		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
 		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
 		mockSku(10000);
 
