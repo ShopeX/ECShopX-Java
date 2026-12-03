@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBodyNotReadablePlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeCreateBodyDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateActivatedFailEnvelopeDoc;
@@ -518,11 +521,153 @@ public class MerchantSettingController {
 		return MerchantListParamValidator.scalarFrom(java.util.Arrays.asList(vs));
 	}
 
+	@Operation(
+			summary = "新增商户类型",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。**无路由权限校验**。"
+							+ "body 4 键：name/sort **必填**、parent_id/is_show 可选，双通道：query/form（同名 key 或 key[] 别名）与 application/json body 同名键等价，**JSON body 逐键覆盖**；"
+							+ "**JSON 解析失败/非对象 → IOException 未捕获 → 真实 500**。"
+							+ "校验：name null/空白/trim >18 字符 → 422「名称必填且不能超过18个字符」；sort null/空白/非整数/超 0-999999 → 422「排序为0-999999的整数」；"
+							+ "parent_id null/空白 → 0 顶级，非整数/<0 → 422「父级ID必须大于等于0」；is_show 布尔原样、其他值归一化 ==\"1\" → true 否则 false（缺省 false）。"
+							+ "服务（@Transactional）：同公司同父级重名 → 422「名称已存在」；parent_id>0 时父级公司范围查无 → 422「父级数据错误，请检查后重新提交」、"
+							+ "父级 level≥2 → 422「只能添加到二级」（新 level=2 或父 level+1）；INSERT 未返回主键 → 422「创建失败」；"
+							+ "多语言写入（**Accept-Language 生效**）；UPDATE path（顶级=新 ID；子级=父 path+\",\"+新 ID）0 行 → 422「未查询到更新数据」；通用异常包装 → 422「创建商户类型失败」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：INSERT merchant_type + 多语言写入 + UPDATE path；**无操作日志**。"
+							+ "@Activated(merchant.type.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.type.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "新增商户类型请求体（name/sort 必填，parent_id/is_show 可选；同名 query/form 参数〔含 key[] 别名〕等价，JSON body 逐键覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantTypeCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "top-level",
+														summary = "新增顶级类型",
+														value = "{\"name\":\"示例类型\",\"sort\":0,\"parent_id\":0,\"is_show\":true}"),
+												@ExampleObject(
+														name = "under-parent",
+														summary = "新增二级类型",
+														value = "{\"name\":\"示例子类型\",\"sort\":1,\"parent_id\":1,\"is_show\":true}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（名称必填且不能超过18个字符 / 排序为0-999999的整数 / 父级ID必须大于等于0 / 名称已存在 /"
+								+ " 父级数据错误，请检查后重新提交 / 只能添加到二级 / 创建失败 / 未查询到更新数据 / 创建商户类型失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantTypeCreateSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantTypeCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "name 缺失/空白/超长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"名称必填且不能超过18个字符\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-dup",
+											summary = "同公司同父级重名（嵌入 422）",
+											value = "{\"data\":{\"message\":\"名称已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-parent",
+											summary = "父级查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"父级数据错误，请检查后重新提交\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-level",
+											summary = "父级 level≥2（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能添加到二级\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.type.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；**请求体 JSON 解析失败/非对象（IOException 未包装）**、"
+								+ "JWT company_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（可选；归一化为多语言表后缀〔缺省 zhCN〕，写入新类型名称译文）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "merchant.type.create")
 	@PostMapping(value = "/type/create", name = "新增商户类型")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createType(
-			HttpServletRequest request,
-			@RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage)
 			throws IOException {
 		Map<String, Object> params = collectCreateTypeParams(request);
 
