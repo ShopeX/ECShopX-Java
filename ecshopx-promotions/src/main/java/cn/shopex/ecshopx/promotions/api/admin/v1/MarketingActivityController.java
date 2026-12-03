@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoBizF
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingItemListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingItemListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsMarketingListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityCreateService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityDeleteService;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityInfoService;
@@ -629,21 +632,167 @@ public class MarketingActivityController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "满减满折列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 11 query：marketing_type **必填非空白**（否则 422「营销类型必填」，精确匹配）；"
+							+ "marketing_id>0 精确；marketing_name LIKE（%_/\\ 转义）；status waiting/ongoing/end（小写化，未知忽略）；"
+							+ "item_type 非空白非0 精确；start_time/end_time **成对**前导数字解析 → created ≥/≤（非法忽略）；"
+							+ "operator_type=distributor → distributor_id（query 优先 JWT 兜底）shop_ids LIKE %,id,% 且 >0 时限定 source_id/source_type=distributor；"
+							+ "其他操作员 store_id≥0 → shop_ids LIKE；page/pageSize 宽松回退 1/20。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list；"
+							+ "行 47 键基础+条件 last_seconds（基座 40 + items/itemTreeLists 恒 [] + gifts/giftsItemLists + source_name/edit_btn/member_grade）。"
+							+ "marketing_id DESC，DB 分页；marketing_name/desc 多语言覆盖；member_grade 逐项映射等级名（查无 null 元素）。"
+							+ "副作用：无（只读 + 多语言/店铺名/等级名 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(marketing.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "marketing.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 47 键基础，上限 48）。"
+								+ "业务失败：data.status_code=422「营销类型必填」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsMarketingListSuccessEnvelopeDoc.class,
+													PromotionsMarketingListBizFailEnvelopeDoc.class,
+													PromotionsMarketingListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（行 47 键，waiting 态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"marketing_id\":\"1\",\"marketing_type\":\"fu" +
+													"ll_minus\",\"rel_marketing_id\":\"0\",\"marketing_name\":\"双12满减\",\"marketing_desc\":\"满100减10\",\"start_time\":17" +
+													"65296000,\"end_time\":1765555200,\"start_date\":\"2026/12/10 00:00:00\",\"end_date\":\"2026/12/13 00:00:00\",\"" +
+													"release_time\":null,\"used_platform\":0,\"use_bound\":1,\"tag_ids\":[],\"brand_ids\":[],\"use_shop\":0,\"shop_id" +
+													"s\":[\"\",\"0\",\"\"],\"valid_grade\":[],\"member_tag_ids\":[],\"member_tag_mode\":null,\"condition_type\":\"totalfe" +
+													"e\",\"condition_value\":[{\"full\":\"100.00\",\"minus\":\"10.00\"}],\"in_proportion\":false,\"canjoin_repeat\":fals" +
+													"e,\"join_limit\":0,\"free_postage\":false,\"promotion_tag\":null,\"check_status\":null,\"activity_background\"" +
+													":null,\"navbar_color\":null,\"timeBackgroundColor\":null,\"reason\":null,\"item_type\":null,\"is_increase_pur" +
+													"chase\":false,\"company_id\":\"1\",\"created\":1764806400,\"created_date\":\"2026/12/04 08:00:00\",\"updated\":17" +
+													"64806400,\"source_type\":\"admin\",\"source_id\":\"0\",\"status\":\"waiting\",\"items\":[],\"itemTreeLists\":[],\"gif" +
+													"ts\":[],\"giftsItemLists\":[],\"source_name\":\"\",\"edit_btn\":\"Y\",\"member_grade\":[]}]}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "marketing_type 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"营销类型必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【marketing.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_type", required = true,
+			description = "活动类型（**必填非空白**，否则嵌入 422「营销类型必填」；精确匹配，8 枚举见创建接口）",
+			schema = @Schema(type = "string"), example = "full_minus")
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_id", required = false,
+			description = "活动 ID（前导数字宽松解析；>0 才精确过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_name", required = false,
+			description = "活动名称（LIKE 模糊；%_/\\ 转义）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "start_time", required = false,
+			description = "创建时间下界（**须与 end_time 成对**且前导数字可解析才生效 → created ≥；非法忽略）",
+			schema = @Schema(type = "string"), example = "1764518400")
+	@Parameter(in = ParameterIn.QUERY, name = "end_time", required = false,
+			description = "创建时间上界（须与 start_time 成对 → created ≤）",
+			schema = @Schema(type = "string"), example = "1764806400")
+	@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+			description = "运行时状态（waiting 未开始 / ongoing 进行中 / end 已结束；小写化匹配，未知值忽略）",
+			schema = @Schema(type = "string", allowableValues = {"waiting", "ongoing", "end"}), example = "waiting")
+	@Parameter(in = ParameterIn.QUERY, name = "item_type", required = false,
+			description = "商品类型（非空白且非0 才精确过滤 item_type 列）",
+			schema = @Schema(type = "string"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "store_id", required = false,
+			description = "店铺 ID（非 distributor 操作员：≥0 → shop_ids LIKE %,id,%；distributor 操作员忽略本参数）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID（仅 distributor 操作员：query 优先 JWT distributor_id 兜底；shop_ids LIKE；>0 时另限定 source_id/source_type=distributor；也决定 edit_btn）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（前导数字宽松解析；非法回退 1；最小 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（非法回退 20；最小 1）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
 	@Activated(routeAlias = "marketing.list")
 	@GetMapping(value = "/getlist", name = "满减满折列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMarketingActivityList(
-			HttpServletRequest request,
-			@RequestParam(name = "marketing_type", required = false) String marketingType,
-			@RequestParam(name = "marketing_id", required = false) String marketingIdRaw,
-			@RequestParam(name = "marketing_name", required = false) String marketingName,
-			@RequestParam(name = "start_time", required = false) String startTime,
-			@RequestParam(name = "end_time", required = false) String endTime,
-			@RequestParam(name = "status", required = false) String status,
-			@RequestParam(name = "item_type", required = false) String itemType,
-			@RequestParam(name = "store_id", required = false) String storeIdRaw,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "marketing_type", required = false) String marketingType,
+			@Parameter(hidden = true) @RequestParam(name = "marketing_id", required = false) String marketingIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "marketing_name", required = false) String marketingName,
+			@Parameter(hidden = true) @RequestParam(name = "start_time", required = false) String startTime,
+			@Parameter(hidden = true) @RequestParam(name = "end_time", required = false) String endTime,
+			@Parameter(hidden = true) @RequestParam(name = "status", required = false) String status,
+			@Parameter(hidden = true) @RequestParam(name = "item_type", required = false) String itemType,
+			@Parameter(hidden = true) @RequestParam(name = "store_id", required = false) String storeIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		String operatorType = stringify(jwt.get("operator_type"));
