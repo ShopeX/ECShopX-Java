@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementConfirmActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementConfirmSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminComfirmStatementService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminExportDetailService;
 import cn.shopex.ecshopx.orders.service.admin.StatementsAdminExportSummarizedService;
@@ -327,16 +329,139 @@ public class StatementsController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "结算明细",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）；operator_type/distributor_id/merchant_id/operator_id 宽松读。"
+							+ "path statement_id：**原串字符串匹配 statement_id 列**（无数值校验；非数字/查无 → 空结果不报错）。"
+							+ "过滤 query：start_time/end_time（真值且可 parseLong → created >/&lt;；超 int 夹边界；非数字忽略）、"
+							+ "order_id（真值 → CAST LIKE 模糊，转义）；角色维度：distributor/merchant/supplier 会话分别加 "
+							+ "distributor_id/merchant_id/supplier_id（supplier 按 operator_id 查 supplier.id）；admin/staff 全租户。"
+							+ "分页：page 缺省 1（<1 归 1）；pageSize 缺省 20（<1 归缺省，**无上限**）；无显式排序。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（int 截断）/list"
+							+ "（行恒 29 键：25 存储键 + distributor_name/merchant_name/supplier_name〔查无空串〕+ "
+							+ "**end_time 双形态**〔订单完成时间字符串 yyyy-MM-dd HH:mm:ss 或 int 0〕，见 OrdersStatementDetailRow）。"
+							+ "副作用：**无**（只读 statement_details + 名称/订单 lookup）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(statement.detail.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "statement.detail.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 29 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersStatementDetailSuccessEnvelopeDoc.class,
+													OrdersStatementDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "结算明细（行 29 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,"
+															+ "\"merchant_id\":0,\"supplier_id\":0,\"distributor_id\":1,\"statement_id\":1,"
+															+ "\"statement_no\":\"S202311010001\",\"order_id\":202311010001,\"total_fee\":9900,"
+															+ "\"freight_fee\":100,\"intra_city_freight_fee\":0,\"rebate_fee\":50,\"refund_fee\":0,"
+															+ "\"statement_fee\":9750,\"pay_type\":\"wxpayjs\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"num\":2,\"item_fee\":9800,\"commission_fee\":0,\"cost_fee\":0,\"point_fee\":0,"
+															+ "\"refund_num\":0,\"refund_point\":0,\"refund_cost_fee\":0,\"distributor_name\":\"示例店铺\","
+															+ "\"merchant_name\":\"\",\"supplier_name\":\"\",\"end_time\":\"2023-11-01 12:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无明细（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【statement.detail.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "statement_id", required = true,
+			description = "结算单 ID（**原串字符串匹配**，无数值校验；非数字/查无 → 空结果）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；<1 归 1；非法归缺省）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；<1 归缺省；**无上限**）", schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "start_time", required = false,
+			description = "创建时间起（真值且可 parseLong → created > 值；超 int 夹边界；非数字忽略）",
+			schema = @Schema(type = "string"), example = "1698768000")
+	@Parameter(in = ParameterIn.QUERY, name = "end_time", required = false,
+			description = "创建时间止（created < 值；同 start_time 解析）", schema = @Schema(type = "string"), example = "1701360000")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号（真值 → CAST LIKE 模糊匹配，%/_/\\\\ 转义）", schema = @Schema(type = "string"), example = "20231101")
 	@Activated(routeAlias = "statement.detail.get")
 	@GetMapping(value = "/detail/{statement_id}", name = "结算明细", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getDetail(
-			HttpServletRequest request,
-			@PathVariable("statement_id") String statementId,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "start_time", required = false) String startTimeRaw,
-			@RequestParam(value = "end_time", required = false) String endTimeRaw,
-			@RequestParam(value = "order_id", required = false) String orderIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("statement_id") String statementId,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "start_time", required = false) String startTimeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "end_time", required = false) String endTimeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderIdRaw) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?>)) {
