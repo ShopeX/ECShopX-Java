@@ -57,6 +57,18 @@ class OrderPresaleCreatePaymentMountServiceTest {
 	}
 
 	@Test
+	void applyDeductionsWhenPointFeePresentOnFullPresale() {
+		PresaleOrderContext ctx = ctx("full", 500, 0, 0);
+		NormalOrderCreateParams p = params(500, 0, 0, 0, 0, "express");
+		p.getOrderData().put("point_fee", 300);
+
+		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
+
+		verify(nodePaymentService)
+				.applyDeductions(eq(COMPANY_ID), eq(ORDER_ID), eq("full"), eq(0), eq(0), eq(0), eq(300), eq(0), eq(0));
+	}
+
+	@Test
 	void resolveMarketingDiscountExcludesMember() {
 		Map<String, Object> od = new HashMap<>();
 		od.put("coupon_discount", 1000);

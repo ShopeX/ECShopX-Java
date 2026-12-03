@@ -90,6 +90,21 @@ class OrderPresaleNodePaymentServiceTest {
 		assertThat(tailUpdated.getDepositUse()).isEqualTo(100);
 	}
 
+	/** 全款预售：积分在 splitPoints 的 pTail 槽，须写入 full 节点。 */
+	@Test
+	void applyDeductionsFullPresaleWritesPointOnFullNode() {
+		OrderPresalePaymentNode full = node("full", 500);
+		mockNode(full);
+
+		service.applyDeductions(COMPANY_ID, ORDER_ID, "full", 0, 0, 0, 300, 0, 0);
+
+		ArgumentCaptor<OrderPresalePaymentNode> captor = ArgumentCaptor.forClass(OrderPresalePaymentNode.class);
+		verify(nodeMapper).updateById(captor.capture());
+		assertThat(captor.getValue().getPointFee()).isEqualTo(300);
+		assertThat(captor.getValue().getPointUse()).isEqualTo(300);
+		assertThat(captor.getValue().getDepositUse()).isZero();
+	}
+
 	/** 节点缺失时拒绝（防脏数据静默）。 */
 	@Test
 	void applyPayableFailsWhenNodeMissing() {

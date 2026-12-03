@@ -88,9 +88,11 @@ public class OrderPresaleNodePaymentService {
 		} else {
 			OrderPresalePaymentNode fullNode = requireNode(companyId, orderId, "full");
 			int fullAmount = fullNode.getAmount() == null ? 0 : fullNode.getAmount();
-			int balance = PresaleNodeMath.clampBalance(fullAmount, pDepositFee, balanceOnDeposit);
-			fullNode.setPointUse(pDepositFee);
-			fullNode.setPointFee(pDepositFee);
+			// splitPoints(D=0) 将积分全在 pTailFee；全款单节点取 pDeposit+pTail 与预览一致
+			int pointOnFull = pDepositFee + pTailFee;
+			int balance = PresaleNodeMath.clampBalance(fullAmount, pointOnFull, balanceOnDeposit);
+			fullNode.setPointUse(pointOnFull);
+			fullNode.setPointFee(pointOnFull);
 			fullNode.setDepositUse(balance);
 			fullNode.setDepositFee(balance);
 			fullNode.setUpdated(now);
