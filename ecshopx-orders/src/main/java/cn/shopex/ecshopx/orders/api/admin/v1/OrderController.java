@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptSuccessEnve
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliverySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderConfirmCancelService;
@@ -821,15 +824,160 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "发货信息修改",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；"
+							+ "operator_id 宽松读 Operator JWT（缺失/非法 → 0，仅流程日志）。"
+							+ "入参：path orders_delivery_id（trim，公司范围查发货单，查无 → 422「发货单不存在」）+ 双通道 merged=query+body（body 覆盖）。"
+							+ "delivery_corp/delivery_code **两分支均必填**（null/空白 → 422「物流公司编码必填」/「物流公司快递号必填」）。"
+							+ "按订单 receipt_type 分支：**merchant 自配** → self_delivery_status 必填且 ∈ PACKAGED/DELIVERING/DONE/CONFIRMING"
+							+ "（大小写敏感；缺失 → 422「自配送状态必填」，非法 → 「自配送状态无效」）；self_delivery_operator_id 可选"
+							+ "（null/空白 → 0；非数字 → 422「配送员标识无效」；CONFIRMING 取消配送清零配送员与费用；订单费用 0 且配送员 >0 → 计费："
+							+ "员工查无 → 422「选择的配送员不存在，请确认」，结算方式非 order/amount → 「配送员结算方式无效」，amount 方式 total_fee 非数字 → 「订单不存在」）；"
+							+ "UPDATE orders_normal_orders（状态/费用/配送员/DONE 送达时间），≠1 行 → 422「未查询到更新数据」；**返回更新前发货单 17 键**。"
+							+ "**courier 快递** → UPDATE orders_delivery（corp/code/corp_name/updated；corp_name 按 kuaidi100 开关查 company_rel_logistics，查无 → 「其他」），"
+							+ "≠1 行/重读 null → 422「未查询到更新数据」；**返回更新后发货单 17 键**。订单查无 → 422「订单号为{id}的订单不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 17 键发货单视图。"
+							+ "副作用（@Transactional）：UPDATE orders_normal_orders 或 orders_delivery + Redis 读 kuaidiTypeOpenConfig + "
+							+ "流程日志 publish（merchant 按状态文案：已打包/配送中/商品已送达/取消配送；courier「订单发货」）+ @ShopLog 非 GET 操作员日志；无第三方 HTTP。"
+							+ "@Activated(order.delivery.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.delivery.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "发货信息修改请求体（delivery_corp/delivery_code 必填；merchant 自配分支加 self_delivery_status）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersDeliveryUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-courier",
+														summary = "快递分支修改",
+														value = "{\"delivery_corp\":\"SF\",\"delivery_code\":\"SF1234567890\"}"),
+												@ExampleObject(
+														name = "body-merchant",
+														summary = "merchant 自配分支",
+														value =
+																"{\"delivery_corp\":\"SF\",\"delivery_code\":\"SF1234567890\","
+																		+ "\"self_delivery_status\":\"DONE\",\"self_delivery_operator_id\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 17 键发货单视图"
+								+ "（merchant 分支更新前行 / courier 分支更新后行）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：物流公司编码必填 / 物流公司快递号必填 /"
+								+ " 发货单不存在 / 订单号为{id}的订单不存在 / 自配送状态必填 / 自配送状态无效 / 配送员标识无效 /"
+								+ " 选择的配送员不存在，请确认 / 配送员结算方式无效 / 订单不存在 / 未查询到更新数据。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersDeliveryUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersDeliveryUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（data 17 键发货单）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"orders_delivery_id\":1,\"company_id\":1,"
+															+ "\"supplier_id\":0,\"order_id\":202311010001,\"user_id\":1,\"delivery_corp\":\"SF\","
+															+ "\"delivery_corp_name\":\"顺丰\",\"delivery_code\":\"SF1234567890\",\"delivery_time\":1700000000,"
+															+ "\"delivery_corp_source\":\"kuaidi100\",\"receiver_mobile\":\"13800000000\","
+															+ "\"package_type\":\"batch\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"self_delivery_operator_id\":0,\"delivery_remark\":\"已打包\",\"delivery_pics\":\"[]\"}}"),
+									@ExampleObject(
+											name = "fail-corp",
+											summary = "物流公司编码必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"物流公司编码必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "自配送状态无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"自配送状态无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "发货单不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发货单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.delivery.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/流程日志运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "orders_delivery_id", required = true,
+			description = "发货单主键（trim 后公司范围查询；查无 → 嵌入 422「发货单不存在」）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "order.delivery.update")
 	@PutMapping(
 			value = "/delivery/{orders_delivery_id}",
 			name = "发货信息修改",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateDelivery(
-			HttpServletRequest request,
-			@PathVariable("orders_delivery_id") String ordersDeliveryId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("orders_delivery_id") String ordersDeliveryId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String pathOrdersDeliveryId = ordersDeliveryId == null ? "" : ordersDeliveryId.trim();
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
