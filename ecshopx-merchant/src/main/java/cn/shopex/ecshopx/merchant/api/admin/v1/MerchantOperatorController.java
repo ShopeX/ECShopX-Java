@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorResetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorResetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveBodyDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantOperatorSaveSuccessEnvelopeDoc;
@@ -513,10 +515,124 @@ public class MerchantOperatorController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "平台重置商户密码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。**无路由权限校验**。"
+							+ "入参仅 path id（**必填**）：trim 后 parseLong 失败或 ≤0 → **嵌入 422「该账号不存在」**（ResourceException，非真实 400）。无 query/body 入参。"
+							+ "重置（@Transactional，**公司范围** operator_id+company_id）：账号查无 → 422「该账号不存在」；"
+							+ "新密码为随机 6 位数字（100000-999999），BCrypt 后 UPDATE operators.password；UPDATE 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）；**新密码不在响应中返回**。"
+							+ "副作用（3 项）：① 上述 UPDATE；② 异步通知 dispatchJob MERCHANT_RESET_PASSWORD_NOTICE（ASYNC+REDIS，sms 队列；"
+							+ "payload company_id/mobile〔列原值〕/password〔新明文〕），短信在消费侧发送、失败不影响本响应；"
+							+ "③ 操作日志 addLogs（log_type=operator；异常吞掉）。JWT operator_id/merchant_id 非数字 → NumberFormatException → 真实 500。"
+							+ "@Activated(merchant.operator.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.operator.update")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true（新密码经异步短信通知）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（该账号不存在〔path id 非法或公司内查无〕/ 未查询到更新数据〔UPDATE 0 行〕）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantOperatorResetSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantOperatorResetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重置成功（data status=true；新密码不在响应中）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "path id 非法或公司内账号查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该账号不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-update",
+											summary = "UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.operator.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id/operator_id/merchant_id 非数字"
+								+ "（NumberFormatException）、DB/Redis 入队异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+			description = "账号 ID（trim 后 parseLong 且 >0，否则嵌入 422「该账号不存在」；公司范围内查无同文案）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "merchant.operator.update")
 	@PutMapping(value = "/operator/{id}", name = "平台重置商户密码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> resetOperatorAccount(
-			@PathVariable("id") String id, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawJwt = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
