@@ -91,8 +91,11 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersProcessLogSuccessEnvelope
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersQrWriteoffSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersWriteoffSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRemarksUpdateSuccessEnvelopeDoc;
@@ -3917,13 +3920,164 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "自提核销",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.claims：null/company_id 缺失/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 code=401001）；"
+							+ "operator_id 宽松读（Operator JWT 属性缺失/非法 → 0）。"
+							+ "入参：path order_id（trim；空白/非数字/≤0 → 嵌入 422「此订单不存在！」）"
+							+ "+ pickupcode 双通道（**body 非空白值优先于 query**；均空 → null）。"
+							+ "assoc 查无 → 422「此订单不存在！」；提货码开关（Redis pickupcode_status 真值，**order_class=community 强制关**）"
+							+ "开启时 pickupcode 必填（null/空白/\"0\"/数值 0 → 422「提货码必填!」），"
+							+ "提货人手机号缺失 → 422「提货人手机号不存在」，Redis 短信码校验失败 → 422「提货码验证错误」（校验即消费）。"
+							+ "effectiveOrderType 空/supplier_order/membercard → 422「无此类型订单！」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data **双形态异构**："
+							+ "service 族（service/service_groups/groups/service_seckill）→ assoc 行 36 键（OrdersWriteoffServiceAssocData，"
+							+ "coupon/member_discount_desc 恒 []）；normal 族 → 核销后重查 toServiceOrderData 126 键订单视图"
+							+ "（字段与 OrdersConfirmReceiptData 同源；ziti_status/order_status/delivery_status=DONE）。"
+							+ "副作用（@Transactional）：normal 主单/商品行/assoc DONE 族 + left_aftersales_num=Σnum + 自动关闭售后时间"
+							+ "（now+latest_aftersale_time 天）+ 流程日志（提交后异步）+ 微信发货上报/ERP trade 同步；"
+							+ "service 主单/assoc DONE + 子单处理 + 流程日志；**admin 路径不校验 ziti PENDING**"
+							+ "（UPDATE 0 行才拦截「订单状态已变更，无法核销」）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.writeoff.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.writeoff.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "自提核销请求体（pickupcode 开关开启时必填；body 非空白值优先于 query pickupcode）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersWriteoffBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"pickupcode\":\"123456\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 双形态（service assoc 36 键 / normal 订单视图 126 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（此订单不存在！ / 无此类型订单！ /"
+								+ " 提货码必填! / 提货人手机号不存在 / 提货码验证错误 / 订单状态已变更，无法核销）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersWriteoffSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersWriteoffActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-service",
+											summary = "service 族核销（assoc 行 36 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":202311010002,\"authorizer_appid\":\"\","
+															+ "\"wxa_appid\":\"wx1234567890\",\"title\":\"示例服务\",\"total_fee\":9900,\"company_id\":1,"
+															+ "\"shop_id\":0,\"store_name\":\"\",\"user_id\":1,\"promoter_user_id\":null,\"promoter_shop_id\":null,"
+															+ "\"salesman_id\":0,\"source_id\":null,\"monitor_id\":null,\"mobile\":\"13800138000\","
+															+ "\"order_class\":\"groups\",\"order_type\":\"service\",\"order_status\":\"DONE\","
+															+ "\"create_time\":1700000000,\"update_time\":1700003600,\"is_distribution\":false,"
+															+ "\"total_rebate\":0,\"delivery_corp\":null,\"delivery_code\":null,\"member_discount\":0,"
+															+ "\"coupon_discount\":0,\"coupon_discount_desc\":[],\"member_discount_desc\":[],"
+															+ "\"delivery_status\":\"DONE\",\"delivery_time\":1700003600,\"cancel_status\":\"NO_APPLY_CANCEL\","
+															+ "\"end_time\":1700003600,\"fee_type\":\"CNY\",\"fee_rate\":1.0,\"fee_symbol\":\"￥\","
+															+ "\"left_aftersales_num\":1}}"),
+									@ExampleObject(
+											name = "success-normal",
+											summary = "normal 族核销（126 键订单视图，节选示意完整字段见 OrdersConfirmReceiptData）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":202311010001,\"company_id\":1,"
+															+ "\"order_status\":\"DONE\",\"ziti_status\":\"DONE\",\"delivery_status\":\"DONE\"}}"),
+									@ExampleObject(
+											name = "fail-pickup-required",
+											summary = "提货码缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"提货码必填!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pickup-verify",
+											summary = "提货码校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"提货码验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "并发状态变更（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单状态已变更，无法核销\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.writeoff.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 DualJwtSupport.claims null/company_id 缺失/非数字抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+			description = "订单号（trim；空白/非数字/≤0 → 嵌入 422「此订单不存在！」；assoc 查无同文案）",
+			schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "pickupcode", required = false,
+			description = "提货码（开关开启时必填；**body 同名非空白值优先**；null/空白/\"0\"/数值 0 → 嵌入 422「提货码必填!」）",
+			schema = @Schema(type = "string"), example = "123456")
 	@Activated(routeAlias = "order.writeoff.set")
 	@PostMapping(value = "/writeoff/{order_id}", name = "自提核销", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> orderWriteoff(
-			HttpServletRequest request,
-			@PathVariable("order_id") String orderIdPath,
-			@RequestParam(name = "pickupcode", required = false) String pickupcodeParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("order_id") String orderIdPath,
+			@Parameter(hidden = true) @RequestParam(name = "pickupcode", required = false) String pickupcodeParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
 		long orderId = parseWriteoffOrderIdOrNotFound(orderIdPath);
