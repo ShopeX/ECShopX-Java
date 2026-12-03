@@ -45,6 +45,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsEmbedded412Envelope
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminCreateRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminDelayRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminGetRightsInfoService;
@@ -609,9 +611,101 @@ public class RightsController {
 		return ApiResult.ok(rightsAdminTransferRightsListService.transferRightsList(companyId, request));
 	}
 
+	@Operation(
+			summary = "权益核销详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "**方法体不读 JWT company_id（无公司过滤，跨公司日志可读，仅拦截器鉴权）**。"
+							+ "入参仅 query rights_id（可选：**键缺失 → rights_id IS NULL 条件**；纯数字串 → eq；非数字串 → 原串字符串匹配）。GET 不读 body。"
+							+ "查询：rights_operate_logs created DESC，**固定前 100 条**（无分页参数）；total_count 超 int 截断。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 logs（恒 2 键 total_count/list；"
+							+ "行恒 11 键操作日志，与权益延期返回同构，见 OrdersRightsInfoRow）。"
+							+ "副作用：**无**（只读）；GET 不触发 @ShopLog。本方法无 BadRequest/Resource 路径。"
+							+ "@Activated(rights.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "rights.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data.logs 恒 2 键 total_count/list（行 11 键）。"
+								+ "@Activated 失败：HTTP 200 + data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsInfoSuccessEnvelopeDoc.class,
+													OrdersRightsInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "核销详情（logs 2 键，行 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"logs\":{\"total_count\":1,\"list\":[{\"id\":1,"
+															+ "\"rights_id\":1,\"user_id\":1,\"company_id\":1,\"remark\":\"客户申请延期\",\"operator_id\":1,"
+															+ "\"operator\":null,\"original_date\":1700000000,\"delay_date\":1735660800,"
+															+ "\"created\":1700000000,\"updated\":null}]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无日志（total_count=0，list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"logs\":{\"total_count\":0,\"list\":[]}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【rights.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）。"
+								+ "方法体不抛 UnauthorizedException（不读 JWT）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "rights_id", required = false,
+			description = "权益 ID（可选：**键缺失 → 查 rights_id IS NULL 的日志**；纯数字 → 精确；非数字串 → 原串字符串匹配）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "rights.info")
 	@GetMapping(value = "/rights/info", name = "权益核销详情")
-	public ResponseEntity<?> getRightsInfo(HttpServletRequest request) {
+	public ResponseEntity<?> getRightsInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		Object rightsRaw = FlexibleHttpServletParameterMap.toObjectMap(request).get("rights_id");
 		Map<String, Object> logsPayload = rightsAdminGetRightsInfoService.getRightsInfo(rightsRaw);
 		return ResponseEntity.ok(ApiResult.ok(Map.of("logs", logsPayload)));
