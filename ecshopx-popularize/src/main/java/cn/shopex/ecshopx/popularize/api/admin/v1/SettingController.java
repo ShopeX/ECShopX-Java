@@ -29,6 +29,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetBodyDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeConfigSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeSettingSaveService;
 import cn.shopex.ecshopx.popularize.service.PromoterGradeService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -199,10 +203,130 @@ public class SettingController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "设置分销配置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参**仅 @FlexibleBody body**（query 不参与；缺失视为空 Map）。消费 23 键（基线合并写 Redis）："
+							+ "isOpenPopularize（truthy true/1/\"true\"；**缺失即关闭**）；limit_rebate 等 6 键（非 null 才覆盖）；"
+							+ "is_open_wechat（**缺失恒重置 false**）；9 个键存在即覆盖键；qrcode 两键（**缺失恒重置空串**）；"
+							+ "commission_type（money/point 归一；**=point 须积分双开关全开**否则 422）；change_promoter（非空 Map）；"
+							+ "popularize_ratio（**profit 合计 ≤100 / order_money ≤50** 否则 422；两级 ratio 归一 double、name 固定）；recharge（同归一无上限）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（Boolean true）。"
+							+ "副作用：Redis 写 is_open + config JSON（基线合并）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(popularize.config.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "popularize.config.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置分销配置请求体（23 键全可选；缺失键按各自规则保留/重置）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeConfigSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"isOpenPopularize\":true,\"commission_type\":\"money\",\"limit_rebate\":1,"
+																			+ "\"popularize_ratio\":{\"type\":\"profit\",\"profit\":{\"first_level\":{\"ratio\":10},"
+																			+ "\"second_level\":{\"ratio\":5}}}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务失败：data.status_code=422（未打开积分设置不可设置积分返佣 / 分佣比例超限）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeConfigSetSuccessEnvelopeDoc.class,
+													PopularizeConfigSetBizFailEnvelopeDoc.class,
+													PopularizeConfigSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-ratio",
+											summary = "利润分佣超限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"按利润分佣不能总分佣比例不可超过100%\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-point",
+											summary = "积分开关未开（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未打开积分设置不可设置积分返佣\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.config.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化失败 IllegalStateException 也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "popularize.config.set")
 	@PostMapping(value = "/popularize/config", name = "设置分销配置信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setConfig(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		popularizeSettingSaveService.setConfig(companyId, body != null ? body : new LinkedHashMap<>());
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
