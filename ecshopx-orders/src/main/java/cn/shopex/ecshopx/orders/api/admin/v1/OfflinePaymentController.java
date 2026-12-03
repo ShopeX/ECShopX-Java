@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentDoCheckActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentDoCheckBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentDoCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOfflinePaymentExportSuccessDoc;
 import cn.shopex.ecshopx.common.dispatch.NormalOrderPaySuccessDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.OrdersDispatchEventNames;
 import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentDoCheckService;
@@ -303,10 +306,133 @@ public class OfflinePaymentController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出线下转账",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 或 operator_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。"
+							+ "入参双通道：merged=query/form 参数先入 + @FlexibleBody body 后入（**同名键 body 覆盖 query/form**）；"
+							+ "9 个可选过滤键（check_status/order_id/begin_date/end_date/user_mobile/pay_sn/pay_account_no/pay_account_bank/bank_account_name）："
+							+ "check_status 非空白即解析（非数字 → 0）；其余 null/空白/\"0\"/0/false 跳过；日期走 DateExpressionParser（Asia/Shanghai，"
+							+ "日期/日期时间/@epoch/now/today/yesterday/相对偏移，非法忽略）；user_mobile 查 user_id（查无 → 0 精确匹配通常空结果）；"
+							+ "order_id 非数字忽略条件；其余 trim 精确匹配。"
+							+ "**成功为裸 JSON {\"status\":true}（无 ApiResult code/msg/data 信封）**，语义=导出任务已入队。"
+							+ "前置：COUNT=0 → 嵌入 422「导出有误,暂无数据导出」；COUNT>15000 → 嵌入 422「导出有误，最高导出15000条数据」。"
+							+ "副作用：SELECT COUNT offline_payment + 会员手机号 lookup + **异步导出任务入队**"
+							+ "（EXPORT_FILE_JOB_OFFLINE_PAYMENT，ASYNC Redis slow 队列，payload {type,company_id,operator_id,filter}）；"
+							+ "@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.offline_payment.export_data) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.offline_payment.export_data",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "导出线下转账请求体（9 个可选过滤键；同名 query/form 参数等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersOfflinePaymentExportBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"check_status\":1,\"begin_date\":\"2023-11-01\",\"end_date\":\"2023-11-30 23:59:59\","
+																			+ "\"user_mobile\":\"13800000000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"status\":true}**（导出任务入队，无 code/msg 信封）。"
+								+ "失败走 HTTP 200 Dingo 信封 {data:{message,status_code}}：422（导出有误,暂无数据导出 / 导出有误，最高导出15000条数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersOfflinePaymentExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersOfflinePaymentExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务入队（裸 JSON）",
+											value = "{\"status\":true}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "超 15000 条（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误，最高导出15000条数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.offline_payment.export_data】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id/operator_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化 IllegalStateException/Redis 入队异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.offline_payment.export_data")
 	@PostMapping(value = "/export_data", name = "导出线下转账", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportData(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
