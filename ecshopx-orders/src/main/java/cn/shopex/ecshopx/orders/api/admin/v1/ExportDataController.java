@@ -44,6 +44,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportActiv
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFinancialSalesreportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceExportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersNormalExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersNormalExportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportSuccessDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -580,21 +582,148 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出实体订单",
+			operationId = "normal.list.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）。"
+							+ "入参 8 个可选 query：mobile（**11 位 → 手机号匹配**〔count 用固定加密列、list 优先查 user_id〕；"
+							+ "**非 11 位 → 当作 trade_id 匹配**）、shop_id、time_start_begin/time_start_end（**begin 非空才成对生效**，原串入 filter）、"
+							+ "order_id（trim 精确）、status（→ order_status 精确，无别名映射）、"
+							+ "exportStart（页码，缺省/非法/<1 → 1）、exportLimit（每页条数，缺省/非法/≤0 → **不分页全量**）；"
+							+ "offset=(page-1)×limit。固定 order_type=normal。"
+							+ "**成功为裸 JSON {\"data\":{filedir,filename,url}}（非 ApiResult 信封）**——**同步生成 xlsx 并上传**，url 为 1 小时私有下载链接；"
+							+ "**COUNT=0 或生成/上传失败 → {\"data\":{\"filename\":\"\",\"url\":\"\"}}（无 filedir，仍 200，不报错）**。"
+							+ "xlsx 10 列（订单号/标题/下单时间/手机号〔解密〕/订单价格〔元〕/订单状态〔中文〕/发货状态〔中文〕/商品名称/商品金额〔元〕/商品数量），每商品行一行。"
+							+ "副作用：SELECT normal 订单+商品行 + 手机号 lookup + xlsx 生成 + 文件存储上传（**同步，无异步任务**）；GET 不触发 @ShopLog。"
+							+ "@Activated(normal.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "手机号/交易单号（**11 位 → 手机号匹配；非 11 位 → trade_id 匹配**）", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "门店 ID 精确匹配", schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "下单时间起（**非空才与 time_start_end 成对生效**；原串入 filter 由查询层解析）", schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "下单时间止（仅 time_start_begin 非空时生效）", schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号（trim 精确匹配，无 16 位模糊分界）", schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+			description = "订单状态（→ order_status 精确匹配：DONE/NOTPAY/PAYED/CANCEL/WAIT_BUYER_CONFIRM 等，**无别名映射**）",
+			schema = @Schema(type = "string"), example = "PAYED")
+	@Parameter(in = ParameterIn.QUERY, name = "exportStart", required = false,
+			description = "导出页码（缺省/非法/<1 → 1；offset=(page-1)×exportLimit）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "exportLimit", required = false,
+			description = "导出每页条数（缺省/非法/≤0 → **不分页全量导出**）", schema = @Schema(type = "integer"), example = "1000")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"data\":{filedir,filename,url}}**（同步 xlsx，url 1 小时有效）；"
+								+ "COUNT=0/生成失败 → {\"data\":{\"filename\":\"\",\"url\":\"\"}}（仍 200）。"
+								+ "失败走 HTTP 200 Dingo 信封：422（登录验证错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersNormalExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersNormalExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "同步导出成功（3 键）",
+											value =
+													"{\"data\":{\"filedir\":\"export/xlsx/202311011200001.xlsx\",\"filename\":\"202311011200001.xlsx\","
+															+ "\"url\":\"https://cdn.example.com/export/xlsx/202311011200001.xlsx?sign=…\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据/生成失败（2 键空串，仍 200）",
+											value = "{\"data\":{\"filename\":\"\",\"url\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-auth-422",
+											summary = "company_id 非法（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【normal.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "**company_id 非法不走本形态（嵌入 422「登录验证错误」）**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常也走此形态（xlsx 生成/上传异常已捕获降级空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "normal.list.export")
 	@GetMapping(
 			value = "/orders/exportnormaldata",
 			name = "导出实体订单",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> exportOrderNormalData(
-			HttpServletRequest request,
-			@RequestParam(name = "mobile", required = false) String mobile,
-			@RequestParam(name = "shop_id", required = false) String shopId,
-			@RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
-			@RequestParam(name = "time_start_end", required = false) String timeStartEnd,
-			@RequestParam(name = "order_id", required = false) String orderId,
-			@RequestParam(name = "status", required = false) String status,
-			@RequestParam(name = "exportStart", required = false) String exportStart,
-			@RequestParam(name = "exportLimit", required = false) String exportLimit) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(name = "shop_id", required = false) String shopId,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(hidden = true) @RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(hidden = true) @RequestParam(name = "status", required = false) String status,
+			@Parameter(hidden = true) @RequestParam(name = "exportStart", required = false) String exportStart,
+			@Parameter(hidden = true) @RequestParam(name = "exportLimit", required = false) String exportLimit) {
 		long companyId = readCompanyIdFromJwt(request);
 		Map<String, String> body = orderNormalDataExportService.exportOrderNormalData(companyId, request);
 		try {
