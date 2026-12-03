@@ -45,6 +45,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpda
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsActiveArticleUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsAutomationCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.ActiveArticlesService;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import cn.shopex.ecshopx.promotions.service.PromotionActivityCreateService;
@@ -138,10 +142,142 @@ public class ActivityPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "创建自动化营销",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：@FlexibleBody Map **required=true**（空 body → 422「请求体不能为空」）；**query 首个非空白值先取，body 同名键覆盖**；company_id 由 JWT 强制覆盖。"
+							+ "校验链（文案本地化）：title ≤20 码点 → is_forever=true → begin=now/end=5000000000（否则时间必填，秒/毫秒/yyyy-MM-dd，end>now）→ "
+							+ "sms_isopen 归一字符串 → activity_type 5 枚举 → **同类型 valid 活动 ≤1（超出 422「当前营销活动不可再添加」）** → "
+							+ "discount_config 对象且 coupons/goods 至少一档、各 ≤10 → trigger_condition 对象 + 按类型校验（赠送方式/具体日期）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=新建活动行恒 15 键"
+							+ "（begin/end_time yyyy-MM-dd、created/updated yyyy-MM-dd HH:mm:ss **字符串**；status ready/processing/invalid；is_forever=end==5000000000）。"
+							+ "副作用：INSERT promotions_promotion_activity（valid）+ 多语言 title upsert + 回读（失败 422「活动创建后读取失败」）；"
+							+ "**无 @Transactional**；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(promotions.activity.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.activity.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "自动化营销请求体（title/activity_type/discount_config/trigger_condition 必填；query 同名键被 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsAutomationCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-birthday",
+														value = "{\"title\":\"生日关怀\",\"activity_type\":\"member_birthday\","
+																+ "\"begin_time\":\"2026-12-04\",\"end_time\":\"2027-12-04\","
+																+ "\"discount_config\":{\"coupons\":{\"1\":{\"coupon_id\":10}}},"
+																+ "\"trigger_condition\":{\"trigger_time\":\"birthday_day\"},\"sms_isopen\":false}"),
+												@ExampleObject(
+														name = "body-member-day-forever",
+														value = "{\"title\":\"会员日\",\"activity_type\":\"member_day\",\"is_forever\":\"true\","
+																+ "\"discount_config\":{\"goods\":{\"1\":{\"item_id\":101}}},"
+																+ "\"trigger_condition\":{\"trigger_time\":{\"type\":\"every_month\",\"day\":8}}}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=活动行恒 15 键。"
+								+ "业务失败：data.status_code=422（16 条文案族见 BizFail javadoc）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsAutomationCreateSuccessEnvelopeDoc.class,
+													PromotionsAutomationCreateBizFailEnvelopeDoc.class,
+													PromotionsAutomationCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（行恒 15 键，processing 态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"company_id\":1,\"activity_type\":\"member_birthday\"" +
+													",\"title\":\"生日关怀\",\"trigger_condition\":{\"trigger_time\":\"birthday_day\"},\"discount_config\":{\"coupons\":{\"1" +
+													"\":{\"coupon_id\":10}}},\"sms_params\":null,\"sms_isopen\":\"false\",\"activity_status\":\"valid\",\"begin_time\":\"" +
+													"2026-12-04\",\"end_time\":\"2027-12-04\",\"created\":\"2026-12-04 08:00:00\",\"updated\":\"2026-12-04 08:00:00\"," +
+													"\"status\":\"processing\",\"is_forever\":false}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "同类型已有有效活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前营销活动不可再添加\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-trigger",
+											summary = "赠送方式缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择赠送方式\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.activity.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态（无事务）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.activity.create")
 	@PostMapping(value = "/activity/create", name = "创建自动化营销")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createActivity(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
