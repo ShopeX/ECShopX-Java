@@ -27,12 +27,16 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodDefaultActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodDefaultSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodDistributorActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodDistributorSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersStatementPeriodSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetDefaultSettingService;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetDistributorSettingService;
 import cn.shopex.ecshopx.orders.service.admin.StatementPeriodSettingAdminGetSupplierSettingService;
@@ -340,10 +344,140 @@ public class StatementPeriodSettingController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "保存结算周期",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参双通道：merged=query/form + @FlexibleBody body（**body 覆盖**）；5 键："
+							+ "period **必填**（数组/JSON 数组串，恒 2 元素 [周期数>0, 单位 day/week/month 忽略大小写]；"
+							+ "否则嵌入 422「结算周期设置错误」）；id 可选（>0 定向更新，查无 → 422「未查询到更新数据」；"
+							+ "同维度他行冲突 → 422「每个店铺只能配置一个结算周期」/「每个供应商只能配置一个结算周期」）；"
+							+ "distributor_id/supplier_id 宽松 parseLong（null/负 → 0）；merchant_type 空白 → distributor，"
+							+ "**非 distributor 一律按 supplier 维度查重**；distributor_id>0 → 店铺查无 → 422「店铺不存在」"
+							+ "（merchant_id 取店铺行）。Upsert：同维度既有行更新，否则插入。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=保存后行（恒 7 键，同默认周期命中形态；"
+							+ "period 解码失败 → 422「结算周期格式错误」）。"
+							+ "副作用：Upsert statement_period_setting（无 @Transactional）+ 店铺信息 lookup；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(statement.period.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "statement.period.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存结算周期请求体（period 必填；同名 query/form 等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersStatementPeriodSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "distributor",
+														summary = "店铺周期",
+														value = "{\"distributor_id\":1,\"merchant_type\":\"distributor\",\"period\":[15,\"day\"]}"),
+												@ExampleObject(
+														name = "default",
+														summary = "默认周期（distributor_id=0）",
+														value = "{\"distributor_id\":0,\"merchant_type\":\"distributor\",\"period\":[7,\"day\"]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=保存后行（7 键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：结算周期设置错误 / 结算周期格式错误 /"
+								+ " 店铺不存在 / 未查询到更新数据 / 每个店铺只能配置一个结算周期 / 每个供应商只能配置一个结算周期。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersStatementPeriodSaveSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersStatementPeriodSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data 7 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"company_id\":1,\"merchant_id\":0,"
+															+ "\"distributor_id\":1,\"period\":[15,\"day\"],\"supplier_id\":0,\"merchant_type\":\"distributor\"}}"),
+									@ExampleObject(
+											name = "fail-period",
+											summary = "周期结构错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"结算周期设置错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "同维度冲突（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每个店铺只能配置一个结算周期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【statement.period.setting.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "statement.period.setting.set")
 	@PostMapping(value = "/setting", name = "保存结算周期", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> saveSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
