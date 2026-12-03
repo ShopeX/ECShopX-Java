@@ -51,6 +51,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersOrderExportSuccessDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportEmptyShopDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsExportSuccessDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsLogExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsLogExportSuccessDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -915,13 +917,139 @@ public class ExportDataController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "导出权益核销",
+			operationId = "rights.log.list.export",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + 仅 Operator JWT：属性缺失 → UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；"
+							+ "**company_id/operator_id null/非数字 → ResourceException「登录验证错误」→ HTTP 200 嵌入 422**（非 401）。"
+							+ "入参 5 个可选 query + x-datapass-block（query 优先，缺失取 header，原串透传导出任务）："
+							+ "mobile（核销员手机号 → 加密 salesperson_mobile 列）/name（→ attendant 列）/shop_id "
+							+ "**前导数字宽松解析**（0/无前导数字忽略，与权益核销列表一致）；"
+							+ "time_start_begin/time_start_end → **end_time ≥/< 原串**（非空非 \"0\" 才生效；"
+							+ "**非数字 token → 422「导出有误，日期时间参数有误」**）。**无 user_id 过滤**（区别于列表端点）。"
+							+ "**成功为裸 JSON {\"status\":true}（非 ApiResult 信封）**——导出任务已受理；count≤0 → 422「导出有误,暂无数据导出」。"
+							+ "副作用：SELECT count rights_log + **导出执行**（**local profile 同步**；否则 @Async ordersRightsExportExecutor "
+							+ "线程池，任务异常吞掉记日志不影响响应；**非 Redis 队列**）；GET 不触发 @ShopLog。"
+							+ "@Activated(rights.log.list.export) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "核销员手机号（前导数字宽松解析 → 加密 salesperson_mobile 列精确；0/无前导数字忽略）",
+			schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+			description = "核销员标识（前导数字宽松解析 → attendant 列精确；0/无前导数字忽略）",
+			schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "店铺 ID（前导数字宽松解析 → 字符串列精确；0/无前导数字忽略）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "核销时间起（**end_time ≥ 原串**；非空非 \"0\" 才生效；**须数字 Unix 秒，否则 422「导出有误，日期时间参数有误」**）",
+			schema = @Schema(type = "string"), example = "1700000000")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "核销时间止（end_time < 原串；同 begin 数字校验）", schema = @Schema(type = "string"), example = "1735660800")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（query 优先，缺失取同名 header；原串透传导出任务，导出文件按此脱敏）",
+			schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 JSON {\"status\":true}**（导出任务受理，非 ApiResult 信封）。"
+								+ "失败走 HTTP 200 Dingo 信封：422（导出有误,暂无数据导出 / 导出有误，日期时间参数有误 / 登录验证错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsLogExportSuccessDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersRightsLogExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务受理（裸 JSON）",
+											value = "{\"status\":true}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-date",
+											summary = "时间参数非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误，日期时间参数有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-auth-422",
+											summary = "company_id/operator_id 非法（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【rights.log.list.export】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "JWT 属性缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。"
+								+ "**company_id/operator_id 非法不走本形态（嵌入 422「登录验证错误」）**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；序列化 IllegalStateException/local 同步导出异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "rights.log.list.export")
 	@GetMapping(
 			value = "/rights/logExport",
 			name = "导出权益核销",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<String> exportRightConsumeData(HttpServletRequest request) {
+	public ResponseEntity<String> exportRightConsumeData(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		long operatorId = readOperatorIdFromJwt(request);
 		rightsConsumeLogExportService.exportRightConsumeData(companyId, operatorId, request);
