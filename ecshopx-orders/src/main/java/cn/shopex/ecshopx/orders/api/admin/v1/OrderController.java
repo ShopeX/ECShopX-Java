@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistActivatedFailEn
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaolistSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaosetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersFapiaosetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersDeliveryDetailsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
@@ -1763,13 +1766,138 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "设置开票状态",
+			operationId = "order.invoiced.invoiced",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」→ 真实 401 包装信封（code=401001）；company_id 无 ≤0 校验；"
+							+ "operator_type 宽松读取（supplier 分支判定）；operator_id 宽松（缺失/非法 → 0，supplier 会话作 supplier_id）。"
+							+ "入参双通道 **query 优先**：merged=body 先入；query order_id（trim 非空白且非 \"0\"）覆盖 body；"
+							+ "query status（非 null，含空白原值）覆盖 body。请求 2 键均必填："
+							+ "order_id（缺失/null/空白/\"0\" → 422「订单号不能为空」；非数字/关联查无 → 「无效的订单号」）、"
+							+ "status（缺失/null/空白 → 422「状态不能为空」；trim 等于 \"true\"/\"1\" → 已开票 true，**其余任意值静默 → false 不报错**）。"
+							+ "分支：supplier 会话按 company+supplier_id=operator_id+order 查 supplier_order，UPDATE is_invoiced（无行数校验）；"
+							+ "非 supplier：assoc 查无 → 「无效的订单号」；order_type=membercard → 「无此类型订单！」；"
+							+ "订单行缺失/发票载荷 null/空白/\"[]\"/\"{}\" → 「此订单无发票信息」；UPDATE is_invoiced 0 行 → 「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 success（布尔，固定 true）。"
+							+ "副作用：UPDATE supplier_order 或 orders_normal_orders 的 is_invoiced + @ShopLog 非 GET 操作员日志；无异步/第三方。"
+							+ "@Activated(order.invoiced.invoiced) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）；真实 401/403/500。",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "设置开票状态请求体（order_id/status 必填；query 同名键优先覆盖 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoicedBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"order_id\":\"202311010001\",\"status\":\"1\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 success=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：订单号不能为空 / 状态不能为空 /"
+								+ " 无效的订单号 / 此订单无发票信息 / 无此类型订单！ / 未查询到更新数据。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoicedSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersInvoicedActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（data success=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "订单号不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单号不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-noinvoice",
+											summary = "此订单无发票信息（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此订单无发票信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.invoiced.invoiced】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.invoiced.invoiced")
 	@PostMapping(value = "/invoice/invoiced", name = "设置开票状态", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> setInvoiced(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号（query 通道；trim 非空白且非 \"0\" 时**优先于 body.order_id**；业务必填，两通道均无 → 嵌入 422「订单号不能为空」）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderIdParam,
+			@Parameter(in = ParameterIn.QUERY, name = "status", required = false,
+					description = "开票状态（query 通道；非 null 时**优先于 body.status**，含空白原值；业务必填；\"true\"/\"1\" → 已开票，其余值静默 → 未开票）",
+					schema = @Schema(type = "string"), example = "1")
 			@RequestParam(name = "status", required = false) String statusParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyIdFromJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		String operatorType = "";
