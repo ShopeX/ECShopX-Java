@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsDeleteAct
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsListRowDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongcodeInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCompanyLogisticsQinglongcodeInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminCreateService;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminDeleteService;
 import cn.shopex.ecshopx.orders.service.companyrellogistics.CompanyRelLogisticsAdminListService;
@@ -515,9 +517,99 @@ public class CompanyRelLogisticsController {
 		return ApiResult.ok(Map.of("status", true));
 	}
 
+	@Operation(
+			summary = "青龙编码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器 + Operator/POS 双 JWT（DualJwtSupport.requireCompanyId：缺失/company_id≤0 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 {data:{message,code:401001,status_code:401}}；"
+							+ "过滤器/拦截器缺失/非法 → 真实 401 Dingo 信封）。**无显式入参**（company_id 由 JWT 注入）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 qinglong_code（字符串；Redis 未设置 → 空串）。"
+							+ "本方法无 BadRequest/Resource 路径（无 422 形态）。副作用：只读 Redis（key=kdniaoQingLongSetting:sha1(companyId)）。"
+							+ "@Activated(company.logistics.qinglongcode.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "company.logistics.qinglongcode.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 qinglong_code（未设置 → 空串）。"
+								+ "@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCompanyLogisticsQinglongcodeInfoSuccessEnvelopeDoc.class,
+													OrdersCompanyLogisticsQinglongcodeInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "青龙编码查询成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"qinglong_code\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【company.logistics.qinglongcode.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：过滤器/拦截器缺失/非法 Authorization → Dingo 信封 {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 requireCompanyId 抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "company.logistics.qinglongcode.info")
 	@GetMapping(value = "/company/logistics/qinglongcode", name = "青龙编码", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getQinglongcode(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getQinglongcode(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		String code = kdniaoQinglongSettingAdminService.getQinglongcode(companyId);
 		return ApiResult.ok(Map.of("qinglong_code", code));
