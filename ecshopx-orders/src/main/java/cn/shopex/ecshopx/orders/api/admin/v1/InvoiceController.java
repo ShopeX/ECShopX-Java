@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceResendSuccessEnvel
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceRetryFailedSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingSetBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -966,9 +968,163 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "设置开票配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参双通道：merged=query/form 参数先入 + body 后入（CT application/json → JSON body **同名键覆盖 query/form**；其他 CT → form/query 参数 map）。"
+							+ "请求 11 白名单键（10 必填 + freight_name 可选），按序校验，失败文案均带前缀「设置开票配置出错:」："
+							+ "invoice_status（\"1\"/\"0」）、invoice_limit（item/order 忽略大小写）、invoice_method（offline/online）、freight_invoice（\"1\"/\"2\"）、"
+							+ "apply_type/special_invoice/apply_node/invoice_seller_type（均 \"1\"/\"2\"）、invoice_open_term（非负整数归一 long）、"
+							+ "freight_tax_rate（BigDecimal 0..100）；freight_name 允许为空（开票行缺省「运费」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：写 Redis 键 InvoiceSetting:{company_id}（仅存储出现且非 null 的白名单键；JSON 序列化失败 → 422「companys 发票选项设置 JSON 序列化失败」；"
+							+ "Redis 写入失败 → 422「companys 发票选项设置 Redis 写入失败」）；无 DB/异步/第三方；@ShopLog 非 GET 操作员日志（尽力而为）。本方法无 @Activated。",
+			operationId = "order.invoice.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置开票配置请求体（10 键必填 + freight_name 可选；可改经 query/form 传递；JSON body 同名键覆盖 query/form；走 body 时 10 必填键齐全）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersInvoiceSettingSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"invoice_status\":\"1\",\"invoice_limit\":\"order\",\"invoice_method\":\"online\","
+																	+ "\"freight_invoice\":\"1\",\"freight_name\":\"运费\",\"apply_type\":\"1\",\"invoice_open_term\":30,"
+																	+ "\"special_invoice\":\"1\",\"apply_node\":\"1\",\"invoice_seller_type\":\"1\",\"freight_tax_rate\":6}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：设置开票配置出错:是否启用开票功能必填 /"
+								+ " 设置开票配置出错:开票维度必填 / 设置开票配置出错:开票渠道必填 / 设置开票配置出错:运费是否开票必填 /"
+								+ " 设置开票配置出错:开票申请方式必填 / 设置开票配置出错:可开票期限应为正整数 / 设置开票配置出错:专用发票展示必填 /"
+								+ " 设置开票配置出错:申请开票节点必填 / 设置开票配置出错:开票方类型必填 / 设置开票配置出错:运费税率最小为0，最大为100的整数 /"
+								+ " companys 发票选项设置 JSON 序列化失败 / companys 发票选项设置 Redis 写入失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceSettingSetSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-invoice-status",
+											summary = "invoice_status 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"设置开票配置出错:是否启用开票功能必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-open-term",
+											summary = "可开票期限非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"设置开票配置出错:可开票期限应为正整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 写入失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"companys 发票选项设置 Redis 写入失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；未捕获运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_status", required = false,
+				description = "是否启用开票功能（query/form 通道；业务必填 \"1\"/\"0\"；JSON body 同名键优先覆盖）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_limit", required = false,
+				description = "开票维度（query/form 通道；业务必填 item/order 忽略大小写）",
+				schema = @Schema(type = "string"), example = "order"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_method", required = false,
+				description = "开票渠道（query/form 通道；业务必填 offline/online）",
+				schema = @Schema(type = "string"), example = "online"),
+		@Parameter(in = ParameterIn.QUERY, name = "freight_invoice", required = false,
+				description = "运费是否开票（query/form 通道；业务必填 \"1\"/\"2\"）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "freight_name", required = false,
+				description = "运费开票行名称（query/form 通道；可选，允许为空，缺省展示「运费」）",
+				schema = @Schema(type = "string"), example = "运费"),
+		@Parameter(in = ParameterIn.QUERY, name = "apply_type", required = false,
+				description = "开票申请方式（query/form 通道；业务必填 \"1\"/\"2\"）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_open_term", required = false,
+				description = "可开票期限（query/form 通道；业务必填非负整数，天）",
+				schema = @Schema(type = "string"), example = "30"),
+		@Parameter(in = ParameterIn.QUERY, name = "special_invoice", required = false,
+				description = "专用发票展示（query/form 通道；业务必填 \"1\"/\"2\"）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "apply_node", required = false,
+				description = "申请开票节点（query/form 通道；业务必填 \"1\"/\"2\"）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_seller_type", required = false,
+				description = "开票方类型（query/form 通道；业务必填 \"1\"/\"2\"）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "freight_tax_rate", required = false,
+				description = "运费税率（query/form 通道；业务必填 0..100 数值）",
+				schema = @Schema(type = "string"), example = "6")
+	})
 	@PostMapping(value = "/setting", name = "设置开票配置", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> setInvoiceSetting(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> setInvoiceSetting(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
