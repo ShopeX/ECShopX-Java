@@ -41,6 +41,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationI
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsPointupvaluationUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -481,10 +485,135 @@ public class PointupvaluationActivityController {
 		}
 	}
 
+	@Operation(
+			summary = "修改积分升值",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：**activity_id 必填正整数**（缺失 → 422「活动ID必填」；非法 → 422「活动ID无效」）；"
+							+ "其余键与创建一致（title/时间/is_forever/upvaluation/max_up_point/trigger_condition/used_scene/valid_grade）。"
+							+ "**无乐观锁、无状态限制（已结束/永久活动均可改）**；查无/UPDATE 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=重查行恒 13 键（同创建返回；DB 原值不多语言覆盖）。"
+							+ "副作用（@Transactional）：UPDATE 全量业务列 + updated=now + 回读（null → 422「活动创建后读取失败」）+ 多语言 title UPSERT；无异步。PUT 触发 @ShopLog。"
+							+ "@Activated(promotions.pointupvaluation.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.pointupvaluation.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsPointupvaluationUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改倍数为 3、上限 200",
+													value =
+															"{\"activity_id\":1,\"title\":\"双12积分翻倍(改)\",\"begin_time\":\"2026-12-10 00:00:00\",\"end"
+																	+ "_time\":\"2026-12-13 00:00:00\",\"upvaluation\":3,\"max_up_point\":200,\"trigger_conditi"
+																	+ "on\":{\"trigger_time\":{\"type\":\"every_month\",\"day\":8}},\"used_scene\":[\"order\"],"
+																	+ "\"valid_grade\":[\"1\",\"2\"],\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 13 键。"
+								+ "业务/参数失败：data.status_code=422（activity_id 三段文案 + 创建全部校验文案 + 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsPointupvaluationUpdateSuccessEnvelopeDoc.class,
+													PromotionsPointupvaluationUpdateBizFailEnvelopeDoc.class,
+													PromotionsPointupvaluationUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（13 键；upvaluation=3）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"company_id\":1,\"title\""
+																	+ ":\"双12积分翻倍(改)\",\"upvaluation\":3,\"max_up_point\":200,\"begin_time\":1765296000,\"end_t"
+																	+ "ime\":1765555200,\"created\":1764892800,\"updated\":1764896400,\"is_forever\":false,\"tr"
+																	+ "igger_condition\":{\"trigger_time\":{\"type\":\"every_month\",\"day\":8,\"month\":\"\","
+																	+ "\"week\":\"\",\"begin_time\":\"\",\"end_time\":\"\"}},\"valid_grade\":[\"1\",\"2\"],\"us"
+																	+ "ed_scene\":[\"order\"]}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "activity_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无/UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.pointupvaluation.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.pointupvaluation.update")
 	@PutMapping(value = "/update", name = "修改积分升值")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateActivity(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
