@@ -32,6 +32,22 @@ import cn.shopex.ecshopx.promotions.service.RecommendLikeCreateService;
 import cn.shopex.ecshopx.promotions.service.RecommendLikeDeleteService;
 import cn.shopex.ecshopx.promotions.service.RecommendLikeItemsService;
 import cn.shopex.ecshopx.promotions.service.RecommendLikeListService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -57,6 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-猜你喜欢", description = "猜你喜欢列表/商品/添加/编辑/删除（promotions recommendlike）")
 @RestController("promotionsAdminV1RecommendLike")
 @RequestMapping("/api/v1/promotions")
 public class RecommendLikeController {
@@ -83,9 +100,141 @@ public class RecommendLikeController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "猜你喜欢列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 4 query（getParameter 直读）：page（空白回退 1；非整数/＜1 → 422「分页参数错误」）、"
+							+ "pageSize（空白回退 20；非整数 → 同 422；**≤0 → 不加 LIMIT 全量**）、"
+							+ "distributor_id（宽松解析回退 0；**standard 模型且 ≠0 → INNER JOIN 店铺商品**，价格/库存/在售取店铺侧）、"
+							+ "is_can_sale（**键存在且有有效值 → 仅在售**：店铺分支 is_can_sale=1 / 平台分支 approve_status=onsale；否则不过滤）。"
+							+ "多语言 langTag 由 CountryCodeLocaleFilter（country_code query 优先于 Accept-Language）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list；"
+							+ "行=16 SQL 固定列（NULL 补键，pics JSON 解析，type 转字符串）+ 会员价（访客默认等级 member_grade_name/member_price 条件）"
+							+ "+ promotion_activity（标签 2 恒 4 条件键）/activity_price 条件 + cross_border_tax/rate（跨境含税覆写）"
+							+ "+ **动态 {lv_type}_price 键**（VIP 等级定制价/折扣）。**无 ORDER BY**；userId 固定 0。"
+							+ "副作用：无（只读 + 增强 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(recommendlike.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "recommendlike.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（行 16 SQL 键 + 增强键）。"
+								+ "参数失败：data.status_code=422「分页参数错误」。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRecommendLikeListSuccessEnvelopeDoc.class,
+													PromotionsRecommendLikeListBizFailEnvelopeDoc.class,
+													PromotionsRecommendLikeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（含会员价/促销/跨境税/动态 vip_price 键示意）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"distributor_i"
+																	+ "d\":0,\"price\":10000,\"store\":100,\"company_id\":1,\"id\":1,\"sort\":0,\"item_id\":101"
+																	+ ",\"goods_id\":11,\"item_name\":\"口罩\",\"itemName\":\"口罩\",\"brief\":\"一次性口罩\",\"market_p"
+																	+ "rice\":12000,\"nospec\":true,\"type\":\"1\",\"approve_status\":\"onsale\",\"pics\":[\"ht"
+																	+ "tps://cdn.example.com/item.jpg\"],\"member_grade_name\":\"普通会员\",\"member_price\":9500,"
+																	+ "\"promotion_activity\":[{\"promotion_id\":1,\"tag_type\":\"limited_time_sale\",\"activit"
+																	+ "y_price\":9000,\"start_time\":1765296000,\"end_time\":1765555200,\"item_id\":101}],\"act"
+																	+ "ivity_price\":9000,\"cross_border_tax\":0,\"cross_border_tax_rate\":0,\"vip_price\":9200"
+																	+ "}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【recommendlike.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（空白回退 1；非整数/＜1 → 嵌入 422「分页参数错误」）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize",
+			description = "每页条数（空白回退 20；非整数 → 同 422；≤0 → 不加 LIMIT 全量返回）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id",
+			description = "店铺 ID（宽松解析回退 0；standard 模型且 ≠0 → INNER JOIN distribution_distributor_items，价格/库存/在售取店铺侧）",
+			schema = @Schema(type = "string", defaultValue = "0"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "is_can_sale",
+			description = "仅在售过滤（**键存在且有有效值 → true**：店铺分支 d_items.is_can_sale=1 / 平台分支 items.approve_status=onsale；缺失/空值不过滤）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（CountryCodeLocaleFilter：query 优先于 Accept-Language；item_name/brief 非空翻译覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "recommendlike.list")
 	@GetMapping(value = "/recommendlike", name = "猜你喜欢列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRecommendLikeLists(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRecommendLikeLists(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		int page = parseRecommendLikePage(request.getParameter("page"));
