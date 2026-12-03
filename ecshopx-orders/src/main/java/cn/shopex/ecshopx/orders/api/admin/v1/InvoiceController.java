@@ -34,6 +34,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -121,8 +122,129 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "订单发票详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参仅 path id：trim 非空白 + Long.parseLong，空白/非数字/发票查无（id+company_id）→ 嵌入 422「OrdersBundle/Order.invoice_not_found」（i18n 键文案）。无 query/body。"
+							+ "编排：发票行 36 列视图 → 会员 mobile/card_code 覆写 → 发票商品行（invoice_id+company_id，id 升序）→ "
+							+ "order_id 空白/非数字/订单 bundle 构建失败/orderInfo 缺失 → 422「OrdersBundle/Order.order_not_found」→ "
+							+ "行富化 item_id/main_img/item_spec_desc（运费行 shippingFeeLine/shippingFeeLine888 主图换运费图）→ "
+							+ "refundDetail（order_id 空白/\"0\" → []；否则 itemRefundFee/itemsAftersales 按 item_id 聚合，各自空 → []）→ "
+							+ "invoice_status=pending 时重算行 amount/num（original-退款）并覆写顶层 invoice_amount/refund_fee；非 pending 行/顶层退款恒 0 → "
+							+ "invoices 蓝票（query_content）/红票（red_content）各至多 1 条 4 键。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 41 键（36 列 + user_mobile/refundDetail/refund_fee/invoices/invoice_items；"
+							+ "invoice_items 行恒 22 键）。"
+							+ "副作用：无（只读 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。本方法无 @Activated。",
+			operationId = "order.invoice.info.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 41 键发票详情。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：OrdersBundle/Order.invoice_not_found"
+								+ "（id 空白/非数字/发票查无）/ OrdersBundle/Order.order_not_found（order_id 空白/非数字/bundle 失败/orderInfo 缺失）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceDetailSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情命中（data 41 键；pending 未退款路径，行 22 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"invoice_apply_bn\":\"202311010001\",\"user_id\":1,"
+															+ "\"company_id\":1,\"regionauth_id\":0,\"order_id\":\"202311010001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"company_tax_number\":\"91310000MA1FL0000X\","
+															+ "\"company_address\":\"上海市示例路 1 号\",\"company_telephone\":\"021-00000000\","
+															+ "\"bank_name\":\"示例银行上海分行\",\"bank_account\":\"6222000000000000\",\"email\":\"user@example.com\","
+															+ "\"mobile\":\"13800000000\",\"invoice_status\":\"pending\",\"try_times\":0,\"invoice_amount\":9900,"
+															+ "\"invoice_file_url\":null,\"invoice_file_url_red\":null,\"invoice_method\":\"online\",\"invoice_source\":\"user\","
+															+ "\"remark\":null,\"is_oms\":0,\"create_time\":1700000000,\"update_time\":1700000000,"
+															+ "\"invoice_type_code\":\"02\",\"end_time\":null,\"close_aftersales_time\":null,"
+															+ "\"query_content\":null,\"red_content\":null,\"serial_no\":null,\"red_serial_no\":null,\"red_apply_bn\":null,"
+															+ "\"order_shop_id\":\"0\",\"user_card_code\":\"\",\"user_mobile\":\"13800000000\","
+															+ "\"refundDetail\":{\"itemRefundFee\":[],\"itemsAftersales\":[]},\"refund_fee\":0,\"invoices\":[],"
+															+ "\"invoice_items\":[{\"id\":1,\"user_id\":1,\"company_id\":1,\"invoice_id\":1,"
+															+ "\"invoice_apply_bn\":\"202311010001\",\"order_id\":\"202311010001\",\"oid\":\"1\",\"item_name\":\"示例商品\","
+															+ "\"item_bn\":\"BN001\",\"main_img\":\"https://example.com/item.jpg\",\"spec_info\":null,\"item_spec_desc\":\"\","
+															+ "\"num\":1,\"amount\":9900,\"invoice_tax_rate\":\"13%\",\"original_num\":1,\"original_amount\":9900,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,\"item_id\":1,\"refund_fee\":0,\"refund_num\":0}]}}"),
+									@ExampleObject(
+											name = "fail-invoice-notfound",
+											summary = "id 空白/非数字/发票查无（嵌入 422，i18n 键文案）",
+											value = "{\"data\":{\"message\":\"OrdersBundle/Order.invoice_not_found\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-notfound",
+											summary = "订单号空白/非数字/bundle 失败（嵌入 422，i18n 键文案）",
+											value = "{\"data\":{\"message\":\"OrdersBundle/Order.order_not_found\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/info/{id}", name = "订单发票详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getInvoiceDetail(HttpServletRequest request, @PathVariable("id") String id) {
+	public ApiResult<Map<String, Object>> getInvoiceDetail(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "id", required = true,
+					description = "发票行 ID（path 必填；trim 后 Long.parseLong，空白/非数字/查无 → 嵌入 422「OrdersBundle/Order.invoice_not_found」）",
+					schema = @Schema(type = "string"), example = "1")
+			@PathVariable("id") String id) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(orderInvoiceDetailService.getInvoiceDetail(companyId, id));
 	}
