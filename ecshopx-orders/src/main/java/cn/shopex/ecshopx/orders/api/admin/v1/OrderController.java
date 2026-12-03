@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptActivatedF
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsSuccessEnvelopeDoc;
@@ -866,11 +868,135 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "取消订单申请信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；不读取 operator_type/operator_id。"
+							+ "入参：path order_id 必填（trim 非空白，空白 → 嵌入 422「此订单不存在！」；**无数值校验**，SQL 字符串绑定比较 order_id={0}，"
+							+ "非数字通常查无 → 空数组）；query order_type 可选（null/空串/\"0\" → normal；18 类白名单按小写判定：service/bargain/normal_bargain/"
+							+ "normal/supplier_order/service_groups/groups/normal_groups/membercard/normal_seckill/service_seckill/normal_drug/"
+							+ "normal_shopguide/normal_pointsmall/normal_excard/normal_community/normal_shopadmin/normal_employee_purchase，"
+							+ "不在白名单 → 嵌入 422「无此类型订单！」；**查询按原值精确匹配 order_type**，如 NORMAL 过白名单但通常查无 → 空数组）。无 body。"
+							+ "查询 orders_cancel_orders（company_id+order_id+order_type LIMIT 1）：查无 → **data=[] 空数组**；"
+							+ "命中 → data 恒 22 键取消申请视图（cancelRowToFullMap 21 键原生类型：cancel_id/order_id/company_id/supplier_id/shop_id/"
+							+ "user_id/distributor_id/total_fee 数字、fee_rate 浮点；+ freight_fee 取 orders_normal_orders.freight_fee，订单查无/null 归一 0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**。"
+							+ "副作用：无（只读 2 次 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。"
+							+ "@Activated(order.cancel.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.cancel.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；命中取消单 data 恒 22 键取消申请视图；查无 data=[] 空数组。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：此订单不存在！（path 空白）/ 无此类型订单！（order_type 不在白名单）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersCancelInfoSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersCancelInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中取消申请（data 22 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cancel_id\":1001,\"order_id\":202311010001,"
+															+ "\"company_id\":1,\"supplier_id\":0,\"shop_id\":0,\"user_id\":1,\"distributor_id\":0,"
+															+ "\"order_type\":\"normal\",\"total_fee\":90,\"progress\":0,\"cancel_from\":\"shop\","
+															+ "\"cancel_reason\":\"客户现在不想购买\",\"shop_reject_reason\":null,\"refund_status\":\"WAIT_CHECK\","
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,\"fee_type\":\"CNY\",\"fee_rate\":1.0,"
+															+ "\"fee_symbol\":\"￥\",\"point\":0,\"pay_type\":\"wechat\",\"freight_fee\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无取消单（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "path order_id 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此订单不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "order_type 不在白名单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.cancel.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.cancel.info")
 	@GetMapping(value = "/order/{order_id}/cancelinfo", name = "取消订单申请信息")
 	public ApiResult<Object> getOrderCancelInfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.PATH, name = "order_id", required = true,
+					description = "订单号（path 必填；trim 非空白，空白 → 嵌入 422「此订单不存在！」；无数值校验，SQL 字符串绑定比较，非数字通常查无 → data=[]）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@PathVariable("order_id") String orderId,
+			@Parameter(in = ParameterIn.QUERY, name = "order_type", required = false,
+					description = "订单类型（可选；null/空串/\"0\" → normal；18 类白名单按小写判定，不在白名单 → 嵌入 422「无此类型订单！」；"
+							+ "查询按原值精确匹配，大写值过白名单但通常查无 → data=[]）",
+					schema = @Schema(type = "string"), example = "normal")
 			@RequestParam(name = "order_type", required = false) String orderType) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(
