@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeCreateBodyDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeListRowDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateBodyDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantTypeUpdateSuccessEnvelopeDoc;
@@ -469,15 +472,140 @@ public class MerchantSettingController {
 		return merged;
 	}
 
+	@Operation(
+			summary = "商户类型列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**；"
+							+ "company_id 非数字 → NumberFormatException 未捕获 → 真实 500。"
+							+ "**路由权限**（assertMerchantTypeListAllowed）：source=salesperson_workwechat 豁免；check-superadmin-permission=false（缺省）且 operator_type 空/admin 豁免；"
+							+ "其余按角色菜单别名校验，失败 → ForbiddenException「您没有此操作的权限」/staff 无角色「帐号没有绑定角色，请联系管理员添加」（HTTP 200 Dingo 403）。"
+							+ "query 4 键均可选：sort_order_by 仅 asc/desc 生效（sort 方向，恒追加 updated DESC）；is_show_children 缺省 true（仅字面 \"false\" 关闭——"
+							+ "关闭时无子级的行移除 children 键；level==2 的行恒无 children 键）；name 非空 → LIKE %name%（未转义）+ **关联扩展**"
+							+ "（命中顶级带出其子级、命中子级带出其父级，按 ID 集合重查）；country_code 语言优先级 1（多值取首）。"
+							+ "header Accept-Language 语言优先级 2（缺省 zh-CN）；name 经多语言解析（译文非空取译文否则原名）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，**data 直接为树数组**（顶级 parent_id=0；行 12 属性，children 条件自引用键）。"
+							+ "**本端点无 422 业务失败路径**。副作用：无（只读）。"
+							+ "@Activated(merchant.type.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.type.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 为类型树数组（行 12 属性，children 条件键）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入 / 您没有此操作的权限 /"
+								+ " 帐号没有绑定角色，请联系管理员添加）。本端点无 422 业务失败路径。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantTypeListSuccessEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantTypeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "类型树成功（顶级含 children；二级行无 children 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":1,\"company_id\":1,\"name\":\"示例类型\",\"parent_id\":0,"
+															+ "\"path\":\"1\",\"sort\":0,\"level\":1,\"created\":1700000000,\"updated\":1700000000,\"is_show\":1,\"cur_level\":0,"
+															+ "\"children\":[{\"id\":2,\"company_id\":1,\"name\":\"示例子类型\",\"parent_id\":1,\"path\":\"1,2\",\"sort\":1,"
+															+ "\"level\":2,\"created\":1700000000,\"updated\":1700000000,\"is_show\":1,\"cur_level\":1}]}]}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-route",
+											summary = "路由权限不足（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.type.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活/路由权限）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）、"
+								+ "DB/多语言表异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "sort_order_by", required = false,
+			description = "sort 排序方向（可选；仅 asc/desc 生效，其他值忽略；恒追加 updated DESC 次级排序）",
+			schema = @Schema(type = "string", allowableValues = {"asc", "desc"}), example = "asc")
+	@Parameter(in = ParameterIn.QUERY, name = "is_show_children", required = false,
+			description = "是否保留空 children 键（可选；缺省 true；仅字面 \"false\" 关闭——关闭时无子级的行移除 children 键；level==2 的行恒无 children 键）",
+			schema = @Schema(type = "string", defaultValue = "true"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "name", required = false,
+			description = "类型名称筛选（可选；trim 非空 → LIKE %值%〔未转义〕+ 关联扩展：命中顶级带出其子级、命中子级带出其父级；空白忽略）",
+			schema = @Schema(type = "string"), example = "示例类型")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "语言标签（可选；优先级 1，多值取首；trim 非空生效；name 多语言解析用）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@Parameter(in = ParameterIn.HEADER, name = "Accept-Language", required = false,
+			description = "语言标签（可选；优先级 2，country_code 无值时生效；缺省 zh-CN；name 多语言解析用）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "merchant.type.list")
 	@GetMapping(value = "/type/list", name = "商户类型列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getTypeList(
-			HttpServletRequest request,
-			@RequestParam(value = "sort_order_by", required = false) String sortOrderBy,
-			@RequestParam(value = "is_show_children", required = false, defaultValue = "true") String isShowChildrenRaw,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "country_code", required = false) String countryCode,
-			@RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "sort_order_by", required = false) String sortOrderBy,
+			@Parameter(hidden = true) @RequestParam(value = "is_show_children", required = false, defaultValue = "true") String isShowChildrenRaw,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode,
+			@Parameter(hidden = true) @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage) {
 		Map<String, Object> user = requireOperatorUserMap(request);
 		long companyId = toLong(user.get("company_id"));
 		shopOperatorCompanyActivation.assertShopOperatorCompanyActive(companyId);
