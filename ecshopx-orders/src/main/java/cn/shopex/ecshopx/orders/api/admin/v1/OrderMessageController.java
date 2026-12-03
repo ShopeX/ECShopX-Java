@@ -35,6 +35,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageListActivatedFailE
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageNewActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageNewSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMessageUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.service.WorkWechatMessageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -377,10 +380,136 @@ public class OrderMessageController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "更新消息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（OPERATOR_JWT_USER_DATA 属性缺失/非 Map、company_id 或 operator_id 缺失/非数字 → "
+							+ "UnauthorizedException「未登录」，类级 unauthorized=true → 真实 401 包装信封 code=401001，原文案不透出）。"
+							+ "入参双通道：merged=query/form 参数先入 + @FlexibleBody body 后入（**同名键 body 覆盖 query/form**）。"
+							+ "msg_type/distributor_id **必填**（缺失 → 嵌入 422「消息类型必填」/「店铺编号必填」；非数字 → 422「消息类型参数类型错误」/「店铺编号类型错误」）；"
+							+ "order_id/after_sales_bn/is_all_read **至少一个有效值**（null/空白/\"0\"/0/false/空集合无效；全无效 → 422「缺少参数」）。"
+							+ "order_id/after_sales_bn 有效 → content LIKE 定向片段（orderId/afterSalesBn JSON 键匹配，\\\\ % _ 转义；"
+							+ "**同时有效时 after_sales_bn 覆盖 order_id**）；仅 is_all_read 有效 → 整批标记。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 result（固定「更新成功」；0 行匹配也返回成功）。"
+							+ "副作用：UPDATE work_wechat_message SET is_read=1/up_time=当前秒 WHERE msg_type+company_id+operator_id+"
+							+ "distributor_id+is_read=0（+ 可选 content LIKE；无 @Transactional，不校验订单存在性）；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.message.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.message.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新消息请求体（msg_type/distributor_id 必填 + order_id/after_sales_bn/is_all_read 至少一个；可经 query/form 传递，JSON body 同名键覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersMessageUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "by-order",
+														summary = "按订单号标记已读",
+														value = "{\"msg_type\":2,\"distributor_id\":0,\"order_id\":\"202311010001\"}"),
+												@ExampleObject(
+														name = "all-read",
+														summary = "整批标记已读",
+														value = "{\"msg_type\":2,\"distributor_id\":0,\"is_all_read\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 result=「更新成功」。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（消息类型必填 / 消息类型参数类型错误 /"
+								+ " 店铺编号必填 / 店铺编号类型错误 / 缺少参数）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersMessageUpdateSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersMessageUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "标记已读成功（data result）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":\"更新成功\"}}"),
+									@ExampleObject(
+											name = "fail-missing",
+											summary = "三键全无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少参数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-msgtype",
+											summary = "msg_type 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"消息类型参数类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.message.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id/operator_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.message.update")
 	@PostMapping(value = "/update", name = "更新消息", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> updateMsg(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ApiResult<Map<String, Object>> updateMsg(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
