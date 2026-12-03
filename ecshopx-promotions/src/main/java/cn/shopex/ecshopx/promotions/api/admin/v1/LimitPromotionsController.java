@@ -57,6 +57,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateAc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemsUploadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsLimitItemDeleteBodyDoc;
@@ -684,9 +688,126 @@ public class LimitPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "上传限购商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：**multipart/form-data 文件 part file**（无 @RequestPart，控制器 MultipartHttpServletRequest.getFile 手工取；"
+							+ "非 multipart 请求 → file=null → 422「请上传 xlsx 文件」；空文件/扩展名非小写 xlsx 同文案）。"
+							+ "解析首个 Sheet：首行表头跳过；含表头＜2 行 → 422「导入文件无法识别」；＞20001 行 → 422「一次最多导入 20000 行」；"
+							+ "单元格：字符串/布尔/整数（int/long）/小数（double）/日期（ISO LocalDateTime 字符串）/空白 \"\"；ERROR 单元格 → 422 错误码字符串。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count（数据行数）/list（二维数组，空行 []）。"
+							+ "**本端点只解析回显、零落库**（保存走 /limit_items_save）。POST 触发 @ShopLog。"
+							+ "@Activated(promotions.limit_items.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.limit_items.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = PromotionsLimitItemsUploadBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（二维数组）。"
+								+ "业务/参数失败：data.status_code=422（请上传 xlsx 文件 / 导入文件无法识别 / 一次最多导入 20000 行 / ERROR 单元格字符串 / 解析异常 message）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsLimitItemsUploadSuccessEnvelopeDoc.class,
+													PromotionsLimitItemsUploadBizFailEnvelopeDoc.class,
+													PromotionsLimitItemsUploadActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "解析成功（表头已跳过；2 数据行）",
+													value =
+															"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":[[\"S001\",\"BN10"
+																	+ "01\",2],[\"S002\",\"BN1002\",5]]}}"),
+									@ExampleObject(
+											name = "fail-no-file",
+											summary = "file 缺失/空/非 xlsx（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请上传 xlsx 文件\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unrecognizable",
+											summary = "仅表头无数据行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导入文件无法识别\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max-rows",
+											summary = "超 20000 数据行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"一次最多导入 20000 行\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.limit_items.upload】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.limit_items.upload")
 	@PostMapping(value = "/limit_items/upload", name = "上传限购商品", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> uploadLimitItems(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> uploadLimitItems(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		MultipartFile file = extractOptionalMultipartFile(request, "file");
 		Map<String, Object> data = limitSaleItemUploadService.uploadLimitItems(file);
 		return ResponseEntity.ok(ApiResult.ok(data));
