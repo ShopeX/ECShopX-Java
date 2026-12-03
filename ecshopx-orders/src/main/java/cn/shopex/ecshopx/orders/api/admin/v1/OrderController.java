@@ -75,6 +75,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceNumberSuccessEnvel
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoicedSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersMarkdownConfirmActivatedFailEnvelopeDoc;
@@ -244,10 +246,249 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "订单列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport（Operator/POS 双 JWT，POS 优先）：company_id 缺失/非法或 claims 空 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001）。"
+							+ "入参仅 query/form（GET 不读 body）。**分派**：order_type 缺省 → association 表（17 键行）；"
+							+ "normal（可配 order_class：groups/seckill/drug/shopguide/pointsmall/excard/community/shopadmin/employee_purchase/bargain；"
+							+ "order_class=crossborder → type=1）/membercard → normal 族行；service（order_class=groups/seckill）/groups → service 行；"
+							+ "supplier_order → supplier 行；bargain → normal_bargain；**未知组合 → 嵌入 422「无此类型订单！」**。"
+							+ "order_class=point/deposit → 改写 pay_type 过滤（不改分派）。"
+							+ "分页 page/pageSize 宽松 parseInt（非法归缺省 1/20，<1 归 1）；order_by=asc 且 order_type 非空 → create_time ASC，否则 DESC。"
+							+ "过滤（AdminOrderListFilterBuilder）：order_id **<16 位模糊 LIKE，≥16 位精确**；order_status 别名"
+							+ "（ordercancel/refundprocess/refundsuccess/notship/cancelapply/ziti/shipping/payed_partial/finish/reviewpass/"
+							+ "done_noinvoice/done_invoice，其余大写直配）；main_status 有效时**重置 order_status 相关过滤**再套用同别名；"
+							+ "时间 4 键日期自动补 00:00:00/23:59:59；salesman_mobile 查无 → salesman_id=-1；supplier_name 查无 → order_id=0（空结果）；"
+							+ "salespersonname → 导购名查 user_id 集合（normal 族 salesman_id|in / association promoter_user_id）；"
+							+ "JWT 范围：merchant → merchant_id、supplier → supplier_id、非 admin 且 normal/service/缺省 → shop_ids 兜底 shop_id|in、"
+							+ "distributor → distributor_id 兜底；order_class_exclude 仅 order_type=normal 生效（逗号分隔 notin）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 4 键 list（四形态行，见 OrdersListSuccessEnvelope）/"
+							+ "pager{count,page_no,page_size}/filter（生效条件回显，键名运行时决定）/datapass_block。"
+							+ "行富化：normal 族 decorate（items/trade snake 50 键/cancelData/dada/app_info/处方问诊/店铺标签等）+ user_delete；"
+							+ "post（order_type 非空）salesman_info 33 键/distributor_info/username/source_name/item_holder/supplier_name；"
+							+ "app_info.buttons 首位恒插「备注」按钮。**DataPass 遮罩**（datapass_block≠0）：receiver_name/mobile/receiver_mobile/"
+							+ "receiver_address/username/导购 name/mobile 脱敏、operator_desc 分段脱敏、buttons 剔除 contact、行加 data_masking=true。"
+							+ "副作用：**无**（只读多表 SELECT + lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.list.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键 list/pager/filter/datapass_block。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：422（无此类型订单！）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersListSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-normal",
+											summary = "normal 族（行展示代表键，全量见 OrdersListNormalRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"order_id\":\"202311010001\",\"company_id\":1,"
+															+ "\"user_id\":1,\"order_type\":\"normal\",\"order_class\":\"normal\",\"order_status\":\"PAYED\","
+															+ "\"total_fee\":\"90\",\"create_time\":1700000000,\"items\":[],\"trade\":{},"
+															+ "\"cancelData\":{},\"can_apply_cancel\":0,\"can_apply_aftersales\":1,\"dada\":{},"
+															+ "\"prescription_data\":[],\"diagnosis_data\":[],\"user_delete\":false,"
+															+ "\"salesman_info\":[],\"distributor_info\":{\"name\":\"平台自营\"},\"distributor_name\":\"平台自营\","
+															+ "\"app_info\":{\"buttons\":[{\"type\":\"remark\",\"name\":\"备注\"}]}}],"
+															+ "\"pager\":{\"count\":1,\"page_no\":1,\"page_size\":20},"
+															+ "\"filter\":{\"company_id\":1,\"order_type\":\"normal\"},\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "success-association",
+											summary = "order_type 缺省（association 17 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"order_id\":\"202311010001\",\"company_id\":1,"
+															+ "\"title\":\"示例商品\",\"user_id\":1,\"mobile\":\"13800000000\",\"order_type\":\"normal\","
+															+ "\"order_class\":\"normal\",\"order_status\":\"PAYED\",\"shop_id\":0,\"distributor_id\":0,"
+															+ "\"source_id\":0,\"monitor_id\":0,\"promoter_user_id\":0,\"total_fee\":90,"
+															+ "\"create_time\":1700000000,\"salesman_id\":0,\"items\":[]}],"
+															+ "\"pager\":{\"count\":1,\"page_no\":1,\"page_size\":20},\"filter\":{\"company_id\":1},\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "未知订单类型（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 claims/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+			description = "页码（缺省 1；宽松 parseInt，非法归缺省；<1 归 1）", schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+			description = "每页条数（缺省 20；宽松 parseInt；<1 归 1）", schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "order_type", required = false,
+			description = "订单类型分派（缺省 → association 表；normal/service/supplier_order/membercard/bargain/groups；未知 → 422「无此类型订单！」）",
+			schema = @Schema(type = "string"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "order_class", required = false,
+			description = "订单种类（normal 下：groups/seckill/drug/shopguide/pointsmall/excard/community/shopadmin/employee_purchase/bargain/crossborder〔→type=1〕；"
+					+ "service 下：groups/seckill；point/deposit → 改写 pay_type 过滤）",
+			schema = @Schema(type = "string"), example = "groups")
+	@Parameter(in = ParameterIn.QUERY, name = "order_by", required = false,
+			description = "排序（asc → create_time 升序，仅 order_type 非空生效；其余降序）", schema = @Schema(type = "string"), example = "desc")
+	@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+			description = "订单号（**<16 位模糊 LIKE，≥16 位精确匹配**）", schema = @Schema(type = "string"), example = "202311010001")
+	@Parameter(in = ParameterIn.QUERY, name = "order_status", required = false,
+			description = "订单状态（别名 ordercancel/refundprocess/refundsuccess/notship/cancelapply/ziti/shipping/payed_partial/finish/reviewpass/"
+					+ "done_noinvoice/done_invoice；其余值大写直配；空白/\"0\" 忽略）",
+			schema = @Schema(type = "string"), example = "notship")
+	@Parameter(in = ParameterIn.QUERY, name = "main_status", required = false,
+			description = "主状态（有效时**重置 order_status 相关过滤**后套用同别名映射）", schema = @Schema(type = "string"), example = "notpay")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_begin", required = false,
+			description = "下单时间起（日期自动补 00:00:00；支持日期时间/@epoch/相对表达式；非法忽略）", schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start_end", required = false,
+			description = "下单时间止（日期自动补 23:59:59）", schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "delivery_time_begin", required = false,
+			description = "发货时间起（同下单时间解析）", schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "delivery_time_end", required = false,
+			description = "发货时间止（日期补 23:59:59）", schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "pay_type", required = false,
+			description = "支付方式精确匹配（order_class=point/deposit 时被覆写）", schema = @Schema(type = "string"), example = "wxpayjs")
+	@Parameter(in = ParameterIn.QUERY, name = "purchase_mode", required = false,
+			description = "企业购购买方式（cash/prepaid_point；EXISTS 关联过滤）", schema = @Schema(type = "string"), example = "cash")
+	@Parameter(in = ParameterIn.QUERY, name = "receiver_name", required = false,
+			description = "收货人姓名精确匹配", schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "receiver_mobile", required = false,
+			description = "收货人手机号精确匹配", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "invoice_status", required = false,
+			description = "开票状态：DONE/PENDING/PARTAIL", schema = @Schema(type = "string"), example = "PENDING")
+	@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+			description = "下单手机号精确匹配", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "user_id", required = false,
+			description = "用户 ID 精确匹配", schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "source_id", required = false,
+			description = "来源 ID 精确匹配", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "monitor_id", required = false,
+			description = "监控页面 ID 精确匹配", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "act_id", required = false,
+			description = "营销活动 ID 精确匹配", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "enterprise_id", required = false,
+			description = "企业 ID（入 filter 回显；normal 查询未见消费点）", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "source_from", required = false,
+			description = "来源端（入 filter 回显；pc/h5/wxapp/aliapp/unknow/dianwu）", schema = @Schema(type = "string"), example = "wxapp")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_identity", required = false,
+			description = "推广员身份（入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_mobile", required = false,
+			description = "推广员手机号（入 filter 回显）", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "receipt_type", required = false,
+			description = "收货方式：logistics/ziti/dada/merchant（order_status 别名可覆写）", schema = @Schema(type = "string"), example = "logistics")
+	@Parameter(in = ParameterIn.QUERY, name = "self_delivery_status", required = false,
+			description = "自配送状态：CONFIRMING/RECEIVEORDER/PACKAGED/DELIVERING/DONE/NOTMERCHANT", schema = @Schema(type = "string"), example = "PACKAGED")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_type", required = false,
+			description = "店铺类型（入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "order_class_exclude", required = false,
+			description = "排除订单种类（逗号分隔 notin；**仅 order_type=normal 生效**）", schema = @Schema(type = "string"), example = "pointsmall,excard")
+	@Parameter(in = ParameterIn.QUERY, name = "is_invoiced", required = false,
+			description = "是否已开票（非 0 → true）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "is_online_order", required = false,
+			description = "是否线上订单（仅 \"0\"/\"1\" 生效）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "shop_id", required = false,
+			description = "门店 ID 精确匹配（优先于 JWT shop_ids 兜底）", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+			description = "店铺 ID 精确匹配（association 路径映射到 shop_id 列；优先于 JWT distributor 兜底）", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "subdistrict_parent_id", required = false,
+			description = "街道 ID（入 filter 回显）", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "subdistrict_id", required = false,
+			description = "社区 ID（入 filter 回显）", schema = @Schema(type = "integer", format = "int64"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "delivery_staff_id", required = false,
+			description = "自配送员 ID（→ self_delivery_operator_id 精确匹配）", schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "item_name", required = false,
+			description = "商品名（EXISTS 订单商品行 LIKE 模糊）", schema = @Schema(type = "string"), example = "示例商品")
+	@Parameter(in = ParameterIn.QUERY, name = "title", required = false,
+			description = "订单标题 LIKE 模糊", schema = @Schema(type = "string"), example = "示例")
+	@Parameter(in = ParameterIn.QUERY, name = "order_holder", required = false,
+			description = "订单归属（逗号分隔 in：self/distributor/supplier/self_supplier）", schema = @Schema(type = "string"), example = "self,distributor")
+	@Parameter(in = ParameterIn.QUERY, name = "salesman_mobile", required = false,
+			description = "导购手机号（查 salesman_id；**查无 → -1 → 空结果**）", schema = @Schema(type = "string"), example = "13800000000")
+	@Parameter(in = ParameterIn.QUERY, name = "salespersonname", required = false,
+			description = "导购姓名（查明文名 → user_id 集合；normal 族 salesman_id|in / association promoter_user_id；查无忽略）", schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "supplier_name", required = false,
+			description = "供应商名（模糊查 operator_id 集合 EXISTS 过滤；**查无 → order_id=0 → 空结果**）", schema = @Schema(type = "string"), example = "示例供应商")
+	@Parameter(in = ParameterIn.QUERY, name = "is_prescription_order", required = false,
+			description = "处方单过滤（仅 \"0\"/\"1\" 生效；EXISTS orders_prescription；启用后接受 user_family_* 5 键）", schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "user_family_name", required = false,
+			description = "用药人姓名（仅 is_prescription_order 有效时入 filter；LIKE）", schema = @Schema(type = "string"), example = "张三")
+	@Parameter(in = ParameterIn.QUERY, name = "user_family_id_card", required = false,
+			description = "用药人身份证号（仅处方过滤时入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "user_family_phone", required = false,
+			description = "用药人手机号（仅处方过滤时入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "user_family_gender", required = false,
+			description = "用药人性别（仅处方过滤时入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "user_family_age", required = false,
+			description = "用药人年龄（仅处方过滤时入 filter 回显）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "x-datapass-block", required = false,
+			description = "DataPass 遮罩开关（真值 → 收货人/手机号/用户名/导购信息脱敏 + data_masking=true + buttons 剔除 contact；非数字真值 → 1）",
+			schema = @Schema(type = "string"), example = "1")
 	@DataPass
 	@Activated(routeAlias = "order.list.get")
 	@GetMapping(value = "/orders", name = "订单列表")
-	public ApiResult<Map<String, Object>> getOrderList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getOrderList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = DualJwtSupport.requireCompanyId(request);
 		Map<String, Object> jwt = DualJwtSupport.claims(request);
 		if (jwt == null || jwt.isEmpty()) {
