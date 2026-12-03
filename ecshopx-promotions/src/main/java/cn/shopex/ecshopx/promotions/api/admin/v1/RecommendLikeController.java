@@ -43,6 +43,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCrea
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsRecommendLikeUpdateSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -252,10 +255,123 @@ public class RecommendLikeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "编辑猜你喜欢",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：id/item_id/sort 全可选宽松解析。"
+							+ "**id null/非法 → WHERE id IS NULL 恒查无 → 新建行（upsert 壳）**；查有 → 仅覆盖非 0 的 item_id/sort"
+							+ "（distributor_id 不参与编辑）。**本端点无业务 422**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 5 键 id/company_id/distributor_id/item_id/sort（DB 实体值）。"
+							+ "副作用：查有 UPDATE / 查无 INSERT promotions_recommend_like_items；无 @Transactional、无异步任务。PUT 触发 @ShopLog。"
+							+ "@Activated(recommendlike.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "recommendlike.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsRecommendLikeUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改记录 1 的排序为 2",
+															value = "{\"id\":1,\"sort\":2}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键（DB 实体值）。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsRecommendLikeUpdateSuccessEnvelopeDoc.class,
+													PromotionsRecommendLikeUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功（5 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"distributor_id\":0,"
+															+ "\"item_id\":101,\"sort\":2}}"),
+									@ExampleObject(
+											name = "success-insert",
+											summary = "id 缺失 → 新建行（sort=0 不落库为 null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"company_id\":1,\"distributor_id\":null,"
+															+ "\"item_id\":102,\"sort\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【recommendlike.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（含 INSERT 生成 ID 缺失的 NPE）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "recommendlike.update")
 	@PutMapping(value = "/recommendlike", name = "编辑猜你喜欢")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateRecommendLike(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		Map<String, Object> result = recommendLikeCreateService.updateRecommendLike(companyId, merged);
