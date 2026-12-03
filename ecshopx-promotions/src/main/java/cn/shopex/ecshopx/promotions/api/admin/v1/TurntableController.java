@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableDownSuccessEnvelopeDoc;
@@ -219,10 +222,126 @@ public class TurntableController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "大转盘详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参：id query **必填正整数**（缺失/空白/0/≤0 → 422「错误，活动id必传」；非数字 → 422「活动ID格式错误」）；"
+							+ "country_code（经 mergeInput 读取，决定多语言 langTag 覆盖 activity_name/intro）。"
+							+ "查无 → 422「错误，id为：{id} 的活动不存在」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 15 键：prize_data DB JSON → 奖项数组"
+							+ "（coupon/coupons 富化 prize_detail=卡券模板行/券包行，查无 []）；activity_template_config DB JSON → 对象 + "
+							+ "**gameType=activity_type、gameConfig.prizes=奖项数组注入**；两 JSON 非法分别 422「奖项数据格式错误」/「活动模板配置格式错误」；"
+							+ "config_version null → 1（乐观锁）。"
+							+ "副作用：无（只读 + 卡券/券包 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(promotions.turntable.detail.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.detail.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 15 键（奖项/模板富化）。"
+								+ "业务失败：data.status_code=422（id 必填/格式/查无/奖项数据格式错误/活动模板配置格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableDetailSuccessEnvelopeDoc.class,
+													PromotionsTurntableDetailBizFailEnvelopeDoc.class,
+													PromotionsTurntableDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（15 键；coupon 奖项查无 prize_detail=[]；卡券行全量键见 DiscountCardListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"begin_time\":1765296000,\"end_time\":1765555" +
+													"200,\"cost_value\":10,\"activity_type\":\"wheel\",\"activity_name\":\"双12大转盘\",\"activity_template_config\":{\"ga" +
+													"meType\":\"wheel\",\"gameConfig\":{\"prizes\":[{\"prize_id\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\",\"sort\":1,\"nam" +
+													"e\":\"满100减10券\",\"type\":\"coupon\",\"value\":\"10\",\"probability\":10,\"prize_type\":\"coupon\",\"prize_probability" +
+													"\":10,\"prize_value\":\"10\",\"prize_detail\":[]}]}},\"prize_data\":[{\"prize_id\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b" +
+													"4c5d6\",\"sort\":1,\"name\":\"满100减10券\",\"type\":\"coupon\",\"value\":\"10\",\"probability\":10,\"prize_type\":\"coupon" +
+													"\",\"prize_probability\":10,\"prize_value\":\"10\",\"prize_detail\":[]}],\"intro\":null,\"config_version\":1,\"cre" +
+													"ated\":1764806400,\"updated\":1764806400,\"limit_total\":0,\"limit_day\":0}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动查无（嵌入 422，id 回填）",
+											value = "{\"data\":{\"message\":\"错误，id为：1 的活动不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.detail.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 查询异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "id", required = true,
+			description = "大转盘活动 ID（**必填正整数**；缺失/空白/0/≤0 → 嵌入 422「错误，活动id必传」；非数字 → 422「活动ID格式错误」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code", required = false,
+			description = "国家码（决定多语言 langTag，非空覆盖 activity_name/intro；缺省请求语言）",
+			schema = @Schema(type = "string"), example = "CN")
 	@Activated(routeAlias = "promotions.turntable.detail.get")
 	@GetMapping(value = "/getturntable", name = "大转盘详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLuckyDrawDetail(
-			HttpServletRequest request, @RequestParam(value = "id", required = false) String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String id) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		String langTag = resolveLangTag(request, mergeInput(request, Map.of()));
 		Map<String, Object> data = turntableConfigService.getLuckyDrawDetail(companyId, id, langTag);
