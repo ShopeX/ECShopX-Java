@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptActivatedF
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBusinessReceiptSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmGoodsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptBodyDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersConfirmReceiptSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.AdminCancelDeliveryStaffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderCancelService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderConfirmCancelService;
@@ -777,12 +780,177 @@ public class OrderController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "确认送达",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ DualJwtSupport.claims（Operator/POS 双 JWT，POS 优先）：claims 缺失/company_id null/非数字 → UnauthorizedException「未登录」，"
+							+ "方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验；"
+							+ "operator_id 宽松读 Operator JWT（缺失/非法 → 0，仅用于提交后流程日志）。"
+							+ "入参 order_id 双通道：**query 优先**（trim 非空白且非 \"0\"），否则 body.order_id（字符串化 trim，非空白且非 \"0\"）；"
+							+ "两通道均无效 → 422「参数有误！订单号不存在！」；非数字 → 422「订单号为{orderId}的订单不存在」。"
+							+ "校验链：assoc 查无 → 422 同文案；order_type≠normal → 422「实体类订单才能取消订单！」；"
+							+ "无 merchant 自配且 DONE 行 → 422「操作失败！该订单不属于商家自配或未发货！」；order_status≠WAIT_BUYER_CONFIRM → 422「没有需要完成的订单!」；"
+							+ "delivery_status∉{DONE,PARTAIL} → 422「未发货订单不可确认收货」；cancel_status∉{FAILS,NO_APPLY_CANCEL} → 422「已取消订单不能确认收货!」；"
+							+ "items 售后中（WAIT_SELLER_AGREE/WAIT_BUYER_RETURN_GOODS/WAIT_SELLER_CONFIRM_GOODS）→ 422「售后中的订单不能确认收货!」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 126 键订单视图"
+							+ "（order_id 覆写字符串/company_id 覆写 JWT 值；order_status=DONE、end_time/order_auto_close_aftersales_time 本次写入；"
+							+ "discount_info 为存储 JSON 透传，证实键 type/info/rule/discount_fee）。"
+							+ "副作用：事务内 UPDATE orders_normal_orders（WAIT_BUYER_CONFIRM→DONE，0 行 → 422「没有需要完成的订单!」）/order_associations/"
+							+ "条件 supplier_order/条件 items 售后关闭时间；提交后供应商同步 + 流程日志 publish（订单完成）+ 条件银商分账（chinaums 且 distributor>0）"
+							+ "+ 条件赠积分（bonus_points>0 且 user_id>0）+ 分销佣金结算 + 分账计划关闭时间写入；@ShopLog 非 GET 操作员日志（尽力而为）。"
+							+ "@Activated(order.confirmReceipt) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.confirmReceipt",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "确认送达请求体（body 通道；query order_id 非空白且非 \"0\" 时优先，body 可省；走 body 时 order_id 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersConfirmReceiptBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"order_id\":\"202311010001\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 126 键订单视图（order_status=DONE）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422}}）：参数有误！订单号不存在！ / 订单号为{orderId}的订单不存在 /"
+								+ " 实体类订单才能取消订单！ / 操作失败！该订单不属于商家自配或未发货！ / 没有需要完成的订单! / 未发货订单不可确认收货 /"
+								+ " 已取消订单不能确认收货! / 售后中的订单不能确认收货!。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersConfirmReceiptSuccessEnvelopeDoc.class,
+													CompanysBizFailEnvelopeDoc.class,
+													OrdersConfirmReceiptActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "确认送达成功（data 126 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202311010001\",\"title\":\"示例商品\","
+															+ "\"company_id\":1,\"user_id\":1,\"act_id\":0,\"mobile\":\"13800000000\",\"commission_fee\":0,"
+															+ "\"freight_fee\":0,\"freight_point\":0,\"freight_point_fee\":0,\"freight_type\":\"cash\","
+															+ "\"item_fee\":\"100\",\"item_point\":0,\"cost_fee\":0,\"total_fee\":\"90\",\"market_fee\":\"100\","
+															+ "\"step_paid_fee\":0,\"total_rebate\":0,\"distributor_id\":0,\"order_holder\":\"self\","
+															+ "\"receipt_type\":\"merchant\",\"ziti_code\":0,\"shop_id\":0,\"ziti_status\":\"NOTZITI\","
+															+ "\"order_status\":\"DONE\",\"order_source\":\"member\",\"order_type\":\"normal\",\"order_class\":\"normal\","
+															+ "\"auto_cancel_time\":\"0\",\"auto_cancel_seconds\":-1700000000,\"auto_finish_time\":null,"
+															+ "\"is_distribution\":false,\"source_id\":null,\"monitor_id\":null,\"salesman_id\":0,"
+															+ "\"pos_store_account_id\":0,\"delivery_corp\":null,\"delivery_corp_source\":null,\"delivery_code\":null,"
+															+ "\"delivery_img\":null,\"delivery_status\":\"DONE\",\"cancel_status\":\"NO_APPLY_CANCEL\","
+															+ "\"delivery_time\":1700000000,\"end_time\":1700000000,\"end_date\":\"2023-11-14 22:13:20\","
+															+ "\"receiver_name\":\"张三\",\"receiver_mobile\":\"13800000000\",\"receiver_zip\":null,"
+															+ "\"receiver_state\":\"上海市\",\"receiver_city\":\"上海市\",\"receiver_district\":\"浦东新区\","
+															+ "\"receiver_address\":\"示例路 1 号\",\"member_discount\":0,\"coupon_discount\":10,\"discount_fee\":10,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000000,\"fee_type\":\"CNY\",\"fee_rate\":1.0,"
+															+ "\"fee_symbol\":\"￥\",\"cny_fee\":90,\"point\":0,\"pay_type\":\"wechat\",\"pay_channel\":null,"
+															+ "\"remark\":null,\"distributor_remark\":\"\",\"third_params\":null,\"invoice\":null,\"send_point\":0,"
+															+ "\"is_rate\":false,\"is_invoiced\":false,\"invoice_number\":null,\"audit_status\":\"processing\","
+															+ "\"audit_msg\":\"正在审核订单\",\"point_fee\":0,\"point_use\":0,\"uppoint_use\":0,\"point_up_use\":0,"
+															+ "\"pay_status\":\"PAYED\",\"get_points\":0,\"bonus_points\":0,\"get_point_type\":0,\"pack\":null,"
+															+ "\"is_shopscreen\":false,\"is_logistics\":false,\"is_profitsharing\":1,\"profitsharing_status\":1,"
+															+ "\"order_auto_close_aftersales_time\":1700604800,\"profitsharing_rate\":null,\"bind_auth_code\":null,"
+															+ "\"extra_points\":0,\"sale_salesman_distributor_id\":0,\"bind_salesman_id\":0,"
+															+ "\"bind_salesman_distributor_id\":0,\"chat_id\":null,\"is_consumption\":0,\"app_pay_type\":\"07\","
+															+ "\"app_pay_type_desc\":\"{}\",\"merchant_id\":0,\"subdistrict_parent_id\":0,\"subdistrict_id\":0,"
+															+ "\"building_number\":\"\",\"house_number\":\"\",\"operator_id\":0,\"left_aftersales_num\":0,"
+															+ "\"source_from\":\"wxapp\",\"self_delivery_status\":\"DONE\",\"self_delivery_operator_id\":0,"
+															+ "\"self_delivery_fee\":0,\"self_delivery_time\":0,\"supplier_id\":0,\"self_delivery_end_time\":null,"
+															+ "\"offline_payment_status\":-1,\"prescription_status\":0,\"invoice_status\":\"PENDING\","
+															+ "\"dm_point_preid\":null,\"type\":0,\"taxable_fee\":0,\"identity_id\":null,\"identity_name\":null,"
+															+ "\"total_tax\":0,\"coupon_discount_desc\":\"\",\"member_discount_desc\":\"\",\"is_online_order\":\"1\","
+															+ "\"original_order_id\":null,\"discount_info\":[{\"type\":\"coupon_discount\",\"info\":\"满减\","
+															+ "\"rule\":\"满减\",\"discount_fee\":10}]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "两通道均无有效订单号（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数有误！订单号不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "订单不存在/非数字（嵌入 422，文案含入参订单号）",
+											value = "{\"data\":{\"message\":\"订单号为202311010001的订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "order_status≠WAIT_BUYER_CONFIRM（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有需要完成的订单!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.confirmReceipt】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 DualJwtSupport claims 缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/提交后副作用运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.confirmReceipt")
 	@PostMapping(value = "/confirmReceipt", name = "确认送达", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> confirmReceipt(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+					description = "订单号（query 通道；trim 非空白且非 \"0\" 时**优先于 body.order_id**；数字字符串；无效时回退 body，两通道均无效 → 嵌入 422「参数有误！订单号不存在！」）",
+					schema = @Schema(type = "string"), example = "202311010001")
 			@RequestParam(name = "order_id", required = false) String orderIdParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String orderIdRaw = firstNonBlankOrderId(orderIdParam, body);
 		if (orderIdRaw == null) {
 			throw new BadRequestException("参数有误！订单号不存在！");
