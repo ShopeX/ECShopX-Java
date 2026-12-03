@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.items;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
@@ -8,6 +9,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,12 +29,14 @@ class GoodsItemsListPresaleMarkerEnricherTest {
 
 	@Mock GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 	@Mock ItemsRepository itemsRepository;
+	@Mock SupplierItemsRepository supplierItemsRepository;
 
 	GoodsItemsListPresaleMarkerEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		enricher = new GoodsItemsListPresaleMarkerEnricher(goodsPresaleConfigRepository, itemsRepository);
+		enricher = new GoodsItemsListPresaleMarkerEnricher(
+				goodsPresaleConfigRepository, itemsRepository, supplierItemsRepository);
 	}
 
 	@Test
@@ -115,6 +120,38 @@ class GoodsItemsListPresaleMarkerEnricherTest {
 				.containsEntry("is_presale", true)
 				.containsEntry("presale_type", "full")
 				.containsEntry("goods_id", String.valueOf(supplierGoodsId));
+	}
+
+	@Test
+	void platformSupplierItemRowResolvesPresaleViaSupplierItemId() {
+		long platformItemId = 6930L;
+		long supplierSkuId = 282L;
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setGoodsId(supplierSkuId);
+		cfg.setPresaleType("full");
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		cfg.setFullStart(now - 60);
+		cfg.setFullEnd(now + 3600);
+
+		SupplierItems supplierSku = new SupplierItems();
+		supplierSku.setItemId(supplierSkuId);
+		supplierSku.setGoodsId(supplierSkuId);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", platformItemId);
+		row.put("goods_id", platformItemId);
+		row.put("default_item_id", platformItemId);
+		row.put("supplier_item_id", supplierSkuId);
+
+		when(supplierItemsRepository.listByCompanyAndItemIds(eq(COMPANY_ID), eq(List.of(supplierSkuId))))
+				.thenReturn(List.of(supplierSku));
+		when(goodsPresaleConfigRepository.findActivePresaleConfigs(
+						eq(COMPANY_ID),
+						argThat(ids -> ids.contains(platformItemId) && ids.contains(supplierSkuId))))
+				.thenReturn(List.of(cfg));
+
+		enricher.enrichListRows(COMPANY_ID, List.of(row));
+		assertThat(row).containsEntry("is_presale", true).containsEntry("presale_type", "full");
 	}
 
 	@Test

@@ -20,6 +20,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,11 +37,15 @@ public class GoodsItemsListPresaleMarkerEnricher {
 
 	private final GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 	private final ItemsRepository itemsRepository;
+	private final SupplierItemsRepository supplierItemsRepository;
 
 	public GoodsItemsListPresaleMarkerEnricher(
-			GoodsPresaleConfigRepository goodsPresaleConfigRepository, ItemsRepository itemsRepository) {
+			GoodsPresaleConfigRepository goodsPresaleConfigRepository,
+			ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository) {
 		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
 		this.itemsRepository = itemsRepository;
+		this.supplierItemsRepository = supplierItemsRepository;
 	}
 
 	/**
@@ -47,18 +53,19 @@ public class GoodsItemsListPresaleMarkerEnricher {
 	 *（{@code not_started} / {@code in_progress} / {@code ended}，按订金或全款窗口计算）。
 	 *
 	 * <p>解析 {@code goods_presale_config} 的候选 ID 与 {@link GoodsPresaleAdminDetailEnricher} 一致：
-	 * 行内 {@code goods_id} → {@code item_id} → 已同步平台 {@code items.goods_id}（{@code main_item_id}）→
-	 * {@code default_item_id}（单规格常见落库）。
+	 * 行内 {@code goods_id} → {@code item_id} → 关联供应商 SKU（{@code supplier_item_id} 的 goods_id/item_id）→
+	 * 已同步平台 {@code items.goods_id}（{@code main_item_id}）→ {@code default_item_id}。
 	 */
 	public void enrichListRows(long companyId, List<Map<String, Object>> rows) {
 		if (rows == null || rows.isEmpty()) {
 			return;
 		}
 		Map<Long, Long> platformGoodsByMainItemId = resolvePlatformGoodsIdsByMainItemId(companyId, rows);
+		Map<Long, SupplierItems> supplierSkuById = resolveSupplierSkusBySupplierItemId(companyId, rows);
 		Set<Long> allCandidates = new HashSet<>();
 		List<List<Long>> candidatesByRow = new ArrayList<>(rows.size());
 		for (Map<String, Object> row : rows) {
-			List<Long> candidates = presaleLookupCandidates(row, platformGoodsByMainItemId);
+			List<Long> candidates = presaleLookupCandidates(row, platformGoodsByMainItemId, supplierSkuById);
 			candidatesByRow.add(candidates);
 			allCandidates.addAll(candidates);
 		}
@@ -100,10 +107,21 @@ public class GoodsItemsListPresaleMarkerEnricher {
 		return null;
 	}
 
-	private static List<Long> presaleLookupCandidates(Map<String, Object> row, Map<Long, Long> platformGoodsByMainItemId) {
+	private static List<Long> presaleLookupCandidates(
+			Map<String, Object> row, Map<Long, Long> platformGoodsByMainItemId, Map<Long, SupplierItems> supplierSkuById) {
 		LinkedHashSet<Long> ordered = new LinkedHashSet<>();
 		addPositive(ordered, parseId(row.get("goods_id")));
 		addPositive(ordered, parseId(row.get("item_id")));
+		long supplierItemId = parseId(row.get("supplier_item_id"));
+		if (supplierItemId > 0) {
+			SupplierItems supplierSku = supplierSkuById != null ? supplierSkuById.get(supplierItemId) : null;
+			if (supplierSku != null) {
+				addPositive(ordered, supplierSku.getGoodsId());
+				addPositive(ordered, supplierSku.getItemId());
+			} else {
+				addPositive(ordered, supplierItemId);
+			}
+		}
 		long mainItemId = parseId(row.get("main_item_id"));
 		if (mainItemId > 0) {
 			Long platformGoodsId = platformGoodsByMainItemId.get(mainItemId);
@@ -139,6 +157,26 @@ public class GoodsItemsListPresaleMarkerEnricher {
 					&& it.getGoodsId() != null
 					&& it.getGoodsId() > 0) {
 				out.put(it.getItemId(), it.getGoodsId());
+			}
+		}
+		return out;
+	}
+
+	private Map<Long, SupplierItems> resolveSupplierSkusBySupplierItemId(long companyId, List<Map<String, Object>> rows) {
+		List<Long> supplierSkuIds = new ArrayList<>();
+		for (Map<String, Object> row : rows) {
+			long id = parseId(row.get("supplier_item_id"));
+			if (id > 0) {
+				supplierSkuIds.add(id);
+			}
+		}
+		if (supplierSkuIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, SupplierItems> out = new HashMap<>();
+		for (SupplierItems row : supplierItemsRepository.listByCompanyAndItemIds(companyId, supplierSkuIds)) {
+			if (row.getItemId() != null && row.getItemId() > 0) {
+				out.put(row.getItemId(), row);
 			}
 		}
 		return out;
