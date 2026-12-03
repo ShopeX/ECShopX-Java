@@ -28,7 +28,11 @@ import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingSaveBodyDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBaseSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantBodyNotReadablePlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.port.MerchantShopRoutePermissionPort;
@@ -244,9 +248,149 @@ public class MerchantSettingController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "保存基础设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map → UnauthorizedException「未登录」，类级 unauthorized=false（缺省）→ **真实 401 标准 ApiResult {code:401,msg}**）；"
+							+ "company_id null/≤0 → ForbiddenException「未激活」、公司查无/禁用 → 「未激活或者被禁止登入」——均 **HTTP 200 Dingo data.status_code=403**。"
+							+ "入参双通道：query/form（含 key[] 数组变体）与 application/json body 同名等价，**JSON body 覆盖（显式 null 也覆盖）**；"
+							+ "白名单恒 4 键（status/display_on_pc/settled_type/content），**均必填**："
+							+ "status null/空白 → 422「是否允许加盟商入驻必填」（宽松布尔：true/1/\"1\"/\"true\" → \"true\"，其余 → \"false\"）；"
+							+ "display_on_pc **仅字符串** \"true\"/\"false\"（忽略大小写），null/布尔/其他 → 422「是否在pc端展示入口」；"
+							+ "settled_type null/空白/空数组 → 422「允许加盟商入驻类型必填」；content null/空白 → 422「入驻协议内容必填」。"
+							+ "**JSON 非对象/非法 → 真实 HTTP 400 标准 ApiResult「请求体格式错误」**（readValue 无包装，handleNotReadable；与更新商户端点不同）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 status（布尔，固定 true）。"
+							+ "副作用：Redis SET settlementAgreement:{companyId}（4 键 JSON；序列化/写入失败 → 422「缓存写入失败」）+ "
+							+ "操作日志（失败吞掉，IP 取 X-Forwarded-For 首段）；不写 MySQL。"
+							+ "@Activated(merchant.basesetting.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "merchant.basesetting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "保存基础设置请求体（4 键均必填；同名 query/form 参数等价，JSON body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantBaseSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value =
+																	"{\"status\":\"true\",\"display_on_pc\":\"true\","
+																			+ "\"settled_type\":[\"enterprise\",\"soletrader\"],\"content\":\"欢迎入驻本协议…\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code}}）：403（未激活 / 未激活或者被禁止登入）、"
+								+ "422（是否允许加盟商入驻必填 / 是否在pc端展示入口 / 允许加盟商入驻类型必填 / 入驻协议内容必填 / 缓存写入失败）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantBaseSettingSaveSuccessEnvelopeDoc.class,
+													MerchantBizFailEnvelopeDoc.class,
+													MerchantForbiddenDingoEnvelopeDoc.class,
+													MerchantBaseSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "status 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"是否允许加盟商入驻必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-display",
+											summary = "display_on_pc 非字符串 true/false（嵌入 422）",
+											value = "{\"data\":{\"message\":\"是否在pc端展示入口\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "未激活（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【merchant.basesetting.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400 标准 ApiResult：JSON body 非对象/非法（HttpMessageNotReadableException → handleNotReadable）→ 固定「请求体格式错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantBodyNotReadablePlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "not-readable",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 Operator JWT 属性缺失抛 UnauthorizedException，unauthorized=false（缺省）→ 标准 ApiResult {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。"
+								+ "业务层 ForbiddenException（未激活）不走本形态（HTTP 200 Dingo 403）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；如日志阶段 operator_id 非数字 NumberFormatException（业务已保存后）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "X-Forwarded-For", required = false,
+			description = "客户端 IP 链（仅操作日志取首段；缺省用 remoteAddr。不影响业务）",
+			schema = @Schema(type = "string"), example = "203.0.113.1")
 	@Activated(routeAlias = "merchant.basesetting.save")
 	@PostMapping(value = "/basesetting", name = "保存基础设置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> saveBase(HttpServletRequest request) throws IOException {
+	public ResponseEntity<ApiResult<Map<String, Object>>> saveBase(
+			@Parameter(hidden = true) HttpServletRequest request) throws IOException {
 		Map<String, Object> params = collectSaveBaseParams(request);
 
 		long companyId = requireOperatorCompanyId(request);
