@@ -50,6 +50,11 @@ import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalPro
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessBodyDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessForbiddenEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeCashWithdrawalProcessSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeTaskBrokerageCountExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeTaskBrokerageCountExportBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeTaskBrokerageCountExportEmptyApiResultDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeTaskBrokerageCountExportEmptyBareDoc;
+import cn.shopex.ecshopx.popularize.api.admin.v1.doc.PopularizeTaskBrokerageCountExportFileDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageCountReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeBrokerageListReadService;
 import cn.shopex.ecshopx.popularize.service.PopularizeCashWithdrawalListReadService;
@@ -973,18 +978,143 @@ public class BrokerageController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = false,
 			notFound = false)
+	@Operation(
+			summary = "获取任务佣金统计",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）。"
+							+ "入参仅 query：page/pageSize **必填**（缺失/非整数/<1 → 422「分页参数错误」；pageSize>50 →「每页最多查询50条数据」；"
+							+ "**仅前置校验，导出全量分批 500/批不受分页影响**）；"
+							+ "promoter_mobile（非空白 → 加密查会员，**查无 → 标准 ApiResult 空预览 {total_count:0,list:[]}**）；"
+							+ "item_name（contains 模糊）；time_start/time_end（**须成对非空白**，Unix 秒或 yyyy-MM-dd → "
+							+ "Asia/Shanghai 当日 00:00:00–23:59:59 → updated ≥/≤）；"
+							+ "plan_date（yyyy-MM-dd/yyyy-MM → **归一当月最后一天**；非法忽略）。"
+							+ "**成功三形态**：total>0 → **裸 JSON {filedir,filename,url}**（同步 CSV 生成上传，文件名 yyyyMMddHHmmss任务佣金统计）；"
+							+ "手机号查无 → 标准 ApiResult 空预览；过滤 total=0 → **裸 JSON {\"data\":[]}**。"
+							+ "@DataPass 属性真值 → CSV 手机号脱敏。导出结果缺失 → Resource「导出失败」→ DINGO_FIXED 422。"
+							+ "副作用：会员 lookup + 分批 SELECT + **同步 CSV 写盘/上传**；GET 不触发 @ShopLog。"
+							+ "@Activated(popularize.task.brokerage.count.export) 失败 → DINGO_FIXED 固定 422（无 code）。",
+			operationId = "popularize.task.brokerage.count.export")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：裸 JSON {filedir,filename,url}（导出成功）；标准 ApiResult 空预览（手机号查无）；"
+								+ "裸 JSON {\"data\":[]}（total=0）。失败也走 200：422（分页参数错误 / 每页最多查询50条数据 / 导出失败）；"
+								+ "@Activated DINGO_FIXED 422（无 code）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PopularizeTaskBrokerageCountExportFileDoc.class,
+													PopularizeTaskBrokerageCountExportEmptyApiResultDoc.class,
+													PopularizeTaskBrokerageCountExportEmptyBareDoc.class,
+													PopularizeTaskBrokerageCountExportBizFailEnvelopeDoc.class,
+													PopularizeTaskBrokerageCountExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-file",
+											summary = "导出成功（裸 JSON 文件三元组）",
+											value =
+													"{\"filedir\":\"export/csv\",\"filename\":\"20231115061320任务佣金统计.csv\","
+															+ "\"url\":\"https://example.com/export/20231115061320任务佣金统计.csv\"}"),
+									@ExampleObject(
+											name = "success-mobile-not-found",
+											summary = "手机号查无会员（标准 ApiResult 空预览）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "过滤 total=0（裸 JSON data []）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-export",
+											summary = "导出失败（DINGO_FIXED 422）",
+											value = "{\"data\":{\"message\":\"导出失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 失败（DINGO_FIXED 422 无 code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【popularize.task.brokerage.count.export】\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）。方法级 unauthorized=false，无包装 401001 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；时间参数非法 DateTimeParseException/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填**正整数，仅前置校验；导出全量分批不受影响）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填 1-50**，仅前置校验；>50 → 嵌入 422「每页最多查询50条数据」）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "promoter_mobile", required = false,
+			description = "推广员手机号（非空白 → 加密查会员；查无 → ApiResult 空预览）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(in = ParameterIn.QUERY, name = "item_name", required = false,
+			description = "商品名（contains 模糊）", schema = @Schema(type = "string"), example = "")
+	@Parameter(in = ParameterIn.QUERY, name = "time_start", required = false,
+			description = "更新时间起（**须与 time_end 成对**；Unix 秒或 yyyy-MM-dd → 当日 00:00:00 Asia/Shanghai → updated ≥）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = ParameterIn.QUERY, name = "time_end", required = false,
+			description = "更新时间止（成对；当日 23:59:59 → updated ≤）",
+			schema = @Schema(type = "string"), example = "2023-11-30")
+	@Parameter(in = ParameterIn.QUERY, name = "plan_date", required = false,
+			description = "账期（yyyy-MM-dd/yyyy-MM → 归一当月最后一天 yyyy-MM-dd；非法忽略）",
+			schema = @Schema(type = "string"), example = "2023-11")
 	@DataPass
 	@Activated(routeAlias = "popularize.task.brokerage.count.export")
 	@GetMapping(value = "/popularize/export/taskBrokerage/count", name = "获取任务佣金统计")
 	public ResponseEntity<?> exportTaskBrokerageCount(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize,
-			@RequestParam(value = "promoter_mobile", required = false) String promoterMobile,
-			@RequestParam(value = "item_name", required = false) String itemName,
-			@RequestParam(value = "time_start", required = false) String timeStart,
-			@RequestParam(value = "time_end", required = false) String timeEnd,
-			@RequestParam(value = "plan_date", required = false) String planDate) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "promoter_mobile", required = false) String promoterMobile,
+			@Parameter(hidden = true) @RequestParam(value = "item_name", required = false) String itemName,
+			@Parameter(hidden = true) @RequestParam(value = "time_start", required = false) String timeStart,
+			@Parameter(hidden = true) @RequestParam(value = "time_end", required = false) String timeEnd,
+			@Parameter(hidden = true) @RequestParam(value = "plan_date", required = false) String planDate) {
 		validateTaskBrokerageExportPagination(page, pageSize);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt = (Map<String, Object>) request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
