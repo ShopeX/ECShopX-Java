@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelayActivatedFailE
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelayBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsDelaySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsEmbedded412EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersRightsGetdataValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminCreateRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminDelayRightsService;
 import cn.shopex.ecshopx.orders.service.admin.RightsAdminGetRightsInfoService;
@@ -118,9 +121,152 @@ public class RightsController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "用户权益数据",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map、company_id 缺失/非数字 → UnauthorizedException「未登录」，"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。入参仅 query/form（GET 不读 body）。"
+							+ "**严格校验（fieldErrors 收集，一次性返回全部错误）**：user_id/page/pageSize 必填整数（缺失 validation.required、"
+							+ "非整数 validation.integer）；page ≥1（validation.min.numeric）；pageSize 1..100（min/max.numeric）；"
+							+ "任一错误 → 嵌入 422「获取权益列表出错.」+ **errors 字段映射**。"
+							+ "可选：rights_id（0/空白/非法 → 忽略；否则精确）、end_time（真值才生效，DateExpressionParser 解析失败 → "
+							+ "422 errors.end_time=validation.date；生效 → end_time > 解析秒）、resource_level_id（资源等级 materialIds "
+							+ "**全标签包含过滤**：label_infos 非空且任一 label_id 不在集合 → 剔除）。"
+							+ "查询：rights 按 end_time ASC 分页（服务端再夹 page≥1/pageSize 1..100）→ **仅保留 is_valid 且 can_reservation=1 行**"
+							+ "（限次权益剩余 0 或预约数〔前 100 条 system/success/not_to_shop/to_the_shop〕≥total_num → 剔除）→ "
+							+ "追加首标签 label_id/label_name → valid 优先排序。**分页后过滤，list 行数可少于 pageSize，无 total_count**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 1 键 list（行 19 键 + 2 条件键，见 OrdersRightsGetdataRow）。"
+							+ "副作用：**无**（只读 rights/reservation_record/资源等级）；GET 不触发 @ShopLog。"
+							+ "@Activated(order.rights.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "order.rights.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 list（可预约权益行，valid 优先）。"
+								+ "失败也走 HTTP 200（Dingo {data:{message,status_code:422[,errors]}}）：获取权益列表出错."
+								+ "（errors：user_id/page/pageSize 的 required/integer/min.numeric/max.numeric；end_time 的 validation.date）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersRightsGetdataSuccessEnvelopeDoc.class,
+													OrdersRightsGetdataValidationFailEnvelopeDoc.class,
+													OrdersRightsGetdataActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "权益数据（行 19+2 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"rights_id\":1,\"user_id\":1,\"company_id\":1,"
+															+ "\"can_reservation\":1,\"rights_name\":\"示例服务\",\"rights_subname\":\"\","
+															+ "\"rights_from\":\"管理员手动添加\",\"mobile\":\"13800000000\",\"total_num\":10,"
+															+ "\"total_consum_num\":2,\"start_time\":1700000000,\"end_time\":1735660800,"
+															+ "\"order_id\":\"\",\"label_infos\":[{\"label_id\":1,\"label_name\":\"示例标签\"}],"
+															+ "\"status\":\"valid\",\"is_not_limit_num\":2,\"is_valid\":true,\"total_surplus_num\":8,"
+															+ "\"label_id\":1,\"label_name\":\"示例标签\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无可预约权益（list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "参数校验失败（嵌入 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取权益列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"user_id\":[\"validation.required\"],\"pageSize\":[\"validation.max.numeric\"]}}}"),
+									@ExampleObject(
+											name = "fail-date",
+											summary = "end_time 解析失败（嵌入 422 + errors）",
+											value =
+													"{\"data\":{\"message\":\"获取权益列表出错.\",\"status_code\":422,"
+															+ "\"errors\":{\"end_time\":[\"validation.date\"]}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.rights.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（message 固定英文句或「登录验证错误」，无 code 键）；"
+								+ "方法内 JWT 属性/company_id 缺失抛 UnauthorizedException，unauthorized=true → 包装信封 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = true,
+			description = "用户 ID（**必填整数**；缺失 → errors.validation.required；非整数 → validation.integer）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填整数 ≥1**；缺失/非整数/<1 → errors required/integer/min.numeric）",
+			schema = @Schema(type = "integer"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填整数 1..100**；缺失/非整数/<1/>100 → errors required/integer/min/max.numeric）",
+			schema = @Schema(type = "integer"), example = "20")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "rights_id", required = false,
+			description = "权益 ID（可选；0/空白/非法 → 忽略；否则精确匹配）",
+			schema = @Schema(type = "integer", format = "int64"), example = "1")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "end_time", required = false,
+			description = "到期时间过滤（可选真值才生效；日期表达式解析 → end_time > 解析秒；**解析失败 → 422 errors.end_time=validation.date**）",
+			schema = @Schema(type = "string"), example = "2023-11-01")
+	@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "resource_level_id", required = false,
+			description = "资源等级 ID（可选；对应 materialIds 全标签包含过滤：label_infos 非空且任一 label_id 不在集合 → 剔除该行）",
+			schema = @Schema(type = "string"), example = "1")
 	@Activated(routeAlias = "order.rights.list")
 	@GetMapping(value = "/rights/getdata", name = "用户权益数据")
-	public ResponseEntity<?> getRightsListData(HttpServletRequest request) {
+	public ResponseEntity<?> getRightsListData(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = FlexibleHttpServletParameterMap.toObjectMap(request);
 		long companyId = readCompanyIdFromJwt(request);
 
