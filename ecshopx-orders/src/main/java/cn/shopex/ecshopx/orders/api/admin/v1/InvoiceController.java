@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingGetS
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetBodyDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersBaiwangInvoiceSettingSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.invoice.BaiwangInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceResendEmailService;
 import cn.shopex.ecshopx.orders.service.invoice.InvoiceRetryFailedService;
@@ -110,9 +112,176 @@ public class InvoiceController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "订单发票列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ 方法内直接读 Operator JWT 请求属性（**不走 DualJwtSupport POS 回退**）：属性缺失/company_id null/非数字 → "
+							+ "UnauthorizedException「未登录」，方法级 unauthorized=true → 真实 401 包装信封（code=401001，原文案不透出）；company_id 无 ≤0 校验。"
+							+ "入参 query 15 键（服务从 request.getParameter 读取）：page（缺省 1；非数字/空白 → 1；<1 → 1）、"
+							+ "**pageSize**（camelCase；缺省 20；非数字/空白 → 20；<1 → 20；上限 200）；"
+							+ "13 过滤键（trim 非空白才生效）：regionauth_id（数字精确，非数字按字符串绑定比较）、order_id（LIKE 模糊，转义 %_\\）、"
+							+ "mobile/invoice_type_code/invoice_apply_bn/invoice_source/invoice_status/user_card_code/email（精确）、"
+							+ "company_title（LIKE 模糊，转义）、start_time/end_time（create_time >=/<= 字符串绑定）、distributor_id（order_shop_id 精确）。无 body。"
+							+ "查询 orders_invoice（company_id + 过滤，ORDER BY id DESC，MyBatis-Plus 分页）+ 联查富化（商品行/区域名/会员/店铺名/订单归属）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 {list,total_count}："
+							+ "total_count=selectCount **全局总数**（非当前页行数）；list 元素恒 41 键（36 列 + invoice_items〔行 19 键〕/regionauth_name/"
+							+ "user_mobile/user_card_code〔覆写〕/distributor_name〔空白/0 → 自营，查无 → -〕/order_holder）；空页 {list:[],total_count:0}。"
+							+ "副作用：无（只读 SELECT；GET 不触发 @ShopLog 操作员日志；无异步/第三方）。本端点无业务 422 文案（过滤宽松解析）。"
+							+ "@Activated(get.invoice.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "get.invoice.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 {list,total_count}（total_count 为全局总数）。"
+								+ "本端点无业务 422 文案；@Activated 失败也走 HTTP 200：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													OrdersInvoiceListSuccessEnvelopeDoc.class,
+													OrdersInvoiceListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中列表（行 41 键，invoice_items 行 19 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"invoice_apply_bn\":\"202311010001\",\"user_id\":1,"
+															+ "\"company_id\":1,\"regionauth_id\":0,\"order_id\":\"202311010001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"company_tax_number\":\"91310000MA1FL0000X\","
+															+ "\"company_address\":\"上海市示例路 1 号\",\"company_telephone\":\"021-00000000\","
+															+ "\"bank_name\":\"示例银行上海分行\",\"bank_account\":\"6222000000000000\",\"email\":\"user@example.com\","
+															+ "\"mobile\":\"13800000000\",\"invoice_status\":\"pending\",\"try_times\":0,\"invoice_amount\":9900,"
+															+ "\"invoice_file_url\":null,\"invoice_file_url_red\":null,\"invoice_method\":\"online\",\"invoice_source\":\"user\","
+															+ "\"remark\":null,\"is_oms\":0,\"create_time\":1700000000,\"update_time\":1700000000,"
+															+ "\"invoice_type_code\":\"02\",\"end_time\":null,\"close_aftersales_time\":null,"
+															+ "\"query_content\":null,\"red_content\":null,\"serial_no\":null,\"red_serial_no\":null,\"red_apply_bn\":null,"
+															+ "\"order_shop_id\":\"0\",\"user_card_code\":\"\","
+															+ "\"invoice_items\":[{\"id\":1,\"user_id\":1,\"company_id\":1,\"invoice_id\":1,"
+															+ "\"invoice_apply_bn\":\"202311010001\",\"order_id\":\"202311010001\",\"oid\":\"1\",\"item_name\":\"示例商品\","
+															+ "\"item_bn\":\"BN001\",\"main_img\":\"https://example.com/item.jpg\",\"spec_info\":null,\"item_spec_desc\":null,"
+															+ "\"num\":1,\"amount\":9900,\"invoice_tax_rate\":\"13%\",\"original_num\":1,\"original_amount\":9900,"
+															+ "\"create_time\":1700000000,\"update_time\":1700000000}],"
+															+ "\"regionauth_name\":\"\",\"user_mobile\":\"13800000000\",\"distributor_name\":\"自营\",\"order_holder\":\"self\"}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空页（list []，total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【get.invoice.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 Operator JWT 属性缺失/company_id 异常抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 运行时异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameters({
+		@Parameter(in = ParameterIn.QUERY, name = "page", required = false,
+				description = "页码（可选，缺省 1；非数字/空白 → 1；<1 → 1）",
+				schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+		@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = false,
+				description = "每页行数（**camelCase**；可选，缺省 20；非数字/空白 → 20；<1 → 20；上限 200）",
+				schema = @Schema(type = "string", defaultValue = "20"), example = "20"),
+		@Parameter(in = ParameterIn.QUERY, name = "regionauth_id", required = false,
+				description = "区域 ID 过滤（可选；trim 非空白生效；数字精确匹配，非数字按字符串绑定比较）",
+				schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "order_id", required = false,
+				description = "订单号过滤（可选；LIKE %v% 模糊匹配，转义 %_\\）",
+				schema = @Schema(type = "string"), example = "202311010001"),
+		@Parameter(in = ParameterIn.QUERY, name = "mobile", required = false,
+				description = "手机号过滤（可选；发票行 mobile 精确匹配）",
+				schema = @Schema(type = "string"), example = "13800000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_type_code", required = false,
+				description = "开票类型编码过滤（可选；精确匹配，01 增值税专用 / 02 增值税普通）",
+				schema = @Schema(type = "string"), example = "02"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_apply_bn", required = false,
+				description = "发票申请单号过滤（可选；精确匹配）",
+				schema = @Schema(type = "string"), example = "202311010001"),
+		@Parameter(in = ParameterIn.QUERY, name = "company_title", required = false,
+				description = "公司抬头过滤（可选；LIKE %v% 模糊匹配，转义 %_\\）",
+				schema = @Schema(type = "string"), example = "示例科技"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_source", required = false,
+				description = "开票来源过滤（可选；精确匹配，user 客户端 / oms）",
+				schema = @Schema(type = "string"), example = "user"),
+		@Parameter(in = ParameterIn.QUERY, name = "invoice_status", required = false,
+				description = "开票状态过滤（可选；精确匹配，pending/inProgress/success/waste/failed）",
+				schema = @Schema(type = "string"), example = "pending"),
+		@Parameter(in = ParameterIn.QUERY, name = "start_time", required = false,
+				description = "创建时间起（可选；create_time >= 值，字符串绑定比较）",
+				schema = @Schema(type = "string"), example = "1700000000"),
+		@Parameter(in = ParameterIn.QUERY, name = "end_time", required = false,
+				description = "创建时间止（可选；create_time <= 值，字符串绑定比较）",
+				schema = @Schema(type = "string"), example = "1700086400"),
+		@Parameter(in = ParameterIn.QUERY, name = "distributor_id", required = false,
+				description = "店铺 ID 过滤（可选；order_shop_id 精确匹配）",
+				schema = @Schema(type = "string"), example = "0"),
+		@Parameter(in = ParameterIn.QUERY, name = "user_card_code", required = false,
+				description = "用户卡号过滤（可选；发票行 user_card_code 精确匹配）",
+				schema = @Schema(type = "string"), example = ""),
+		@Parameter(in = ParameterIn.QUERY, name = "email", required = false,
+				description = "电子邮箱过滤（可选；精确匹配）",
+				schema = @Schema(type = "string"), example = "user@example.com")
+	})
 	@Activated(routeAlias = "get.invoice.list")
 	@GetMapping(value = "/list", name = "订单发票列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getInvoiceList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getInvoiceList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromJwt(request);
 		return ApiResult.ok(orderInvoiceListService.getInvoiceList(companyId, request));
 	}
