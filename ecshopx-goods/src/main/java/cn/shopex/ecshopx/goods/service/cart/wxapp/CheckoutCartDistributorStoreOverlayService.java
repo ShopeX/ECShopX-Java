@@ -118,6 +118,9 @@ public class CheckoutCartDistributorStoreOverlayService {
 		if (totalStore) {
 			return;
 		}
+		if (Boolean.TRUE.equals(target.get("is_presale"))) {
+			return;
+		}
 		int platformStore =
 				skuFallback != null ? intVal(skuFallback.get("store"), 0) : intVal(target.get("store"), 0);
 		String approve = stringVal(target.get("approve_status"));
@@ -155,6 +158,9 @@ public class CheckoutCartDistributorStoreOverlayService {
 			boolean writeLogisticsWhenApproveMissing) {
 		if (di.getPrice() != null && di.getPrice() > 0L) {
 			target.put("price", di.getPrice().intValue());
+		}
+		if (Boolean.TRUE.equals(target.get("is_presale"))) {
+			return;
 		}
 		int platformStore =
 				skuFallback != null ? intVal(skuFallback.get("store"), 0) : intVal(target.get("store"), 0);

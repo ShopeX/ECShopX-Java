@@ -135,7 +135,10 @@ public class CheckoutCartLogisticsSupplierStoreClampService {
 			Map<String, Object> ctx,
 			Map<Long, Integer> presaleSellable) {
 		if (presaleSellable != null && presaleSellable.containsKey(itemId)) {
-			return presaleSellable.get(itemId);
+			return presaleSellable.getOrDefault(itemId, 0);
+		}
+		if (ctx != null && Boolean.TRUE.equals(ctx.get("is_presale"))) {
+			return Math.max(0, intVal(ctx.get("presale_stock"), intVal(ctx.get("store"), 0)));
 		}
 		if (isSupplierCtx(ctx)) {
 			return itemAvailableStoreResolver.resolveAvailable(companyId, receiptType, ctx);

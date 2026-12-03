@@ -19,6 +19,7 @@ package cn.shopex.ecshopx.goods.service.cart.wxapp;
 import cn.shopex.ecshopx.common.goods.GoodsPresaleStatusPort;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,8 +42,49 @@ public class PresaleCartSellableSupport {
 	}
 
 	/**
-	 * @return 仅包含「进行中预售」SKU 的 {@code item_id → presale_stock}；非预售 SKU 不出现
+	 * 结算/列表：进行中预售行写入 {@code is_presale}、{@code presale_stock}，checkout 时同步展示库存避免被门店池覆盖。
+	 *
+	 * @return 本批进行中预售 SKU 的 {@code item_id → presale_stock}
 	 */
+	public Map<Long, Integer> stampPresaleOnCartLines(
+			long companyId, List<Map<String, Object>> lines, boolean checkout) {
+		if (lines == null || lines.isEmpty()) {
+			return Map.of();
+		}
+		List<Long> itemIds = new ArrayList<>();
+		for (Map<String, Object> line : lines) {
+			if (line == null) {
+				continue;
+			}
+			long itemId = longVal(line.get("item_id"));
+			if (itemId > 0L) {
+				itemIds.add(itemId);
+			}
+		}
+		Map<Long, Integer> presaleSellable = activePresaleSellableByItemId(companyId, itemIds);
+		if (presaleSellable.isEmpty()) {
+			return presaleSellable;
+		}
+		for (Map<String, Object> line : lines) {
+			if (line == null) {
+				continue;
+			}
+			long itemId = longVal(line.get("item_id"));
+			Integer stock = presaleSellable.get(itemId);
+			if (stock == null) {
+				continue;
+			}
+			line.put("is_presale", Boolean.TRUE);
+			line.put("presale_stock", stock);
+			if (checkout) {
+				line.put("store", stock);
+				line.put("logistics_store", stock);
+			}
+		}
+		return presaleSellable;
+	}
+
+	/** @return 仅包含「进行中预售」SKU 的 {@code item_id → presale_stock}；非预售 SKU 不出现 */
 	public Map<Long, Integer> activePresaleSellableByItemId(long companyId, Collection<Long> itemIds) {
 		if (companyId <= 0L || itemIds == null || itemIds.isEmpty()) {
 			return Map.of();
@@ -61,5 +103,19 @@ public class PresaleCartSellableSupport {
 			out.put(row.getItemId(), stock);
 		}
 		return out;
+	}
+
+	private static long longVal(Object v) {
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 }

@@ -52,6 +52,26 @@ class CheckoutCartLogisticsSupplierStoreClampServiceTest {
 	}
 
 	@Test
+	void checkout_presaleLineFlag_usesPresaleStockOnCtx() {
+		Map<String, Object> line = new HashMap<>();
+		line.put("item_id", 10625L);
+		line.put("item_name", "预售品");
+		line.put("num", 2);
+		line.put("is_presale", Boolean.TRUE);
+		line.put("presale_stock", 2);
+		line.put("store", 1);
+		line.put("is_checked", true);
+		List<Map<String, Object>> valid = new ArrayList<>();
+		valid.add(line);
+
+		List<Map<String, Object>> tips = service.clampIfNeeded(
+				38L, true, Map.of("receipt_type", "logistics"), valid, new ArrayList<>(), Map.of());
+
+		assertTrue(tips.isEmpty());
+		assertEquals(2, line.get("num"));
+	}
+
+	@Test
 	void checkout_presale_usesPresaleStock_ignoresMergedSellable() {
 		Map<String, Object> line = new HashMap<>();
 		line.put("item_id", 10625L);

@@ -726,6 +726,7 @@ public class WxappH5CartListService {
 				validLines.add(line);
 			}
 		}
+		presaleCartSellableSupport.stampPresaleOnCartLines(companyId, validLines, isCheckout);
 		checkoutCartDistributorStoreOverlayService.applyForLines(companyId, shopTypeForList, validLines, skuByItem);
 		if (!isCheckout) {
 			itemLogisticsStoreEnricher.applyCartLinesDisplayStoreAfterOverlay(companyId, validLines, skuByItem);

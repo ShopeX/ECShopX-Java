@@ -49,6 +49,29 @@ class CheckoutCartDistributorStoreOverlayServiceTest {
 	}
 
 	@Test
+	void applyForLines_presale_skipsMergedStoreOverlay_keepsPresaleStock() {
+		DistributorItems di = new DistributorItems();
+		di.setIsTotalStore(true);
+		di.setStore(1L);
+		di.setPrice(300L);
+		when(distributorItemSkuInfoForStoreService.findRow(38L, 10625L, 129L)).thenReturn(di);
+
+		Map<String, Object> line = new LinkedHashMap<>();
+		line.put("item_id", 10625L);
+		line.put("shop_id", 129L);
+		line.put("is_presale", Boolean.TRUE);
+		line.put("store", 2);
+		line.put("logistics_store", 2);
+		line.put("approve_status", "onsale");
+
+		service.applyForLines(38L, "distributor", List.of(line), Map.of());
+
+		assertEquals(2, line.get("store"));
+		assertEquals(2, line.get("logistics_store"));
+		assertEquals(300, line.get("price"));
+	}
+
+	@Test
 	void applyForSkuMaps_independentStore_overlaysShopStockAndFlags() {
 		DistributorItems di = new DistributorItems();
 		di.setIsTotalStore(false);
