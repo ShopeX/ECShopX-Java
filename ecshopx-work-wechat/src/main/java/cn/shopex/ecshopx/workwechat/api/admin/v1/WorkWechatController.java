@@ -21,6 +21,20 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatConfigGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatConfigGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -67,6 +81,7 @@ import org.springframework.web.multipart.MultipartFile;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-企业微信", description = "企业微信配置与组织同步（workwechat）")
 @RestController("workWechatAdminV1WorkWechat")
 @RequestMapping("/api/v1/workwechat")
 public class WorkWechatController {
@@ -114,9 +129,114 @@ public class WorkWechatController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取企业微信配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **Unauth"
+					+ "orizedException「未登录」→ 真实 401**；company_id 缺失/非数字 → **BadRequest「company_id 缺失或无效」→ 嵌入 42"
+					+ "2**；类级 DINGO/DINGO_422/unauthorized=true）。无显式入参。"
+					+ "data 来源 Redis workwechat:config:{sha1(companyId)}：缺失 → 默认空结构（avatar_url/bg_avatar_url/corp"
+					+ "id 空串 + agents.app 5 键/customer 3 键/report 3 键/dianwu 2 键）；非法 JSON → {} 再补 dianwu 占位与 avatar 默认；配置其余键透传。"
+					+ "服务端补键：customer.URL=/workwechat/customer/notify/{corpid}（控制器拼当前请求 host 为绝对 URL）；customer.token/aes_ke"
+					+ "y 空白 → **每次响应随机生成（9-13 位/43 位字母数字，仅回显不落库）**；dianwu.h5_url=配置 base-uri?company_id=当前公司、h5_host="
+					+ "base-uri host[:port]、verify_file_name=最新校验文件 basename+.txt（无 → 空串）。"
+					+ "只读，无写副作用；GET 不触发类级 @ShopLog。@Activated(workwechat.config.info) 失败 → HTTP 200 + data.sta"
+					+ "tus_code=500 + data.code（400500/400002/42014）。",
+			operationId = "workwechat.config.info"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=配置结构（未配置返回默认空结构，不报错）。参数失败：data.status_code=422（company_id 缺失或无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatConfigGetSuccessEnvelopeDoc.class,
+													WorkWechatConfigGetBizFailEnvelopeDoc.class,
+													WorkWechatConfigGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置 corpid（secret 空串；token/aes_key 随机回显示例）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"avatar_url\":\"\",\"bg_avatar_url\":\"\","
+													+ "\"corpid\":\"ww1234567890abcdef\",\"agents\":{\"app\":{\"appid\":\"\",\"agent_id\":\"100"
+													+ "0002\",\"secret\":\"\",\"token\":\"\",\"aes_key\":\"\"},\"customer\":{\"secret\":\"\",\""
+													+ "token\":\"aB3xY9kQ2\",\"aes_key\":\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN012\",\"URL"
+													+ "\":\"https://admin.example.com/workwechat/customer/notify/ww1234567890abcdef\"},\"report"
+													+ "\":{\"secret\":\"\",\"token\":\"\",\"aes_key\":\"\"},\"dianwu\":{\"agent_id\":\"\",\"sec"
+													+ "ret\":\"\",\"h5_url\":\"https://h5.example.com/workwechat?company_id=1\",\"h5_host\":\"h"
+													+ "5.example.com\",\"verify_file_name\":\"\"}}}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（默认空结构；URL corpid 段为空）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"avatar_url\":\"\",\"bg_avatar_url\":\"\","
+													+ "\"corpid\":\"\",\"agents\":{\"app\":{\"appid\":\"\",\"agent_id\":\"\",\"secret\":\"\",\""
+													+ "token\":\"\",\"aes_key\":\"\"},\"customer\":{\"secret\":\"\",\"token\":\"aB3xY9kQ2\",\"a"
+													+ "es_key\":\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN012\",\"URL\":\"https://admin.example"
+													+ ".com/workwechat/customer/notify/\"},\"report\":{\"secret\":\"\",\"token\":\"\",\"aes_key"
+													+ "\":\"\"},\"dianwu\":{\"agent_id\":\"\",\"secret\":\"\",\"h5_url\":\"https://h5.example.c"
+													+ "om/workwechat?company_id=1\",\"h5_host\":\"h5.example.com\",\"verify_file_name\":\"\"}}}"
+													+ "}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 缺失或无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 缺失或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【workwechat.config.info】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器或 JWT 属性非 Map（UnauthorizedException「未登录」，unauthorized=true 文案不透传）→ Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.config.info")
 	@GetMapping(value = "/config", name = "获取企业微信配置")
-	public ApiResult<Map<String, Object>> getConfig(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getConfig(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
