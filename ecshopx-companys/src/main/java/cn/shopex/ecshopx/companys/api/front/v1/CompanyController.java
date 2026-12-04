@@ -54,6 +54,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNostoresStatusBizFail
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysItemPriceSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysItemPriceSettingBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLanguageSwitchSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWebUrlSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWebUrlSettingBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -192,8 +194,85 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "外部链接配置",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。query myco"
+					+ "ach/aftersales 可选（**仅作 Redis 无值时的默认回显子集**，键存在才出现）；登录 claims.mobile 非空 → arranged/classho"
+					+ "ur/mycoach 三键追加 &userData={URLEncode(Base64(mobile))}（aftersales 不追加）。**data 多态**：无值 → q"
+					+ "uery 子集；JSON 对象透传（写侧固定 4 键 mycoach/aftersales/classhour/arranged）；非法 JSON/null JSON → da"
+					+ "ta=null（NON_NULL 省略）；非对象原值。Redis IO 异常 → 422 读取外部链接配置失败。只读。",
+			operationId = "h5app.wxapp.setting.weburl",
+			parameters = {
+				@Parameter(name = "mycoach", in = ParameterIn.QUERY,
+						description = "我的教练链接（仅 Redis 无值时回显）", schema = @Schema(type = "string")),
+				@Parameter(name = "aftersales", in = ParameterIn.QUERY,
+						description = "售后链接（仅 Redis 无值时回显）", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=4 键对象（登录追加 userData）/query 子集/原值（非法 JSON → data 省略）。失败：data.status_code=422（读取外部链接配置失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWebUrlSettingSuccessEnvelopeDoc.class,
+													CompanysWebUrlSettingBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有配置（4 键；匿名不追加 userData）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"mycoach\":\"https://example.com/coach\",\"aftersales\":\"https://example.com/as\",\"classhour\":null,\"arranged\":null}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（query 子集回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"mycoach\":\"https://fallback.example.com\"}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "非法 JSON（data 省略）",
+											value = "{\"code\":200,\"msg\":\"success\"}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis IO 异常（嵌入 422）",
+											value = "{\"data\":{\"message\":\"读取外部链接配置失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/setting/weburl", name = "外部链接配置")
-	public ResponseEntity<ApiResult<Object>> getWebUrlSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getWebUrlSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> defaults = buildWebUrlDefaultQuerySubset(request);
 		String mobile = resolveH5MobileForWebUrl(request);
