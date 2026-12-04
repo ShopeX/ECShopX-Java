@@ -317,16 +317,18 @@ public class SupplierItemsRepository {
 		return mapper.update(null, u);
 	}
 
-	/** 按预售 productKey 批量更新供应商 SKU 状态（预售结束 end_action=offline 下架用）。 */
-	public int updateApproveStatusByCompanyAndGoods(long companyId, long productKey, String approveStatus) {
+	/**
+	 * 预售结束下架：供应不可售 + 商品状态 instock（与手工关供应双写字段一致，不改 audit_status）。
+	 */
+	public int offlineForPresaleEndByCompanyAndProductKey(long companyId, long productKey) {
 		if (companyId <= 0L || productKey <= 0L) {
 			return 0;
 		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
 		applyCompanyAndPresaleProductKey(u, companyId, productKey);
-		u.ne(SupplierItems::getApproveStatus, approveStatus);
-		u.set(SupplierItems::getApproveStatus, approveStatus);
+		u.set(SupplierItems::getIsMarket, 0);
+		u.set(SupplierItems::getApproveStatus, "instock");
 		u.set(SupplierItems::getUpdated, now);
 		return mapper.update(null, u);
 	}

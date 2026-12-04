@@ -86,14 +86,14 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(config("offline")));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(2);
-		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
 				.thenReturn(1);
 
 		int succeeded = service.processDuePresales();
 
 		assertThat(succeeded).isEqualTo(1);
 		verify(itemsRepository).updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock");
-		verify(supplierItemsRepository).updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock");
+		verify(supplierItemsRepository).offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID);
 		verify(presaleConfigRepository).markEnded(eq(CONFIG_ID), anyInt());
 	}
 
@@ -108,7 +108,7 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(failed, ok));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
 				.thenReturn(0);
 
 		int succeeded = service.processDuePresales();
@@ -127,7 +127,7 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(failing));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
 				.thenReturn(0);
 
 		service.processDuePresales();
@@ -142,7 +142,7 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(config("offline")));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
 				.thenReturn(2);
 
 		int succeeded = service.processDuePresales();
