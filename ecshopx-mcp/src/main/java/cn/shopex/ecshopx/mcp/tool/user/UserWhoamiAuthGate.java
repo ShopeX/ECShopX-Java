@@ -48,6 +48,24 @@ public final class UserWhoamiAuthGate {
 		return body;
 	}
 
+	/**
+	 * @return {@code null} when a Bearer is present; otherwise A-path {@code need_auth} map
+	 *         or throws {@link UserMcpOAuthRequiredException} on B-path
+	 */
+	public Map<String, Object> missingAuthResult(String redirect) {
+		if (StringUtils.hasText(ToolAuthContext.getBearer())) {
+			return null;
+		}
+		return unauthorized(redirect, "missing_token");
+	}
+
+	/**
+	 * Map loopback/member auth failures to the same A/B unauthorized surface as whoami.
+	 */
+	public Map<String, Object> invalidAuthResult(String redirect) {
+		return unauthorized(redirect, "invalid_token");
+	}
+
 	public Map<String, Object> whoami(String redirect) {
 		String bearer = ToolAuthContext.getBearer();
 		if (!StringUtils.hasText(bearer)) {

@@ -62,9 +62,9 @@ class UserMcpServerConfigurationTest {
 	}
 
 	@Test
-	void userMcpServerRegistersProbeToolsOnly() {
-		assertProbeToolsOnly(userMcpRuntime);
-		assertProbeToolsOnly(userMcpExtRuntime);
+	void userMcpServerRegistersProbeAndOrderTools() {
+		assertRegisteredTools(userMcpRuntime);
+		assertRegisteredTools(userMcpExtRuntime);
 	}
 
 	@Test
@@ -85,12 +85,24 @@ class UserMcpServerConfigurationTest {
 		assertNotEquals(UserMcpPathSupport.oauthPath(mcpProperties), UserMcpPathSupport.extPath(mcpProperties));
 	}
 
-	private static void assertProbeToolsOnly(UserMcpRuntime runtime) {
+	private static void assertRegisteredTools(UserMcpRuntime runtime) {
 		McpSyncServer userMcpSyncServer = runtime.server();
 		Set<String> names = userMcpSyncServer.listTools().stream()
 				.map(McpSchema.Tool::name)
 				.collect(Collectors.toSet());
-		assertEquals(Set.of("mcp_user_ping", "mcp_user_whoami"), names);
+		assertEquals(
+				Set.of(
+						"mcp_user_ping",
+						"mcp_user_whoami",
+						"mcp_user_orders_list",
+						"mcp_user_order_get",
+						"mcp_user_order_logistics",
+						"mcp_user_order_items_status",
+						"mcp_user_member_benefits",
+						"mcp_user_promotions_list",
+						"mcp_user_stores_nearby",
+						"mcp_user_goods_recommend"),
+				names);
 	}
 
 	private static String whoamiInputSchema(java.util.List<ToolCallback> callbacks) {

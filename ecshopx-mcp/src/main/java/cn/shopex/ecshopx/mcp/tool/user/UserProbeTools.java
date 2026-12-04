@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.mcp.tool.user;
 
 import cn.shopex.ecshopx.mcp.auth.user.UserMcpTransportAuth;
+import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,25 @@ public final class UserProbeTools {
 
 	public static List<ToolCallback> callbacks(UserWhoamiAuthGate gate, ObjectMapper objectMapper) {
 		return List.of(new PingToolCallback(gate, objectMapper), new WhoamiToolCallback(gate, objectMapper));
+	}
+
+	public static List<ToolCallback> callbacks(
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return callbacks(gate, loopbackClient, objectMapper, 38L);
+	}
+
+	public static List<ToolCallback> callbacks(
+			UserWhoamiAuthGate gate,
+			ApiLoopbackClient loopbackClient,
+			ObjectMapper objectMapper,
+			long companyId) {
+		List<ToolCallback> tools = new ArrayList<>(callbacks(gate, objectMapper));
+		tools.addAll(UserOrderTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserMemberTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserPromotionTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserStoreTools.callbacks(gate, loopbackClient, objectMapper, companyId));
+		tools.addAll(UserGoodsTools.callbacks(gate, loopbackClient, objectMapper, companyId));
+		return tools;
 	}
 
 	private static final class PingToolCallback implements ToolCallback {

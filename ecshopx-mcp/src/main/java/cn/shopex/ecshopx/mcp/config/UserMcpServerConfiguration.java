@@ -54,24 +54,40 @@ public class UserMcpServerConfiguration {
 	UserMcpRuntime userMcpRuntime(
 			@Qualifier("objectMapper") ObjectMapper objectMapper,
 			McpProperties props,
+			ApiLoopbackClient loopbackClient,
 			@Qualifier("userWhoamiAuthGateB") UserWhoamiAuthGate gateB) {
 		UserMcpPathSupport.requireDistinctUserPaths(props);
-		return createRuntime(objectMapper, UserMcpPathSupport.oauthPath(props), "ecshopx-user", gateB);
+		return createRuntime(
+				objectMapper,
+				loopbackClient,
+				UserMcpPathSupport.oauthPath(props),
+				"ecshopx-user",
+				gateB,
+				props.getUser().getCompanyId());
 	}
 
 	@Bean(value = "userMcpExtRuntime", destroyMethod = "close")
 	UserMcpRuntime userMcpExtRuntime(
 			@Qualifier("objectMapper") ObjectMapper objectMapper,
 			McpProperties props,
+			ApiLoopbackClient loopbackClient,
 			@Qualifier("userWhoamiAuthGateA") UserWhoamiAuthGate gateA) {
-		return createRuntime(objectMapper, UserMcpPathSupport.extPath(props), "ecshopx-user-ext", gateA);
+		return createRuntime(
+				objectMapper,
+				loopbackClient,
+				UserMcpPathSupport.extPath(props),
+				"ecshopx-user-ext",
+				gateA,
+				props.getUser().getCompanyId());
 	}
 
 	static UserMcpRuntime createRuntime(
 			ObjectMapper objectMapper,
+			ApiLoopbackClient loopbackClient,
 			String endpoint,
 			String serverName,
-			UserWhoamiAuthGate gate) {
+			UserWhoamiAuthGate gate,
+			long companyId) {
 		// Cursor sends newer client capability fields (e.g. elicitation.form) that MCP SDK
 		// 0.16 schema classes do not declare; ignore unknowns so initialize can succeed.
 		ObjectMapper mcpJsonMapper = objectMapper.copy()
@@ -81,7 +97,7 @@ public class UserMcpServerConfiguration {
 				.mcpEndpoint(endpoint)
 				.contextExtractor(UserMcpTransportAuth.contextExtractor())
 				.build();
-		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
+		List<ToolCallback> tools = UserProbeTools.callbacks(gate, loopbackClient, objectMapper, companyId);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
 		McpSyncServer server = McpServer.sync(transport)
 				.serverInfo(serverName, "0.1.0")
