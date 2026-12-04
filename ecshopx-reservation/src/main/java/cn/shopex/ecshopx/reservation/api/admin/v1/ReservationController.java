@@ -48,6 +48,23 @@ import java.util.Objects;
 import java.util.Optional;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationListForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationListSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -60,6 +77,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-预约", description = "预约资源位占用/预约记录/时间段（reservation）")
 @RestController("reservationAdminV1")
 @RequestMapping("/api/v1")
 public class ReservationController {
@@ -365,9 +383,168 @@ public class ReservationController {
 		return request.getRemoteAddr();
 	}
 
+	@Operation(
+			summary = "查看预约记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（reservation.get.list）+ 公司激活校验（失败嵌入 403）。"
+							+ "入参 query（getParameter 全量映射）：dateDay **必填**（ISO 日或 Unix 秒 → 归一当日 0 点秒（系统时区）；均非法 → 0（记录通常无匹配））；"
+							+ "shopId **键必填**（缺失 → 422「缺少必填字段: shopId」；**值空白合法 → shop_id IS NULL**；非数字 → 422「门店id无效」）；"
+							+ "page（键存在才校验：整数 ≥1，缺省 1）、pageSize（整数 1..100，缺省 50）；校验失败文案「，」连接（末尾带「，」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,total_count}}**，list 三形态：预约模式=1 → 资源位行（11 键，命中记录 +record/timedata=13 键，"
+							+ "**companyId/shopId/quantity 字符串**，本页分页）；无资源位 → 记录行 22 键（**固定前 100 条，分页不作用**，mobile/userName 明文）；均空 → []。"
+							+ "副作用：写操作员日志（失败忽略）。@Activated(reservation.get.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "reservation.get.list")
+	@Parameter(
+			name = "dateDay",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "预约日（**必填**；yyyy-MM-dd 或 Unix 秒 → 当日 0 点秒（系统时区）；均非法 → 按 0 查询；缺失/空白 → 422「日期必填，」）",
+			schema = @Schema(type = "string"),
+			example = "2026-12-10")
+	@Parameter(
+			name = "shopId",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "门店 ID（**键必填**；值空白合法 → shop_id IS NULL（平台资源位）；非数字 → 422「门店id无效」；缺失键 → 422「缺少必填字段: shopId」）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@Parameter(
+			name = "page",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "页码（键存在才校验：整数 ≥1 否则 422「分页页码为整数|最小为1」；缺省 1；仅作用于资源位分页）",
+			schema = @Schema(type = "string", defaultValue = "1"),
+			example = "1")
+	@Parameter(
+			name = "pageSize",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "每页条数（键存在才校验：整数 1..100 否则 422「分页每页数据为整数|最小为1|最大100」；缺省 50；记录形态固定前 100 条）",
+			schema = @Schema(type = "string", defaultValue = "50"),
+			example = "50")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/total_count（三形态）。"
+								+ "参数失败：data.status_code=422；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationListSuccessEnvelopeDoc.class,
+													ReservationListBizFailEnvelopeDoc.class,
+													ReservationListForbiddenDingoEnvelopeDoc.class,
+													ReservationListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-resource",
+											summary = "预约模式=1：资源位行含 record/timedata（13 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"companyId\":\"1\",\"resourceLev"
+															+ "elId\":3,\"shopId\":\"5\",\"shopName\":\"示例门店\",\"name\":\"包厢A\",\"description\":\"可容纳 6"
+															+ " 人\",\"status\":\"active\",\"imageUrl\":\"https://cdn.example.com/room.jpg\",\"quantity"
+															+ "\":\"1\",\"created\":1764806400,\"updated\":null,\"record\":[{\"recordId\":1,\"companyId"
+															+ "\":1,\"shopId\":5,\"shopName\":\"示例门店\",\"agreementDate\":1765296000,\"toShopTime\":1765"
+															+ "332000,\"beginTime\":\"10:00\",\"endTime\":\"11:00\",\"status\":\"success\",\"num\":2,\""
+															+ "userId\":1001,\"userName\":\"张三\",\"sex\":1,\"mobile\":\"13800138000\",\"resourceLevelId"
+															+ "\":3,\"resourceLevelName\":\"包厢A\",\"rightsId\":0,\"rightsName\":\"\",\"labelId\":0,\"la"
+															+ "belName\":\"\",\"created\":1764892800,\"updated\":null}],\"timedata\":[\"10:00\"]}],\"to"
+															+ "tal_count\":1}}"),
+									@ExampleObject(
+											name = "success-record",
+											summary = "无资源位：记录行数组（22 键，前 100 条）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"recordId\":1,\"companyId\":1,\""
+															+ "shopId\":5,\"shopName\":\"示例门店\",\"agreementDate\":1765296000,\"toShopTime\":1765332000,"
+															+ "\"beginTime\":\"10:00\",\"endTime\":\"11:00\",\"status\":\"success\",\"num\":2,\"userId"
+															+ "\":1001,\"userName\":\"张三\",\"sex\":1,\"mobile\":\"13800138000\",\"resourceLevelId\":3,"
+															+ "\"resourceLevelName\":\"包厢A\",\"rightsId\":0,\"rightsName\":\"\",\"labelId\":0,\"labelNa"
+															+ "me\":\"\",\"created\":1764892800,\"updated\":null}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "设置查无 / 均空",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-date",
+											summary = "dateDay 缺失（嵌入 422，末尾「，」）",
+											value = "{\"data\":{\"message\":\"日期必填，\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "shopId 键缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少必填字段: shopId\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限失败（嵌入 403）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.get.list】\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.get.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "reservation.get.list")
 	@GetMapping(value = "/reservation", name = "查看预约记录")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
