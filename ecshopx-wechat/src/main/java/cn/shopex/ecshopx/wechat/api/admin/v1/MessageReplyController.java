@@ -21,6 +21,20 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDefaultReplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDefaultReplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDefaultReplyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -53,6 +67,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信消息回复", description = "微信公众号默认/关键字/关注/多客服回复（wechat message reply）")
 @RestController("wechatAdminV1MessageReply")
 @RequestMapping("/api/v1/wechat")
 public class MessageReplyController {
@@ -184,9 +199,109 @@ public class MessageReplyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取默认回复",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **BadRe"
+					+ "quest「登录上下文无效」→ 嵌入 422**；appid=JWT authorizer_appid trim，可 null）。无 query/path/body 入参。读 "
+					+ "Redis defaultReply:{sha1(appid+message_default_autoreply_info)}（sharedStringRedisTemplat"
+					+ "e；缺失/非法 JSON/非对象 → 默认）。reply_content PHP 真值（非空串/非「0」/非 false/非 0/非空集合）命中 → {reply_type,r"
+					+ "eply_content}：text/image → 字符串；voice/news → **调微信永久素材接口**包装 {content,media_id}（appid 空白 "
+					+ "→ 422「当前账号未绑定公众号，请先绑定公众号」）；其他类型 → []。未配置/无效 → **{reply_content:空串,reply_type:news}（键序 co"
+					+ "ntent 在前）**。成功为标准 ApiResult {code:200,msg:success,data}（恒 2 键）。副作用：voice/news 时第三方只读调用。p"
+					+ "roduces=application/json；类级 @ShopLog。@Activated(wechat.default.messagereply.get) 失败 → HT"
+					+ "TP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.default.messagereply.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（text/image 字符串；voice/news {cont"
+						+ "ent,media_id}；其他 []；未配置默认空串+news）。参数/业务失败：data.status_code=422（登录上下文无效 / 当前账号未绑定公众号，请先绑定"
+						+ "公众号）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatDefaultReplySuccessEnvelopeDoc.class,
+													WechatDefaultReplyBizFailEnvelopeDoc.class,
+													WechatDefaultReplyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-text",
+											summary = "文本回复",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_type\":\"text\",\"reply_content\":\""
+													+ "欢迎关注示例公众号！\"}}"),
+									@ExampleObject(
+											name = "success-news",
+											summary = "图文回复（素材包装）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_type\":\"news\",\"reply_content\":{"
+													+ "\"content\":{\"news_item\":[{\"title\":\"示例图文\",\"url\":\"https://mp.weixin.qq.com/s/dem"
+													+ "o\"}]},\"media_id\":\"MEDIA_ID_DEMO\"}}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（content 空串在前 + news）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_content\":\"\",\"reply_type\":\"news\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定公众号（嵌入 422）",
+											value =
+"{\"data\":{\"message\":\"当前账号未绑定公众号，请先绑定公众号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.default.messagereply.get】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/微信素材接口异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.default.messagereply.get")
 	@GetMapping(value = "/default/reply", name = "获取默认回复", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getDefaultReply(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getDefaultReply(@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
