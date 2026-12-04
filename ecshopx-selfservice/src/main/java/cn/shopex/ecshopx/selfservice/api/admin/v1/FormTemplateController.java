@@ -55,6 +55,10 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateCre
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateCreateBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateUpdateBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormTemplateListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -268,10 +272,131 @@ public class FormTemplateController {
 		return result;
 	}
 
+	@Operation(
+			summary = "更新表单模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → 固定英文句"
+							+ "→ unauthorized=true 真实 401 包装 code=401001；company_id 缺失/非数字 → 422「company_id 无效」）。"
+							+ "类型化 DTO body（body null → 422「请求体不能为空」；JSON 下空白标量 query 回填）："
+							+ "id 必填正整数（**本地化「id 不能为空」**）；tem_name 必填（「标题不能为空」）；content 必填 JSON（「内容不能为空」/「content JSON 无效」；"
+							+ "**空数组/空对象不覆盖库内旧值**）；key_index 可选（空不覆盖）；status 可选整数（0 忽略）；其他字段传值才更新。"
+							+ "查无/UPDATE 0 行 → 422「未查询到更新数据」。**成功为标准 ApiResult {code:200,msg:success,data}**，data=更新行恒 14 键（updated=now）。"
+							+ "副作用（@Transactional）：UPDATE form_template + 多语言更新。PUT 触发 @ShopLog。"
+							+ "@Activated(selfhelp.template.edit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.template.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceFormTemplateUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改名并加字段",
+													value =
+													"{\"id\":\"2\",\"tem_name\":\"报名模板（改）\",\"content\":[{\"field_name\":\"name\"},{\"field_n"
+															+ "ame\":\"mobile\"}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 14 键更新行。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SelfserviceFormTemplateUpdateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceFormTemplateUpdateSuccessEnvelopeDoc.class,
+													SelfserviceFormTemplateUpdateBizFailEnvelopeDoc.class,
+													SelfserviceFormTemplateUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（content 2 字段）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"company_id\":1,\"distributor_id\""
+															+ ":0,\"header_bg_pic\":\"\",\"header_height\":\"\",\"tem_name\":\"报名模板（改）\",\"content\":[{"
+															+ "\"field_name\":\"name\"},{\"field_name\":\"mobile\"}],\"status\":1,\"form_style\":null,"
+															+ "\"header_link_title\":\"\",\"header_title\":\"\",\"bottom_title\":\"\",\"key_index\":[],"
+															+ "\"tem_type\":\"registration\"}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失（嵌入 422，本地化）",
+											value = "{\"data\":{\"message\":\"id 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.template.edit】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.template.edit")
 	@PutMapping(value = "/selfhelp/formtem", name = "更新表单模板")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateData(
-			HttpServletRequest httpRequest, @FlexibleBody FormTemplateCreateRequest body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody FormTemplateCreateRequest body) {
 		if (body == null) {
 			throw new BadRequestException("请求体不能为空");
 		}
