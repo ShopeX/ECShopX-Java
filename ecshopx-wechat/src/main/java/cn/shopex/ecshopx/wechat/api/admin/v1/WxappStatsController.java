@@ -49,6 +49,12 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryTrendSucce
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryTrendBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryTrendWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryTrendActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitWxFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsPortraitActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
@@ -676,10 +682,141 @@ public class WxappStatsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "用户画像",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；方法级 DINGO/DINGO_422）。**@Flexible"
+					+ "Body(required=false) Map**：query 归并后 body.putAll 全键覆盖（含 null）；JSON body 非法 → 真实 400「请求体格"
+					+ "式错误」。wxaAppId falsy → 422「wxappid 必填」；无本公司绑定校验；token 未绑定/解绑（400001）→ **重映射嵌入 500**。query"
+					+ "Type String.valueOf 后 trim，空白 → yesterday；须 yesterday（昨日）/weekly（昨日-6..昨日）/monthly（昨日-29"
+					+ "..昨日），否则 422「时间间隔不符合要求！」（系统时区）。data=微信 userportrait 响应透传（非对象 → {}）：visit_uv_new/visit_uv"
+					+ " 子对象的 6 维度数组（genders/province/city/platforms/devices/ages）逐行处理——须含 value 键、value 宽松数字化（无"
+					+ "法解析→0）、**0 值行剔除、按 value 降序**；devices 额外 **name=未知 移末尾、>9 行 → 前 9+「其他」聚合行**；每子对象**恒追加 tot"
+					+ "al={维度: double 合计}**。ref_date 微信原样。微信 WxError：40001/40014/41001/42001 → 真实 401；-1 → 嵌入 5"
+					+ "00；其他 → errmsg+errcode 原值；非 WxError → 422「微信接口请求失败」。只读微信查询。POST 触发类级 @ShopLog；produces=a"
+					+ "pplication/json。@Activated(wechat.wxa.stats.userportrait) 失败 → HTTP 200 + data.status_co"
+					+ "de=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.stats.userportrait",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query 归并后 body 全键覆盖（含 null）；wxaAppId 必填，queryType 缺省 yesterday",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaStatsPortraitBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "portrait-body",
+															summary = "查询昨日用户画像",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\",\"queryType\":\"yesterday\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=微信画像透传（visit_uv_new/visit_uv 维度处理 + t"
+						+ "otal 追加；devices 未知末尾/其他聚合）。参数/配置失败：data.status_code=422（wxappid 必填 / 时间间隔不符合要求！/ 组件・tick"
+						+ "et・直连密钥 / 微信接口请求失败）。微信 datacube 业务失败：data.status_code=500（errcode -1）或 errcode 原值。token "
+						+ "未绑定/解绑：data.status_code=500（400001 重映射，无 code 键）。@Activated 失败：data.status_code=500 + co"
+						+ "de（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaStatsPortraitSuccessEnvelopeDoc.class,
+													WechatWxaStatsPortraitBizFailEnvelopeDoc.class,
+													WechatWxaStatsPortraitWxFailEnvelopeDoc.class,
+													WechatWxaStatsPortraitUnboundFailEnvelopeDoc.class,
+													WechatWxaStatsPortraitActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "画像透传（示例仅 genders 维度 + total；其余维度键同构）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"ref_date\":\"20261203-20261203\",\"visit_u"
+													+ "v_new\":{\"genders\":[{\"name\":\"男\",\"value\":35},{\"name\":\"女\",\"value\":25}],\"tot"
+													+ "al\":{\"genders\":60.0}},\"visit_uv\":{\"genders\":[{\"name\":\"男\",\"value\":35},{\"nam"
+													+ "e\":\"女\",\"value\":25}],\"total\":{\"genders\":60.0}}}}"),
+									@ExampleObject(
+											name = "fail-querytype",
+											summary = "queryType 枚举外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"时间间隔不符合要求！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-busy",
+											summary = "微信 errcode -1（嵌入 500）",
+											value = "{\"data\":{\"message\":\"微信系统繁忙, 请稍后重试\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "token 未绑定/解绑（400001 重映射为嵌入 500，无 code）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.stats.userportrait】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 datacube WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.stats.userportrait")
 	@PostMapping(value = "/userportrait", name = "用户画像", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getUserPortrait(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
