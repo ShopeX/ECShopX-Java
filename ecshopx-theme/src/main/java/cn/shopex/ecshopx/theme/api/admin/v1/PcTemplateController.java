@@ -84,6 +84,8 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateDecorationContentSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateDecorationContentActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -582,15 +584,138 @@ public class PcTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "获取pc模板装修内容",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**page_name 声明但不传入服务（忽略）**。模板定位三级：theme_pc_template_id（PHP empty 判定 null/\"\"/\"0\"；非法 →"
+					+ " 空内容）→custom+page_id → page_type（缺省 index，home→index）+status=1+distributor_id（宽松解析负数/非法 "
+					+ "→ 0）匹配 LIMIT 1。page_type=header/footer 走头尾分支（按 name 精确匹配内容行）。**GET 有写副作用（@Transactional）"
+					+ "**：头尾无行/params 空 → INSERT 默认配置；页面无内容行 → INSERT 默认 DSL 并回写 params.id；多内容行优先含 ECX_SP_WEB_D"
+					+ "ECORATION_DSL_V1 标记行。成功为标准 ApiResult {code:200,msg:success,data:{id,name,config}}（**id 字"
+					+ "符串**（无内容 0 整数）；config DSL JSON 文本（URL 归一化）；无匹配 → {id:0,name:\"\",config:\"\"}）。语言分表覆盖后输出"
+					+ "。@Activated(pctemplate.getDecorationContent) 失败 → HTTP 200 + data.status_code=500 + data"
+					+ ".code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pctemplate.getDecorationContent",
+			parameters = {
+				@Parameter(name = "page_name", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不传入服务）", example = "page",
+						schema = @Schema(type = "string", defaultValue = "page")),
+				@Parameter(name = "theme_pc_template_id", in = ParameterIn.QUERY,
+						description = "PC 模板ID（优先定位；null/\"\"/\"0\" 视为未提供；非法 → 空内容）",
+						example = "201", schema = @Schema(type = "string")),
+				@Parameter(name = "page_type", in = ParameterIn.QUERY,
+						description = "页面类型（header/footer 走头尾分支；缺省 index；home→index；custom 配合 page_id）",
+						example = "index", schema = @Schema(type = "string")),
+				@Parameter(name = "page_id", in = ParameterIn.QUERY,
+						description = "自定义页面ID（仅 page_type=custom 且模板ID未提供时定位）",
+						example = "202", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（page_type 定位分支使用；宽松解析，负数/非法 → 0）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={id,name,config}（恒 3 键；无匹配 id=0/config 空串）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcTemplateDecorationContentSuccessEnvelopeDoc.class,
+													ThemePcTemplateAddBizFailEnvelopeDoc.class,
+													ThemePcTemplateDecorationContentActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "装修内容（DSL 文本）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":\"3001\",\"name\":\"\",\"config\":\"{"
+													+ "\\\"marker\\\":\\\"ECX_SP_WEB_DECORATION_DSL_V1\\\",\\\"id\\\":3001,\\\"components\\\":["
+													+ "]}\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配模板（id=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":0,\"name\":\"\",\"config\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.getDecorationContent】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（种子写入事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.getDecorationContent")
 	@GetMapping(value = "/getDecorationContent", name = "获取pc模板装修内容")
 	public ApiResult<Map<String, Object>> getDecorationContent(
-			HttpServletRequest request,
-			@RequestParam(value = "page_name", required = false, defaultValue = "page") String pageName,
-			@RequestParam(value = "theme_pc_template_id", required = false) String themePcTemplateId,
-			@RequestParam(value = "page_type", required = false) String pageType,
-			@RequestParam(value = "page_id", required = false) String pageId,
-			@RequestParam(value = "distributor_id", required = false) String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page_name", required = false, defaultValue = "page") String pageName,
+			@Parameter(hidden = true) @RequestParam(value = "theme_pc_template_id", required = false) String themePcTemplateId,
+			@Parameter(hidden = true) @RequestParam(value = "page_type", required = false) String pageType,
+			@Parameter(hidden = true) @RequestParam(value = "page_id", required = false) String pageId,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
