@@ -90,6 +90,9 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansActiva
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSignlogsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSignlogsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSignlogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRelShopListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRelShopListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
@@ -1789,16 +1792,143 @@ public class SalespersonController {
 		return !"false".equalsIgnoreCase(t);
 	}
 
+	@Operation(
+			summary = "签到记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null/≤0 →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 7 query 全可选：distributor_id（非数字 → 嵌入 **400**「distributor_id 格式错误」）、"
+							+ "name/mobile（先查 shopping_guide 转 ID IN；mobile 加密精确、**name 对加密列 like 通常不命中**；无命中 → 空）、"
+							+ "time_start_begin/end（**须成对非空才生效**：yyyy-MM-dd HH:mm:ss **系统时区**，非法 → 嵌入 400；created ≥begin ≤end）、"
+							+ "page/pageSize（缺省 1/20；非数字/≤0 → 嵌入 400「{name} 须为正整数」）。"
+							+ "**成功为 HTTP 200 {\"data\":{total_count,list}}（直接 Map，无 code/msg 信封键）**，行恒 10 键"
+							+ "（created/updated 为日期时间文本；sign_type 中文映射；name/mobile 解密明文）。店铺简表全查无 → 整体空。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(shop.salesperson.signlogs) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shop.salesperson.signlogs")
+	@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+			description = "店铺 ID（非空白才筛选；非数字 → 嵌入 400「distributor_id 格式错误」）",
+			schema = @Schema(type = "string"), example = "5")
+	@Parameter(name = "name", in = ParameterIn.QUERY, required = false,
+			description = "导购员名模糊（对加密列 like，明文通常不命中；先查人员转 ID IN）",
+			schema = @Schema(type = "string"), example = "李四")
+	@Parameter(name = "mobile", in = ParameterIn.QUERY, required = false,
+			description = "手机号（加密后精确 eq 查人员转 ID IN）",
+			schema = @Schema(type = "string"), example = "13900139000")
+	@Parameter(name = "time_start_begin", in = ParameterIn.QUERY, required = false,
+			description = "时间下界（yyyy-MM-dd HH:mm:ss 系统时区，含；**须与 end 成对非空**；非法 → 嵌入 400）",
+			schema = @Schema(type = "string"), example = "2026-12-01 00:00:00")
+	@Parameter(name = "time_start_end", in = ParameterIn.QUERY, required = false,
+			description = "时间上界（同上格式，含）",
+			schema = @Schema(type = "string"), example = "2026-12-31 23:59:59")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（缺省 1；非数字/≤0 → 嵌入 400「page 须为正整数」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（缺省 20；非数字/≤0 → 嵌入 400「pageSize 须为正整数」）",
+			schema = @Schema(type = "string"), example = "20")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list}}（**无 code/msg 信封键**；行 10 键）。"
+								+ "参数失败：data.status_code=**400**（page/pageSize 须为正整数 / distributor_id 格式错误 / 时间格式）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonSignlogsSuccessEnvelopeDoc.class,
+													SalespersonSignlogsBizFailEnvelopeDoc.class,
+													SalespersonSignlogsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 条签到（时间文本）",
+													value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,\"salesperson_id\":12,"
+															+ "\"distributor_id\":5,\"sign_type\":\"签到\",\"created\":\"2026-12-04 09:00:00\",\"updated"
+															+ "\":\"\",\"name\":\"李四\",\"mobile\":\"13900139000\",\"shop_name\":\"示例门店\"}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "无记录/筛选无命中",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 非正整数（嵌入 400）",
+											value = "{\"data\":{\"message\":\"page 须为正整数\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shop.salesperson.signlogs】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null/≤0 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shop.salesperson.signlogs")
 	@GetMapping(value = "/shops/saleperson/signlogs", name = "签到记录")
-	public ResponseEntity<Map<String, Object>> getSignlogs(HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "time_start_begin", required = false) String timeStartBegin,
-			@RequestParam(value = "time_start_end", required = false) String timeStartEnd,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize) {
+	public ResponseEntity<Map<String, Object>> getSignlogs(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(hidden = true) @RequestParam(value = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
