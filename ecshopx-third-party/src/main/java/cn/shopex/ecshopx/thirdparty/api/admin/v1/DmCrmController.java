@@ -21,6 +21,21 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyDmCrmSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyDmCrmSettingGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyDmCrmSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.thirdparty.service.dmcrm.DmCrmSettingAdminService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-达摩CRM", description = "达摩 CRM 对接配置（third-party dmcrm）")
 @RestController("thirdPartyDmCrmAdminV1")
 @RequestMapping("/api/v1")
 public class DmCrmController {
@@ -69,9 +85,118 @@ public class DmCrmController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "获取达摩CRM配置信息保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **UnauthorizedException「未登录」→ unauthorized=true 包装 → 真实 401 {data:{message:Un"
+					+ "able to authenticate user.,code:401001,status_code:401}}**，原文案不透传；company_id ≤0 不拦截）。无 q"
+					+ "uery/path/body 入参。**mapping.name 历史误名「获取达摩CRM配置信息保存」，实为查询**。只读 Redis DmCrmSetting:{sha1("
+					+ "companyId)}：未配置/「0」/空白 → data 仅 {is_open:false}；命中 JSON readValue 原样透传（setSetting 写入恒 7 "
+					+ "键 is_open/ent_sign/app_key/app_secret/encodeAESKey/url/company_id；encodeAESKey 恒等于写入时 ap"
+					+ "p_secret 原文）；非法 JSON → data=null。成功为**裸 {data:...} 信封（无 code/msg）**。读取 DataAccessExcepti"
+					+ "on → HTTP 200 + data.status_code=422「Redis 不可用，请稍后重试」。@Activated(third.dmcrm.setting.get"
+					+ ") 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "third.dmcrm.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸 {data:...}（已配置恒 7 键 / 未配置仅 is_open=false / 非法 JSON → null）。业务失败：data.statu"
+						+ "s_code=422（Redis 不可用，请稍后重试）。@Activated 失败：data.status_code=500 + code（400500/400002/4201"
+						+ "4）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyDmCrmSettingGetSuccessEnvelopeDoc.class,
+													ThirdPartyDmCrmSettingGetBizFailEnvelopeDoc.class,
+													ThirdPartyDmCrmSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置（恒 7 键）",
+											value =
+													"{\"data\":{\"is_open\":true,\"ent_sign\":\"shopex-demo\",\"app_key\":\"dm-app-key\",\"ap"
+													+ "p_secret\":\"dm-app-secret\",\"encodeAESKey\":\"dm-app-secret\",\"url\":\"https://dm.exa"
+													+ "mple.com/api\",\"company_id\":1}}"),
+									@ExampleObject(
+											name = "success-closed",
+											summary = "未配置/「0」/空白（仅 is_open=false）",
+											value = "{\"data\":{\"is_open\":false}}"),
+									@ExampleObject(
+											name = "success-invalid-json",
+											summary = "存储非法 JSON（data=null）",
+											value = "{\"data\":null}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 不可用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"Redis 不可用，请稍后重试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【third.dmcrm.setting.get】\",\"status_code\":500,\"code\""
+													+ ":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map / company_id 缺失或非数字 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyAuthFailDingoEnvelopeDoc.class,
+													ThirdPartyAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "third.dmcrm.setting.get")
 	@GetMapping(value = "/third/dmcrm/setting", name = "获取达摩CRM配置信息保存")
-	public ResponseEntity<Map<String, Object>> getSetting(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
