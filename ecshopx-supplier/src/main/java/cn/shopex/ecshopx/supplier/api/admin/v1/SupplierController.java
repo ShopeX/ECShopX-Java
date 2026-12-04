@@ -42,6 +42,22 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckBodyDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -50,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-供应商", description = "供应商入驻/信息/列表/审核（supplier）")
 @RestController("supplierAdminV1Supplier")
 @RequestMapping("/api/v1/supplier")
 public class SupplierController {
@@ -180,10 +197,138 @@ public class SupplierController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "审核供应商",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody(required=false) Map**：id/is_check/audit_remark 各键 body 优先、同名 query/form "
+					+ "兜底；wx_openid 被读取但**丢弃不生效**。id/is_check 宽松解析（非法 → 0）。is_check=0 → 422「请选择审核结果」；=2 且备注空白 →"
+					+ " 422「请输入审核备注」；**其他非零值原样落库（不限 1/2）**。副作用：UPDATE supplier SET is_check/audit_remark/modify"
+					+ "_time WHERE company_id+id；**影响 0 行（ID 不存在/跨公司）→ 200 成功 data=true（布尔）**；命中 → data=更新后行恒 1"
+					+ "5 键（add_time/modify_time 为 **PHP Carbon 风格对象** {date:yyyy-MM-dd HH:mm:ss.微秒,timezone_typ"
+					+ "e:3,timezone:PRC}，Asia/Shanghai；modify_time 用本次写入时刻；mobile/bank_account 明文）。POST 触发 @Sho"
+					+ "pLog。@Activated(supplier.check_supplier) 失败 → HTTP 200 + data.status_code=500 + data.cod"
+					+ "e（400500/400002/42014）。",
+			operationId = "supplier.check_supplier",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SupplierCheckBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "check-body",
+															summary = "审核通过（键亦可走 query）",
+													value =
+													"{\"id\":5,\"is_check\":1,\"audit_remark\":\"资质齐全\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=更新后行（15 键）或 true（无匹配行）。"
+								+ "业务/参数失败：data.status_code=422（请选择审核结果 / 请输入审核备注 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierCheckSuccessEnvelopeDoc.class,
+													SupplierCheckBizFailEnvelopeDoc.class,
+													SupplierCheckActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "审核成功（15 键，Carbon 时间对象）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":5,\"company_id\":1,\"supplier_name\":"
+													+ "\"示例供应商\",\"contact\":\"李四\",\"mobile\":\"13700137000\",\"business_license\":\"https://c"
+													+ "dn.example.com/lic/5.jpg\",\"wechat_qrcode\":\"\",\"service_tel\":\"400-000-0000\",\"ban"
+													+ "k_name\":\"示例银行\",\"bank_account\":\"6222000000000000\",\"is_check\":1,\"audit_remark\":"
+													+ "\"资质齐全\",\"operator_id\":1,\"add_time\":{\"date\":\"2026-12-01 09:00:00.000000\",\"timez"
+													+ "one_type\":3,\"timezone\":\"PRC\"},\"modify_time\":{\"date\":\"2026-12-04 10:00:00.00000"
+													+ "0\",\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "无匹配行（data=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":true}"),
+									@ExampleObject(
+											name = "fail-check",
+											summary = "is_check 缺失/0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择审核结果\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-remark",
+											summary = "拒绝但备注空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请输入审核备注\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.check_supplier】\",\"status_code\":500,\"code\""
+													+ ":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.check_supplier")
 	@PostMapping(value = "/check_supplier", name = "审核供应商")
 	public ResponseEntity<ApiResult<Object>> checkSupplier(
-			HttpServletRequest httpRequest, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawId = mergeInput(httpRequest, body, "id");
 		Object rawIsCheck = mergeInput(httpRequest, body, "is_check");
 		Object rawAuditRemark = mergeInput(httpRequest, body, "audit_remark");
