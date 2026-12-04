@@ -35,12 +35,12 @@ class UserMcpOAuthDiscoveryTest {
 		discoveryMvc.perform(get("/.well-known/oauth-protected-resource/api/mcp-user"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.resource").value("https://mcp.example.com/api/mcp-user"))
-				.andExpect(jsonPath("$.authorization_servers[0]").value("https://mcp.example.com"))
+				.andExpect(jsonPath("$.authorization_servers[0]").value("https://mcp.example.com/api/mcp-user"))
 				.andExpect(jsonPath("$.bearer_methods_supported[0]").value("header"));
 
 		discoveryMvc.perform(get("/.well-known/oauth-authorization-server/api/mcp-user"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.issuer").value("https://mcp.example.com"))
+				.andExpect(jsonPath("$.issuer").value("https://mcp.example.com/api/mcp-user"))
 				.andExpect(jsonPath("$.authorization_endpoint")
 						.value("https://mcp.example.com/api/mcp-user/oauth/authorize"))
 				.andExpect(jsonPath("$.token_endpoint")
@@ -77,10 +77,13 @@ class UserMcpOAuthDiscoveryTest {
 
 		customMvc.perform(get("/.well-known/oauth-protected-resource/api/acme-mcp-user"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.resource").value("https://mcp.example.com/api/acme-mcp-user"));
+				.andExpect(jsonPath("$.resource").value("https://mcp.example.com/api/acme-mcp-user"))
+				.andExpect(jsonPath("$.authorization_servers[0]")
+						.value("https://mcp.example.com/api/acme-mcp-user"));
 
 		customMvc.perform(get("/api/acme-mcp-user/.well-known/oauth-authorization-server"))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.issuer").value("https://mcp.example.com/api/acme-mcp-user"))
 				.andExpect(jsonPath("$.authorization_endpoint")
 						.value("https://mcp.example.com/api/acme-mcp-user/oauth/authorize"));
 	}

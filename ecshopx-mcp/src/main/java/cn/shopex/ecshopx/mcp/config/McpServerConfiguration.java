@@ -16,6 +16,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import cn.shopex.ecshopx.mcp.auth.McpBearerAuthFilter;
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
+import cn.shopex.ecshopx.mcp.auth.user.UserMcpBearerRequiredFilter;
 import cn.shopex.ecshopx.mcp.auth.user.UserMcpOptionalBearerFilter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -24,7 +25,6 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
-import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
 import java.util.ArrayList;
@@ -101,18 +101,21 @@ public class McpServerConfiguration {
 
 	@Bean
 	@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+	FilterRegistrationBean<UserMcpBearerRequiredFilter> userMcpBearerRequiredFilter(McpProperties mcpProperties) {
+		FilterRegistrationBean<UserMcpBearerRequiredFilter> registration = new FilterRegistrationBean<>(
+				new UserMcpBearerRequiredFilter(mcpProperties));
+		registration.addUrlPatterns(UserMcpPathSupport.oauthPath(mcpProperties));
+		registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 51);
+		return registration;
+	}
+
+	@Bean
+	@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 	FilterRegistrationBean<UserMcpOptionalBearerFilter> userMcpOptionalBearerFilter(McpProperties mcpProperties) {
 		FilterRegistrationBean<UserMcpOptionalBearerFilter> registration = new FilterRegistrationBean<>(
 				new UserMcpOptionalBearerFilter(mcpProperties));
-		String pattern = mcpProperties.getUser().getPath();
-		if (!StringUtils.hasText(pattern)) {
-			pattern = "/api/mcp-user";
-		}
-		if (!pattern.startsWith("/")) {
-			pattern = "/" + pattern;
-		}
-		registration.addUrlPatterns(pattern);
-		registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 51);
+		registration.addUrlPatterns(UserMcpPathSupport.extPath(mcpProperties));
+		registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 52);
 		return registration;
 	}
 }

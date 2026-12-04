@@ -1,7 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.user;
 
 import cn.shopex.ecshopx.mcp.config.McpProperties;
-import cn.shopex.ecshopx.mcp.config.McpPublicUrls;
+import cn.shopex.ecshopx.mcp.config.UserMcpPathSupport;
 import cn.shopex.ecshopx.mcp.tool.ToolAuthContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -26,14 +26,7 @@ public class UserMcpOptionalBearerFilter extends OncePerRequestFilter {
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {
 		String path = normalizePath(request);
-		String userPath = mcpProperties.getUser().getPath();
-		if (!StringUtils.hasText(userPath)) {
-			userPath = "/api/mcp-user";
-		}
-		if (!userPath.startsWith("/")) {
-			userPath = "/" + userPath;
-		}
-		return !userPath.equals(path);
+		return !UserMcpPathSupport.extPath(mcpProperties).equals(path);
 	}
 
 	@Override
@@ -43,21 +36,11 @@ public class UserMcpOptionalBearerFilter extends OncePerRequestFilter {
 		if (hasBearerCredential(authorization)) {
 			ToolAuthContext.setBearer(authorization.trim());
 		}
-		ChallengeAwareResponse buffered = new ChallengeAwareResponse(response);
 		try {
-			filterChain.doFilter(request, buffered);
-			if (UserMcpOAuthChallenge.isRequested()) {
-				buffered.sendUnauthorized(
-						"Bearer realm=\"mcp-user\", resource_metadata=\""
-								+ McpPublicUrls.userResourceMetadataUrl(mcpProperties) + "\"");
-			}
-			else {
-				buffered.copyToClient();
-			}
+			filterChain.doFilter(request, response);
 		}
 		finally {
 			ToolAuthContext.clear();
-			UserMcpOAuthChallenge.clear();
 		}
 	}
 

@@ -32,12 +32,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class UserMcpAuthMatrixTest {
 
+	private static final String EXT_PATH = "/api/mcp-user-ext";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	private MockWebServer server;
 	private McpProperties mcpProperties;
 	private UserWhoamiAuthGate gate;
-	private UserMcpOptionalBearerFilter userFilter;
+	private UserMcpBearerRequiredFilter bFilter;
+	private UserMcpOptionalBearerFilter aFilter;
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -48,10 +50,12 @@ class UserMcpAuthMatrixTest {
 		mcpProperties = new McpProperties();
 		mcpProperties.setPublicBaseUrl("https://mcp.example.com");
 		mcpProperties.getUser().setPath("/api/mcp-user");
+		mcpProperties.getUser().setExtPath(EXT_PATH);
 		mcpProperties.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
 		ApiLoopbackClient client = new ApiLoopbackClient(mcpProperties, RestClient.builder());
 		gate = new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, new UserAuthUrlBuilder(mcpProperties), client, MAPPER);
-		userFilter = new UserMcpOptionalBearerFilter(mcpProperties);
+		bFilter = new UserMcpBearerRequiredFilter(mcpProperties);
+		aFilter = new UserMcpOptionalBearerFilter(mcpProperties);
 	}
 
 	@AfterEach
@@ -62,12 +66,24 @@ class UserMcpAuthMatrixTest {
 	}
 
 	@Test
-	void anonymousPingGateOk() throws Exception {
+	void bAnonymousReturns401() throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		bFilter.doFilter(request, response, (req, res) -> {
+			throw new AssertionError("B handler must not run without Bearer");
+		});
+		assertEquals(401, response.getStatus());
+		assertTrue(response.getHeader("WWW-Authenticate").contains("mcp-user"));
+	}
+
+	@Test
+	void anonymousPingGateOkOnExtPath() throws Exception {
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(mcpProperties), loopbackClient(), MAPPER);
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", EXT_PATH);
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicReference<String> pingJson = new AtomicReference<>();
 
-		userFilter.doFilter(request, response, (req, res) -> {
+		aFilter.doFilter(request, response, (req, res) -> {
 			Map<String, Object> ping = gate.ping();
 			try {
 				pingJson.set(MAPPER.writeValueAsString(ping));
@@ -80,6 +96,7 @@ class UserMcpAuthMatrixTest {
 		assertEquals(200, response.getStatus());
 		assertTrue(pingJson.get() != null && pingJson.get().contains("ecshopx-user"));
 		assertNull(ToolAuthContext.getBearer());
+		assertNull(response.getHeader("WWW-Authenticate"));
 	}
 
 	@Test
@@ -93,37 +110,39 @@ class UserMcpAuthMatrixTest {
 		mcpProperties.getUser().setAuthorizeUrl("https://h5.example.com/subpages/auth/login");
 		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(mcpProperties), loopbackClient(), MAPPER);
 
-		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", EXT_PATH);
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicReference<Map<String, Object>> body = new AtomicReference<>();
 
-		userFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami("/pages/cart/index")));
+		aFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami("/pages/cart/index")));
 
 		assertEquals(200, response.getStatus());
 		assertEquals(Boolean.TRUE, body.get().get("need_auth"));
 		assertTrue(String.valueOf(body.get().get("auth_url")).contains("redirect="));
 		assertNull(body.get().get("auth_mode"));
+		assertNull(response.getHeader("WWW-Authenticate"));
 	}
 
 	@Test
 	void externalWithoutAuthorizeUrlReturnsNeedAuthUnconfigured() throws Exception {
 		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(mcpProperties), loopbackClient(), MAPPER);
 
-		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", EXT_PATH);
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicReference<Map<String, Object>> body = new AtomicReference<>();
 
-		userFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami("/pages/cart/index")));
+		aFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami("/pages/cart/index")));
 
 		assertEquals(200, response.getStatus());
 		assertEquals(Boolean.TRUE, body.get().get("need_auth"));
 		assertEquals("authorize_url_unconfigured", body.get().get("auth_error"));
 		assertNull(body.get().get("auth_url"));
 		assertFalse(UserMcpOAuthChallenge.isRequested());
+		assertNull(response.getHeader("WWW-Authenticate"));
 	}
 
 	@Test
-	void validBearerWhoamiSucceeds() throws Exception {
+	void validBearerWhoamiSucceedsOnOAuthPath() throws Exception {
 		server.enqueue(new MockResponse()
 				.setResponseCode(200)
 				.setBody("""
@@ -135,7 +154,7 @@ class UserMcpAuthMatrixTest {
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicReference<Map<String, Object>> body = new AtomicReference<>();
 
-		userFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami(null)));
+		bFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami(null)));
 
 		assertEquals(200, response.getStatus());
 		assertEquals(Boolean.TRUE, body.get().get("ok"));
