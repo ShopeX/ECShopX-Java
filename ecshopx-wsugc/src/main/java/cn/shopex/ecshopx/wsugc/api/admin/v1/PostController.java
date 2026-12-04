@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostListActivatedFailEnvelo
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostSetBadgesBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostSetBadgesSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostSetBadgesBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostVerifyBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostVerifySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostVerifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -543,10 +546,116 @@ public class PostController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "审核",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
+					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id"
+					+ "/post_id[] 可解析 long 去重覆盖；JSON body 非法 → 真实 400。"
+					+ "status 必填非 0 整数（缺席/null/0 → 422「status参数不能为空」；小数/Boolean/非整数串 → 422「status参数格式无效」）。post_id 必填（null/空集合 → 422"
+					+ "「post_id参数不能为空」；**元素全部须可解析整数**否则 422「post_id 格式无效」，与评论审核的字符串保留不同）。refuse_reason 可 null（落库空串）。"
+					+ "**拒绝式租户守卫**：无行/行数不匹配/他租户 → 422「无权访问该笔记」。副作用：UPDATE post.status/manual_refuse_reason/updated + **stat"
+					+ "us=4 逐篇扣积分 9920（reduce）+ 发站内拒绝消息（refusePost，标题「您的笔记包含违规内容,他人将不可见」）；status=1 逐篇加积分 20**（积分/消息失败均忽略）；无事务注解。"
+					+ "成功 data 恒 5 键（post_id 规范化 Long 数组/status/refuse_reason 原值/manual_refuse_reason/message=审核成功）。",
+			operationId = "ugc.post.verify",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "status 非 0 整数 + post_id 标量/数组（全部可解析）；refuse_reason 可选",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcPostVerifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-verify-body",
+															summary = "人工拒绝两篇笔记",
+															value = "{\"status\":4,\"post_id\":[10,11],\"refuse_reason\":\"包含违规内容\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键（message=审核成功）。失败：data.status_code=422（status・post_id 系文案 / 无权访问该笔记）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPostVerifySuccessEnvelopeDoc.class,
+													WsugcPostVerifyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "拒绝成功（扣分+消息已发）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":[10,11],\"status\":4,\"refuse_re"
+													+ "ason\":\"包含违规内容\",\"manual_refuse_reason\":\"包含违规内容\",\"message\":\"审核成功\"}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "无权访问该笔记（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该笔记\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "status参数不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"status参数不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺失取空 Map 不抛 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（积分/消息异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/verify", name = "审核")
 	public ResponseEntity<ApiResult<Map<String, Object>>> verifyPost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeVerifyPostInput(request, body);
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		Map<String, Object> operatorJwt;
