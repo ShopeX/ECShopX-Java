@@ -34,6 +34,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
@@ -576,10 +580,126 @@ public class PostController {
 		return "zh-CN";
 	}
 
+	@Operation(
+			summary = "删除笔记",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/空 Map → **真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}**；company_id 非数字 → 0 参与守卫）。**无 @Activated、无类级 @ShopLog**。@FlexibleBody(requi"
+					+ "red=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id/post_id[] 可解析 long 去重覆盖；JSON body 非法 → 真实 400。"
+					+ "post_id 必填（null/空白/空集合 → 422「post_id参数不能为空」）。数组：可解析元素去重须非空；**待删 id 无行/行数不匹配/他租户/companyId≤0 → 422「无权访问该笔记」（拒绝式守卫，与评论删除的静默跳过不同）**。"
+					+ "标量不可解析串 → 不删除直接成功回显。副作用：**软删除 UPDATE post.disabled=1**（非物理删除）。"
+					+ "成功 data 恒 2 键：post_id 回显（数组 → token 数组；标量 → 标量）+ message=删除成功。",
+			operationId = "ugc.post.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "post_id 标量或数组（拒绝式租户守卫；软删除）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcPostDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-delete-body",
+															summary = "批量软删除笔记",
+															value = "{\"post_id\":[10,11]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={post_id 回显,message:删除成功}。业务失败：data.status_code=422（post_id参数不能为空 / 无权访问该笔记）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPostDeleteSuccessEnvelopeDoc.class,
+													WsugcPostDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量删除成功（数组回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":[10,11],\"message\":\"删除成功\"}}"),
+									@ExampleObject(
+											name = "success-scalar-unparsed",
+											summary = "标量不可解析（不删除仍成功，trim 串回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":\"abc\",\"message\":\"删除成功\"}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "无权访问该笔记（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该笔记\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "post_id参数不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"post_id参数不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map/空 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/delete", name = "删除笔记")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deletePost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeDeletePostInput(request, body);
 		Object rawPostId = merged.get("post_id");
 		// ECX-10909：删除笔记必须限定当前租户
