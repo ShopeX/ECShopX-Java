@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -37,6 +38,8 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateBizFailEnvelopeD
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -332,10 +335,114 @@ public class BadgeController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "角标详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}，类级 Dingo 未开 unauthorized）。query badge_id：**缺失/空白/非整数/查无本租户行 → data.ba"
+					+ "dge_info=null 不报错**（company_id 取 JWT 缺省 1）。"
+					+ "命中 → badge_info 键按字母序（ksort）：基础 18 键 + created_text（created>0，yyyy-MM-dd HH:mm:ss 系统时区）+ status"
+					+ "_text（0 待审核/1 审核通过/2 机器拒绝/3 待人工审核/4 人工拒绝，其他空串）+ **4 个 *_lang 条件键**（badge_name/badge_memo/ai_refus"
+					+ "e_reason/manual_refuse_reason；请求语言=JWT country_code 缺省 zh-CN，outside 语言表有非空译文才出现并覆盖原字段）+ **userInf"
+					+ "o 条件键**（user_id 非 0：会员服务合并后仅 avatar/headimgurl/nickname/user_id/username 存在者）。ai/manual_verify_time "
+					+ "0/null → null。只读；GET 不触发类级 @ShopLog。@Activated(ugc.badge.detail) 失败 → HTTP 200 + data.status_c"
+					+ "ode=500 + data.code（400500/400002/42014）。",
+			operationId = "ugc.badge.detail",
+			parameters = {
+				@Parameter(name = "badge_id", in = ParameterIn.QUERY,
+						description = "角标 id（缺失/空白/非整数/查无 → badge_info=null 不报错）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={badge_info}（命中 → 键排序详情行；未命中 → null）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcBadgeDetailSuccessEnvelopeDoc.class,
+													WsugcBadgeDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（20 键基础形态；*_lang/userInfo 条件键本例无）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"badge_info\": {\"ai_refuse_reason\": "
+													+ "null, \"ai_verify_time\": null, \"badge_id\": 1, \"badge_memo\": \"新品上架角标\", \"badge_nam"
+													+ "e\": \"新品\", \"company_id\": 1, \"created\": 1767225600, \"created_text\": \"2026-01-01 "
+													+ "00:00:00\", \"enabled\": 1, \"is_top\": 0, \"manual_refuse_reason\": null, \"manual_veri"
+													+ "fy_time\": null, \"mobile\": \"\", \"operator_id\": 1001, \"p_order\": 0, \"source\": 2,"
+													+ " \"status\": 1, \"status_text\": \"审核通过\", \"updated\": 1767225600, \"user_id\": 0}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "缺失/查无（badge_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"badge_info\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【ugc.badge.detail】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.badge.detail")
 	@GetMapping(value = "/detail", name = "角标详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getBadgeDetail(
-			HttpServletRequest request, @RequestParam(value = "badge_id", required = false) String badgeId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "badge_id", required = false) String badgeId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
