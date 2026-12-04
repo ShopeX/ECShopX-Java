@@ -79,6 +79,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRev
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyLogSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyLogBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyLogActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationVerifyActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewBizFailEnvelopeDoc;
@@ -1076,6 +1079,148 @@ public class RegistrationRecordController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "报名记录核销记录列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "只读，无写库/异步/第三方副作用。**查询仅按 company_id：不过滤 status=verified（返回全部报名记录，实现如此）**；activity_name/ac"
+					+ "tivity_id/verify_time/mobile/distributor_id 五个 query 参数**声明但完全忽略**。page/pageSize 缺省 0；pa"
+					+ "geSize≤0 时不分页返回全部；record_id 倒序。行恒 36 键（含条件键 created_date/create_date，created null/0 缺失；*"
+					+ "*无 tem_name**）；activity_name 活动缺失为空串（**不回退 ID 数值**，与报名记录列表不同）；活动块 selectBatchIds 不带公司过滤；"
+					+ "mobile 解密明文（x-datapass-block 真值时脱敏），content 解析数组不脱敏；日期固定 Asia/Shanghai。方法级 @DingoRespons"
+					+ "e(notFound=true) 仅影响静态资源 404 形态（本映射触达不到）。@Activated(selfhelp.registrationRecord.verify_l"
+					+ "og) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationRecord.verify_log",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（整数；缺省/非法 → 0；<1 时 offset 钳位 0；仅 pageSize>0 时参与分页）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（整数；缺省/非法 → 0；**≤0 时不分页返回全部**；无上限）", example = "20",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "activity_name", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不参与过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不参与过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "verify_time", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不参与过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不参与过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "**声明但忽略**（不参与过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.QUERY,
+						description = "数据通行证屏蔽标记（真值=非空且非 0/false；亦可经同名 header 或拦截器 attribute；真值时行 mobile 脱敏）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.HEADER,
+						description = "同上（另一通道）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 36 键，条件键 created_date/create_date）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationVerifyLogSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationVerifyLogBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationVerifyLogActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行已核销记录（36 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"record_id\":5"
+													+ "01,\"activity_id\":101,\"user_id\":2001,\"mobile\":\"13800138000\",\"wxapp_appid\":\"wx1"
+													+ "234567890abcdef\",\"open_id\":\"oX-abc123\",\"status\":\"verified\",\"content\":[{\"form"
+													+ "data\":[{\"id\":1,\"field_title\":\"姓名\",\"field_name\":\"username\",\"answer\":\"张三\"}]"
+													+ "}],\"reason\":\"\",\"created\":1764892800,\"updated\":1764979200,\"company_id\":1,\"veri"
+													+ "fy_time\":1764979200,\"verify_operator\":\"13900139000\",\"true_name\":\"张三\",\"form_mob"
+													+ "ile\":\"13800138000\",\"group_no\":\"G001\",\"distributor_id\":0,\"record_no\":\"0501\","
+													+ "\"form_id\":1,\"get_points\":100,\"verify_code\":888666,\"is_white_list\":0,\"remark\":n"
+													+ "ull,\"created_date\":\"2025-12-05 08:00:00\",\"create_date\":\"2025-12-05 08:00:00\",\"a"
+													+ "ctivity_name\":\"新品试吃报名\",\"start_time\":1765000000,\"end_time\":1765600000,\"join_limit"
+													+ "\":50,\"is_sms_notice\":true,\"is_wxapp_notice\":false,\"start_date\":\"2025-12-06 12:26"
+													+ ":40\",\"end_date\":\"2025-12-13 10:13:20\",\"activity_info\":{\"address\":\"科苑路 15 号\","
+													+ "\"place\":\"科技园活动中心\",\"is_allow_duplicate\":0,\"intro\":\"新品试吃线下活动\",\"pics\":\"[\\\"ht"
+													+ "tps://cdn.example.com/reg/1.jpg\\\"]\",\"start_time\":\"2025-12-06 六 12:26\",\"status_na"
+													+ "me\":\"进行中\",\"area\":\"110000,110100\",\"area_name\":\"北京市市辖区\"},\"status_name\":\"已核销"
+													+ "\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "当前公司无报名记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationRecord.verify_log】\",\"status_code"
+													+ "\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（多语言覆盖读失败仅 debug 日志，不影响响应）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationRecord.verify_log")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -1084,14 +1229,14 @@ public class RegistrationRecordController {
 			notFound = true)
 	@GetMapping(value = "/selfhelp/registrationVerifyLog", name = "报名记录核销记录列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> registrationVerifyLog(
-			HttpServletRequest httpRequest,
-			@RequestParam(name = "page", required = false, defaultValue = "0") String pageParam,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "0") String pageSizeParam,
-			@RequestParam(name = "activity_name", required = false) String ignoredActivityName,
-			@RequestParam(name = "activity_id", required = false) String ignoredActivityId,
-			@RequestParam(name = "verify_time", required = false) String ignoredVerifyTime,
-			@RequestParam(name = "mobile", required = false) String ignoredMobile,
-			@RequestParam(name = "distributor_id", required = false) String ignoredDistributorId) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "0") String pageParam,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false, defaultValue = "0") String pageSizeParam,
+			@Parameter(hidden = true) @RequestParam(name = "activity_name", required = false) String ignoredActivityName,
+			@Parameter(hidden = true) @RequestParam(name = "activity_id", required = false) String ignoredActivityId,
+			@Parameter(hidden = true) @RequestParam(name = "verify_time", required = false) String ignoredVerifyTime,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String ignoredMobile,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String ignoredDistributorId) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
