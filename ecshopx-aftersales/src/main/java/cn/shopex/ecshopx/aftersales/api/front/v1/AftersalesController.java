@@ -33,6 +33,20 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontAuthIdsFailEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontDisabledDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +74,7 @@ import jakarta.servlet.http.HttpServletRequest;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-售后", description = "H5/小程序售后申请与查询（aftersales front）")
 @RestController("aftersalesFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class AftersalesController {
@@ -151,8 +166,123 @@ public class AftersalesController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "获取售后列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（缺失/无效 → 真实 401 Dingo 401001；disabled → 真实 403 Ding"
+					+ "o 403001）；身份取 WxappMemberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 真实 401 Dingo 401001"
+					+ "）；claims.company_id/user_id 缺失/空白 → HTTP 200 嵌入 422（企业ID必填 / 用户ID必填 / 全角逗号拼接）。过滤：aftersa"
+					+ "les_status 整数字符串（^-?\\\\d+$，负数允许）才生效；aftersales_type/order_id/order_class loose-empty（nu"
+					+ "ll/false/0/\\\"0\\\"/空白/空集合）忽略；is_prescription_order 键存在即 join 订单表（\\\"0\\\" → prescript"
+					+ "ion_status=0；\\\"1\\\" → >0；其他值 join 但无处方条件）；order_class 非 loose-empty 也 join；**self_del"
+					+ "ivery_operator_id 有效值 → 过滤自配送员并移除 user_id 过滤（跨用户查询）**。page 缺省 1（<1 → 1）；pageSize 缺省 10（<"
+					+ "1/非数字 → 10）；create_time DESC。行 = 35 键 DB 原样 + enrich 恒 5 键（self_delivery_operator_mobile"
+					+ "/name、user_delete、detail 明细数组、distributor_info）；aftersales_address null/空/\\\"0\\\" 且有默认"
+					+ "地址 → 5 键对象；detail 元素 23 键 + is_prescription 条件键；distributor_info：>0 命中 4 键 brief（id 字符串）"
+					+ "、=0 平台自营 73 键占位行、未命中 {}。只读无副作用。",
+			operationId = "h5app.wxapp.aftersales.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1/非数字 → 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 10；<1/非数字 → 10）", example = "10", schema = @Schema(type = "string", defaultValue = "10")),
+				@Parameter(name = "aftersales_status", in = ParameterIn.QUERY,
+						description = "售后状态过滤（整数字符串才生效，负数允许；其他忽略）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "aftersales_type", in = ParameterIn.QUERY,
+						description = "售后类型过滤（loose-empty 忽略：null/false/0/0串/空白）", example = "REFUND_GOODS", schema = @Schema(type = "string")),
+				@Parameter(name = "order_id", in = ParameterIn.QUERY,
+						description = "订单号精确过滤（loose-empty 忽略）", example = "202601010001", schema = @Schema(type = "string")),
+				@Parameter(name = "order_class", in = ParameterIn.QUERY,
+						description = "订单类型过滤（非 loose-empty 时 join 订单表 o.order_class 精确匹配）", example = "normal", schema = @Schema(type = "string")),
+				@Parameter(name = "is_prescription_order", in = ParameterIn.QUERY,
+						description = "处方单过滤（键存在即 join：0 → prescription_status=0；1 → >0；其他值仅 join 无过滤）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "self_delivery_operator_id", in = ParameterIn.QUERY,
+						description = "自配送员过滤（有效值时**移除 user_id 过滤，跨用户查询**）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 40 键）。业务失败：data.status_code=422（企业ID必填 / 用户ID必填 / 企业ID必填，用户ID必填）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AftersalesFrontListSuccessEnvelopeDoc.class,
+													AftersalesFrontAuthIdsFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 40 键；本例 distributor_id=10 → distributor_info 4 键 brief；=0 时 73 键平台自营占位行见 AftersalesFrontDistributorSelfInfo）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"aftersales_bn"
+					+ "\":202601010001,\"order_id\":202601010001,\"company_id\":1,\"user_id\":1001,\"salesman_i"
+					+ "d\":0,\"item_bn\":null,\"shop_id\":0,\"distributor_id\":10,\"supplier_id\":0,\"aftersales"
+					+ "_type\":\"REFUND_GOODS\",\"aftersales_status\":0,\"progress\":0,\"refund_fee\":100,\"ref"
+					+ "und_point\":0,\"reason\":\"不想要了\",\"description\":null,\"evidence_pic\":null,\"refuse_re"
+					+ "ason\":null,\"memo\":null,\"sendback_data\":null,\"sendconfirm_data\":null,\"third_data"
+					+ "\":null,\"aftersales_address\":null,\"distributor_remark\":\"\",\"create_time\":17672256"
+					+ "00,\"update_time\":null,\"contact\":null,\"mobile\":null,\"merchant_id\":0,\"is_partial_"
+					+ "cancel\":false,\"return_type\":\"logistics\",\"return_distributor_id\":0,\"self_delivery"
+					+ "_operator_id\":0,\"freight\":0,\"freight_type\":\"cash\",\"self_delivery_operator_mobile"
+					+ "\":\"\",\"self_delivery_operator_name\":\"\",\"user_delete\":false,\"detail\":[{\"detail"
+					+ "_id\":1,\"company_id\":1,\"distributor_id\":0,\"user_id\":1001,\"aftersales_bn\":2026010"
+					+ "10001,\"order_id\":\"202601010001\",\"sub_order_id\":1,\"goods_id\":1,\"item_id\":1,\"it"
+					+ "em_bn\":\"BN001\",\"item_name\":\"示例商品\",\"order_item_type\":\"normal\",\"item_pic\":nul"
+					+ "l,\"num\":1,\"refund_fee\":100,\"refund_point\":0,\"aftersales_type\":\"REFUND_GOODS\","
+					+ "\"progress\":0,\"aftersales_status\":0,\"create_time\":1767225600,\"update_time\":null,"
+					+ "\"auto_refuse_time\":\"0\",\"refunded_num\":0}],\"distributor_info\":{\"distributor_id\""
+					+ ":\"10\",\"company_id\":\"1\",\"logo\":\"\",\"name\":\"示例门店\"}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-auth-ids",
+											summary = "JWT company_id/user_id 缺失（嵌入 422，全角逗号拼接）",
+											value = "{\"data\":{\"message\":\"企业ID必填，用户ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器（JWT 缺失/无效）；方法内 mergeAuth 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/aftersales", name = "获取售后列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getAftersalesList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getAftersalesList(@Parameter(hidden = true) HttpServletRequest request) {
 		ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
 		if (attrs == null) {
 			throw new ResourceException("请求上下文不可用");
