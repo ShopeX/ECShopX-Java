@@ -60,6 +60,22 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateAddBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateAddActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -69,6 +85,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @RequiredArgsConstructor
+@Tag(name = "管理端-PC模板", description = "PC 模板增删改查/头尾配置（theme pctemplate）")
 @RestController("themeAdminV1PcTemplate")
 @RequestMapping("/api/v1/pctemplate")
 public class PcTemplateController {
@@ -107,9 +124,129 @@ public class PcTemplateController {
 		return ApiResult.ok(pcTemplateListService.lists(query, requestLang));
 	}
 
+	@Operation(
+			summary = "新增pc模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**类型化 @FlexibleBody DTO（6 键）**：page_type 必填仅 index/custom/product_list（「缺少页面类型」）；templat"
+					+ "e_title（「缺少页面名称」）/template_description（「缺少页面描述」）trim 必填；version 缺省 v1.0.1；status 缺省 2（**"
+					+ "index+1 同店铺已有启用 → 422「已有启用的模版」**）；distributor_id 缺省 0（负数钳位）。**默认语种写主表标题/描述；非默认语种主表 null "
+					+ "只写语言分表**。副作用（@Transactional）：INSERT theme_pc_template（失败 → 422「未查询到更新数据」）。成功为标准 ApiResul"
+					+ "t {code:200,msg:success,data}（新增行恒 11 键，deleted_at 恒 null）。POST 触发 @ShopLog。@Activated(p"
+					+ "ctemplate.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pctemplate.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePcTemplateAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "add-body",
+															summary = "新增 PC 首页模板（未启用）",
+													value =
+													"{\"template_title\":\"PC 首页模板\",\"template_description\":\"默认 PC 首页\",\"page_type\":\"in"
+													+ "dex\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 11 键新增行。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 ThemePcTemplateAddBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcTemplateAddSuccessEnvelopeDoc.class,
+													ThemePcTemplateAddBizFailEnvelopeDoc.class,
+													ThemePcTemplateAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（11 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"theme_pc_template_id\":201,\"company_id\":"
+													+ "1,\"distributor_id\":0,\"template_title\":\"PC 首页模板\",\"template_description\":\"默认 PC 首"
+													+ "页\",\"page_type\":\"index\",\"status\":2,\"version\":\"v1.0.1\",\"created\":1764892800,"
+													+ "\"updated\":1764892800,\"deleted_at\":null}}"),
+									@ExampleObject(
+											name = "fail-pagetype",
+											summary = "page_type 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少页面类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "index 启用互斥（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已有启用的模版\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.add】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.add")
 	@PostMapping(value = "/add", name = "新增pc模板")
-	public ApiResult<Map<String, Object>> add(HttpServletRequest request, @FlexibleBody PcTemplateAddRequest body) {
+	public ApiResult<Map<String, Object>> add(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PcTemplateAddRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
