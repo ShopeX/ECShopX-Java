@@ -24,6 +24,20 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontReasonListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontReasonCompany400EnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontDisabledDingoEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-售后原因", description = "售后原因配置读取（aftersales reason front）")
 @RestController("reasonFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class ReasonController {
@@ -52,13 +67,92 @@ public class ReasonController {
 		this.aftersalesReasonSaveService = aftersalesReasonSaveService;
 	}
 
+	@Operation(
+			summary = "获取售后原因列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（401 Dingo 401001 / 403 disabled 403001）；身份 WxappMe"
+					+ "mberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 401）；JWT company_id 缺失/非数字 → BadRequestE"
+					+ "xception → **嵌入 400 企业id必填**（DINGO_400）。country_code 缺省 zh-CN（trim；**zh 值走无语言后缀 Redis ke"
+					+ "y** aftersalesreason_{companyId}，其他 → aftersalesreason_{lang}{companyId}）。**data 直接为字符串数"
+					+ "组**：Redis 无值/空白/null串/0串/空数组 → front 缺省 4 条（物流破损/产品描述与实物不符/质量问题/皮肤过敏）；非数组/含非文本元素/非法 JSON"
+					+ " → []。只读无副作用；无业务 422。",
+			operationId = "h5app.wxapp.aftersales.reason.list",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（缺省 zh-CN；zh → 无语言后缀 key；其他值拼接进 Redis key）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=字符串数组（配置或缺省 4 条或 []）。业务失败：data.status_code=400（企业id必填，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AftersalesFrontReasonListSuccessEnvelopeDoc.class,
+													AftersalesFrontReasonCompany400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（front 缺省 4 条）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[\"物流破损\",\"产品描述与实物不符\",\"质量问题\",\"皮肤过敏\"]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "配置非法/非文本元素（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 缺失/非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"企业id必填\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器；controller mergeAuth 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/aftersales/reason/list",
 			name = "获取售后原因列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<List<String>>> getSreasonList(
-			@RequestParam(value = "country_code", required = false) String countryCode,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		String lang;
 		if (countryCode == null || countryCode.trim().isEmpty()) {
 			lang = "zh-CN";
