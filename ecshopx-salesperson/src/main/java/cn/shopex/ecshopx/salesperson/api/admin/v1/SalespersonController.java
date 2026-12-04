@@ -90,6 +90,8 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansActiva
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRelShopListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRelShopListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -1472,14 +1474,139 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "管理员管理的门店数据",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 5 query：salesperson_id（**缺失/非正整数 → {total_count:0,list:[]} 不报错**）、store_type（空白 → shop；shop/distributor）、"
+							+ "store_name（模糊先查 distributor 名转 ID IN；无命中 → 空结果）、page（缺省 1，＜1 归一 1）、"
+							+ "pageSize（**驼峰，缺省 500**；≤0 全量；page/pageSize 类型化 int 非数字 → 真实 400）。"
+							+ "**成功为 HTTP 200 {\"data\":{total_count,list}}（直接 Map，无 code/msg 信封键）**，行恒 10 键全字符串（缺失统一「未知」；"
+							+ "shop 类型 logo 取公司统一设置、hour 恒未知）。只读；GET 不触发 @ShopLog。"
+							+ "**@Activated 复用 shop.salesperson.update 别名（源码如此）**：失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shop.salesperson.shoplist")
+	@Parameter(name = "salesperson_id", in = ParameterIn.QUERY, required = false,
+			description = "人员 ID（缺失/空白/非正整数 → 空结果不报错）",
+			schema = @Schema(type = "string"), example = "12")
+	@Parameter(name = "store_type", in = ParameterIn.QUERY, required = false,
+			description = "关联类型（空白 → shop；shop=微信门店/distributor=店铺）",
+			schema = @Schema(type = "string", defaultValue = "shop"), example = "shop")
+	@Parameter(name = "store_name", in = ParameterIn.QUERY, required = false,
+			description = "店铺名模糊（先查 distributor 名转 ID IN 过滤；无命中 → 空结果）",
+			schema = @Schema(type = "string"), example = "示例")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（类型化 int 缺省 1；＜1 归一 1；非数字 → 真实 400）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（**驼峰，缺省 500**；≤0 → 全量；非数字 → 真实 400）",
+			schema = @Schema(type = "integer", defaultValue = "500"), example = "500")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list}}（**无 code/msg 信封键**；行 10 键）。"
+								+ "@Activated（shop.salesperson.update）失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonRelShopListSuccessEnvelopeDoc.class,
+													SalespersonRelShopListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 行微信门店（hour/logo 未知）",
+													value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"tagname\":\"门店\",\"shop_id\":\"101\",\"salespe"
+															+ "rson_id\":\"12\",\"company_id\":\"1\",\"store_type\":\"shop\",\"address\":\"示例路 1 号\",\""
+															+ "store_name\":\"示例门店\",\"distributor_id\":\"5\",\"shop_logo\":\"未知\",\"hour\":\"未知\"}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "id 无效/无关联",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shop.salesperson.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（handleTypeMismatch）：page/pageSize 非数字 → Dingo {data:{message:\"参数类型错误: {name}\",status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"data\":{\"message\":\"参数类型错误: pageSize\",\"status_code\":400}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shop.salesperson.update")
 	@GetMapping(value = "/shops/saleperson/shoplist", name = "管理员管理的门店数据")
-	public ResponseEntity<Map<String, Object>> getRelShopList(HttpServletRequest request,
-			@RequestParam(value = "salesperson_id", required = false) String salespersonId,
-			@RequestParam(value = "store_type", defaultValue = "shop") String storeType,
-			@RequestParam(value = "store_name", required = false) String storeName,
-			@RequestParam(value = "page", defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", defaultValue = "500") int pageSize) {
+	public ResponseEntity<Map<String, Object>> getRelShopList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "salesperson_id", required = false) String salespersonId,
+			@Parameter(hidden = true) @RequestParam(value = "store_type", defaultValue = "shop") String storeType,
+			@Parameter(hidden = true) @RequestParam(value = "store_name", required = false) String storeName,
+			@Parameter(hidden = true) @RequestParam(value = "page", defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", defaultValue = "500") int pageSize) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
