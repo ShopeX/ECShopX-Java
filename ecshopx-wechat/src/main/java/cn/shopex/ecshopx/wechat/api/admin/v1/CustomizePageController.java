@@ -44,6 +44,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageInfoBizFailE
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageUpdateBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategoryBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategoryBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateRowDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateDupDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -622,9 +625,117 @@ public class CustomizePageController {
 				customizePageService.getSalespersonCustomizePage(companyId, templateName, requestLang)));
 	}
 
+	@Operation(
+			summary = "绑定分类",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；distributor_id 取 JWT parseLongOrZero）。**无 @Ac"
+					+ "tivated**。路径 id：空白/非整数 → 422「页面不存在」；页面按 id+company+regionauth 查（无行同文案）。**@FlexibleBody(r"
+					+ "equired=false) Map**：category_id 必填非空白（「分类ID不能为空」）Long（「category_id 格式不正确」）；regionauth_i"
+					+ "d 可选空白→0（「regionauth_id 格式不正确」）；body containsKey 优先。校验链：page_type≠category → 422「只能绑定分类页"
+					+ "」；分类（company+region+id）无行 →「分类不存在」；**须一级分类且主类目属性匹配产品模型**（platform → 一级管理分类「只能绑定一级管理分类」；其"
+					+ "余 → 一级销售分类「只能绑定一级销售分类」）。副作用：占用同页面分类先清 customize_page_id（含 JWT distributor_id 条件）再 UPDATE"
+					+ " items_category 绑定目标分类。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。"
+					+ "PUT 触发类级 @ShopLog；produces=application/json。",
+			operationId = "wxa.customizepage.bindcategory",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+						description = "自定义页面ID（空白/非整数/无行 → 422「页面不存在」；须 category 类型页）",
+						example = "31", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "body containsKey 优先，否则 query/表单参数",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatCustomizePageBindCategoryBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "bind-body",
+															summary = "绑定分类 5",
+															value = "{\"category_id\":5,\"regionauth_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422（文案清单见 WechatCustomizePageBindCategoryBizFailData）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageBindCategorySuccessEnvelopeDoc.class,
+													WechatCustomizePageBindCategoryBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "绑定成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-page-type",
+											summary = "非分类页（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能绑定分类页\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/customizepage/{id}/bindcategory", name = "绑定分类", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> bindCategoryId(HttpServletRequest request, @PathVariable("id") String id,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> bindCategoryId(@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long customizePageId = parseCustomizePageIdFromPath(id);
 
 		Object regionRaw = null;
