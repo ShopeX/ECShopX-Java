@@ -32,12 +32,17 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiList
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateBodyDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiUpdateBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiOwner403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -288,11 +293,112 @@ public class CommunityChiefZitiController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "修改自提点",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。**方法级 DINGO_422**。path ziti_id 严格正整数（否则 422 无效的自提点）；无行 → 同文"
+					+ "案；chief_id 不匹配 → **嵌入 403 只能修改自己的自提点**。**14 键全部可选 isset 语义**（键存在且非 null 才更新）；无业务键不 UPDAT"
+					+ "E 仅回显；UPDATE 0 行/重查 null → 422 未查询到更新数据；regions 序列化失败 → 422 参数类型错误。成功 data=重查行恒 18 键（**r"
+					+ "egions 空白/非法 → []，与列表 null 形态不同**）。副作用（事务）：isset 键 UPDATE + updated_at。",
+			operationId = "h5app.wxapp.community.chief.ziti.update",
+			parameters = {
+				@Parameter(name = "ziti_id", in = ParameterIn.PATH, required = true,
+						description = "自提点 id（严格正整数；否则 422 无效的自提点）", example = "1", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "14 键全部可选（isset 才更新）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityChiefZitiUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "ziti-update-body",
+															summary = "改地址",
+															value = "{\"address\":\"某路 2 号\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=重查行恒 18 键（regions 空白 → []）。失败：data.status_code=422（无效的自提点 / 未查询到更新数据 / 参数类型错误）或 403（只有团长才能操作 / 只能修改自己的自提点）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityChiefZitiUpdateSuccessEnvelopeDoc.class,
+													CommunityChiefZitiUpdateBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class,
+													CommunityChiefZitiOwner403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（18 键；regions=[] 形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"ziti_id\":\"1\",\"chief_id\":\"10\",\"ziti"
+					+ "_name\":\"小区东门自提点\",\"province\":null,\"city\":null,\"area\":null,\"regions_id\":[],\"re"
+					+ "gions\":[],\"address\":\"某路 2 号\",\"lat\":null,\"lng\":null,\"ziti_contact_user\":null,"
+					+ "\"ziti_contact_mobile\":null,\"ziti_pics\":null,\"is_default\":0,\"ziti_status\":\"succe"
+					+ "ss\",\"created_at\":1767225600,\"updated_at\":1767229200}}"),
+									@ExampleObject(
+											name = "fail-invalid",
+											summary = "id 非法/无行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的自提点\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "非本人自提点（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只能修改自己的自提点\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/ziti/{ziti_id}", name = "修改自提点")
 	public ResponseEntity<ApiResult<Map<String, Object>>> actionUpdate(
-			HttpServletRequest request,
-			@PathVariable("ziti_id") String zitiIdStr,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("ziti_id") String zitiIdStr,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long zitiId = parseZitiIdPath(zitiIdStr);
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
