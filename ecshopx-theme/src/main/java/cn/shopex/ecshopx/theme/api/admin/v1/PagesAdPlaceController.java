@@ -57,6 +57,25 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -66,6 +85,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @RequiredArgsConstructor
+@Tag(name = "管理端-广告位", description = "弹窗/轮播广告位增删改查/审核（theme pages adplace；popup 与 carousel 共用方法）")
 @RestController("themeAdminV1PagesAdPlace")
 @RequestMapping("/api/v1")
 public class PagesAdPlaceController {
@@ -289,12 +309,163 @@ public class PagesAdPlaceController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "广告位创建",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**同一方法服务 /adplace/popup 与 /adplace/carousel 两路径（广告类型由 body.ad_type 决定；@Activated 别名恒 pag"
+					+ "es.adplace.popup.create）**。**类型化 @Valid @FlexibleBody DTO（16 键）**：ad_type（popup|carousel"
+					+ "）/name/start_time/end_time/pages 必填（校验失败 → **真实 422「{字段}: {消息}」**，zh_CN 文案见 BodyDoc；end_"
+					+ "time 文案「结束时间比天」为原文 typo）；时间字段数字或数字字符串（LenientLong），非法 → 真实 400「请求体格式错误」。**operator_type="
+					+ "distributor**：query distributor_id 优先（非整数 → 422「店铺 id 无效」），否则 body.distributor_id 首元素（nu"
+					+ "ll → 同 422）；关联仅该店铺、source_id=店铺ID；**非 distributor**：body 数组全量、source_id=0。副作用（@Transacti"
+					+ "onal）：INSERT pages_ad_place（**audit_status 恒 submitting**、use_bound 按剔除 null/0 后的店铺关联）+ "
+					+ "rel_member_tags + rel_distributors；**服务 catch(Exception) 包装 ResourceException → 200 嵌入 4"
+					+ "22（DB 异常文案透传）**。成功为标准 ApiResult {code:200,msg:success,data}（新增行恒 21 键；audit_remark 请求值不落"
+					+ "库恒 null）。POST 触发 @ShopLog。",
+			operationId = "pages.adplace.carousel.create",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（**仅 operator_type=distributor 生效且优先于 body 数组**；非整数 → 422「店铺 id 无效」；其他操作员忽略）",
+						example = "12", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemeAdPlaceCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "创建轮播广告位（限定店铺+人群）",
+													value =
+													"{\"ad_type\":\"carousel\",\"name\":\"首页轮播\",\"start_time\":1765000000,\"end_time\":17656"
+													+ "00000,\"pages\":\"index,goods\",\"rel_tags\":[{\"tag_id\":3}],\"distributor_id\":[12],\""
+													+ "setting\":\"[{\\\"image\\\":\\\"https://cdn.example.com/ad/1.jpg\\\",\\\"link\\\":\\\"/g"
+													+ "oods/3001\\\"}]\",\"auto_play\":1,\"play_interval\":3}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 21 键新增行（audit_status=submitting）。"
+								+ "业务失败：data.status_code=422（company_id 无效 / 店铺 id 无效 / DB 异常原文案）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeAdPlaceCreateSuccessEnvelopeDoc.class,
+													ThemeAdPlaceCreateBizFailEnvelopeDoc.class,
+													ThemeAdPlaceCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（21 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":101,\"company_id\":1,\"regionauth_id"
+													+ "\":0,\"use_bound\":1,\"ad_type\":\"carousel\",\"name\":\"首页轮播\",\"pages\":\"index,goods"
+													+ "\",\"start_time\":1765000000,\"end_time\":1765600000,\"created\":1764892800,\"updated\":"
+													+ "1764892800,\"setting\":\"[{\\\"image\\\":\\\"https://cdn.example.com/ad/1.jpg\\\",\\\"li"
+													+ "nk\\\":\\\"/goods/3001\\\"}]\",\"auto_play\":1,\"play_interval\":3,\"auto_close\":0,\"cl"
+													+ "ose_delay\":10,\"source_id\":0,\"audit_status\":\"submitting\",\"audit_remark\":null,\"s"
+													+ "ort\":0,\"tracking_code\":null}}"),
+									@ExampleObject(
+											name = "fail-distributor",
+											summary = "店铺 id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺 id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pages.adplace.popup.create】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：body 非法 JSON / 时间字段非法（LenientLong 解析失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description = "真实 HTTP 422（@Valid 校验失败）：{code:422,msg:\"{字段}: {消息}\"}（多字段分号拼接）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeValidationFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-validation",
+												value = "{\"code\":422,\"msg\":\"adType: 广告类型必填\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（服务内异常已包装 422 嵌入）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pages.adplace.popup.create")
 	@PostMapping(value = { "/adplace/popup", "/adplace/carousel" }, name = "广告位创建")
 	public ApiResult<Map<String, Object>> create(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam,
-			@Valid @FlexibleBody CreatePagesAdPlaceRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdParam,
+			@Parameter(hidden = true) @Valid @FlexibleBody CreatePagesAdPlaceRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
