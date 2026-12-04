@@ -92,6 +92,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllSu
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllMissingRowFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -3099,14 +3102,114 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "隐私指引查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。query wxaAppId：Spring 声明"
+					+ "可缺省但业务必填（null/空白 → 422「缺少小程序 appid」）；trim 后校验本公司绑定（未绑定 → **ResourceException(msg,400,400"
+					+ "001) → 嵌入 code=400001+status_code=400**）。调用微信 OPEN_GET_PRIVACY_SETTING（POST 空对象）：WxError"
+					+ "Exception 或响应非法 JSON → 422「微信接口请求失败」。成功 data=微信响应 JSON 整体透传（键由微信定义）：固定可证键 owner_setting（"
+					+ "**store_expire_timestamp 秒级时间戳>0 → yyyy-MM-dd 系统时区**；Number→long、true→1、字符串→前导数字；≤0 原样）、"
+					+ "setting_list（同族 SET 端点提交键）、errcode/errmsg（微信接口族信封键）；**本 GET 不校验 errcode 非 0**。只读，无写副作用。成"
+					+ "功为标准 ApiResult {code:200,msg:success,data}。produces=application/json。@Activated(wechat.w"
+					+ "xa.privacy.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/4"
+					+ "2014）。",
+			operationId = "wechat.wxa.privacy.setting.get",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.QUERY, required = true,
+						description = "小程序 appid（Spring 可缺省但业务必填：null/空白 → 422「缺少小程序 appid」；trim 后校验本公司绑定）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=微信隐私设置透传（owner_setting.store_expire_t"
+						+ "imestamp 有转换；errcode 非 0 也原样返回）。参数/微信调用失败：data.status_code=422（登录上下文无效 / 缺少小程序 appid / 微"
+						+ "信接口请求失败）。未绑定：data.code=400001 + status_code=400。@Activated 失败：data.status_code=500 + cod"
+						+ "e（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPrivacyGetSuccessEnvelopeDoc.class,
+													WechatWxaPrivacyGetBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaPrivacyGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（store_expire_timestamp 已转 yyyy-MM-dd）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"errcode\":0,\"errmsg\":\"ok\",\"owner_sett"
+													+ "ing\":{\"store_expire_timestamp\":\"2026-12-31\"},\"setting_list\":[]}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "缺少小程序 appid（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少小程序 appid\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.privacy.setting.get】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信运行时未捕获异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.privacy.setting.get")
 	@GetMapping(
 			value = "/wxa/privacy/setting",
 			name = "隐私指引查询",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getPrivacySetting(
-			HttpServletRequest request,
-			@RequestParam(value = "wxaAppId", required = false) String wxaAppId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "wxaAppId", required = false) String wxaAppId) {
 		long companyId = requireCompanyIdFromOperatorJwt(request);
 		if (wxaAppId == null || !StringUtils.hasText(wxaAppId.trim())) {
 			throw new BadRequestException("缺少小程序 appid");
