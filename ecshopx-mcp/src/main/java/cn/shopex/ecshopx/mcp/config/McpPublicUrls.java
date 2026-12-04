@@ -43,14 +43,11 @@ public final class McpPublicUrls {
 	}
 
 	public static String userMcpPath(McpProperties properties) {
-		String path = properties.getUser().getPath();
-		if (!StringUtils.hasText(path)) {
-			path = "/api/mcp-user";
-		}
-		if (!path.startsWith("/")) {
-			path = "/" + path;
-		}
-		return path;
+		return UserMcpPathSupport.oauthPath(properties);
+	}
+
+	public static String userExtMcpPath(McpProperties properties) {
+		return UserMcpPathSupport.extPath(properties);
 	}
 
 	private static String stripTrailingSlash(String value) {

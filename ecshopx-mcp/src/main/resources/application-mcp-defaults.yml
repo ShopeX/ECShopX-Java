@@ -15,5 +15,7 @@ spring:
         streamable-http:
           mcp-endpoint: /api/mcp
 
-# ecx.mcp.user.path=/api/mcp-user
-# ecx.mcp.user.authorize-url=   # empty → external entry falls back to self OAuth
+# ecx.mcp.user.path=/api/mcp-user          # B forced OAuth
+# ecx.mcp.user.ext-path=/api/mcp-user-ext  # A optional Bearer + auth_url
+# ecx.mcp.user.authorize-url=              # A only
+# ecx.mcp.user.company-id=38               # B login bridge
