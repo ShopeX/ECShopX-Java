@@ -126,6 +126,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseActivatedFai
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyExtFileBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyExtFileSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyExtFileBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyExtFileActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -4396,6 +4400,111 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "上传隐私指引文件",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。**multipart/form-data**（"
+					+ "consumes 限定）：wxaAppId part 业务必填（null/空白 → 422「缺少小程序 appid」）；companyId>0 校验本公司绑定（未绑定 → **"
+					+ "code=400001+status_code=400**）。file part：缺失/空/size≤0 → 422「上传文件失败」；**扩展名须 txt（大小写不敏感）**否"
+					+ "则 422「仅支持txt」；**>100KB → 422「大小不超过100kb」**。副作用：写临时目录 → 微信 OPEN_UPLOAD_PRIVACY_FILE 上传 → "
+					+ "finally 递归删除；无本地持久写库。成功 data=微信响应 JSON 对象整体透传（固定可证键 errcode/errmsg；**不校验 errcode 非 0**；非"
+					+ "对象 → 422）。微信 WxErrorException/响应非法 JSON/其他异常 → 统一 422「微信接口请求失败」（不映射真实 401）；IO 异常 → 422「上"
+					+ "传文件失败」。POST 触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.privacy.extfil"
+					+ "e.upload) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.privacy.extfile.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "multipart 双 part：wxaAppId + file（txt ≤100KB）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = WechatWxaPrivacyExtFileBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "extfile-body",
+															summary = "上传隐私指引 txt（file 为二进制 part）",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\",\"file\":\"(binary)\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=微信上传响应透传（errcode/errmsg；不校验非 0）。参数/微信"
+						+ "失败：data.status_code=422（登录上下文无效 / 缺少小程序 appid / 上传文件失败 / 仅支持txt / 大小不超过100kb / 微信接口请求失败）"
+						+ "。未绑定：data.code=400001 + status_code=400。@Activated 失败：data.status_code=500 + code（400500"
+						+ "/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPrivacyExtFileSuccessEnvelopeDoc.class,
+													WechatWxaPrivacyExtFileBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaPrivacyExtFileActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上传成功（微信响应透传）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"errcode\":0,\"errmsg\":\"ok\"}}"),
+									@ExampleObject(
+											name = "fail-ext",
+											summary = "扩展名非 txt（嵌入 422）",
+											value = "{\"data\":{\"message\":\"仅支持txt\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.privacy.extfile.upload】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422；微信 WxError 统一 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；service 已捕获 IO/微信异常，通常仅框架级异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.privacy.extfile.upload")
 	@PostMapping(
 			value = "/wxa/uploadprivacy/extfile",
@@ -4403,9 +4512,9 @@ public class WxaController {
 			consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> uploadPrivacyExtFile(
-			HttpServletRequest request,
-			@RequestParam(value = "wxaAppId", required = false) String wxaAppId,
-			@RequestParam(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "wxaAppId", required = false) String wxaAppId,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
