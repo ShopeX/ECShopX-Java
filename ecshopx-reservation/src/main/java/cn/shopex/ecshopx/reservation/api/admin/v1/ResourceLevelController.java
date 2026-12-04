@@ -46,6 +46,23 @@ import java.util.Map;
 import java.util.Objects;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -63,6 +80,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-资源位", description = "预约资源位增删改查/列表（reservation resource level）")
 @RestController("reservationResourceLevelAdminV1")
 @RequestMapping("/api/v1")
 public class ResourceLevelController {
@@ -486,9 +504,129 @@ public class ResourceLevelController {
 		return post;
 	}
 
+	@Operation(
+			summary = "删除资源位",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（resource.level.delete）+ 公司激活校验。"
+							+ "入参 2 query：resource_level_id（**缺失/空白/非数字 → 不报错 status=false**）、shop_id（**null → IS NULL；空串 → =0；"
+							+ "数字 → eq；非数字 → 原样字符串 eq**；作用于排班/记录校验与主表删除条件）。"
+							+ "删除前校验：已有排班 → 422「该资源位已有排班，不可删除」；已有预约记录 → 422「该资源位已有预约记录，不可删除」；id+company 查无 → status=false。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status}}**（true 已删/false 未删）。"
+							+ "副作用（@Transactional）：DELETE resource_level + resource_level_rel_service（**rel 不带 shop 条件**）+ 操作员日志（失败忽略）。"
+							+ "@Activated(resource.level.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "resource.level.delete")
+	@Parameter(
+			name = "resource_level_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "资源位 ID（缺失/空白/非数字 → 不报错，status=false）",
+			schema = @Schema(type = "string"),
+			example = "3")
+	@Parameter(
+			name = "shop_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "门店 ID（**缺省 null → shop_id IS NULL（平台资源位）**；空串 → =0；数字 → 精确；非数字 → 原样字符串匹配）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（true 已删/false id 无效或查无）。"
+								+ "业务失败：data.status_code=422（已有排班/预约记录不可删除）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ResourceLevelDeleteSuccessEnvelopeDoc.class,
+													ResourceLevelDeleteBizFailEnvelopeDoc.class,
+													ResourceLevelDeleteForbiddenDingoEnvelopeDoc.class,
+													ResourceLevelDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "not-deleted",
+											summary = "id 无效/查无（status=false，仍成功信封）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-shift",
+											summary = "已有排班（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该资源位已有排班，不可删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-record",
+											summary = "已有预约记录（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该资源位已有预约记录，不可删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【resource.level.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "resource.level.delete")
 	@DeleteMapping(value = "/resource/level", name = "删除资源位")
-	public ResponseEntity<ApiResult<Map<String, Object>>> deleteData(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> deleteData(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
