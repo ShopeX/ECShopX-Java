@@ -46,6 +46,22 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateSuccessEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -54,6 +70,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-报名活动", description = "报名活动管理（selfservice registration activity）")
 @RestController("selfserviceRegistrationActivityAdminV1")
 @RequestMapping("/api/v1")
 public class RegistrationActivityController {
@@ -83,10 +100,146 @@ public class RegistrationActivityController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "新增报名活动",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **类注"
+					+ "解 unauthorized=false → 真实 401 plain {code:401,msg:固定英文句}，无 401001 包装**；company_id 缺失/空白/"
+					+ "非数字/≤0 → 422「company_id 无效」）。**类型化 DTO body（RegistrationActivityCreateRequest，28 键，未知键忽略"
+					+ "；body null → 422「请求体不能为空」）**；JSON 请求下 28 键可由同名 query 回填（标量仅 body 缺失/空白时；结构化键仅 body null "
+					+ "时按 JSON 文本解析，非法 → 422「参数 JSON 无效」）；非 JSON 请求 activity_id 与 6 个结构化键由扁平参数回填。activity_name/"
+					+ "start_time/end_time 必填（各 422 文案；时间为 Unix 秒数字或纯数字字符串；**不校验开始<结束**）。distributor_ids 优先于 di"
+					+ "stributor_id（列值截断 100 字符；rel_shop 按完整列表）。**成功为标准 ApiResult {code:200,msg:success,data}**"
+					+ "，data=新增行恒 31 键（未传可选字段为 null 或默认值）。副作用（@Transactional）：INSERT registration_activity + 多语"
+					+ "言写表（9 字段）+ rel_shop 关联行（未提供店铺时写 distributor_id=0 一行）+ 按 is_sms_notice 开关短信模板 registratio"
+					+ "n_result_notice。POST 触发 @ShopLog。@Activated(selfhelp.registrationActivity.add) 失败 → HTTP"
+					+ " 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationActivity.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceRegistrationActivityCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "新增报名活动（2 店铺、短信通知开）",
+													value =
+													"{\"activity_name\":\"新品试吃报名\",\"temp_id\":1,\"start_time\":1765000000,\"end_time\":17656"
+													+ "00000,\"join_limit\":50,\"is_sms_notice\":\"true\",\"is_wxapp_notice\":\"false\",\"area"
+													+ "\":[\"广东省\",\"深圳市\",\"南山区\"],\"place\":\"科技园活动中心\",\"address\":\"科苑路 15 号\",\"intro\":\""
+													+ "新品试吃线下活动\",\"show_fields\":[\"name\",\"mobile\"],\"pics\":[\"https://cdn.example.com/reg"
+													+ "/1.jpg\"],\"gift_points\":100,\"is_allow_duplicate\":\"false\",\"is_allow_cancel\":\"tru"
+													+ "e\",\"is_offline_verify\":\"true\",\"is_need_check\":\"false\",\"is_white_list\":\"false"
+													+ "\",\"enterprise_ids\":[8,9],\"group_no\":\"G001\",\"member_level\":[1,2],\"distributor_i"
+													+ "ds\":[12,15],\"join_tips\":\"每人限报一次\",\"submit_form_tips\":\"提交后请等待审核\",\"content\":\"<p"
+													+ ">活动详情</p>\",\"distributor_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 31 键新增行。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SelfserviceRegistrationActivityCreateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationActivityCreateSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationActivityCreateBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationActivityCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（31 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":101,\"temp_id\":1,\"activity"
+													+ "_name\":\"新品试吃报名\",\"start_time\":1765000000,\"end_time\":1765600000,\"join_limit\":50,"
+													+ "\"is_sms_notice\":true,\"is_wxapp_notice\":false,\"created\":1764892800,\"updated\":1764"
+													+ "892800,\"company_id\":1,\"area\":\"[\\\"广东省\\\",\\\"深圳市\\\",\\\"南山区\\\"]\",\"place\":\"科"
+													+ "技园活动中心\",\"address\":\"科苑路 15 号\",\"intro\":\"新品试吃线下活动\",\"show_fields\":\"[\\\"name\\\""
+													+ ",\\\"mobile\\\"]\",\"pics\":\"[\\\"https://cdn.example.com/reg/1.jpg\\\"]\",\"gift_point"
+													+ "s\":100,\"is_allow_duplicate\":0,\"is_allow_cancel\":1,\"is_offline_verify\":1,\"is_need"
+													+ "_check\":0,\"is_white_list\":0,\"enterprise_ids\":\"8,9\",\"group_no\":\"G001\",\"member"
+													+ "_level\":\"1,2\",\"distributor_ids\":\"12,15\",\"join_tips\":\"每人限报一次\",\"submit_form_ti"
+													+ "ps\":\"提交后请等待审核\",\"content\":\"<p>活动详情</p>\",\"distributor_id\":0}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "activity_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shopids",
+											summary = "店铺ID列表含非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺ID列表无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationActivity.add】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → **unauthorized=false → plain ApiResult {code:401,msg:固定英文句}**"
+								+ "（原文案透出，无 401001 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													SelfserviceAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"Failed to authenticate because of bad credentials or an invalid "
+											+ "authorization header.\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationActivity.add")
 	@PostMapping(value = "/selfhelp/registrationActivity/create", name = "新增报名活动")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createData(
-			HttpServletRequest httpRequest, @FlexibleBody RegistrationActivityCreateRequest body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody RegistrationActivityCreateRequest body) {
 		if (body == null) {
 			throw new BadRequestException("请求体不能为空");
 		}
