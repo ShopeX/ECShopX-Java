@@ -60,6 +60,11 @@ import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncDistributorSu
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncDistributorParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncDistributorBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncDistributorActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncSalespersonBodyDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncSalespersonSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncSalespersonParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncSalespersonBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatSyncSalespersonActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
@@ -830,12 +835,127 @@ public class WorkWechatController {
 			unauthorized = true,
 			notFound = true
 	)
+	@Operation(
+			summary = "同步成员到导购",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/company_id 缺"
+					+ "失/非数字 → 真实 401「未登录」包装）。**方法级 DINGO/DINGO_400**（BadRequest → 嵌入 400；ResourceException → 嵌入"
+					+ " 422）。@RequestParam 双参（form/query）：**user_ids 非空优先**（企微 userid 字符串 JSON 数组，逐个调企微 user/get；元素非字符串/非法"
+					+ " → 400「参数格式错误」；对象形态 → 空列表）；空白走 department_id（Long 解析非整数 → 400；企微 user/list fetch_child=0）。"
+					+ "同步规则：成员 mobile 空白跳过；main_department 未绑定店铺 → 422「企微成员{name}所属主部门尚未绑定店铺，无法同步」；手机号已绑管理员/核销员/其他类型 → 专属 422 文案（「已经已」"
+					+ "拼写原样）；status=2 → is_valid=delete 否则 true。副作用：加密手机号匹配 upsert shop_salesperson（shopping_guide）+ 重建店铺关联（事务）。"
+					+ "成功 data 恒 2 键：**update_salesperson_reulst（拼写原样 reulst）/create_salesperson_result**，元素恒 23 键（name/mob"
+					+ "ile 解密明文）。POST 触发类级 @ShopLog。@Activated(workwechat.report.salesperson.sync) 失败 → HTTP 200"
+					+ " + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "workwechat.report.salesperson.sync",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "form/query 双参：user_ids（JSON 字符串数组，优先）或 department_id",
+							content =
+									@Content(
+											mediaType = "application/x-www-form-urlencoded",
+											schema = @Schema(implementation = WorkWechatSyncSalespersonBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "sync-salesperson-body",
+															summary = "按企微 userid 同步导购",
+															value = "{\"department_id\": \"2\", \"user_ids\": \"[\\\"WangWu\\\"]\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={update_salesperson_reulst,create_salesperson_result}（元素 23 键）。参数失败：data.status_code=400（参数格式错误）。业务失败：data.status_code=422（主部门未绑定 / 手机号占用系 / 企微错误原文）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatSyncSalespersonSuccessEnvelopeDoc.class,
+													WorkWechatSyncSalespersonParamFailEnvelopeDoc.class,
+													WorkWechatSyncSalespersonBizFailEnvelopeDoc.class,
+													WorkWechatSyncSalespersonActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-created",
+											summary = "新建导购（23 键行；键名 reulst 拼写原样）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"update_salesperson_reulst\":[],\"create_sa"
+													+ "lesperson_result\":[{\"salesperson_id\":\"12\",\"name\":\"王五\",\"mobile\":\"13700137000"
+													+ "\",\"created_time\":\"1767225600\",\"salesperson_type\":\"shopping_guide\",\"company_id"
+													+ "\":\"1\",\"user_id\":\"0\",\"child_count\":0,\"is_valid\":\"true\",\"shop_id\":\"5\",\"s"
+													+ "hop_name\":\"示例门店\",\"number\":\"\",\"friend_count\":0,\"avatar\":null,\"work_userid\":"
+													+ "\"WangWu\",\"work_configid\":null,\"work_qrcode_configid\":null,\"role\":\"\",\"salesper"
+													+ "son_job\":\"\",\"employee_status\":1,\"created\":1767225600,\"updated\":1767225600,\"wor"
+													+ "k_clear_userid\":null}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "成员均无手机号跳过（双空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"update_salesperson_reulst\":[],\"create_salesperson_result\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "参数格式错误（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数格式错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-mobile-bound",
+											summary = "手机号已绑管理员（嵌入 422；文案原样）",
+											value = "{\"data\":{\"message\":\"当前手机号已经已绑定为管理员\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【workwechat.report.salesperson.sync】\",\"status_code\":5"
+													+ "00,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器或 JWT 缺失/company_id 缺失・非数字（UnauthorizedException「未登录」，文案不透传）→ Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.report.salesperson.sync")
 	@PostMapping(value = "/report/syncSalesperson", name = "同步成员到导购")
 	public ApiResult<Map<String, Object>> syncSalesperson(
-			HttpServletRequest request,
-			@RequestParam(value = "department_id", required = false, defaultValue = "0") String departmentIdRaw,
-			@RequestParam(value = "user_ids", required = false, defaultValue = "") String userIdsJson) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "department_id", required = false, defaultValue = "0") String departmentIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "user_ids", required = false, defaultValue = "") String userIdsJson) {
 		Object raw = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
