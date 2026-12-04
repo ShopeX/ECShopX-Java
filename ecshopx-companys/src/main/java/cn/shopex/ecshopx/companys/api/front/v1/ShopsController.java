@@ -40,6 +40,20 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -47,6 +61,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-微信门店", description = "H5 微信门店查询（companys wxshops front）")
 @RestController("companysFrontV1ShopsWxapp")
 @RequestMapping("/api/v1/h5app/wxapp/shops")
 public class ShopsController {
@@ -164,14 +179,84 @@ public class ShopsController {
 		return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(root);
 	}
 
+	@Operation(
+			summary = "获取最近门店",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。lat/lng 键存"
+					+ "在即校验（空白 → validation.required；非数字/非有限 → validation.numeric → **控制器局部 ExceptionHandler 展开"
+					+ " errors 信封**：422 经纬度范围错误.）。**双分支**：lat/lng 均缺失/空/0 → 默认门店数组（未过期 is_default 优先 LIMIT 1，无则"
+					+ "任意未过期 LIMIT 1）；任一非空非 0 → 坐标分支（未过期前 500 wxShopId DESC，平面距离最小**单行对象**，追加 distance/distance"
+					+ "_show〔>1000m → km 1 位〕/distance_unit）。成功响应**非标准 ApiResult：仅 {data:...}**；行 32 键（30 驼峰列 +"
+					+ " picList JSON 解析 + is_valid）。只读。",
+			operationId = "h5app.wxapp.shops.getNearestWxShops",
+			parameters = {
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（键存在即校验；非空非 0 触发坐标分支）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（同上）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:...}**（无坐标 → 行数组；坐标 → 单个最近行 35 键；无 → []）。校验失败：data.status_code=422 + errors（经纬度范围错误.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysNearestWxShopsSuccessEnvelopeDoc.class,
+													CompanysNearestWxShopsValidationFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无未过期门店（data=[]；行 32/35 键见 CompanysNearestWxShopRow）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "lat 非数字（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"经纬度范围错误.\",\"status_code\":422,\"errors\":{\"lat\":[\"validation.numeric\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/getNearestWxShops",
 			produces = MediaType.APPLICATION_JSON_VALUE,
 			name = "获取最近门店")
 	public ResponseEntity<?> getNearestWxShops(
-			HttpServletRequest request,
-			@RequestParam(value = "lng", required = false) String lng,
-			@RequestParam(value = "lat", required = false) String lat) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat) {
 		validateLngLatQueryParams(request);
 		long companyId = requirePositiveH5CompanyId(request);
 		boolean coordinateBranch = latOrLngQueryPresent(lat) || latOrLngQueryPresent(lng);
