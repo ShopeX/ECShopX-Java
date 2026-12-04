@@ -21,6 +21,22 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOffiaccountQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOffiaccountQrcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOffiaccountQrcodeUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOffiaccountQrcodeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -79,6 +95,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信小程序/公众号码", description = "微信小程序管理与二维码（wechat wxa）")
 @RestController("wechatAdminV1Wxa")
 @RequestMapping("/api/v1")
 public class WxaController {
@@ -161,14 +178,127 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "公众号永久二维码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；类级无 @DingoResponse，**方法级 DINGO/DINGO_422/unau"
+					+ "thorized=true**）。query authorizer_appid：trim 空白 → **200 {url:\"\",base64Image:\"\"}**（不报"
+					+ "错）；非空但本公司无 bind+未删除行 → **嵌入 400 + code 400001**「小程序未绑定，请重新绑定」（原文措辞）。query is_base64：trim"
+					+ " 后非空且非「0」→ true（微信式真值），否则 false。副作用：微信 qrcode/create 永久二维码（scene=appid 字符串）写调用；is_base64"
+					+ " 真时下载图片转 data:image/jpg;base64, 前缀（下载空 → 空串）。data 键集三态：正常假 → 仅 {url}；正常真 → {url,base64Im"
+					+ "age}；appid 空白/非 Resource 异常 → {url:\"\",base64Image:\"\"}。WxErrorException → 422 {微信errm"
+					+ "sg}（空时「微信接口调用失败」）。成功为标准 ApiResult {code:200,msg:success,data}。类级 @ShopLog；produces=appli"
+					+ "cation/json。@Activated(**wechat.wxa.codeunlimit**，复用小程序码 alias，代码原样) 失败 → HTTP 200 + dat"
+					+ "a.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.offiaccountcodeforever",
+			parameters = {
+				@Parameter(name = "authorizer_appid", in = ParameterIn.QUERY,
+						description = "公众号 appid（trim；空白 → 200 双空串键；非空未绑定本公司 → 嵌入 400+400001）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "is_base64", in = ParameterIn.QUERY,
+						description = "是否返回 Base64 图片（trim 非空且非「0」→ true；缺省 false）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 键集三态（{url} / {url,base64Image} / 双空串）"
+						+ "。参数失败：data.status_code=422（登录上下文无效 / 微信errmsg）；未绑定：data.status_code=400 + code=400001。@A"
+						+ "ctivated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatOffiaccountQrcodeSuccessEnvelopeDoc.class,
+													WechatOffiaccountQrcodeBizFailEnvelopeDoc.class,
+													WechatOffiaccountQrcodeUnboundFailEnvelopeDoc.class,
+													WechatOffiaccountQrcodeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "仅 url（is_base64 假）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"https://mp.weixin.qq.com/cgi-bin/s"
+													+ "howqrcode?ticket=TICKET_DEMO\"}}"),
+									@ExampleObject(
+											name = "success-base64",
+											summary = "url + base64Image",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"https://mp.weixin.qq.com/cgi-bin/s"
+													+ "howqrcode?ticket=TICKET_DEMO\",\"base64Image\":\"data:image/jpg;base64,/9j/4AAQSkZJRg=="
+													+ "\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "appid 空白/异常（双空串键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"\",\"base64Image\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定（嵌入 400 + code 400001）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-context",
+											summary = "登录上下文无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.codeunlimit】\",\"status_code\":500,\"code\":"
+													+ "400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（服务内非 Resource 异常已捕获转双空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.codeunlimit")
 	@GetMapping(
 			value = "/wechat/offiaccountcodeforever",
 			name = "公众号永久二维码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOffiaccountCodeForever(
-			@RequestParam(value = "authorizer_appid", required = false) String authorizerAppid,
-			@RequestParam(value = "is_base64", required = false) String isBase64Raw) {
+			@Parameter(hidden = true) @RequestParam(value = "authorizer_appid", required = false) String authorizerAppid,
+			@Parameter(hidden = true) @RequestParam(value = "is_base64", required = false) String isBase64Raw) {
 		HttpServletRequest request =
 				((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
