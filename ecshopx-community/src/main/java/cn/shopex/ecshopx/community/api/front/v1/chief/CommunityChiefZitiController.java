@@ -29,6 +29,9 @@ import cn.shopex.ecshopx.community.api.admin.v1.CommunityAdminRequestMerge;
 import cn.shopex.ecshopx.community.service.CommunityChiefService;
 import cn.shopex.ecshopx.community.service.CommunityChiefZitiService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
@@ -162,9 +165,107 @@ public class CommunityChiefZitiController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "添加自提点",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。**方法级 DINGO_422 覆盖类级 DINGO_400**。@FlexibleBody(required=fal"
+					+ "se)：JSON CT query 非空白先入 + body putAll；非法 JSON 不报错。ziti_name/address 必填（422 自提点名称不能为空/地址不"
+					+ "能为空）；province/city/area/联系人/手机/图片可选空白 → null；lat/lng toString trim；regions_id/regions 字符"
+					+ "串原样或集合 JSON 序列化（失败 → 422 参数类型错误）；is_default 宽松布尔；ziti_status 缺省 success。副作用（事务）：INSERT +"
+					+ " 重查回显恒 18 键行（id 字符串化）。",
+			operationId = "h5app.wxapp.community.chief.ziti.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "ziti_name/address 必填；其余可选",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityChiefZitiCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "ziti-create-body",
+															summary = "最简自提点",
+															value = "{\"ziti_name\":\"小区东门自提点\",\"address\":\"某路 1 号\",\"is_default\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=新自提点行恒 18 键。失败：data.status_code=422（自提点名称不能为空 / 地址不能为空 / 参数类型错误）或 403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityChiefZitiCreateSuccessEnvelopeDoc.class,
+													CommunityChiefZitiCreateBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（18 键行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"ziti_id\":\"1\",\"chief_id\":\"10\",\"ziti"
+					+ "_name\":\"小区东门自提点\",\"province\":null,\"city\":null,\"area\":null,\"regions_id\":null,\""
+					+ "regions\":null,\"address\":\"某路 1 号\",\"lat\":null,\"lng\":null,\"ziti_contact_user\":nu"
+					+ "ll,\"ziti_contact_mobile\":null,\"ziti_pics\":null,\"is_default\":0,\"ziti_status\":\"su"
+					+ "ccess\",\"created_at\":1767225600,\"updated_at\":1767225600}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "名称空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"自提点名称不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-address",
+											summary = "地址空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"地址不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常事务回滚后走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/ziti", name = "添加自提点")
 	public ResponseEntity<ApiResult<Map<String, Object>>> actionCreate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		Map<String, Object> merged = CommunityAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
