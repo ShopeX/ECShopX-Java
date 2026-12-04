@@ -28,6 +28,19 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.community.api.admin.v1.CommunityAdminRequestMerge;
 import cn.shopex.ecshopx.community.service.CommunityChiefService;
 import cn.shopex.ecshopx.community.service.CommunityChiefZitiService;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefZitiListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +58,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-社区团购自提点", description = "团长自提点管理（community chief ziti）")
 @RestController("communityFrontChiefV1ChiefZiti")
 @RequestMapping("/api/v1/h5app")
 public class CommunityChiefZitiController {
@@ -59,8 +73,84 @@ public class CommunityChiefZitiController {
 		this.communityChiefZitiService = communityChiefZitiService;
 	}
 
+	@Operation(
+			summary = "自提点列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。无入参。**data 直接为行数组**（本团长全部自提点，无排序无分页；无 → []）。行恒 18 键：**ziti_"
+					+ "id/chief_id 字符串化**；regions 双键 JSON 解析（列表形态空白/非法 → null）；is_default 0/1。只读无业务失败分支。",
+			operationId = "h5app.wxapp.community.chief.ziti.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=行数组（恒 18 键；无 → []）。失败：data.status_code=403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityChiefZitiListSuccessEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（18 键行；id 字符串化）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"ziti_id\":\"1\",\"chief_id\":\"10\",\"zit"
+					+ "i_name\":\"小区东门自提点\",\"province\":null,\"city\":null,\"area\":null,\"regions_id\":null,"
+					+ "\"regions\":null,\"address\":\"某路 1 号\",\"lat\":null,\"lng\":null,\"ziti_contact_user\":"
+					+ "null,\"ziti_contact_mobile\":null,\"ziti_pics\":null,\"is_default\":0,\"ziti_status\":nu"
+					+ "ll,\"created_at\":1767225600,\"updated_at\":null}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无自提点（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/ziti", name = "自提点列表")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> actionList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> actionList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		List<Map<String, Object>> list = communityChiefZitiService.listChiefZitiForH5(chiefId);
