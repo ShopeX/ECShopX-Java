@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.community.mapper.CommunityChiefDistributorMapper;
 import cn.shopex.ecshopx.community.service.CommunityActivityService;
 import cn.shopex.ecshopx.community.service.CommunityItemsListService;
 import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityId400EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -183,9 +186,89 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "会员端活动详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401。"
+					+ "**不要求团长身份**。path activity_id 严格正整数（否则 **嵌入 400 活动ID无效**，member 类级 DINGO_400，chief 端同文案 4"
+					+ "22）；活动不存在/他租户 → 422 无效的活动。data 与团长详情同源（39 键上限：主表 17 + setting 5 + chief_info/items/ziti/"
+					+ "聚合/orders/buttons 等；schema 复用 CommunityActivityDetailData）。差异：controller 仅覆盖 distributor"
+					+ "_id（活动 chief 首个绑定店铺，无 → 0）；**is_activity_author 恒 false（不比较 viewer）**。只读无副作用。",
+			operationId = "h5app.wxapp.community.member.activity.detail",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.PATH, required = true,
+						description = "活动 id（严格正整数；否则 400 活动ID无效）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=详情 39 键上限（schema 复用团长详情；is_activity_author 恒 false）。失败：data.status_code=422（无效的活动）或 400（活动ID无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityMemberActivityDetailSuccessEnvelopeDoc.class,
+													CommunityMemberActivityDetailBizFailEnvelopeDoc.class,
+													CommunityMemberActivityId400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（关键字段截选；完整 39 键见 CommunityActivityDetailData；is_activity_author=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"activity_status\":\"public\",\"condition_type\":\"num\",\"chief_info\":null,\"items\":[],\"ziti\":[],\"total_fee\":0,\"order_num\":0,\"user_num\":0,\"payed_order_num\":0,\"can_writeoff\":0,\"last_second\":0,\"save_time\":\"1小时前\",\"orders\":[],\"is_activity_author\":false,\"buttons\":[\"update\",\"success\",\"fail\"],\"activity_status_msg\":\"跟团中\",\"activity_delivery_status_msg\":\"未发货\",\"show_buy\":true,\"distributor_id\":10}}"),
+									@ExampleObject(
+											name = "fail-invalid",
+											summary = "活动不存在/他租户（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "path 非正整数（**嵌入 400**）",
+											value = "{\"data\":{\"message\":\"活动ID无效\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/member/activity/{activity_id}", name = "会员端活动详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityDetail(
-			HttpServletRequest request, @PathVariable("activity_id") String activityId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("activity_id") String activityId) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long activityIdLong = parseActivityPathId(activityId);
 		Map<String, Object> data =
