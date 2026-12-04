@@ -75,6 +75,10 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRec
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationReviewActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordListBizFailEnvelopeDoc;
@@ -761,10 +765,141 @@ public class RegistrationRecordController {
 		return result;
 	}
 
+	@Operation(
+			summary = "报名审核",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody(required=false) JsonNode，仅读取 record_id/status/reason**；各键 body 优先、query/"
+					+ "form 兜底（等价双通道）。record_id 必填（空值 → 422「报名记录id不能为空」；intval 解析）；status 必填（**仅 true/\\\"true"
+					+ "\\\"（忽略大小写）判通过，其余含数字 1 一律拒绝**；空值 → 422「审核结果必填」）；拒绝时 reason 必填非空（422「拒绝原因必填」）。Redis 防重锁 r"
+					+ "egistrationReview:{record_id}（3s）→ 422「操作太频繁，请稍后再试」；记录须属当前公司且 **pending**（不存在 → 422「报名记录"
+					+ "不存在」；非 pending → 422「当前状态无需审核」）。成功为标准 ApiResult {code:200,msg:success,data:{status:记录行}}"
+					+ "（**status 为审核后 24 键记录行，非布尔**）。副作用（无 @Transactional）：UPDATE status=passed/rejected + reas"
+					+ "on + updated、reason 多语言 UPSERT；通过分支：活动缺失 → 422；gift_points>0 且未发放 → 加积分并回写 get_points；白名"
+					+ "单活动 → 企业白名单应用（内部异常转 422 原文案）；通知（短信 registration_success_notice/registration_fail_notice "
+					+ "至表单手机号、微信小程序模板消息；失败仅日志）。PUT 触发 @ShopLog。@Activated(selfhelp.registrationRecord.review) 失"
+					+ "败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationRecord.review",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceRegistrationReviewBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "review-body",
+															summary = "审核通过（三键亦可走 query）",
+													value =
+													"{\"record_id\":501,\"status\":\"true\",\"reason\":\"\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:审核后记录行（24 键）}。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SelfserviceRegistrationReviewBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationReviewSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationReviewBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationReviewActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "审核通过（含积分回写 get_points=100）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"record_id\":501,\"activity_id"
+													+ "\":101,\"user_id\":2001,\"mobile\":\"13800138000\",\"wxapp_appid\":\"wx1234567890abcdef"
+													+ "\",\"open_id\":\"oX-abc123\",\"status\":\"passed\",\"content\":\"[{\\\"formdata\\\":[{\\"
+													+ "\"id\\\":1,\\\"field_title\\\":\\\"姓名\\\",\\\"field_name\\\":\\\"username\\\",\\\"answer"
+													+ "\\\":\\\"张三\\\"}]}]\",\"reason\":\"\",\"created\":1764892800,\"updated\":1764979200,\"co"
+													+ "mpany_id\":1,\"verify_time\":0,\"verify_operator\":\"\",\"true_name\":\"张三\",\"form_mobi"
+													+ "le\":\"13800138000\",\"group_no\":\"G001\",\"distributor_id\":0,\"record_no\":501,\"form"
+													+ "_id\":1,\"get_points\":100,\"verify_code\":888666,\"is_white_list\":0,\"remark\":null}}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "记录非 pending（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前状态无需审核\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-reason",
+											summary = "拒绝但 reason 空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"拒绝原因必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-frequent",
+											summary = "3 秒内重复审核（嵌入 422）",
+											value = "{\"data\":{\"message\":\"操作太频繁，请稍后再试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationRecord.review】\",\"status_code\":5"
+													+ "00,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 连接异常未捕获走此形态（方法无 @Transactional）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationRecord.review")
 	@PutMapping(value = "/selfhelp/registrationReview", name = "报名审核")
 	public ResponseEntity<ApiResult<Map<String, Object>>> registrationReview(
-			HttpServletRequest httpRequest, @FlexibleBody(required = false) JsonNode body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody(required = false) JsonNode body) {
 		Locale locale = LocaleContextHolder.getLocale();
 		var cmd = registrationRecordRegistrationReviewInputMerger.merge(httpRequest, body, locale);
 		@SuppressWarnings("unchecked")
