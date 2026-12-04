@@ -59,6 +59,22 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateAddBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateAddActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -68,6 +84,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @RequiredArgsConstructor
+@Tag(name = "管理端-页面模板", description = "页面模板增删改查/复制/组件商品（theme pagestemplate）")
 @RestController("themeAdminV1PagesTemplate")
 @RequestMapping("/api/v1/pagestemplate")
 public class PagesTemplateController {
@@ -168,9 +185,133 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateListService.lists(query, locale));
 	}
 
+	@Operation(
+			summary = "新增模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**类型化 @FlexibleBody DTO（6 键，未知键忽略）**：template_title trim 必填（422「缺少模板名称」）；template_name t"
+					+ "rim 必填（422「缺少模板展示类型」——**文案与键名义互换，实现如此**）；weapp_pages 缺省 index（**distributor_id>0 且 index"
+					+ " → 自动 distributor_index**）；template_type=店铺 2/平台 0。副作用（@Transactional）：公司无 template_set "
+					+ "时 INSERT（index_type=1）；INSERT pages_template（**公司首个未删除模板自动 status=1+启用时间**，否则默认 status=2"
+					+ "；影响非 1 → 422「未查询到更新数据」）。成功为标准 ApiResult {code:200,msg:success,data}（新增行恒 16 键）。POST 触发 @"
+					+ "ShopLog。@Activated(pagestemplate.add) 失败 → HTTP 200 + data.status_code=500 + data.code（4"
+					+ "00500/400002/42014）。",
+			operationId = "pagestemplate.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePagesTemplateAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "add-body",
+															summary = "新增平台首页模板",
+													value =
+													"{\"template_name\":\"default\",\"template_title\":\"默认首页模板\",\"template_pic\":\"https://"
+													+ "cdn.example.com/tpl/1.png\",\"weapp_pages\":\"index\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 16 键新增行。"
+								+ "业务/参数失败：data.status_code=422（缺少模板名称 / 缺少模板展示类型 / company_id 无效 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateAddSuccessEnvelopeDoc.class,
+													ThemePagesTemplateAddBizFailEnvelopeDoc.class,
+													ThemePagesTemplateAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（首个模板 status=1）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pages_template_id\":101,\"company_id\":1,"
+													+ "\"regionauth_id\":0,\"distributor_id\":0,\"template_name\":\"default\",\"template_title"
+													+ "\":\"默认首页模板\",\"template_pic\":\"https://cdn.example.com/tpl/1.png\",\"template_type\":0"
+													+ ",\"element_edit_status\":2,\"status\":1,\"timer_status\":2,\"timer_time\":null,\"templat"
+													+ "e_status_modify_time\":1764892800,\"weapp_pages\":\"index\",\"template_content\":null,\""
+													+ "lang\":null}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "template_title 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少模板名称\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "template_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少模板展示类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.add】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.add")
 	@PostMapping(value = "/add", name = "新增模板")
-	public ApiResult<Map<String, Object>> add(HttpServletRequest request, @FlexibleBody PagesTemplateAddRequest body) {
+	public ApiResult<Map<String, Object>> add(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PagesTemplateAddRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
