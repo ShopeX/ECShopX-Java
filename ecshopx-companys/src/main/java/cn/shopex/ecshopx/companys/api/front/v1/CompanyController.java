@@ -49,6 +49,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsListSuccessE
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysPrivacySettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5CompanySettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5CompanySettingBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNostoresStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNostoresStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -338,8 +340,71 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "无店铺状态",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。无业务入参。Redi"
+					+ "s JSON 对象全量透传 + nostores_status 规范化覆盖（**仅存储字符串 true → true**；缺失/null/其他 → false；无值 → 仅 {"
+					+ "nostores_status:false}）。Redis IO/JSON 解析失败 → 422 无店铺展示设置读写失败。只读。",
+			operationId = "h5app.wxapp.nostores.getstatus",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=nostores_status + 历史透传键。失败：data.status_code=422（无店铺展示设置读写失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysNostoresStatusSuccessEnvelopeDoc.class,
+													CompanysNostoresStatusBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（nostores_status=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"nostores_status\":false}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 读写失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无店铺展示设置读写失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/nostores/getstatus", name = "无店铺状态")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getNostoresStatus(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getNostoresStatus(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data = nostoresSettingRedisService.getNostoresStatus(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
