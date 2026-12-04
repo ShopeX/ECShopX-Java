@@ -57,6 +57,21 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -68,6 +83,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-导购员", description = "导购员管理/客诉列表与回复（salesperson）")
 @RestController("salespersonAdminV1Salesperson")
 @RequestMapping("/api/v1")
 public class SalespersonController {
@@ -235,17 +251,141 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "导购员客诉列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT（非数字 → 真实 500）。"
+							+ "入参 7 query 全可选：page/pageSize（trim 后非数字/缺省 → 0；**pageSize ≤0 → 全量返回**；>0 分页，page 0 交 MP 归一第 1 页）、"
+							+ "user_name/user_mobile/saleman_name/saleman_mobile（非空白才筛选；**原样值再包 %…% 传 like——值内 % 会双重包裹**）、"
+							+ "reply_status（非空才筛选：0 → false、1 → true、其他整数非 0 → true、非数字 → false）。"
+							+ "**成功为 HTTP 200 {\"data\":{total_count,list}}（直接 Map，无 code/msg ApiResult 信封键）**，行恒 21 键（手机号明文，无 @DataPass）。"
+							+ "只读；GET 不触发 @ShopLog。"
+							+ "@Activated(distribution.salesmancustomercomplaints.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.salesmancustomercomplaints.list.get")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（非数字/缺省 → 0 → MP 归一第 1 页；仅 pageSize>0 生效）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（**≤0/非数字/缺省 → 全量返回不分页**；>0 分页）",
+			schema = @Schema(type = "string"), example = "20")
+	@Parameter(name = "user_name", in = ParameterIn.QUERY, required = false,
+			description = "会员名模糊筛选（非空白才生效；原样值包 %…% like）",
+			schema = @Schema(type = "string"), example = "张三")
+	@Parameter(name = "user_mobile", in = ParameterIn.QUERY, required = false,
+			description = "会员手机号模糊筛选（同上）",
+			schema = @Schema(type = "string"), example = "138")
+	@Parameter(name = "saleman_name", in = ParameterIn.QUERY, required = false,
+			description = "导购员名模糊筛选（同上）",
+			schema = @Schema(type = "string"), example = "李四")
+	@Parameter(name = "saleman_mobile", in = ParameterIn.QUERY, required = false,
+			description = "导购员手机号模糊筛选（同上）",
+			schema = @Schema(type = "string"), example = "139")
+	@Parameter(name = "reply_status", in = ParameterIn.QUERY, required = false,
+			description = "回复状态筛选（空串忽略；0 → 未回复；1/非 0 整数 → 已回复；非数字 → 未回复）",
+			schema = @Schema(type = "string"), example = "0")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list}}（**无 code/msg 信封键**）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonComplaintListSuccessEnvelopeDoc.class,
+													SalespersonComplaintListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 条未回复客诉（21 键行）",
+													value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"user_id\":1001,\"company_id\":1,\"use"
+															+ "r_name\":\"张三\",\"user_mobile\":\"13800138000\",\"saleman_id\":5,\"saleman_name\":\"李四\""
+															+ ",\"saleman_avatar\":\"https://cdn.example.com/avatar.jpg\",\"saleman_mobile\":\"13900139"
+															+ "000\",\"distributor_id\":5,\"saleman_distribution_name\":\"示例门店\",\"complaints_content\""
+															+ ":\"服务态度差\",\"complaints_images\":\"\",\"reply_status\":0,\"reply_content\":null,\"reply_"
+															+ "time\":0,\"reply_operator_id\":0,\"reply_operator_name\":\"\",\"reply_operator_mobile\":"
+															+ "\"\",\"created\":1764892800,\"updated\":null}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "无客诉",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesmancustomercomplaints.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null →「未登录」→ unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NumberFormatException）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesmancustomercomplaints.list.get")
 	@GetMapping(value = "/distributor/salemanCustomerComplaints", name = "导购员客诉列表")
 	@SuppressWarnings("unused")
-	public ResponseEntity<Map<String, Object>> getSalemanCustomerComplaintsList(HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize,
-			@RequestParam(value = "user_name", required = false) String userName,
-			@RequestParam(value = "user_mobile", required = false) String userMobile,
-			@RequestParam(value = "saleman_name", required = false) String salemanName,
-			@RequestParam(value = "saleman_mobile", required = false) String salemanMobile,
-			@RequestParam(value = "reply_status", required = false) String replyStatus) {
+	public ResponseEntity<Map<String, Object>> getSalemanCustomerComplaintsList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "user_name", required = false) String userName,
+			@Parameter(hidden = true) @RequestParam(value = "user_mobile", required = false) String userMobile,
+			@Parameter(hidden = true) @RequestParam(value = "saleman_name", required = false) String salemanName,
+			@Parameter(hidden = true) @RequestParam(value = "saleman_mobile", required = false) String salemanMobile,
+			@Parameter(hidden = true) @RequestParam(value = "reply_status", required = false) String replyStatus) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
