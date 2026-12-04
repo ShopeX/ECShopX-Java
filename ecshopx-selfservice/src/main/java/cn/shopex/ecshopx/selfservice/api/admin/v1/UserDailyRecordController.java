@@ -55,6 +55,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUser
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalDateListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalDateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalDateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -303,15 +306,131 @@ public class UserDailyRecordController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "获取指定会员最近5次的体测记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → 固定英文句"
+							+ "→ unauthorized=true 真实 401 包装 code=401001；company_id 缺失/非数字 → 422「company_id 无效」）。"
+							+ "入参 5 query：day（**返回记录条数上限**，缺省/非数字 → 5；负数钳 0）、user_id（**缺失/0/非数字 → 空双数组不报错**）、"
+							+ "timeChoosed（yyyyMMdd 上界；缺省/0/undefined/非法 → 今天（系统时区））、form_type（须 physical）、shop_id（非数字 → 忽略；非 0 精确 eq）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,keyindex}}**：按字段聚合（record_date DESC,id DESC），"
+							+ "行 3 固定键（fieldname/fieldkey/fieldvalue Double 数组缺位 null）+ 条件 thisweek/lastweek（第 1/2 条值）；"
+							+ "keyindex 为 key_index 宽松 truthy 子集。只读（含 Redis）。"
+							+ "@Activated(selfhelp.physical.userlist) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.physical.userlist")
+	@Parameter(name = "day", in = ParameterIn.QUERY, required = false,
+			description = "返回记录条数上限（非日历天数；缺省/空白/非数字 → 5；负数钳 0）",
+			schema = @Schema(type = "string", defaultValue = "5"), example = "5")
+	@Parameter(name = "user_id", in = ParameterIn.QUERY, required = false,
+			description = "会员用户 ID（缺失/0/非数字 → 空双数组不报错）",
+			schema = @Schema(type = "string"), example = "1001")
+	@Parameter(name = "timeChoosed", in = ParameterIn.QUERY, required = false,
+			description = "记录日期上界（yyyyMMdd，含；缺省/0/undefined/非法 → 今天（系统时区））",
+			schema = @Schema(type = "string"), example = "20261204")
+	@Parameter(name = "form_type", in = ParameterIn.QUERY, required = false,
+			description = "表单类型（须 physical；缺省 physical）",
+			schema = @Schema(type = "string", defaultValue = "physical"), example = "physical")
+	@Parameter(name = "shop_id", in = ParameterIn.QUERY, required = false,
+			description = "门店 ID（非数字 → 忽略；非 0 精确 eq）",
+			schema = @Schema(type = "string"), example = "5")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list/keyindex（字段聚合行）。"
+								+ "参数失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfservicePhysicalUserDataSuccessEnvelopeDoc.class,
+													SelfservicePhysicalUserDataBizFailEnvelopeDoc.class,
+													SelfservicePhysicalUserDataActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "身高字段 2 次记录（thisweek/lastweek）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"fieldname\":\"身高\",\"fieldkey\""
+															+ ":\"height\",\"fieldvalue\":[175.0,174.0],\"thisweek\":175.0,\"lastweek\":174.0}],\"keyin"
+															+ "dex\":[{\"fieldname\":\"身高\",\"fieldkey\":\"height\",\"fieldvalue\":[175.0,174.0],\"this"
+															+ "week\":175.0,\"lastweek\":174.0}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "user_id 无效/无配置/无记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"keyindex\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.physical.userlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.physical.userlist")
 	@GetMapping(value = "/selfhelp/physical/userdata", name = "获取指定会员最近5次的体测记录")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getUserPersonalRecord(
-			HttpServletRequest httpRequest,
-			@RequestParam(value = "day", required = false, defaultValue = "5") String dayRaw,
-			@RequestParam(value = "user_id", required = false) String userIdRaw,
-			@RequestParam(value = "timeChoosed", required = false) String timeChoosedRaw,
-			@RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
-			@RequestParam(value = "shop_id", required = false) String shopIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(value = "day", required = false, defaultValue = "5") String dayRaw,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "timeChoosed", required = false) String timeChoosedRaw,
+			@Parameter(hidden = true) @RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
+			@Parameter(hidden = true) @RequestParam(value = "shop_id", required = false) String shopIdRaw) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
