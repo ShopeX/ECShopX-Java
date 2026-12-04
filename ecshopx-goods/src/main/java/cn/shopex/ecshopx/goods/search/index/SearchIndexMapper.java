@@ -69,7 +69,9 @@ public class SearchIndexMapper {
 						nullToEmpty(attrs.rebateType()),
 						attrs.goodsId(),
 						attrs.storeListable(),
-						attrs.itemDistributorId()));
+						attrs.itemDistributorId()),
+				src.presalePaymentInProgress(),
+				src.presaleStockTotal());
 	}
 
 	private static long resolveSalePriceFen(SearchIndexSource src) {

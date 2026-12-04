@@ -95,6 +95,17 @@ class SearchIndexMapperTest {
 	}
 
 	@Test
+	void hasStock_presalePaymentWindowUsesPresaleStockEvenWhenStoreZero() {
+		SearchIndexSource presale = SearchIndexSource.builder()
+				.companyId(1).distributorId(9).defaultItemId(100).hqPriceFen(2000)
+				.skus(List.of(new SearchIndexSource.Sku(1L, 0L, "onsale")))
+				.presalePaymentInProgress(true)
+				.presaleStockTotal(3L)
+				.build();
+		assertThat(new SearchIndexMapper().toDocument(presale).hasStock()).isTrue();
+	}
+
+	@Test
 	void rankFieldsPassThroughFromSource() {
 		SearchIndexSource src = SearchIndexSource.builder()
 				.companyId(1).distributorId(9).defaultItemId(100).hqPriceFen(2000)

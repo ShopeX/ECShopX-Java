@@ -70,7 +70,9 @@ class GoodsSearchDocumentMaterializationTest {
 				new GoodsSearchDocument.MemberPrices(Map.of(), Map.of()),
 				List.of(),
 				List.of(),
-				GoodsSearchDocument.ListAttrs.empty());
+				GoodsSearchDocument.ListAttrs.empty(),
+				false,
+				0L);
 		Map<String, Object> es = GoodsSearchIndexRepository.toEsSource(doc);
 		assertThat(es.get("item_name_pinyin")).isEqualTo("shanyuehuwaishuangjianbao");
 		assertThat(es.get("item_name_py")).isEqualTo("syhwsjb");

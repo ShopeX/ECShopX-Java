@@ -111,6 +111,8 @@ class SearchEffectivePriceCalculatorTest {
 				new GoodsSearchDocument.MemberPrices(grade, vipGrade),
 				List.of(),
 				activities,
-				GoodsSearchDocument.ListAttrs.empty());
+				GoodsSearchDocument.ListAttrs.empty(),
+				false,
+				0L);
 	}
 }

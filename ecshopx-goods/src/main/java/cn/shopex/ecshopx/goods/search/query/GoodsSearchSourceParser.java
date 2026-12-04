@@ -54,7 +54,9 @@ final class GoodsSearchSourceParser {
 			mp,
 					parseSkus(src.get("skus")),
 					parseActivities(src.get("activities")),
-					parseListAttrs(src));
+					parseListAttrs(src),
+				boolVal(src.get("presale_payment_in_progress")),
+				longVal(src.get("presale_stock_total")));
 		}
 
 		private static GoodsSearchDocument.ListAttrs parseListAttrs(Map<String, Object> src) {

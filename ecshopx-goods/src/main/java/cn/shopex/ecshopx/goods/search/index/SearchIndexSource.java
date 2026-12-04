@@ -47,7 +47,9 @@ public record SearchIndexSource(
 		Map<Long, Long> memberPriceVipGrade,
 		List<Sku> skus,
 		List<Activity> activities,
-		ListAttrs listAttrs) {
+		ListAttrs listAttrs,
+		boolean presalePaymentInProgress,
+		long presaleStockTotal) {
 
 	public record Sku(long skuId, long store, String approveStatus) {}
 
@@ -100,6 +102,8 @@ public record SearchIndexSource(
 		private List<Sku> skus = new ArrayList<>();
 		private List<Activity> activities = new ArrayList<>();
 		private ListAttrs listAttrs = ListAttrs.empty();
+		private boolean presalePaymentInProgress;
+		private long presaleStockTotal;
 
 		public Builder companyId(long companyId) {
 			this.companyId = companyId;
@@ -211,6 +215,16 @@ public record SearchIndexSource(
 			return this;
 		}
 
+		public Builder presalePaymentInProgress(boolean presalePaymentInProgress) {
+			this.presalePaymentInProgress = presalePaymentInProgress;
+			return this;
+		}
+
+		public Builder presaleStockTotal(long presaleStockTotal) {
+			this.presaleStockTotal = presaleStockTotal;
+			return this;
+		}
+
 		public SearchIndexSource build() {
 			return new SearchIndexSource(
 					companyId,
@@ -234,7 +248,9 @@ public record SearchIndexSource(
 					Collections.unmodifiableMap(new HashMap<>(memberPriceVipGrade)),
 					List.copyOf(skus),
 					List.copyOf(activities),
-					listAttrs);
+					listAttrs,
+					presalePaymentInProgress,
+					presaleStockTotal);
 		}
 	}
 }

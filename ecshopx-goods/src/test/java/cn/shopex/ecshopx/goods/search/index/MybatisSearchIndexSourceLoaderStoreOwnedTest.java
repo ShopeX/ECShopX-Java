@@ -44,6 +44,7 @@ class MybatisSearchIndexSourceLoaderStoreOwnedTest {
 	@Mock private ItemsRelTagsRepository itemsRelTagsRepository;
 	@Mock private ItemsTagsRepository itemsTagsRepository;
 	@Mock private ItemsRelCatsRepository itemsRelCatsRepository;
+	@Mock private cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 
 	@Test
 	void fetchOne_storeOwnedWithoutShelfRow_stillMaterializes() {
@@ -55,7 +56,8 @@ class MybatisSearchIndexSourceLoaderStoreOwnedTest {
 						memberActivityRepository,
 						itemsRelTagsRepository,
 						itemsTagsRepository,
-						itemsRelCatsRepository);
+						itemsRelCatsRepository,
+						goodsPresaleConfigRepository);
 
 		Items anchor = new Items();
 		anchor.setItemId(8145L);

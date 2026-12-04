@@ -16,9 +16,9 @@
 
 package cn.shopex.ecshopx.goods.search.index;
 
+import cn.shopex.ecshopx.goods.service.presale.GoodsListHasStockPolicy;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 写入 ES 的商品搜索文档形状（与 {@link GoodsSearchMappingService} mapping 对齐）。
@@ -44,13 +44,13 @@ public record GoodsSearchDocument(
 		MemberPrices memberPrices,
 		List<Sku> skus,
 		List<Activity> activities,
-		ListAttrs listAttrs) {
-
-	private static final Set<String> SELLABLE_SKU_STATUSES = Set.of("onsale", "only_show");
+		ListAttrs listAttrs,
+		boolean presalePaymentInProgress,
+		long presaleStockTotal) {
 
 	public record MemberPrices(Map<Long, Long> grade, Map<Long, Long> vipGrade) {}
 
-	public record Sku(long skuId, long store, String approveStatus) {}
+	public record Sku(long skuId, long store, String approveStatus) implements GoodsListHasStockPolicy.SkuStoreLine {}
 
 	public record Activity(
 			String type, long activityId, long activityPrice, long startAt, long endAt, int priority) {}
@@ -77,9 +77,8 @@ public record GoodsSearchDocument(
 		}
 	}
 
-	/** 任一 SKU {@code store > 0} 且处于前台可售状态则为 true。 */
+	/** 列表沉底：支付窗内预售看预售库存合计，否则看门店/平台 {@code store}。 */
 	public boolean hasStock() {
-		return skus.stream()
-				.anyMatch(sku -> sku.store() > 0 && SELLABLE_SKU_STATUSES.contains(sku.approveStatus()));
+		return GoodsListHasStockPolicy.hasStockForListSort(presalePaymentInProgress, presaleStockTotal, skus);
 	}
 }

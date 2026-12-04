@@ -98,6 +98,8 @@ public class GoodsSearchIndexRepository {
 		root.put("sales", doc.sales());
 		root.put("listed_at", doc.listedAt());
 		root.put("has_stock", doc.hasStock());
+		root.put("presale_payment_in_progress", doc.presalePaymentInProgress());
+		root.put("presale_stock_total", doc.presaleStockTotal());
 		GoodsSearchDocument.ListAttrs attrs = doc.listAttrs() != null ? doc.listAttrs() : GoodsSearchDocument.ListAttrs.empty();
 		root.put("item_type", attrs.itemType());
 		root.put("is_gift", attrs.gift());

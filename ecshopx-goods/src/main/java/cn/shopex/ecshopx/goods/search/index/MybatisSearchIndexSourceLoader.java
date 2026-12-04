@@ -18,15 +18,18 @@ package cn.shopex.ecshopx.goods.search.index;
 
 import cn.shopex.ecshopx.distribution.domain.DistributorItems;
 import cn.shopex.ecshopx.distribution.mapper.DistributorItemsMapper;
+import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.domain.ItemsRelCats;
 import cn.shopex.ecshopx.goods.domain.ItemsRelTags;
 import cn.shopex.ecshopx.goods.domain.ItemsTags;
 import cn.shopex.ecshopx.goods.mapper.ItemsMapper;
 import cn.shopex.ecshopx.goods.mapper.SearchIndexSourceMapper;
+import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRelTagsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsTagsRepository;
+import cn.shopex.ecshopx.goods.service.presale.GoodsListHasStockPolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +50,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 	private final ItemsRelTagsRepository itemsRelTagsRepository;
 	private final ItemsTagsRepository itemsTagsRepository;
 	private final ItemsRelCatsRepository itemsRelCatsRepository;
+	private final GoodsPresaleConfigRepository goodsPresaleConfigRepository;
 
 	public MybatisSearchIndexSourceLoader(
 			SearchIndexSourceMapper searchIndexSourceMapper,
@@ -55,7 +59,8 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 			SearchIndexMemberActivityRepository memberActivityRepository,
 			ItemsRelTagsRepository itemsRelTagsRepository,
 			ItemsTagsRepository itemsTagsRepository,
-			ItemsRelCatsRepository itemsRelCatsRepository) {
+			ItemsRelCatsRepository itemsRelCatsRepository,
+			GoodsPresaleConfigRepository goodsPresaleConfigRepository) {
 		this.searchIndexSourceMapper = searchIndexSourceMapper;
 		this.itemsMapper = itemsMapper;
 		this.distributorItemsMapper = distributorItemsMapper;
@@ -63,6 +68,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 		this.itemsRelTagsRepository = itemsRelTagsRepository;
 		this.itemsTagsRepository = itemsTagsRepository;
 		this.itemsRelCatsRepository = itemsRelCatsRepository;
+		this.goodsPresaleConfigRepository = goodsPresaleConfigRepository;
 	}
 
 	@Override
@@ -148,6 +154,7 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 				memberActivityRepository.loadActivities(companyId, distributorId, skuItemIds);
 		List<String> tagNames = resolveTagNames(companyId, defaultItemId);
 		SearchIndexSource.ListAttrs attrs = listAttrs(anchor, distributorId, distByItemId);
+		PresaleIndexSlice presaleIndex = resolvePresaleIndexSlice(companyId, anchor, skuRows);
 		return Optional.of(
 				SearchIndexSource.builder()
 						.companyId(companyId)
@@ -172,8 +179,25 @@ public class MybatisSearchIndexSourceLoader implements SearchIndexSourceLoader {
 						.skus(skus)
 						.activities(activities)
 						.listAttrs(attrs)
+						.presalePaymentInProgress(presaleIndex.paymentInProgress())
+						.presaleStockTotal(presaleIndex.stockTotal())
 						.build());
 	}
+
+	private PresaleIndexSlice resolvePresaleIndexSlice(long companyId, Items anchor, List<Items> skuRows) {
+		long goodsId = anchor.getGoodsId() != null ? anchor.getGoodsId() : 0L;
+		if (goodsId <= 0) {
+			return new PresaleIndexSlice(false, 0L);
+		}
+		GoodsPresaleConfig config = goodsPresaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		boolean inPaymentWindow = GoodsListHasStockPolicy.presalePaymentInProgress(config, now);
+		long stockTotal =
+				skuRows.stream().mapToLong(it -> it.getPresaleStock() == null ? 0L : it.getPresaleStock().longValue()).sum();
+		return new PresaleIndexSlice(inPaymentWindow, stockTotal);
+	}
+
+	private record PresaleIndexSlice(boolean paymentInProgress, long stockTotal) {}
 
 	private Items loadAnchorItem(long companyId, long defaultItemId) {
 		Items direct = itemsMapper.selectOne(
