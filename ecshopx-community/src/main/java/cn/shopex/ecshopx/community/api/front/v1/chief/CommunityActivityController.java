@@ -51,6 +51,8 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityDetai
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivityBodyDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivityBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityConfirmDeliverySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityConfirmDeliveryBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -820,9 +822,102 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "团长确认收货",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401；"
+					+ "非团长 → 嵌入 403 只有团长才能操作。path activity_id 严格正整数（否则 422 活动ID无效）。无 body。守卫（422）：活动不存在/他租户 → 无"
+					+ "效的活动；chief_id 不匹配 → **没有当前活动的操作权限（Resource 422，与修改活动的 Forbidden 403 不同）**；activity_statu"
+					+ "s≠success → 未成团的活动不能确认收货；delivery_status≠DONE → 未发货的活动不能确认收货；UPDATE 0 行/重查 null → 未查询到更新"
+					+ "数据。副作用：UPDATE delivery_status=SUCCESS + updated_at。成功 data=更新后重查主表行恒 17 键。",
+			operationId = "h5app.wxapp.community.chief.confirm_delivery",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.PATH, required = true,
+						description = "活动 id（严格正整数）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=更新后主表行恒 17 键（delivery_status=SUCCESS）。失败：data.status_code=422（六种文案）或 403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityConfirmDeliverySuccessEnvelopeDoc.class,
+													CommunityConfirmDeliveryBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "确认收货成功（17 键；delivery_status=SUCCESS）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"company_id\":1,\"distrib"
+					+ "utor_id\":10,\"chief_id\":10,\"activity_name\":\"周末水果团\",\"activity_pics\":\"[]\",\"acti"
+					+ "vity_desc\":\"\",\"activity_intro\":null,\"start_time\":1767225600,\"end_time\":17678304"
+					+ "00,\"activity_status\":\"success\",\"delivery_status\":\"SUCCESS\",\"delivery_time\":176"
+					+ "7830400,\"aftersales_setting\":\"ban\",\"created_at\":1767225600,\"updated_at\":17679168"
+					+ "00,\"share_image_url\":null}}"),
+									@ExampleObject(
+											name = "fail-not-success",
+											summary = "未成团（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未成团的活动不能确认收货\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-delivered",
+											summary = "未发货（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未发货的活动不能确认收货\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "非本人活动（**嵌入 422**）",
+											value = "{\"data\":{\"message\":\"没有当前活动的操作权限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/confirm_delivery/{activity_id}", name = "团长确认收货")
 	public ResponseEntity<ApiResult<Map<String, Object>>> confirmDeliveryStatus(
-			HttpServletRequest request, @PathVariable("activity_id") String activityId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("activity_id") String activityId) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		long actId = parseActivityPathId(activityId);
