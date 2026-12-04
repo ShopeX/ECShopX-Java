@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicListActivatedFailEnvel
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicVerifyBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicVerifySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicVerifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -329,9 +332,137 @@ public class TopicController {
 		return m;
 	}
 
+	@Operation(
+			summary = "审核话题",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 "
+					+ "标准 ApiResult {code:401,msg:未登录}；company_id 缺省 1）。**无 @Activated**。@FlexibleBody(required"
+					+ "=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body。status 必填非 0 整数（**无枚举白名单**；小数/超 int/B"
+					+ "oolean true/非数字串 → 422「status参数格式无效」；null/false/0/\"0\"/空白 → 422「status参数不能为空」）。topic_id"
+					+ " 必填（null/false/空白/0/空集合 → 422「topic_id参数不能为空」）；标量或数组；元素 Number longValue 截断（负数/0 元素不拦截）、"
+					+ "字符串非数字/空白/null → 422「topic_id 格式无效」；**无去重**。refuse_reason 可选：非 null → toString 落库 manual"
+					+ "_refuse_reason；缺失/null → 空串（**通过审核也覆盖清空拒绝原因**）。**非法 JSON body 不产生真实 400**（required=false"
+					+ " → null，落到 status 缺失 422）。副作用（**无事务**）：单条 UPDATE 本租户 topic_id IN → status/manual_refuse_"
+					+ "reason/manual_verify_time=now；**影响行数 < id 个数 → 422「未查询到更新数据」（UPDATE 已生效不回滚；重复 id 也触发；拒绝式"
+					+ "守卫）** + 操作日志（失败忽略）。无积分/消息联动（与笔记/评论审核不同）。成功 data 恒 6 键：topic_id 回显（集合 → long 数组，标量 → 单个）+"
+					+ " status 原样 + refuse_reason 原样（缺失 → null）+ manual_refuse_reason + manual_verify_time + me"
+					+ "ssage=审核成功。POST 触发类级 @ShopLog。",
+			operationId = "ugc.topic.verify",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "status + topic_id 必填；refuse_reason 可选",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcTopicVerifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "topic-verify-body",
+															summary = "批量审核通过",
+															value = "{\"topic_id\":[1,2],\"status\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 6 键。业务失败：data.status_code=422（status参数不能为空 / status参数格式无效 / topic_id参数不能为空 / topic_id 格式无效 / 未查询到更新数据）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcTopicVerifySuccessEnvelopeDoc.class,
+													WsugcTopicVerifyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量通过（数组回显；refuse_reason 缺失 → null，落库空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_id\":[1,2],\"status\":1,\"refuse_rea"
+					+ "son\":null,\"manual_refuse_reason\":\"\",\"manual_verify_time\":1767225600,\"message\":"
+					+ "\"审核成功\"}}"),
+									@ExampleObject(
+											name = "success-reject",
+											summary = "标量拒绝（status 字符串原样回显；拒绝原因落库）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_id\":1,\"status\":\"4\",\"refuse_rea"
+					+ "son\":\"内容不合规\",\"manual_refuse_reason\":\"内容不合规\",\"manual_verify_time\":1767225600,\"m"
+					+ "essage\":\"审核成功\"}}"),
+									@ExampleObject(
+											name = "fail-status-empty",
+											summary = "status 缺失/0/false（嵌入 422）",
+											value = "{\"data\":{\"message\":\"status参数不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status-format",
+											summary = "status 小数/非数字串/Boolean true（嵌入 422）",
+											value = "{\"data\":{\"message\":\"status参数格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-topic-empty",
+											summary = "topic_id 缺失/0/空集合（嵌入 422）",
+											value = "{\"data\":{\"message\":\"topic_id参数不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-topic-format",
+											summary = "topic_id 元素非数字串/空白/null（嵌入 422）",
+											value = "{\"data\":{\"message\":\"topic_id 格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "影响行数 < id 个数（他租户/不存在/重复 id；嵌入 422，UPDATE 已生效）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/verify", name = "审核话题")
 	public ResponseEntity<ApiResult<Map<String, Object>>> verifyTopic(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
