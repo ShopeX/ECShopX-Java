@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDetailActivatedFailE
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentVerifyBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentVerifySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentVerifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -105,10 +108,116 @@ public class CommentController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "审核评论",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；**方法内 JWT 缺失不抛 401**（operatorJwt 取空 Map），"
+					+ "company_id 缺失/非数字/≤0 → **422「无相关企业信息！」**。**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT 时 quer"
+					+ "y 非空白先入、body 覆盖；form 时 comment_id/comment_id[] 原始非空串去重覆盖；JSON body 非法 → 真实 400。"
+					+ "status 必填非 0 整数（缺席/null/0 → 422「status参数不能为空」；小数/Boolean/非整数串 → 422「status参数格式无效」）。comment_id 必填（null/空集合"
+					+ " → 422「comment_id参数不能为空」；元素 null/Boolean/空白 → 422「comment_id 格式无效」；非整数串保留参与 IN 并回显）。refuse_reason 可 null（落库空串）。"
+					+ "副作用：UPDATE comment（company_id 限定，**不校验影响行数**）+ **status=4 逐条给本租户评论作者发站内拒绝消息**（system/refuseComment，标题「您的评论包含违规内容,他人将不可见」，失败忽"
+					+ "略）。operator_id 缺省 0（local profile 可用 body.user_id 兜底）；发件昵称=JWT username 缺省「系统管理员」。"
+					+ "成功 data 恒 5 键（comment_id 规范化数组/status/refuse_reason 原值/manual_refuse_reason/message=审核成功）。POST 触发类级 @ShopLog。",
+			operationId = "ugc.comment.verify",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "status 非 0 整数 + comment_id 标量/数组；refuse_reason 可选",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcCommentVerifyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "comment-verify-body",
+															summary = "人工拒绝两条评论",
+															value = "{\"status\":4,\"comment_id\":[101,102],\"refuse_reason\":\"包含违规内容\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 5 键（message=审核成功）。参数失败：data.status_code=422（无相关企业信息！/ status・comment_id 系文案）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcCommentVerifySuccessEnvelopeDoc.class,
+													WsugcCommentVerifyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "拒绝成功（站内消息已发）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"comment_id\":[101,102],\"status\":4,\"refu"
+													+ "se_reason\":\"包含违规内容\",\"manual_refuse_reason\":\"包含违规内容\",\"message\":\"审核成功\"}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "status参数不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"status参数不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "无相关企业信息！（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无相关企业信息！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺失走 422「无相关企业信息！」非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（站内消息异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/verify", name = "审核评论")
 	public ResponseEntity<ApiResult<Map<String, Object>>> verifyComment(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeVerifyCommentInput(request, body);
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		Map<String, Object> operatorJwt;
