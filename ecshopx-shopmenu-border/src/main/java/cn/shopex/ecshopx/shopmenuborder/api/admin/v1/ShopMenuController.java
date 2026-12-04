@@ -75,6 +75,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelop
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderAddBodyDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderAddActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -273,10 +277,135 @@ public class ShopMenuController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "新增平台菜单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → unautho"
+					+ "rized=true → 真实 401 包装 code=401001）。**@FlexibleBody(required=false) Map；JSON 请求 = 非空 que"
+					+ "ry 单值 + body（body 覆盖同名 query）；非 JSON 仅 body**；company_id 恒强制 0（平台级）。alias_name 必填非空（422「"
+					+ "菜单唯一标识不能为空」）；同 version+alias 且类型集合相交（任一侧含 all 即相交）→ 422「已经相同的菜单唯一标识」；pid≠0 时父须存在且为菜单项、子类"
+					+ "型须在父范围内（各 422 文案见 BizFailData）；menu_type 须 JSON 字符串数组（否则 422）；shopmenu_id 可选指定主键（非整数 → 4"
+					+ "22「shopmenu_id 格式错误」；缺省自增 max+1）。is_menu/is_show 缺省 true（真值 true/非零/1/yes）；disabled 缺省 f"
+					+ "alse（**仅 trim 后字符串 true 才禁用**）；name 键存在即写多语言表，**仅默认语种写主表 name**。**业务失败经控制器 catch → HTTP "
+					+ "200 {data:{message,status_code:422}}**（区别拦截器/校验失败）。成功为标准 ApiResult {code:200,msg:success"
+					+ ",data}（新增行恒 15 键）。副作用（TransactionTemplate）：INSERT shop_menu + 逐类型 INSERT rel_type + name"
+					+ " 多语言 UPSERT；is_show 显式假值追加隐藏审计日志文件；成功后写操作员日志（均失败静默）。POST 触发 @ShopLog。@Activated(super.ad"
+					+ "min.shopmenu.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "super.admin.shopmenu.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ShopmenuBorderAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "add-body",
+															summary = "新增顶级菜单（键亦可走 query，body 优先）",
+													value =
+													"{\"alias_name\":\"goods.manage\",\"name\":\"商品管理\",\"url\":\"/goods\",\"pid\":0,\"sort\""
+													+ ":1,\"version\":1,\"menu_type\":[\"all\"],\"apis\":\"goods.list,goods.get\",\"icon\":\"go"
+													+ "ods\",\"is_show\":\"true\",\"is_menu\":\"true\",\"disabled\":\"false\",\"country_code\":"
+													+ "\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 15 键新增行。"
+								+ "业务/参数失败（控制器 catch）：{data:{message,status_code:422}}。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShopmenuBorderAddSuccessEnvelopeDoc.class,
+													ShopmenuBorderAddBizFailEnvelopeDoc.class,
+													ShopmenuBorderAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（15 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"shopmenu_id\":101,\"company_id\":0,\"name"
+													+ "\":\"商品管理\",\"url\":\"/goods\",\"sort\":1,\"is_menu\":true,\"pid\":0,\"apis\":\"goods.li"
+													+ "st,goods.get\",\"icon\":\"goods\",\"is_show\":true,\"alias_name\":\"goods.manage\",\"ver"
+													+ "sion\":1,\"disabled\":false,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "fail-alias",
+											summary = "alias 冲突（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已经相同的菜单唯一标识\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "alias_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"菜单唯一标识不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.admin.shopmenu.add】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；指定 shopmenu_id 主键重复等 DB 异常（事务回滚后）走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "super.admin.shopmenu.add")
 	@PostMapping("/shopmenu")
 	public ResponseEntity<?> addShopMenu(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeAddShopMenuInput(request, body);
 
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
