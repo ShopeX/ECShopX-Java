@@ -95,6 +95,19 @@ class UserWhoamiAuthGateTest {
 	}
 
 	@Test
+	void modeAInvalidTokenReturnsNeedAuthWithAuthUrl() throws Exception {
+		props.getUser().setAuthorizeUrl("https://h5.example.com/login");
+		server.enqueue(new MockResponse().setResponseCode(401).setBody("{}"));
+		ToolAuthContext.setBearer("Bearer bad");
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		Map<String, Object> result = gate.whoami("/pages/member/index");
+		assertEquals(Boolean.TRUE, result.get("need_auth"));
+		assertEquals("invalid_token", result.get("auth_error"));
+		assertTrue(String.valueOf(result.get("auth_url")).contains("redirect="));
+		assertFalse(UserMcpOAuthChallenge.isRequested());
+	}
+
+	@Test
 	void whoamiParsesMemberInfo() throws Exception {
 		server.enqueue(new MockResponse().setResponseCode(200).setBody(
 				"{\"code\":200,\"data\":{\"memberInfo\":{\"user_id\":42,\"mobile\":\"13800138000\",\"username\":\"demo\"}}}"));

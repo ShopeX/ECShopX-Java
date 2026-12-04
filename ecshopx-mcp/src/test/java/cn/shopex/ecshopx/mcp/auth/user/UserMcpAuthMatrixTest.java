@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -81,22 +83,9 @@ class UserMcpAuthMatrixTest {
 	}
 
 	@Test
-	void selfBuiltMissingTokenRequestsChallenge() throws Exception {
-		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
-		request.setContentType("application/json");
-		request.setContent("""
-				{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp_user_whoami","arguments":{"use_external_authorize":false}}}
-				""".getBytes());
-		MockHttpServletResponse response = new MockHttpServletResponse();
-
-		userFilter.doFilter(request, response, (req, res) -> {
-			throw new AssertionError("MCP handler must not run for anonymous B whoami");
-		});
-
-		assertEquals(401, response.getStatus());
-		String wwwAuth = response.getHeader(HttpHeaders.WWW_AUTHENTICATE);
-		assertTrue(wwwAuth != null && wwwAuth.contains("resource_metadata"));
-		assertTrue(wwwAuth.contains("/.well-known/oauth-protected-resource/api/mcp-user"));
+	void selfBuiltMissingTokenRequestsChallenge() {
+		assertThrows(UserMcpOAuthRequiredException.class, () -> gate.whoami(null));
+		assertTrue(UserMcpOAuthChallenge.isRequested());
 	}
 
 	@Test
@@ -117,21 +106,20 @@ class UserMcpAuthMatrixTest {
 	}
 
 	@Test
-	void externalWithoutBaseFallsBackToChallenge() throws Exception {
+	void externalWithoutAuthorizeUrlReturnsNeedAuthUnconfigured() throws Exception {
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(mcpProperties), loopbackClient(), MAPPER);
+
 		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
-		request.setContentType("application/json");
-		request.setContent("""
-				{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp_user_whoami","arguments":{"use_external_authorize":true,"redirect":"/pages/cart/index"}}}
-				""".getBytes());
 		MockHttpServletResponse response = new MockHttpServletResponse();
+		AtomicReference<Map<String, Object>> body = new AtomicReference<>();
 
-		userFilter.doFilter(request, response, (req, res) -> {
-			throw new AssertionError("MCP handler must not run for anonymous B fallback whoami");
-		});
+		userFilter.doFilter(request, response, (req, res) -> body.set(gate.whoami("/pages/cart/index")));
 
-		assertEquals(401, response.getStatus());
-		String wwwAuth = response.getHeader(HttpHeaders.WWW_AUTHENTICATE);
-		assertTrue(wwwAuth != null && wwwAuth.contains("realm=\"mcp-user\""));
+		assertEquals(200, response.getStatus());
+		assertEquals(Boolean.TRUE, body.get().get("need_auth"));
+		assertEquals("authorize_url_unconfigured", body.get().get("auth_error"));
+		assertNull(body.get().get("auth_url"));
+		assertFalse(UserMcpOAuthChallenge.isRequested());
 	}
 
 	@Test
