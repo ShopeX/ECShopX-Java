@@ -102,6 +102,90 @@ class LoginBridgeServiceTest {
 	}
 
 	@Test
+	void memberEmailPasswordLoginUsesEmailAsUsername() throws Exception {
+		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
+		assertTrue(loginBridge.login(
+				TokenKind.MEMBER,
+				Map.of("email", "a@example.com", "password", "Secret1", "check_type", "password")).success());
+		JsonNode body = objectMapper.readTree(server.takeRequest().getBody().readUtf8());
+		assertEquals("a@example.com", body.path("username").asText());
+		assertEquals("password", body.path("check_type").asText());
+		assertEquals(0, body.path("auto_register").asInt());
+	}
+
+	@Test
+	void memberMobileOtpLoginPostsVcode() throws Exception {
+		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
+		assertTrue(loginBridge.login(
+				TokenKind.MEMBER,
+				Map.of("mobile", "13800138000", "vcode", "123456", "check_type", "mobile")).success());
+		JsonNode body = objectMapper.readTree(server.takeRequest().getBody().readUtf8());
+		assertEquals("13800138000", body.path("username").asText());
+		assertEquals("123456", body.path("vcode").asText());
+		assertEquals("mobile", body.path("check_type").asText());
+		assertEquals(1, body.path("auto_register").asInt());
+		assertTrue(body.path("password").isMissingNode());
+	}
+
+	@Test
+	void memberEmailOtpLoginPostsEmailOtp() throws Exception {
+		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
+		assertTrue(loginBridge.login(
+				TokenKind.MEMBER,
+				Map.of("email", "a@example.com", "vcode", "654321", "check_type", "email_otp")).success());
+		JsonNode body = objectMapper.readTree(server.takeRequest().getBody().readUtf8());
+		assertEquals("a@example.com", body.path("username").asText());
+		assertEquals("654321", body.path("vcode").asText());
+		assertEquals("email_otp", body.path("check_type").asText());
+		assertEquals(1, body.path("auto_register").asInt());
+	}
+
+	@Test
+	void memberImageCodeFetchesLoginCaptcha() throws Exception {
+		server.enqueue(jsonOk("{\"imageToken\":\"tok\",\"imageData\":\"data:image/png;base64,xx\"}"));
+		LoginBridgeService.ImageCodeResult result = loginBridge.fetchMemberImageCode("login");
+		assertTrue(result.success());
+		assertEquals("tok", result.imageToken());
+		assertTrue(result.imageData().startsWith("data:image/png"));
+		RecordedRequest req = server.takeRequest();
+		assertEquals("GET", req.getMethod());
+		assertEquals("/api/v1/h5app/wxapp/member/image/code?company_id=38&type=login", req.getPath());
+	}
+
+	@Test
+	void memberSmsCodeRequiresCaptchaParams() throws Exception {
+		server.enqueue(jsonOk("{\"message\":\"短信发送成功\"}"));
+		LoginBridgeService.CodeSendResult result = loginBridge.sendMemberSmsLoginCode(
+				"13800138000", "tok", "AB12");
+		assertTrue(result.success());
+		RecordedRequest req = server.takeRequest();
+		assertEquals("GET", req.getMethod());
+		assertTrue(req.getPath().startsWith("/api/v1/h5app/wxapp/member/sms/code?"));
+		assertTrue(req.getPath().contains("mobile=13800138000"));
+		assertTrue(req.getPath().contains("type=login"));
+		assertTrue(req.getPath().contains("token=tok"));
+		assertTrue(req.getPath().contains("yzm=AB12"));
+		assertTrue(req.getPath().contains("company_id=38"));
+	}
+
+	@Test
+	void memberEmailCodePostsLoginPurposeWithCaptcha() throws Exception {
+		server.enqueue(jsonOk("{\"message\":\"验证码已发送\"}"));
+		LoginBridgeService.CodeSendResult result = loginBridge.sendMemberEmailLoginCode(
+				"a@example.com", "tok", "CD34");
+		assertTrue(result.success());
+		RecordedRequest req = server.takeRequest();
+		assertEquals("POST", req.getMethod());
+		assertEquals("/api/v1/h5app/wxapp/member/email/code?company_id=38", req.getPath());
+		JsonNode body = objectMapper.readTree(req.getBody().readUtf8());
+		assertEquals("a@example.com", body.path("email").asText());
+		assertEquals("login", body.path("purpose").asText());
+		assertEquals("tok", body.path("token").asText());
+		assertEquals("CD34", body.path("yzm").asText());
+		assertEquals(38, body.path("company_id").asLong());
+	}
+
+	@Test
 	void memberLoginAcceptsDataOnlyEnvelopeWithoutTopLevelCode() throws Exception {
 		String jwt = unsignedJwt(Map.of("sub", "42", "is_new", 0, "company_id", 1));
 		server.enqueue(new MockResponse()

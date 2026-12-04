@@ -30,6 +30,12 @@ public class LoginBridgeService {
 
 	private static final String MEMBER_REFRESH_PATH = "/api/v1/h5app/wxapp/token/refresh";
 
+	private static final String MEMBER_IMAGE_CODE_PATH = "/api/v1/h5app/wxapp/member/image/code";
+
+	private static final String MEMBER_SMS_CODE_PATH = "/api/v1/h5app/wxapp/member/sms/code";
+
+	private static final String MEMBER_EMAIL_CODE_PATH = "/api/v1/h5app/wxapp/member/email/code";
+
 	private final ApiLoopbackClient loopbackClient;
 
 	private final ObjectMapper objectMapper;
@@ -59,6 +65,51 @@ public class LoginBridgeService {
 			return parseLoginResponse(response);
 		}
 		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
+	}
+
+	public ImageCodeResult fetchMemberImageCode(String type) {
+		String imageType = StringUtils.hasText(type) ? type.trim() : "login";
+		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery());
+		query.put("type", imageType);
+		LoopbackResponse response = loopbackClient.execute(
+				new LoopbackRequest("GET", MEMBER_IMAGE_CODE_PATH, query, null, null));
+		return parseImageCodeResponse(response);
+	}
+
+	public CodeSendResult sendMemberSmsLoginCode(String mobile, String imageToken, String yzm) {
+		if (!StringUtils.hasText(mobile) || !StringUtils.hasText(imageToken) || !StringUtils.hasText(yzm)) {
+			return CodeSendResult.failure("手机号与图形验证码不能为空");
+		}
+		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery());
+		query.put("mobile", mobile.trim());
+		query.put("type", "login");
+		query.put("token", imageToken.trim());
+		query.put("yzm", yzm.trim());
+		LoopbackResponse response = loopbackClient.execute(
+				new LoopbackRequest("GET", MEMBER_SMS_CODE_PATH, query, null, null));
+		return parseCodeSendResponse(response, "短信发送失败");
+	}
+
+	public CodeSendResult sendMemberEmailLoginCode(String email, String imageToken, String yzm) {
+		if (!StringUtils.hasText(email) || !StringUtils.hasText(imageToken) || !StringUtils.hasText(yzm)) {
+			return CodeSendResult.failure("邮箱与图形验证码不能为空");
+		}
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("email", email.trim());
+		body.put("purpose", "login");
+		body.put("token", imageToken.trim());
+		body.put("yzm", yzm.trim());
+		body.put("company_id", memberCompanyId());
+		String json;
+		try {
+			json = objectMapper.writeValueAsString(body);
+		}
+		catch (JsonProcessingException ex) {
+			throw new IllegalArgumentException("unable to serialize email code body", ex);
+		}
+		LoopbackResponse response = loopbackClient.execute(
+				new LoopbackRequest("POST", MEMBER_EMAIL_CODE_PATH, memberCompanyQuery(), null, json));
+		return parseCodeSendResponse(response, "邮箱验证码发送失败");
 	}
 
 	public RefreshResult refresh(TokenKind tokenKind, String bearerJwt) {
@@ -114,15 +165,26 @@ public class LoginBridgeService {
 	}
 
 	private String buildMemberLoginBody(Map<String, String> credentials) {
-		// Match H5 password login payload in ecshopx-vshop/src/subpages/auth/login.js.
+		// Match H5 login payload in ecshopx-vshop/src/subpages/auth/login.js.
 		Map<String, Object> body = new LinkedHashMap<>();
-		String username = firstNonBlank(credentials.get("username"), credentials.get("mobile"));
+		String username = firstNonBlank(
+				credentials.get("username"), credentials.get("mobile"), credentials.get("email"));
 		putIfPresent(body, "username", username);
-		putIfPresent(body, "password", credentials.get("password"));
-		body.put("check_type", firstNonBlank(credentials.get("check_type"), "password"));
+		String checkType = firstNonBlank(credentials.get("check_type"), "password");
+		body.put("check_type", checkType);
 		body.put("auth_type", firstNonBlank(credentials.get("auth_type"), "local"));
-		body.put("silent", 1);
-		body.put("auto_register", 0);
+		if ("password".equals(checkType)) {
+			putIfPresent(body, "password", credentials.get("password"));
+			body.put("silent", 1);
+			body.put("auto_register", 0);
+		}
+		else if ("mobile".equals(checkType) || "email_otp".equals(checkType)) {
+			putIfPresent(body, "vcode", credentials.get("vcode"));
+			body.put("auto_register", 1);
+		}
+		else {
+			throw new IllegalArgumentException("unsupported check_type: " + checkType);
+		}
 		try {
 			return objectMapper.writeValueAsString(body);
 		}
@@ -132,19 +194,22 @@ public class LoginBridgeService {
 	}
 
 	private Map<String, Object> memberCompanyQuery() {
-		long companyId = mcpProperties.getUser().getCompanyId();
-		if (companyId <= 0L) {
-			companyId = 1L;
-		}
-		return Map.of("company_id", companyId);
+		return Map.of("company_id", memberCompanyId());
 	}
 
-	private static String firstNonBlank(String primary, String fallback) {
-		if (StringUtils.hasText(primary)) {
-			return primary.trim();
+	private long memberCompanyId() {
+		long companyId = mcpProperties.getUser().getCompanyId();
+		return companyId <= 0L ? 1L : companyId;
+	}
+
+	private static String firstNonBlank(String... values) {
+		if (values == null) {
+			return null;
 		}
-		if (StringUtils.hasText(fallback)) {
-			return fallback.trim();
+		for (String value : values) {
+			if (StringUtils.hasText(value)) {
+				return value.trim();
+			}
 		}
 		return null;
 	}
@@ -193,6 +258,53 @@ public class LoginBridgeService {
 			}
 		}
 		return RefreshResult.failure("Refresh response did not contain a token");
+	}
+
+	ImageCodeResult parseImageCodeResponse(LoopbackResponse response) {
+		if (response.status() < 200 || response.status() >= 300) {
+			return ImageCodeResult.failure("获取图形验证码失败 (HTTP " + response.status() + ")");
+		}
+		try {
+			JsonNode root = objectMapper.readTree(response.body());
+			if (root.hasNonNull("code") && root.path("code").asInt(-1) != 200) {
+				return ImageCodeResult.failure(root.path("msg").asText("获取图形验证码失败"));
+			}
+			JsonNode data = root.has("data") ? root.path("data") : root;
+			String token = data.path("imageToken").asText(null);
+			String imageData = data.path("imageData").asText(null);
+			if (!StringUtils.hasText(token) || !StringUtils.hasText(imageData)) {
+				return ImageCodeResult.failure("图形验证码响应缺少 imageToken/imageData");
+			}
+			return ImageCodeResult.success(token, imageData);
+		}
+		catch (JsonProcessingException ex) {
+			return ImageCodeResult.failure("Unable to parse image code response");
+		}
+	}
+
+	CodeSendResult parseCodeSendResponse(LoopbackResponse response, String defaultFailure) {
+		if (response.status() < 200 || response.status() >= 300) {
+			return CodeSendResult.failure(defaultFailure + " (HTTP " + response.status() + ")");
+		}
+		try {
+			JsonNode root = objectMapper.readTree(response.body());
+			if (root.hasNonNull("code") && root.path("code").asInt(-1) != 200) {
+				String msg = root.path("msg").asText(null);
+				if (!StringUtils.hasText(msg)) {
+					msg = root.path("message").asText(defaultFailure);
+				}
+				return CodeSendResult.failure(msg);
+			}
+			JsonNode data = root.has("data") ? root.path("data") : root;
+			String message = data.path("message").asText(null);
+			if (!StringUtils.hasText(message)) {
+				message = root.path("msg").asText("ok");
+			}
+			return CodeSendResult.success(message);
+		}
+		catch (JsonProcessingException ex) {
+			return CodeSendResult.failure("Unable to parse code send response");
+		}
 	}
 
 	LoginResult parseLoginResponse(LoopbackResponse response) {
@@ -252,6 +364,28 @@ public class LoginBridgeService {
 
 		public static LoginResult failure(String message) {
 			return new LoginResult(false, null, message);
+		}
+	}
+
+	public record ImageCodeResult(boolean success, String imageToken, String imageData, String errorMessage) {
+
+		public static ImageCodeResult success(String imageToken, String imageData) {
+			return new ImageCodeResult(true, imageToken, imageData, null);
+		}
+
+		public static ImageCodeResult failure(String message) {
+			return new ImageCodeResult(false, null, null, message);
+		}
+	}
+
+	public record CodeSendResult(boolean success, String message, String errorMessage) {
+
+		public static CodeSendResult success(String message) {
+			return new CodeSendResult(true, message, null);
+		}
+
+		public static CodeSendResult failure(String message) {
+			return new CodeSendResult(false, null, message);
 		}
 	}
 }

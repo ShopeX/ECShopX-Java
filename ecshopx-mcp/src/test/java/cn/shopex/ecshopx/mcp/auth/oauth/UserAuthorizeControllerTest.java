@@ -55,7 +55,9 @@ class UserAuthorizeControllerTest {
 						registry,
 						loginBridge,
 						codeStore,
-						new UserAuthorizePageRenderer(mcpProperties)))
+						new UserAuthorizePageRenderer(mcpProperties),
+						new CaptchaImageCache(),
+						mcpProperties))
 				.addPlaceholderValue("ecx.mcp.user.path", "/api/mcp-user")
 				.defaultResponseCharacterEncoding(StandardCharsets.UTF_8)
 				.build();
@@ -69,7 +71,9 @@ class UserAuthorizeControllerTest {
 						registry,
 						loginBridge,
 						codeStore,
-						new UserAuthorizePageRenderer(customPathProps)))
+						new UserAuthorizePageRenderer(customPathProps),
+						new CaptchaImageCache(),
+						customPathProps))
 				.addPlaceholderValue("ecx.mcp.user.path", "/api/custom-mcp-user")
 				.defaultResponseCharacterEncoding(StandardCharsets.UTF_8)
 				.build();
@@ -97,9 +101,17 @@ class UserAuthorizeControllerTest {
 				.andExpect(content().string(org.hamcrest.Matchers.containsString(
 						"action=\"/api/mcp-user/oauth/authorize/login\"")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("page-auth-login")))
-				.andExpect(content().string(org.hamcrest.Matchers.containsString(">登录<")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("欢迎登录")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("手机号登录")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("邮箱登录")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("验证码登录")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"panel-mobile\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"panel-email\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("is-hidden")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"mobile\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"email\"")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"password\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("/oauth/authorize/image-code")))
 				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("name=\"logintype\""))));
 	}
 
@@ -161,5 +173,93 @@ class UserAuthorizeControllerTest {
 						.param("password", "bad"))
 				.andExpect(status().isOk())
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("手机号或密码错误")));
+	}
+
+	@Test
+	void emailPasswordLoginPassesEmailCredentials() throws Exception {
+		when(loginBridge.login(eq(TokenKind.MEMBER), any(Map.class)))
+				.thenReturn(LoginBridgeService.LoginResult.success("member.jwt"));
+
+		mockMvc.perform(post("/api/mcp-user/oauth/authorize/login")
+						.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.param("response_type", "code")
+						.param("client_id", clientId)
+						.param("redirect_uri", "http://localhost:5173/callback")
+						.param("code_challenge", "challenge")
+						.param("account_mode", "email")
+						.param("check_type", "password")
+						.param("email", "a@example.com")
+						.param("password", "Secret1"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("授权成功")));
+
+		verify(loginBridge).login(eq(TokenKind.MEMBER), org.mockito.ArgumentMatchers.argThat(map ->
+				"a@example.com".equals(map.get("email"))
+						&& "password".equals(map.get("check_type"))
+						&& "Secret1".equals(map.get("password"))));
+	}
+
+	@Test
+	void mobileOtpLoginPassesVcode() throws Exception {
+		when(loginBridge.login(eq(TokenKind.MEMBER), any(Map.class)))
+				.thenReturn(LoginBridgeService.LoginResult.success("member.jwt"));
+
+		mockMvc.perform(post("/api/mcp-user/oauth/authorize/login")
+						.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.param("response_type", "code")
+						.param("client_id", clientId)
+						.param("redirect_uri", "http://localhost:5173/callback")
+						.param("code_challenge", "challenge")
+						.param("account_mode", "mobile")
+						.param("check_type", "mobile")
+						.param("mobile", "13800138000")
+						.param("vcode", "123456"))
+				.andExpect(status().isOk());
+
+		verify(loginBridge).login(eq(TokenKind.MEMBER), org.mockito.ArgumentMatchers.argThat(map ->
+				"13800138000".equals(map.get("mobile"))
+						&& "mobile".equals(map.get("check_type"))
+						&& "123456".equals(map.get("vcode"))));
+	}
+
+	@Test
+	void imageCodeEndpointReturnsBridgePayload() throws Exception {
+		// minimal valid 1x1 PNG
+		String dataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+		when(loginBridge.fetchMemberImageCode("login"))
+				.thenReturn(LoginBridgeService.ImageCodeResult.success("tok", dataUrl));
+
+		MvcResult result = mockMvc.perform(get("/api/mcp-user/oauth/authorize/image-code")
+						.param("client_id", clientId)
+						.param("redirect_uri", "http://localhost:5173/callback")
+						.param("type", "login"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("\"imageToken\":\"tok\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("imageSrc")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("/oauth/authorize/image-code/png?key=")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("imageData")))
+				.andReturn();
+
+		Matcher keyMatcher = Pattern.compile("image-code/png\\?key=([a-f0-9]+)").matcher(result.getResponse().getContentAsString());
+		assertTrue(keyMatcher.find());
+		mockMvc.perform(get("/api/mcp-user/oauth/authorize/image-code/png")
+						.param("key", keyMatcher.group(1)))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.IMAGE_PNG));
+	}
+
+	@Test
+	void smsCodeEndpointRequiresCaptcha() throws Exception {
+		when(loginBridge.sendMemberSmsLoginCode("13800138000", "tok", "AB12"))
+				.thenReturn(LoginBridgeService.CodeSendResult.success("短信发送成功"));
+
+		mockMvc.perform(get("/api/mcp-user/oauth/authorize/sms-code")
+						.param("client_id", clientId)
+						.param("redirect_uri", "http://localhost:5173/callback")
+						.param("mobile", "13800138000")
+						.param("token", "tok")
+						.param("yzm", "AB12"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("短信发送成功")));
 	}
 }
