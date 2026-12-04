@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.supplier.repository;
 
+import cn.shopex.ecshopx.common.goods.GoodsPresaleListQueryFilter;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.mapper.SupplierItemsMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -281,7 +282,21 @@ public class SupplierItemsListQueryRepository {
 		if (p.containsKey("item_type") && StringUtils.hasText(str(p.get("item_type")))) {
 			w.eq(SupplierItems::getItemType, str(p.get("item_type")).trim());
 		}
+		applyPresaleGoodsFilter(w, p);
 		return w;
+	}
+
+	/** 与平台 {@code ItemsListQueryRepository} 的 {@code is_presale} 筛选口径一致。 */
+	private static void applyPresaleGoodsFilter(LambdaQueryWrapper<SupplierItems> w, Map<String, Object> p) {
+		Integer flag = GoodsPresaleListQueryFilter.resolvePresaleGoodsFilter(p);
+		if (flag == null) {
+			return;
+		}
+		if (flag == 1) {
+			w.exists(GoodsPresaleListQueryFilter.EXISTS_SQL_SUPPLIER_ITEMS);
+		} else {
+			w.notExists(GoodsPresaleListQueryFilter.EXISTS_SQL_SUPPLIER_ITEMS);
+		}
 	}
 
 	/**

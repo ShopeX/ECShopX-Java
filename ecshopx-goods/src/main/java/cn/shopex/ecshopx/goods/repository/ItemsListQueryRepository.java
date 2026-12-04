@@ -44,8 +44,7 @@ public class ItemsListQueryRepository {
 	public static final String KEY_ITEM_ID_OR_DEFAULT_IDS = "item_id_or_default_ids";
 
 	/** 列表筛选：存在有效预售配置（enabled=1 且 end_status≠ended），与列表 {@code is_presale} 标识口径一致。 */
-	static final String ACTIVE_PRESALE_EXISTS_SQL =
-			"SELECT 1 FROM goods_presale_config gpc WHERE gpc.goods_id = items.goods_id AND gpc.enabled = 1 AND gpc.end_status <> 'ended'";
+	static final String ACTIVE_PRESALE_EXISTS_SQL = cn.shopex.ecshopx.common.goods.GoodsPresaleListQueryFilter.EXISTS_SQL_ITEMS;
 
 	/** Single-SKU filter: {@code item_id = value} (mutually exclusive with {@link #KEY_ITEM_ID_OR_DEFAULT_IDS}). */
 	public static final String KEY_MEMBER_PRICE_ITEM_ID_EQ = "member_price_item_id_eq";
@@ -211,6 +210,20 @@ public class ItemsListQueryRepository {
 	private List<Long> selectDistinctDefaultItemIds(LambdaQueryWrapper<Items> w) {
 		List<Items> rows = mapper.selectList(w);
 		return rows.stream().map(Items::getDefaultItemId).filter(Objects::nonNull).filter(id -> id > 0).distinct().collect(Collectors.toList());
+	}
+
+	/** ES 回表：只按公司与商品 ID 取行，不再套列表筛选。 */
+	public List<Items> selectByCompanyAndItemIds(long companyId, List<Long> itemIds) {
+		if (itemIds == null || itemIds.isEmpty()) {
+			return List.of();
+		}
+		List<Long> ids = itemIds.stream().filter(Objects::nonNull).filter(id -> id > 0).distinct().toList();
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		LambdaQueryWrapper<Items> w = Wrappers.lambdaQuery();
+		w.eq(Items::getCompanyId, companyId).in(Items::getItemId, ids);
+		return mapper.selectList(w);
 	}
 
 	public long countByParams(Map<String, Object> p) {
@@ -717,8 +730,31 @@ public class ItemsListQueryRepository {
 		if ("processing".equals(a) || "rejected".equals(a)) {
 			w.eq(Items::getAuditStatus, a);
 		} else {
-			w.eq(Items::getApproveStatus, a);
+			List<String> expanded = expandAdminApproveStatusAlias(a);
+			if (expanded != null) {
+				w.in(Items::getApproveStatus, expanded);
+			} else {
+				w.eq(Items::getApproveStatus, a);
+			}
 		}
+	}
+
+	/**
+	 * 管理端列表筛选项与库内 {@code approve_status} 对齐（PHP {@code offsale} 等别名）。
+	 * 上架：可销售 + 仅展示；下架：不可销售 + 前端不展示。
+	 */
+	static List<String> expandAdminApproveStatusAlias(String approveStatusToken) {
+		if (!StringUtils.hasText(approveStatusToken)) {
+			return null;
+		}
+		String t = approveStatusToken.trim();
+		if ("offsale".equalsIgnoreCase(t)) {
+			return List.of("instock", "offline_sale");
+		}
+		if ("onsale".equalsIgnoreCase(t)) {
+			return List.of("onsale", "only_show");
+		}
+		return null;
 	}
 
 	private static void rangeCreated(LambdaQueryWrapper<Items> w, Map<String, Object> p) {
@@ -776,48 +812,7 @@ public class ItemsListQueryRepository {
 	}
 
 	static Integer resolvePresaleGoodsFilter(Map<String, Object> p) {
-		if (p == null) {
-			return null;
-		}
-		if (p.containsKey("is_presale")) {
-			Integer parsed = parseZeroOneFilter(p.get("is_presale"));
-			if (parsed != null) {
-				return parsed;
-			}
-		}
-		if (p.containsKey("exclude_presale") && truthy(p.get("exclude_presale"))) {
-			return 0;
-		}
-		return null;
-	}
-
-	private static Integer parseZeroOneFilter(Object raw) {
-		if (raw == null) {
-			return null;
-		}
-		if (raw instanceof Number n) {
-			int v = n.intValue();
-			return v == 0 || v == 1 ? v : null;
-		}
-		String s = raw.toString().trim();
-		if ("0".equals(s)) {
-			return 0;
-		}
-		if ("1".equals(s)) {
-			return 1;
-		}
-		return null;
-	}
-
-	private static boolean truthy(Object o) {
-		if (o == null) {
-			return false;
-		}
-		if (o instanceof Boolean b) {
-			return b;
-		}
-		String s = o.toString().trim();
-		return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
+		return cn.shopex.ecshopx.common.goods.GoodsPresaleListQueryFilter.resolvePresaleGoodsFilter(p);
 	}
 
 	private static String str(Object o) {
