@@ -101,6 +101,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateWidgetItemsBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateWidgetItemsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateWidgetItemsActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -784,9 +787,148 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateDetailService.detail(companyId, pagesTemplateId, version, locale));
 	}
 
+	@Operation(
+			summary = "模板组件商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**全部 query 经 request.getParameter 读取（不在签名）**：data_type 分支 main_category/category/sales/i"
+					+ "tems/distributor/items_group/seckill/group/price/pointsmall_items（未知或非 sales 且 data_valu"
+					+ "e 空/0 → 空结果）；data_value 支持逗号串/重复参数/data_value[]/data_value[n]；num 缺省 10（≤0 回退 10，非整数 422"
+					+ "）；page 缺省 1（非法 422）；pageSize 键存在才覆盖 num（非法 422；**goods 路径上限 50 截断**）；distributor_id/regi"
+					+ "onauth_id/sort_gte/e_activity_id 各有校验（见参数说明）。header country-code 决定商品译文（缺省 zh-CN）。固定查询条件"
+					+ "：onsale+approved+normal+非赠品+默认 SKU；seckill 校验活动窗口；pointsmall 走积分商城行+goods_store 汇总。**成功直"
+					+ "接返回 {data,filter,goodsSort}（无 code/msg 包装）**：data 复用 goods 标准行（GoodsItemsListRowDoc 全量键+"
+					+ "驼峰镜像）+多语言/type_labels/药品/店铺/促销/企业购活动价富化（seckill 行另加 activity_start_time/activity_end_tim"
+					+ "e）；filter 按分支回显（sales/空 → []）；goodsSort sales=1 其余 null。只读。@Activated(pagestemplate.widg"
+					+ "et.items) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @Shop"
+					+ "Log。",
+			operationId = "pagestemplate.widget.items",
+			parameters = {
+				@Parameter(name = "data_type", in = ParameterIn.QUERY,
+						description = "数据来源类型（main_category/category/sales/items/distributor/items_group/seckill/group/price/pointsmall_items；未知 → 空结果）",
+						example = "items", schema = @Schema(type = "string")),
+				@Parameter(name = "data_value", in = ParameterIn.QUERY,
+						description = "来源值（逗号串/重复参数；非 sales 且空/0 → 空结果；distributor 分支须严格整数否则 422「data_value 无效」）",
+						example = "3001", schema = @Schema(type = "string")),
+				@Parameter(name = "data_value[]", in = ParameterIn.QUERY,
+						description = "同 data_value（数组后缀形态；另支持 data_value[n] 下标形态）",
+						example = "3002", schema = @Schema(type = "string")),
+				@Parameter(name = "num", in = ParameterIn.QUERY,
+						description = "条数（缺省 10；≤0 回退 10；非整数 → 422「num 无效」；goods 路径上限 50）",
+						example = "10", schema = @Schema(type = "string", defaultValue = "10")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非整数/<1 → 422「page 无效」）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数覆盖（键存在才生效；非整数/≤0 → 422「pageSize 无效」；空白忽略）",
+						example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（>0 生效；非整数 → 422「distributor_id 无效」）", example = "12",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域授权ID（键存在即参与店铺解析；空白 → 0；非整值数字 → 422「regionauth_id 无效」）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "sort_gte", in = ParameterIn.QUERY,
+						description = "排序下限（键存在须整数，否则 422「sort_gte 无效」；生效为 sort|gte 过滤）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "e_activity_id", in = ParameterIn.QUERY,
+						description = "企业购活动ID（>0 时叠加活动价覆盖并参与店铺解析；非法容错 0）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "country-code", in = ParameterIn.HEADER,
+						description = "商品译文语言（缺省 zh-CN；trim）", example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data,filter,goodsSort}（无 code/msg 包装）**；data 行复用 goods 标准行 schema。"
+								+ "参数失败：data.status_code=422（文案清单见 ThemePagesTemplateWidgetItemsBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateWidgetItemsBodyDoc.class,
+													ThemePagesTemplateWidgetItemsBizFailEnvelopeDoc.class,
+													ThemePagesTemplateWidgetItemsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空结果（data_type 未知/来源值空；商品行样例见 GoodsItemsListRow schema）",
+													value =
+													"{\"data\":[],\"filter\":[],\"goodsSort\":null}"),
+									@ExampleObject(
+											name = "fail-num",
+											summary = "num 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"num 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.widget.items】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/富化查询异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.widget.items")
 	@GetMapping(value = "/widget/items", name = "模板组件商品")
-	public ResponseEntity<Map<String, Object>> getWidgetItems(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getWidgetItems(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
