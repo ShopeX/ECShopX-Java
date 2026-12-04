@@ -88,6 +88,10 @@ import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteBiz
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDownSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDownActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUploadBodyDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUploadSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUploadBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUploadActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1147,10 +1151,120 @@ public class ShopMenuController {
 		return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
 	}
 
+	@Operation(
+			summary = "上传菜单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**multipart file part 必填**（缺失/空"
+					+ "/无文件名 → 200 嵌入 422「请上传菜单文件」）；文件须为 **JSON 对象数组**（非法 JSON/根非数组 → 控制器直接 200 嵌入 422 各文案；行非对象"
+					+ " → 422「菜单数据须为 JSON 对象数组」）。行读取 14 键（见 ShopmenuBorderUploadFileRow）：alias_name 必填（422「{nam"
+					+ "e}菜单唯一标识不能为空」）；**is_show/is_menu/disabled 真值 true/非零/1/yes，缺省均 false**；sort/version 仅 JS"
+					+ "ON 数字生效；name_lang 仅配置语言键生效（非对象 → 422）。**副作用（@Transactional）：文件中出现的 version 集合先整版删除（compa"
+					+ "ny_id=0 主表+rel_type+全部语言译文）再重插**；新 ID=全表 max+1（跨公司取最大），pid 按文件内 ID 映射（映射不到 → 0）；**不做 ali"
+					+ "as 冲突/父子类型校验**；is_show 假值行追加隐藏审计日志；成功后写操作员日志（失败静默）。成功为标准 ApiResult {code:200,msg:success"
+					+ ",data:{status:true}}（空数组文件亦 true）。POST 触发 @ShopLog。@Activated(super.admin.shopmenu.uploa"
+					+ "d) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "super.admin.shopmenu.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = ShopmenuBorderUploadBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。"
+								+ "业务/参数失败：{data:{message,status_code:422}}（文案清单见 ShopmenuBorderUploadBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShopmenuBorderUploadSuccessEnvelopeDoc.class,
+													ShopmenuBorderUploadBizFailEnvelopeDoc.class,
+													ShopmenuBorderUploadActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导入完成（整版重建）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-file",
+											summary = "file 缺失/空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请上传菜单文件\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-root",
+											summary = "JSON 根非数组（嵌入 422）",
+											value = "{\"data\":{\"message\":\"菜单文件 JSON 根节点须为 JSON 数组\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.admin.shopmenu.upload】\",\"status_code\":500,\"co"
+													+ "de\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "服务内 UnauthorizedException（本方法无此路径）→ unauthorized=true 包装 code=401001。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；服务内一般异常已包装为 ResourceException（200 嵌入 422 原文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "super.admin.shopmenu.upload")
 	@PostMapping(value = "/shopmenu/upload", name = "上传菜单")
 	public ResponseEntity<?> uploadMenu(
-			HttpServletRequest request, @RequestParam(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file) {
 		if (file == null || file.isEmpty() || !StringUtils.hasText(file.getOriginalFilename())) {
 			throw new BadRequestException("请上传菜单文件");
 		}
