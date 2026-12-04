@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -39,6 +40,8 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicCreateBizFailEnvelopeD
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -404,11 +407,114 @@ public class TopicController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "话题详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 缺省 1；语言=country_code 缺省 zh-CN）。query topic_id：**缺失/空白/非整数/查无本租户"
+					+ "行 → data.topic_info=null 不报错**。命中 → topic_info 键 ksort：基础 17 键 + created_text（created>0；**无 updated_text，与标签详情不同**）"
+					+ "+ status_text（5 枚举）+ userInfo 条件键（user_id 非 0：admin 白名单 6 键）+ **3 个 *_lang 条件键**（topic_name/ai_refuse_reason/manu"
+					+ "al_refuse_reason 语言译文覆盖原字段）。**user_id=0/null 时 mobile 键移除**；manual_verify_time >0 → 时间文本（0/null 原样）；ai_verify_tim"
+					+ "e DB 原值。只读；GET 不触发类级 @ShopLog。@Activated(ugc.topic.detail) 失败 → HTTP 200 + data.status_code=500"
+					+ " + data.code（400500/400002/42014）。",
+			operationId = "ugc.topic.detail",
+			parameters = {
+				@Parameter(name = "topic_id", in = ParameterIn.QUERY,
+						description = "话题 id（缺失/空白/非整数/查无 → topic_info=null 不报错）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={topic_info}（命中 → 键排序行；未命中 → null）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcTopicDetailSuccessEnvelopeDoc.class,
+													WsugcTopicDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（user_id=0：mobile 已移除；18 键；*_lang 条件键本例无）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"topic_info\": {\"ai_refuse_reason\": "
+													+ "null, \"ai_verify_time\": null, \"company_id\": 1, \"created\": 1767225600, \"created_te"
+													+ "xt\": \"2026-01-01 00:00:00\", \"enabled\": 1, \"is_top\": 0, \"manual_refuse_reason\": "
+													+ "null, \"manual_verify_time\": null, \"operator_id\": 1001, \"p_order\": 0, \"source\": 2"
+													+ ", \"status\": 1, \"status_text\": \"审核通过\", \"topic_id\": 1, \"topic_name\": \"秋季穿搭\", "
+													+ "\"updated\": 1767225600, \"user_id\": 0}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "缺失/查无（topic_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_info\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【ugc.topic.detail】\",\"status_code\":500,\"code\":400500"
+													+ "}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.topic.detail")
 	@GetMapping(value = "/detail", name = "话题详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getTopicDetail(
-			HttpServletRequest request,
-			@RequestParam(value = "topic_id", required = false) String topicId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "topic_id", required = false) String topicId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
