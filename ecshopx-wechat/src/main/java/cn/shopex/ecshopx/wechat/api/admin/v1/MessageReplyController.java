@@ -58,6 +58,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyPutActivatedF
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplyGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplyGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplyGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplySetBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplySetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplySetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatOpenKfReplySetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -980,10 +984,126 @@ public class MessageReplyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "多客服回复设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **BadRe"
+					+ "quest「登录上下文无效」→ 嵌入 422**；appid=JWT authorizer_appid String.valueOf 不 trim）。**@FlexibleBo"
+					+ "dy(required=false) Map**：body 键 isOpenKfReply 优先（含 null），否则 query/表单参数 trim；JSON body 非法"
+					+ " → 真实 400「请求体格式错误」。appid 空白 → **嵌入 400**「当前账号未绑定公众号或小程序，请先授权绑定」。isOpenKfReply：Boolean tr"
+					+ "ue 或字符串「true」→ 开启；**开启且微信客服列表为空 → 422「不存在客服人员，请先添加客服后再开启」**；存储 String.valueOf 原样（null → "
+					+ "「false」），查询侧仅「true」算开启。副作用：微信 getkflist+在线列表只读校验 + Redis SET transfer:{sha1(appid+set_op"
+					+ "en_kf_reply)}。成功为标准 ApiResult {code:200,msg:success,data:{isOpenKfReply}}（恒 1 键，**回显入参原值"
+					+ "**，null → 「false」）。POST 触发类级 @ShopLog；produces=application/json。@Activated(wechat.openkf"
+					+ ".messagereply.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）"
+					+ "。",
+			operationId = "wechat.openkf.messagereply.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "body 键 isOpenKfReply 优先，否则 query/表单参数；可缺省（存 false）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatOpenKfReplySetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set-body",
+															summary = "开启多客服回复",
+															value = "{\"isOpenKfReply\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={isOpenKfReply}（回显入参；null → 「false」）。"
+						+ "参数/业务失败：data.status_code=422（无客服/微信列表失败）或 400（未绑定）。@Activated 失败：data.status_code=500 + "
+						+ "code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatOpenKfReplySetSuccessEnvelopeDoc.class,
+													WechatOpenKfReplySetBizFailEnvelopeDoc.class,
+													WechatOpenKfReplySetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开启成功（回显 true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"isOpenKfReply\":true}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "缺省（回显字符串 false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"isOpenKfReply\":\"false\"}}"),
+									@ExampleObject(
+											name = "fail-no-kf",
+											summary = "无客服（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不存在客服人员，请先添加客服后再开启\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.openkf.messagereply.set】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；客服列表 WxErrorException → IllegalStateException 走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.openkf.messagereply.set")
 	@PostMapping(value = "/openkf/reply", name = "多客服回复设置", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> setOpenKfReply(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
