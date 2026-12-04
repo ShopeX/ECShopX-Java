@@ -101,9 +101,9 @@ public final class UserProbeTools {
 		@Override
 		public String call(String toolInput, ToolContext toolContext) {
 			Map<String, Object> args = parseArgs(toolInput);
-			Boolean useExternal = args.get("use_external_authorize") instanceof Boolean flag ? flag : null;
 			String redirect = args.get("redirect") != null ? String.valueOf(args.get("redirect")) : null;
-			return writeJson(gate.whoami(useExternal, redirect));
+			// TODO Task 4: drop use_external_authorize from tool schema; mode comes from gate wiring.
+			return writeJson(gate.whoami(redirect));
 		}
 
 		private Map<String, Object> parseArgs(String toolInput) {

@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.mcp.config;
 
+import cn.shopex.ecshopx.mcp.auth.user.UserAuthMode;
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.tool.user.UserProbeTools;
@@ -32,7 +33,8 @@ public class UserMcpServerConfiguration {
 			UserAuthUrlBuilder authUrlBuilder,
 			ApiLoopbackClient loopbackClient,
 			@Qualifier("objectMapper") ObjectMapper objectMapper) {
-		return new UserWhoamiAuthGate(authUrlBuilder, loopbackClient, objectMapper);
+		// TODO Task 4: split into mode-specific beans (OAUTH_B / EXTERNAL_A).
+		return new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, authUrlBuilder, loopbackClient, objectMapper);
 	}
 
 	/**
