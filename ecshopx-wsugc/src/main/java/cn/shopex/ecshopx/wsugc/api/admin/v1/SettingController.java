@@ -34,6 +34,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -81,9 +85,129 @@ public class SettingController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "保存积分设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 宽松解析缺省 0）。**无 @Activated**。@FlexibleBody(required=false) M"
+					+ "ap：JSON CT 时 query 先入（保留空串）、body 覆盖；否则仅 body；**query type=/setting= 空串显式保留**；JSON body 非法 → 真实 400。"
+					+ "type null → point（文案分支 point/official/video/contentCheck）。setting 必填 JSON 对象或等价字符串（null/空白/空对象 → 422「setti"
+					+ "ng 不能为空」；非法 JSON → 422「setting 不是合法的 JSON」；其他类型 → 422「setting 须为 JSON 对象」）；键=keyname（固定可证键见获取端点），值 String 化（Map/Li"
+					+ "st JSON 序列化；null → 空串）。**contentCheck_url SSRF 守卫：非空仅允许 https://api.weixin.qq.com**（422 专属文案；尾斜杠归一化）。"
+					+ "副作用：逐键 upsert setting（0 行 → 422「未查询到更新数据」）+ Redis hash ugc_setting:{companyId} + 操作日志（失败忽略）；无事务注解。"
+					+ "成功 data=**最后处理键的行 5 键 + message**（按 type：official 官方账号设置成功；point/video/contentCheck 开启・关闭文案（*_enable==1）；其他 保存设置成功）。POST 触"
+					+ "发类级 @ShopLog。",
+			operationId = "ugc.setting.point.saveSetting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "type 可选（null → point）；setting 必填非空 JSON 对象/等价字符串",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcPointSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "setting-save-body",
+															summary = "开启积分并设每日上限",
+															value = "{\"type\": \"point\", \"setting\": {\"point_enable\": \"1\", \"point_max_day\": \"100\"}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=最后处理行 5 键+message（恒 6 键）。失败：data.status_code=422（setting 系文案 / contentCheck_url 守卫 / 未查询到更新数据）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPointSettingSaveSuccessEnvelopeDoc.class,
+													WsugcPointSettingSaveBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（最后键 point_max_day；message 按 point_enable）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"type\":\"point\",\"keyname\":\"po"
+													+ "int_max_day\",\"value\":\"100\",\"company_id\":1,\"message\":\"积分行为已开启\"}}"),
+									@ExampleObject(
+											name = "fail-setting",
+											summary = "setting 不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"setting 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ssrf",
+											summary = "contentCheck_url 守卫（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"contentCheck_url 仅允许 https://api.weixin.qq.com\",\"status_code"
+													+ "\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态（操作日志异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/saveSetting", name = "保存积分设置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> savePointSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
