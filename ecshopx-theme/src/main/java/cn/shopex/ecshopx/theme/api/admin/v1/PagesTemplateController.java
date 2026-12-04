@@ -97,6 +97,10 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusBo
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSyncActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1210,10 +1214,124 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateModifyStatusService.modifyStatus(companyId, body));
 	}
 
+	@Operation(
+			summary = "模板同步",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**类型化 @FlexibleBody DTO（4 键）**：pages_template_id 必填>0（否则 422「pages_template_id 无效」；**不校验"
+					+ "模板存在性**）；is_all_distributor 仅 1=全部店铺（其余 → 2）；distributor_ids JSON 数组文本原样入任务；country_code"
+					+ "（body 优先 query 兜底，clamp）决定任务 locale_tag。**成功直接返回 {\"data\":{\"status\":true}}（无 code/msg"
+					+ " 包装）**；副作用：**ASYNC Redis slow 队列 job:37:ThemeBundle\\\\Jobs\\\\PagesTemplateSyncJob**（平台"
+					+ "默认重试；payload company_id/pages_template_id/is_all_distributor/distributor_ids/locale_tag）"
+					+ "。PUT 触发 @ShopLog。@Activated(pagestemplate.sync) 失败 → HTTP 200 + data.status_code=500 + d"
+					+ "ata.code（400500/400002/42014）。",
+			operationId = "pagestemplate.sync",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePagesTemplateSyncBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "sync-body",
+															summary = "同步到指定店铺",
+													value =
+													"{\"pages_template_id\":101,\"is_all_distributor\":2,\"distributor_ids\":\"[12,15]\",\"co"
+													+ "untry_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{\"data\":{\"status\":true}}（任务受理，无 code/msg 包装）**。"
+								+ "业务/参数失败：data.status_code=422（pages_template_id 无效 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateSyncSuccessEnvelopeDoc.class,
+													ThemePagesTemplateSyncBizFailEnvelopeDoc.class,
+													ThemePagesTemplateSyncActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "任务已受理",
+													value =
+													"{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "模板ID缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"pages_template_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.sync】\",\"status_code\":500,\"code\":4005"
+													+ "00}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；队列异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.sync")
 	@PutMapping(value = "/sync", name = "模板同步")
 	public ResponseEntity<Map<String, Object>> sync(
-			HttpServletRequest request, @FlexibleBody PagesTemplateSyncRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PagesTemplateSyncRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
