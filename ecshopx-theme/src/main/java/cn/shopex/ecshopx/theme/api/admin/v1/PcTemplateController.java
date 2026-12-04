@@ -94,6 +94,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateContentListActiva
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1110,9 +1113,122 @@ public class PcTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "pc登录页设置查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "无 query/path/body 入参（company_id 取自 JWT claim）。只读 Redis pc_login_page:{company_id}（compan"
+					+ "ysRedisTemplate）：键缺失/空串/「0」/非法 JSON/空对象 → data 恒 4 键全空串 {logo,logo_light,logo_dark,backg"
+					+ "round}；命中 JSON 归一化（PcLoginPageSettingGetService.normalizeLoginPageSetting）：logo_light/lo"
+					+ "go_dark 空白回退旧版 logo，logo 空白回退 logo_light；非字符串值 toString；未知键丢弃。只读，无写副作用。成功为标准 ApiResult {"
+					+ "code:200,msg:success,data}（恒 4 键 String）。@Activated(pctemplate.getLoginPageSetting) 失败 →"
+					+ " HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pctemplate.getLoginPageSetting")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 4 键 String（未配置/「0」/非法 JSON → 全空串）。参"
+						+ "数失败：data.status_code=422（company_id 无效）。@Activated 失败：data.status_code=500 + code（400500"
+						+ "/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcLoginPageSettingGetSuccessEnvelopeDoc.class,
+													ThemePcLoginPageSettingGetBizFailEnvelopeDoc.class,
+													ThemePcLoginPageSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置（4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"logo\":\"https://example.com/light.jpg\","
+													+ "\"logo_light\":\"https://example.com/light.jpg\",\"logo_dark\":\"https://example.com/dar"
+													+ "k.png\",\"background\":\"https://example.com/bg.png\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置/「0」/非法 JSON（4 空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"logo\":\"\",\"logo_light\":\"\",\"logo_dar"
+													+ "k\":\"\",\"background\":\"\"}}"),
+									@ExampleObject(
+											name = "success-legacy-logo",
+											summary = "旧版仅 logo（light/dark 回退）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"logo\":\"https://example.com/legacy.jpg\","
+													+ "\"logo_light\":\"https://example.com/legacy.jpg\",\"logo_dark\":\"https://example.com/le"
+													+ "gacy.jpg\",\"background\":\"https://example.com/bg.png\"}}"),
+									@ExampleObject(
+											name = "fail-company-id",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.getLoginPageSetting】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.getLoginPageSetting")
 	@GetMapping(value = "/loginPage/setting", name = "pc登录页设置查询")
-	public ApiResult<Map<String, Object>> getLoginPageSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getLoginPageSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
