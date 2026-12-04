@@ -95,6 +95,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllAc
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacyGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacySetBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacySetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacySetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPrivacySetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -3223,10 +3227,133 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "隐私指引设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。**@FlexibleBody(required"
+					+ "=false) Map**：wxaAppId/owner_setting/setting_list 均 query 优先、body 非 null 值覆盖（Map/List → "
+					+ "JSON 串，其他 String 化）；JSON body 非法 → 真实 400「请求体格式错误」。wxaAppId 业务必填（null/空白 → 422「缺少小程序 app"
+					+ "id」）；trim 后校验本公司绑定（未绑定 → **code=400001+status_code=400**）。owner_setting/setting_list：空白 "
+					+ "→ 空对象；非法 JSON → 422「owner_setting/setting_list 不是合法 JSON」。owner_setting.store_expire_tim"
+					+ "estamp：falsy（缺席/null/false/0/空串）原样；整数>0 秒级原样；字符串 yyyy-MM-dd（系统时区零点）/ISO Instant/正整数串归一化为"
+					+ "秒；整数≤0 → 422「store_expire_timestamp 无效」；小数/true/数组/对象/无法解析 → 422「store_expire_timestamp "
+					+ "格式无效」。副作用：POST 微信 OPEN_SET_PRIVACY_SETTING（owner_setting+setting_list 原样透传）；WxErrorExcep"
+					+ "tion/响应非法 JSON → 422「微信接口请求失败」；**errcode 非 0 → ResourceException(errmsg，缺省「微信接口错误」) → 嵌入"
+					+ " 422**。无本地写库。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 "
+					+ "@ShopLog；produces=application/json。@Activated(wechat.wxa.privacy.setting.set) 失败 → HTTP "
+					+ "200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.privacy.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "三键均 query 优先、body 非 null 值覆盖；owner_setting/setting_list 可为对象/数组或等价 JSON 字符串",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaPrivacySetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "privacy-set-body",
+															summary = "设置存储期限（yyyy-MM-dd 归一化为秒）",
+															value =
+													"{\"wxaAppId\":\"wx1234567890abcdef\",\"owner_setting\":{\"store_expire_timestamp\":\"202"
+													+ "6-12-31\"},\"setting_list\":[]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/微信失败：data.status_cod"
+						+ "e=422（登录上下文无效 / 缺少小程序 appid / owner_setting・setting_list 非法 JSON / store_expire_timestam"
+						+ "p 无效・格式无效 / 微信接口请求失败 / 微信 errmsg 原文）。未绑定：data.code=400001 + status_code=400。@Activated 失"
+						+ "败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPrivacySetSuccessEnvelopeDoc.class,
+													WechatWxaPrivacySetBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaPrivacySetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-owner-json",
+											summary = "owner_setting 非法 JSON（嵌入 422）",
+											value = "{\"data\":{\"message\":\"owner_setting 不是合法 JSON\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.privacy.setting.set】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信运行时未捕获异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.privacy.setting.set")
 	@PostMapping(value = "/wxa/privacy/setting", name = "隐私指引设置", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> setPrivacySetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
