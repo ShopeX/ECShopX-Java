@@ -97,6 +97,11 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListActivatedFail
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1239,10 +1244,143 @@ public class PcTemplateController {
 		return ApiResult.ok(pcLoginPageSettingGetService.getLoginPageSetting(companyId));
 	}
 
+	@Operation(
+			summary = "pc登录页设置保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody 类型化 DTO（PcLoginPageSettingSaveRequest，4 键全可选 String：logo/logo_light/logo"
+					+ "_dark/background，未知键忽略）**；JSON 与表单/query 双通道等价（jsonLike → readValue；否则 parameterMap → co"
+					+ "nvertValue，失败回退 Servlet 绑定）。body 整体缺失（空 JSON body / 无参数）→ resolver 422「请求体不能为空」；JSON bod"
+					+ "y 非法 JSON/字段类型不匹配 → 真实 400「请求体格式错误」。归一化（SaveService.firstNonBlank）：logo_light=首个非空白(logo"
+					+ "_light,logo)；logo_dark=首个非空白(logo_dark,logo)；logo=首个非空白(logo,logo_light)；background null"
+					+ "→空串。副作用：Redis SET pc_login_page:{company_id}（companysRedisTemplate，4 键 JSON，无 TTL，无 DB 写"
+					+ "入）。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 @ShopLog。@"
+					+ "Activated(pctemplate.saveLoginPageSetting) 失败 → HTTP 200 + data.status_code=500 + data.c"
+					+ "ode（400500/400002/42014）。",
+			operationId = "pctemplate.saveLoginPageSetting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePcLoginPageSettingSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "save-body",
+														summary = "浅色/深色 logo + 背景",
+														value =
+														"{\"logo_light\":\"https://example.com/light.jpg\",\"logo_dark\":\"https://example.com/da"
+														+ "rk.png\",\"background\":\"https://example.com/bg.png\"}"),
+												@ExampleObject(
+														name = "save-body-legacy",
+														summary = "旧版仅 logo（light/dark 回退）",
+														value =
+														"{\"logo\":\"https://example.com/legacy.jpg\",\"background\":\"https://example.com/bg.png"
+														+ "\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数失败：data.status_code=4"
+						+ "22（company_id 无效 / 请求体不能为空）。@Activated 失败：data.status_code=500 + code（400500/400002/4201"
+						+ "4）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcLoginPageSettingSaveSuccessEnvelopeDoc.class,
+													ThemePcLoginPageSettingSaveBizFailEnvelopeDoc.class,
+													ThemePcLoginPageSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-empty-body",
+											summary = "body 整体缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请求体不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.saveLoginPageSetting】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON / 字段类型不匹配（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接/序列化异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.saveLoginPageSetting")
 	@PostMapping(value = "/loginPage/setting", name = "pc登录页设置保存")
 	public ApiResult<Map<String, Object>> saveLoginPageSetting(
-			HttpServletRequest request, @FlexibleBody PcLoginPageSettingSaveRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PcLoginPageSettingSaveRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
