@@ -88,6 +88,8 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateBodyD
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonShopsGetinfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -1495,11 +1497,123 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", body));
 	}
 
+	@Operation(
+			summary = "门店人员详细信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 1 query：salesperson_id（**缺失/空白/非数字/查无 → 仅 {datapass_block}，不报错**）。"
+							+ "**@DataPass：X-Datapass-Block 头/属性/query truthy → datapass_block=1 回显（服务未实际掩码，手机号解密明文）**。"
+							+ "**成功为 HTTP 200 {\"data\":info}（直接 Map，无 code/msg 信封键）**：命中 → 22 基础 + role + 5 后段 + 关联 4 键 + datapass_block"
+							+ "（distributor_id 首个 ID 字符串/**无 → false**）+ 条件 store_type/shopList（微信门店 32 键）/distributorList（13 键，mobile 未解密）/store_name/shop_code。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(shop.salesperson.getinfo) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shop.salesperson.getinfo")
+	@Parameter(name = "salesperson_id", in = ParameterIn.QUERY, required = false,
+			description = "人员 ID（缺失/空白/非数字/查无 → 仅 {datapass_block} 不报错）",
+			schema = @Schema(type = "string"), example = "12")
+	@Parameter(name = "X-Datapass-Block", in = ParameterIn.HEADER, required = false,
+			description = "数据脱敏开关（truthy → datapass_block=1 回显；本端点服务未实际掩码）",
+			schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":info}（命中 30+ 键 / 无效仅 datapass_block；**无 code/msg 信封键**）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonShopsGetinfoSuccessEnvelopeDoc.class,
+													SalespersonShopsGetinfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（distributor 关联；shopList 条件键本例无）",
+													value =
+													"{\"data\":{\"salesperson_id\":\"12\",\"name\":\"王五\",\"mobile\":\"13700137000\",\"create"
+															+ "d_time\":\"1764892800\",\"salesperson_type\":\"admin\",\"company_id\":\"1\",\"user_id\":"
+															+ "\"1001\",\"child_count\":0,\"is_valid\":\"true\",\"shop_id\":\"5\",\"shop_name\":\"示例门店"
+															+ "\",\"number\":\"\",\"friend_count\":0,\"avatar\":null,\"work_userid\":null,\"work_config"
+															+ "id\":null,\"work_qrcode_configid\":null,\"role\":\"1\",\"salesperson_job\":\"\",\"employ"
+															+ "ee_status\":1,\"created\":1764892800,\"updated\":null,\"work_clear_userid\":null,\"store"
+															+ "_type\":\"distributor\",\"shop_ids\":[],\"distributor_ids\":[5],\"distributor_id\":\"5\""
+															+ ",\"distributorList\":[{\"address\":\"示例路 1 号\",\"name\":\"示例门店\",\"shop_code\":\"S001\","
+															+ "\"mobile\":\"\",\"contact\":\"\",\"distributor_id\":5,\"logo\":null,\"hour\":\"09:00-18:"
+															+ "00\",\"parent_distributor_id\":0,\"lng\":\"\",\"lat\":\"\",\"is_distributor\":true,\"is_"
+															+ "default\":false}],\"store_name\":\"示例门店\",\"shop_code\":\"S001\",\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "sparse",
+											summary = "id 无效/查无（仅 datapass_block）",
+											value = "{\"data\":{\"datapass_block\":0}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shop.salesperson.getinfo】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "shop.salesperson.getinfo")
 	@GetMapping(value = "/shops/saleperson/getinfo", name = "门店人员详细信息")
-	public ResponseEntity<Map<String, Object>> getSalespersonInfo(HttpServletRequest request,
-			@RequestParam(value = "salesperson_id", required = false) String salespersonId) {
+	public ResponseEntity<Map<String, Object>> getSalespersonInfo(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "salesperson_id", required = false) String salespersonId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
