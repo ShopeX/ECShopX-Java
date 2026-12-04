@@ -23,6 +23,21 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.post.PostCreateService;
 import cn.shopex.ecshopx.wsugc.service.post.PostDeleteService;
@@ -53,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-UGC笔记", description = "UGC 笔记管理（ugc post）")
 @RestController("wsugcAdminV1Post")
 @RequestMapping("/api/v1/ugc/post")
 public class PostController {
@@ -85,10 +101,129 @@ public class PostController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "发布笔记",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1，不抛 401）。"
+					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body；JS"
+					+ "ON body 非法 → 真实 400。18 键白名单。cover 必填（422「封面图不能为空」）；image_path 必填**非空数组**（逗号拼接）；images 提供时不可空（数组 JSON 序列化）；topics/b"
+					+ "adges/goods 逗号拼接（空 → null）；image_tag JSON 序列化。post_id 正整数=更新（无行 422「未查询到更新数据」；他租户 422「无权访问该笔记」；非整数 422「post_id"
+					+ " 格式无效」），否则新建。恒重置 source=2/user_id=0/enabled=1/status=1；**is_top=1 → 落库 0 并触发置顶上限 2 篇淘汰**（created 倒序保留最新 2）。"
+					+ "副作用：INSERT/UPDATE post + 重建 post_topic/post_badge 关联（非法 badge 段跳过）+ 置顶淘汰；无事务注解（代码原样）。operator_id 取 JWT（local"
+					+ " profile 可用 body.user_id 兜底）；ip=X-Forwarded-For 首段。成功 data=重查行 42 键 + message（创建/更新笔记成功），键 ksort。",
+			operationId = "ugc.post.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "cover/image_path 必填；post_id 有值走更新；18 键白名单",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcPostCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-create-body",
+															summary = "发布图文笔记",
+															value =
+													"{\"title\": \"秋季穿搭分享\", \"content\": \"今天分享一套秋季穿搭\", \"cover\": \"https://cdn.example.co"
+													+ "m/cover.jpg\", \"image_path\": [\"ugc/2026/1.jpg\"], \"images\": [\"https://cdn.example."
+													+ "com/1.jpg\"], \"topics\": [1, 2], \"badges\": [1]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=笔记行 42 键+message（恒 43 键）。业务失败：data.status_code=422（封面/image_path/images/image_tag/post_id 系文案 / 未查询到更新数据 / 无权访问该笔记）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPostCreateSuccessEnvelopeDoc.class,
+													WsugcPostCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（43 键；示例值为构造样例）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"address\": null, \"ai_refuse_reason\""
+													+ ": null, \"ai_verify_time\": null, \"badges\": \"1\", \"company_id\": 1, \"content\": \"今"
+													+ "天分享一套秋季穿搭\", \"content_status\": null, \"cover\": \"https://cdn.example.com/cover.jpg\","
+													+ " \"created\": 1767225600, \"disabled\": null, \"enabled\": 1, \"goods\": null, \"image_p"
+													+ "ath\": \"ugc/2026/1.jpg\", \"image_status\": null, \"image_tag\": null, \"images\": \"["
+													+ "\\\"https://cdn.example.com/1.jpg\\\"]\", \"ip\": \"203.0.113.1\", \"is_draft\": null, "
+													+ "\"is_top\": 0, \"likes\": null, \"manual_refuse_reason\": null, \"manual_verify_time\": "
+													+ "null, \"mediacheck_traceid\": null, \"message\": \"创建笔记成功\", \"mobile\": \"0\", \"operat"
+													+ "or_id\": 1001, \"p_order\": 0, \"position\": null, \"post_id\": 10, \"share_nums\": null"
+													+ ", \"source\": 2, \"status\": 1, \"title\": \"秋季穿搭分享\", \"title_status\": null, \"topics"
+													+ "\": \"1,2\", \"trace_ids\": null, \"updated\": 1767225600, \"user_id\": 0, \"video\": nu"
+													+ "ll, \"video_place\": null, \"video_ratio\": null, \"video_thumb\": null, \"view_auth\": "
+													+ "null}}"),
+									@ExampleObject(
+											name = "fail-cover",
+											summary = "封面图不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"封面图不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-image-path",
+											summary = "image_path参数不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"image_path参数不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺失取空 Map 不抛 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/create", name = "发布笔记")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createPost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		Map<String, Object> operatorJwt;
