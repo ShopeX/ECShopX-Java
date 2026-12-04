@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApp
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalAccountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalAccountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalAccountUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
@@ -509,8 +510,80 @@ public class CommunityChiefCashWithdrawalController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "提现统计",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。无入参。data 恒 4 键（total_fee/rebate_total/cash_withdrawal_rebat"
+					+ "e/payed_rebate，long 分；buildChiefRebateAggregateByChiefIds 聚合无行 → 全 0）。只读无其他业务失败分支。",
+			operationId = "h5app.wxapp.community.chief.cash_withdrawal.count")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=统计恒 4 键（分）。失败：data.status_code=403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityWithdrawalCountSuccessEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有佣金记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_fee\":10000,\"rebate_total\":1000,\"cash_withdrawal_rebate\":900,\"payed_rebate\":100}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "无记录（全 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_fee\":0,\"rebate_total\":0,\"cash_withdrawal_rebate\":0,\"payed_rebate\":0}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/cash_withdrawal/count", name = "提现统计")
-	public ResponseEntity<ApiResult<Map<String, Object>>> cashWithdrawalCount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> cashWithdrawalCount(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
