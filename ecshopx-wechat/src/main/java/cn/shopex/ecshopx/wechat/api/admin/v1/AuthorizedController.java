@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,6 +45,8 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDirectBindBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDirectBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDirectBindBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatDirectBindActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatPreAuthUrlSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatPreAuthUrlActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -87,10 +90,100 @@ public class AuthorizedController {
 		this.wechatPreAuthUrlService = wechatPreAuthUrlService;
 	}
 
+	@Operation(
+			summary = "预授权URL",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**方法不读取 JWT**（无登录上下文校验）。query c"
+					+ "allback_url：null → 200 {url:\"\"}；非 null → 微信 create_preauthcode + component_appid 拼 htt"
+					+ "ps://mp.weixin.qq.com/cgi-bin/componentloginpage?component_appid=…&pre_auth_code=…&redir"
+					+ "ect_uri={callback_url 原样}。**任何异常 → url 空串（静默仍 200）**。副作用：微信预授权码第三方调用。成功为标准 ApiResult {co"
+					+ "de:200,msg:success,data:{url}}（恒 1 键 String）。类级 @ShopLog；produces=application/json。@Acti"
+					+ "vated(wechat.pre_auth_url) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/40000"
+					+ "2/42014）。",
+			operationId = "wechat.pre_auth_url",
+			parameters = {
+				@Parameter(name = "callback_url", in = ParameterIn.QUERY,
+						description = "授权回调地址（原样作 redirect_uri；null → url 空串）",
+						example = "https://admin.example.com/wechat/callback", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={url}（callback_url null/异常 → 空串）。本端点无"
+						+ "业务 422 分支。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatPreAuthUrlSuccessEnvelopeDoc.class,
+													WechatPreAuthUrlActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "预授权页 URL",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"https://mp.weixin.qq.com/cgi-bin/c"
+													+ "omponentloginpage?component_appid=wxcomponentdemo&pre_auth_code=preauthcode-demo&redirec"
+													+ "t_uri=https://admin.example.com/wechat/callback\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "callback_url null/异常（url 空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.pre_auth_url】\",\"status_code\":500,\"code\":400"
+													+ "500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内无 JWT 校验。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（服务内异常已捕获转 url 空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.pre_auth_url")
 	@GetMapping(value = "/pre_auth_url", name = "预授权URL", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, String>>> getPreAuthUrl(
-			@RequestParam(value = "callback_url", required = false) String callbackUrl) {
+			@Parameter(hidden = true) @RequestParam(value = "callback_url", required = false) String callbackUrl) {
 		String url = wechatPreAuthUrlService.getPreAuthUrl(callbackUrl);
 		return ResponseEntity.ok(ApiResult.ok(Map.of("url", url)));
 	}
