@@ -48,6 +48,8 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillInfoSucces
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillItemListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillItemListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillItemListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -407,9 +409,153 @@ public class SeckillActivityController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "秒杀列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参 12 query（白名单 getParameter 首值 trim）：seckill_id（正整数精确，非法忽略）、keywords/name（活动名 LIKE 转义，**name 覆盖 keywords**）、"
+							+ "item_title（EXISTS rel 商品标题 LIKE 转义）、status（waiting/in_the_notice/in_sale/it_has_ended/valid/not_end 6 分支 SQL；其他忽略）、"
+							+ "start_time/end_time（**须成对整数**：release≥start 且 end≤end；非法忽略）、is_free_shipping（非 0/false/空 → 仅包邮）、"
+							+ "seckill_type（**缺省 normal**）、distributor_id（**Double 截断解析**；非 0 原始串 → 精确 \",值,\" 匹配；0 → 回退 JWT）、"
+							+ "page/pageSize（宽松回退 1/20）、country_code（多语言）。"
+							+ "**本端点无业务 422**。**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键 total_count/list；"
+							+ "行 35-36 键（详情覆写形态 **- items - total_count - itemTreeLists** + source_name/edit_btn/distributor_info）；seckill_id DESC。"
+							+ "副作用：无（只读 + 多语言/店铺 lookup）；GET 不触发 @ShopLog。"
+							+ "@Activated(**Promotions.seckill.list** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.seckill.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（行 35-36 键，无 items）。"
+								+ "**无业务 422**。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSeckillListSuccessEnvelopeDoc.class,
+													PromotionsSeckillListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "列表（示意核心键；行全量见 PromotionsSeckillListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"seckill_id\":1,\"company_id\":1,"
+															+ "\"activity_name\":\"双12秒杀\",\"activity_start_time\":1765332000,\"activity_end_time\":1765339200,"
+															+ "\"activity_release_time\":1765328400,\"distributor_id\":[\"5\"],\"seckill_type\":\"normal\","
+															+ "\"is_activity_rebate\":\"false\",\"is_free_shipping\":\"true\",\"status\":\"in_sale\",\"last_seconds\":3600,"
+															+ "\"activity_start_date\":\"2026-12-10 10:00:00\",\"source_name\":\"\",\"edit_btn\":\"Y\",\"distributor_info\":[]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（list []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.seckill.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "seckill_id",
+			description = "活动 ID 精确筛选（正整数；非法忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "keywords",
+			description = "活动名模糊（LIKE 转义；**同传 name 时被 name 覆盖**）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "name",
+			description = "活动名模糊（LIKE 转义；优先于 keywords）",
+			schema = @Schema(type = "string"), example = "双12")
+	@Parameter(in = ParameterIn.QUERY, name = "item_title",
+			description = "商品标题模糊（EXISTS promotions_seckill_rel_goods.item_title LIKE 转义）",
+			schema = @Schema(type = "string"), example = "口罩")
+	@Parameter(in = ParameterIn.QUERY, name = "status",
+			description = "状态筛选（waiting 待发布/预告前 / in_the_notice 预告中 / in_sale 售卖中 / it_has_ended 已结束或禁用 / valid 有效 / not_end 未结束；其他忽略）",
+			schema = @Schema(type = "string", allowableValues = {"waiting", "in_the_notice", "in_sale", "it_has_ended", "valid", "not_end"}), example = "in_sale")
+	@Parameter(in = ParameterIn.QUERY, name = "start_time",
+			description = "时间窗起（Unix 秒整数；**须与 end_time 成对**：release_time≥值；非法忽略）",
+			schema = @Schema(type = "string"), example = "1765296000")
+	@Parameter(in = ParameterIn.QUERY, name = "end_time",
+			description = "时间窗止（end_time≤值；校验同 start_time）",
+			schema = @Schema(type = "string"), example = "1765555200")
+	@Parameter(in = ParameterIn.QUERY, name = "is_free_shipping",
+			description = "仅包邮筛选（非空且非 0/false → is_free_shipping=true；否则忽略）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "seckill_type",
+			description = "类型（normal/limited_time_sale；**缺省 normal**）",
+			schema = @Schema(type = "string", defaultValue = "normal"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id",
+			description = "店铺 ID（Double 截断解析；非 0 → 精确 \",原始值,\" 单店铺匹配；0/缺失 → 回退 JWT distributor_id；亦决定 edit_btn）",
+			schema = @Schema(type = "string"), example = "0")
+	@Parameter(in = ParameterIn.QUERY, name = "page",
+			description = "页码（空白/非整数/＜1 回退 1）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize",
+			description = "每页条数（回退 20；无上限钳制）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "country_code",
+			description = "多语言语言标签（非空优先于请求 locale；activity_name/ad_pic/description 非空翻译覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
 	@Activated(routeAlias = "Promotions.seckill.list")
 	@GetMapping(value = "/getlist", name = "秒杀列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSeckillActivityList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSeckillActivityList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		String rawDistributorId = request.getParameter("distributor_id");
