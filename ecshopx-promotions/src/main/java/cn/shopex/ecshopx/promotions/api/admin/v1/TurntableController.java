@@ -58,6 +58,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyActi
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListBizFailEnvelopeDoc;
@@ -205,10 +208,139 @@ public class TurntableController {
 		}
 	}
 
+	@Operation(
+			summary = "大转盘配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。"
+							+ "入参：id query 必填（缺失/空白/0 → 422「错误，id必传」；**非数字不报错 → data=[]**）；country_code query 可选（多语言后缀）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：命中 → 恒 15 键行"
+							+ "（**prize_data/activity_template_config 为 DB 原始 JSON 字符串，不解析不富化**——与详情端点不同；activity_name/intro 多语言非空覆盖；"
+							+ "config_version null → 1）；查无（含 id 非数字/负数）→ **空数组 []**。"
+							+ "副作用：无（单行 SELECT + 多语言 SELECT）；GET 不触发 @ShopLog。"
+							+ "本 GET 与 POST /turntableconfig（promotions.turntable.config.set）共用 mapping.name，operationId 用真实 alias 区分。"
+							+ "@Activated(promotions.turntable.config.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.config.get")
+	@Parameter(
+			name = "id",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "活动 ID（**必填**；缺失/空白/字符串 0 → 嵌入 422「错误，id必传」；非数字/负数 → 不报错，data=[]）",
+			schema = @Schema(type = "string"),
+			example = "1")
+	@Parameter(
+			name = "country_code",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "多语言语言标签（可选；非空优先于请求头语言；决定 activity_name/intro 覆盖表后缀）",
+			example = "zh-CN")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 命中 15 键行 / 查无或 id 非数字 → []。"
+								+ "参数失败：data.status_code=422（错误，id必传）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableConfigSuccessEnvelopeDoc.class,
+													PromotionsTurntableConfigBizFailEnvelopeDoc.class,
+													PromotionsTurntableConfigActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（15 键；prize_data/模板配置为原始 JSON 字符串）",
+value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"begin_time\":176"
+															+ "5332000,\"end_time\":1765418400,\"cost_value\":10,\"activity_type\":\"wheel\",\"activity"
+															+ "_name\":\"双12大转盘\",\"activity_template_config\":\"{\\\"gameConfig\\\":{\\\"backgroundCol"
+															+ "or\\\":\\\"#FFEECC\\\"}}\",\"prize_data\":\"[{\\\"prize_id\\\":\\\"a1b2c3d4e5f6a7b8c9d0e"
+															+ "1f2a3b4c5d6\\\",\\\"sort\\\":1,\\\"name\\\":\\\"满100减10券\\\",\\\"type\\\":\\\"coupon\\\""
+															+ ",\\\"value\\\":\\\"10\\\",\\\"probability\\\":10,\\\"dailyStock\\\":100,\\\"prize_type\\"
+															+ "\":\\\"coupon\\\",\\\"prize_probability\\\":10,\\\"prize_value\\\":\\\"10\\\",\\\"stock"
+															+ "\\\":100},{\\\"prize_id\\\":\\\"b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6a1\\\",\\\"sort\\\":2,\\\""
+															+ "name\\\":\\\"谢谢惠顾\\\",\\\"type\\\":\\\"thanks\\\",\\\"value\\\":\\\"\\\",\\\"probability"
+															+ "\\\":90,\\\"prize_type\\\":\\\"thanks\\\",\\\"prize_probability\\\":90,\\\"prize_value\\"
+															+ "\":\\\"\\\"}]\",\"intro\":null,\"config_version\":1,\"created\":1764806400,\"updated\":1"
+															+ "764892800,\"limit_total\":3,\"limit_day\":1}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "查无 / id 非数字（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "id 缺失/空白/0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"错误，id必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.config.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.turntable.config.get")
 	@GetMapping(value = "/turntableconfig", name = "大转盘配置")
 	public ResponseEntity<ApiResult<Object>> getTurntableConfig(
-			HttpServletRequest request, @RequestParam(value = "id", required = false) String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String id) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		String langTag = resolveLangTag(request, mergeInput(request, Map.of()));
 		Optional<Map<String, Object>> row = turntableConfigService.getTurntableConfig(companyId, id, langTag);
