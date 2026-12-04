@@ -83,6 +83,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSetBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1809,13 +1813,122 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "更新页面配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。**@FlexibleBody(required=false) Ma"
+					+ "p**：id/params body 非 null 值优先，否则 query/表单参数；JSON body 非法 → 真实 400「请求体格式错误」。id：数字/整数串 → W"
+					+ "HERE id=值；**null/空白 → WHERE id IS NULL**；非整数 → -1（均不校验影响行数，0 行仍成功）。params：**serializeLoo"
+					+ "se 宽松序列化原样存**（null → N;；字符串尝试 JSON；Map/List/标量均可，无格式校验）。副作用：UPDATE weapp_setting params（"
+					+ "company_id+id）+ **id>0 时同步默认语言分表**。成功为标准 ApiResult {code:200,msg:success,data:{status:tr"
+					+ "ue}}（恒 1 键）。PUT 触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.pageparams"
+					+ ".setting.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.pageparams.setting.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "id/params body 非 null 值优先，否则 query/表单参数",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaPageParamsUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "按 id 更新 params",
+															value = "{\"id\":501,\"params\":{\"is_open\":true,\"data\":[{\"item_id\":4001}]}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（0 行更新也 true）。参数失败：data."
+						+ "status_code=422（登录上下文无效）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPageParamsUpdateSuccessEnvelopeDoc.class,
+													WechatWxaPageParamsUpdateBizFailEnvelopeDoc.class,
+													WechatWxaPageParamsUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-context",
+											summary = "登录上下文无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.pageparams.setting.update】\",\"status_code\""
+													+ ":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.pageparams.setting.update")
 	@PutMapping(
 			value = "/wxa/pageparams/setting",
 			name = "更新页面配置",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateParamsById(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
