@@ -83,6 +83,9 @@ import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUpdateBod
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -880,10 +883,118 @@ public class ShopMenuController {
 		}
 	}
 
+	@Operation(
+			summary = "删除平台菜单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → unautho"
+					+ "rized=true → 真实 401 包装 code=401001）。路径 shopmenuId trim 后空白/\"0\" → **控制器 catch → HTTP 20"
+					+ "0 {data:{message:\"参数错误\",status_code:422}}**；**非数字文本不校验**（直接作为查询值，通常无匹配仍返回成功）。存在未禁用子菜单（"
+					+ "**pid=ID AND disabled=false，不带公司过滤**）→ 200 嵌入 422「当前菜单还有子菜单，不可删除」。副作用（TransactionTemplat"
+					+ "e）：DELETE shop_menu_rel_type + shop_menu（**均按 ID 直删不带公司过滤（实现如此）**）；**不校验菜单存在性——ID 不存在也返回"
+					+ "成功**。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}。成功后写操作员日志（失败静默）。DELETE 触发"
+					+ " @ShopLog。@Activated(super.admin.shopmenu.del) 失败 → HTTP 200 + data.status_code=500 + da"
+					+ "ta.code（400500/400002/42014）。",
+			operationId = "super.admin.shopmenu.del",
+			parameters = {
+				@Parameter(name = "shopmenuId", in = ParameterIn.PATH, required = true,
+						description = "菜单ID（trim 后空白/\"0\" → 200 嵌入 422「参数错误」；非数字不校验；不存在也返回成功）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（含 ID 不存在场景）。"
+								+ "业务/参数失败（控制器 catch）：{data:{message,status_code:422}}（参数错误 / 当前菜单还有子菜单，不可删除）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShopmenuBorderDeleteSuccessEnvelopeDoc.class,
+													ShopmenuBorderDeleteBizFailEnvelopeDoc.class,
+													ShopmenuBorderDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-children",
+											summary = "存在未禁用子菜单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前菜单还有子菜单，不可删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "路径 ID 为 0/空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.admin.shopmenu.del】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "super.admin.shopmenu.del")
 	@DeleteMapping("/shopmenu/{shopmenuId}")
 	public ResponseEntity<?> deleteShopMenu(
-			HttpServletRequest request, @PathVariable("shopmenuId") String shopmenuIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("shopmenuId") String shopmenuIdRaw) {
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
