@@ -63,6 +63,11 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteForbidd
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelUpdateBodyDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelUpdateForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ResourceLevelUpdateSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -352,10 +357,133 @@ public class ResourceLevelController {
 		return request.getRemoteAddr();
 	}
 
+	@Operation(
+			summary = "更新资源位",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（resource.level.update）+ 公司激活校验。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：name/description/materialIds 必填（批全角「，」连接无尾逗号；"
+							+ "materialIds 须数组，元素整数，空数组=清空关联）；resourceLevelId 缺失/空白 → status=false，非数字 → 422；"
+							+ "shopId 字符串作 **UPDATE WHERE 精确匹配**（缺省空串；materialIds 非空时须可 parse Long 否则真实 500）；"
+							+ "imageUrl 缺省置 null（覆盖）；status 强制 active。id+company 查无 → status=false。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status}}**（**UPDATE 0 行也 true**）。"
+							+ "副作用（@Transactional）：UPDATE resource_level + DELETE 全部 rel_service（不带 shop 条件）+ 按 materialIds 重建 INSERT + 操作员日志（失败忽略）。"
+							+ "@Activated(resource.level.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "resource.level.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ResourceLevelUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改名并挂 2 个服务项目",
+													value =
+													"{\"resourceLevelId\":3,\"name\":\"包厢A\",\"description\":\"可容纳 6 人\",\"materialIds\":[10,"
+															+ "11],\"shopId\":\"5\",\"imageUrl\":\"https://cdn.example.com/room.jpg\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（true 已更新/false id 无效或查无）。"
+								+ "参数失败：data.status_code=422（批文案/resourceLevelId 格式错误）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ResourceLevelUpdateSuccessEnvelopeDoc.class,
+													ResourceLevelUpdateBizFailEnvelopeDoc.class,
+													ResourceLevelUpdateForbiddenDingoEnvelopeDoc.class,
+													ResourceLevelUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "not-updated",
+											summary = "id 缺失/查无（status=false，仍成功信封）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填批（全角「，」连接无尾逗号；嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"资源位名称必填，简介必填，服务项目必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "resourceLevelId 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"resourceLevelId 格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【resource.level.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；materialIds 非空且 shopId 非数字"
+								+ "（NumberFormatException，事务回滚）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "resource.level.update")
 	@PatchMapping(value = "/resource/level", name = "更新资源位")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateData(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
