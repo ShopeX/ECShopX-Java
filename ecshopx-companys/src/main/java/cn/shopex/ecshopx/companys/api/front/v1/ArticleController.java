@@ -55,6 +55,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleDetailBizFailE
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseParam400EnvelopeDoc;
@@ -277,11 +279,83 @@ public class ArticleController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "文章点赞数",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：company_id 双源（H5_COMPANY_ID → query；均无效 → 嵌入 4"
+					+ "00 参数错误）。path article_id：空白 → 400 参数错误；**0 → ResourceException 嵌入 422 参数错误（同文案双形态）**；非数字"
+					+ "不拦截（trim 原串查询 → 通常 0）；不校验文章存在。只读 HGET articlePraise:{companyId}（无/非法 → 0）。成功 data 恒 1 键 "
+					+ "{count}。",
+			operationId = "h5app.wxapp.article.praise.num",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 id（空白 → 400；**0 → 422**；非数字按原串查询）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "公司 id（双源兜底；均无效 → 400）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={count}。失败：data.status_code=422（path=0）或 400（path 空白/company 无效），同文案「参数错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticlePraiseNumSuccessEnvelopeDoc.class,
+													CompanysArticlePraiseNumParamFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有计数",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":3}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "无计数（count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":0}}"),
+									@ExampleObject(
+											name = "fail-zero-id",
+											summary = "path=0（**嵌入 422**）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 空白/company 无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器匿名解析全失败）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/praise/num/{article_id}", name = "文章点赞数")
 	public ResponseEntity<ApiResult<Map<String, Object>>> articlePraiseNum(
-			HttpServletRequest request,
-			@PathVariable("article_id") String articleId,
-			@RequestParam(value = "company_id", required = false) String companyIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleId,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdParam) {
 		long companyId = resolveMergedCompanyId(request, companyIdParam);
 		Map<String, Object> data = articleListQueryService.articlePraiseNum(companyId, articleId);
 		return ResponseEntity.ok(ApiResult.ok(data));
