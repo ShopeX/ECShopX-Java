@@ -39,6 +39,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplatesActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplateOpenActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplateOpenBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplateOpenBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplateOpenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsWxaNoticeTemplatesSuccessEnvelopeDoc;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -266,16 +270,139 @@ public class WxaTemplateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "开通小程序通知模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。"
+							+ "入参双通道（query 优先，body 同名键回退）：template_name/wxapp_appid/scenes_name/is_open 必填（各 422 文案）；"
+							+ "is_open **trim 后精确等于 true 才开通**（1 等其他值按关闭）；send_time 可选缺省 0（非数字静默 0）。"
+							+ "行定位 company+scenes_name+template_name（查无 → 422「未查询到更新数据」，**先调 GET /templates 建行**）。"
+							+ "分支：关闭且已有 template_id → 微信 del（errmsg=ok 才清 id+Redis；失败静默保留）；否则场景定义重写 content，"
+							+ "开通且无 id → 微信 add（scenes_name 须在 13 场景内否则 422；wxa_template_id 缺失 422）取 priTmplId 写 Redis；"
+							+ "send_time>0 覆盖 send_time_desc.value（原 JSON 非法 422）。**HTTP 端口缺省 NoOp：add → 422 配置提示；del → 静默 false**。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**；落库 @Transactional updateById（0 行 422）。PUT 触发 @ShopLog。"
+							+ "@Activated(wechat.wxa.notice.templates.open) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.notice.templates.open",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsWxaNoticeTemplateOpenBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "open-body",
+															summary = "开通支付成功场景（提前量 60）",
+															value =
+																	"{\"template_name\":\"yykweishop\",\"wxapp_appid\":\"wx1234567890abcdef\","
+																			+ "\"scenes_name\":\"paymentSucc\",\"is_open\":\"true\",\"send_time\":60}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsWxaNoticeTemplateOpenBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsWxaNoticeTemplateOpenSuccessEnvelopeDoc.class,
+													PromotionsWxaNoticeTemplateOpenBizFailEnvelopeDoc.class,
+													PromotionsWxaNoticeTemplateOpenActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开通成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"template_name 必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "行查无（先调 GET 建行；嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-http-disabled",
+											summary = "HTTP 端口未启用（NoOp add；嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"未启用微信小程序订阅消息模版 HTTP 调用，请在配置中开启 ecshopx.wechat.wxa.subscribe-template.http-enabled=true\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.notice.templates.open】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信运行时异常（非 WxErrorException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.notice.templates.open")
 	@PutMapping(value = "/templates", name = "开通小程序通知模版")
 	public ResponseEntity<ApiResult<Map<String, Object>>> openWxaTemplate(
-			HttpServletRequest request,
-			@RequestParam(value = "template_name", required = false) String templateNameParam,
-			@RequestParam(value = "wxapp_appid", required = false) String wxappAppidParam,
-			@RequestParam(value = "scenes_name", required = false) String scenesNameParam,
-			@RequestParam(value = "is_open", required = false) String isOpenParam,
-			@RequestParam(value = "send_time", required = false, defaultValue = "0") String sendTimeParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "template_name", required = false) String templateNameParam,
+			@Parameter(hidden = true) @RequestParam(value = "wxapp_appid", required = false) String wxappAppidParam,
+			@Parameter(hidden = true) @RequestParam(value = "scenes_name", required = false) String scenesNameParam,
+			@Parameter(hidden = true) @RequestParam(value = "is_open", required = false) String isOpenParam,
+			@Parameter(hidden = true) @RequestParam(value = "send_time", required = false, defaultValue = "0") String sendTimeParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String templateName = pickString(templateNameParam, body, "template_name");
 		String wxappAppid = pickString(wxappAppidParam, body, "wxapp_appid");
 		String scenesName = pickString(scenesNameParam, body, "scenes_name");
