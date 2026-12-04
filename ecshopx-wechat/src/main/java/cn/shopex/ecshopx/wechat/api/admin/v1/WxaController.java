@@ -123,6 +123,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseSuccessEnvel
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUndocodeauditActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1423,14 +1426,116 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "审核撤回",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。query wxaAppId：**原始参数（不 "
+					+ "trim）null/空串/字符串0 → 跳过绑定校验**；其他值 trim 后校验本公司绑定（未绑定 → **code=400001+status_code=400**）。本公"
+					+ "司 weapp 无该 appid 行 → 422「没有需要撤回的版本」（wxaAppId 缺省时通常走此分支）。**GET 触发微信审核撤回**（undocodeaudit，写"
+					+ "操作走 GET，代码原样）：errcode=0 → weapp 行回写 audit_status=0+release_status=1（无行不写）→ 成功 data={mess"
+					+ "age:null}（恒 1 键）；87013 → 422「撤回次数达到上限（每天一次，每个月10次）」；-1 → 422「微信系统错误」；其他非 0 → 422 errmsg "
+					+ "原文（空白 → 「微信接口错误」）。WxError：40001/40014/41001/42001 → 真实 401；-1 → 嵌入 500「微信系统繁忙, 请稍后重试」；其他"
+					+ " → errmsg+errcode 原值；非 WxError → 422「微信接口请求失败」。produces=application/json。@Activated(wech"
+					+ "at.wxa.undocodeaudit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/420"
+					+ "14）。",
+			operationId = "wechat.wxa.undocodeaudit",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.QUERY,
+						description = "小程序 appid（原始参数 null/空串/字符串0 跳过绑定校验；其他值须本公司绑定 + weapp 行存在）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={message:null}（恒 1 键；weapp 回写 audit_s"
+						+ "tatus=0+release_status=1）。参数/微信失败：data.status_code=422（登录上下文无效 / 没有需要撤回的版本 / 撤回次数达到上限 / "
+						+ "微信系统错误 / errmsg 原文）。未绑定：data.code=400001 + status_code=400。@Activated 失败：data.status_cod"
+						+ "e=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaUndocodeauditSuccessEnvelopeDoc.class,
+													WechatWxaUndocodeauditBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaUndocodeauditActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "撤回成功（message 恒 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":null}}"),
+									@ExampleObject(
+											name = "fail-no-version",
+											summary = "没有需要撤回的版本（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有需要撤回的版本\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "errcode 87013 撤回次数上限（嵌入 422）",
+											value =
+"{\"data\":{\"message\":\"撤回次数达到上限（每天一次，每个月10次）\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.undocodeaudit】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/运行时异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.undocodeaudit")
 	@GetMapping(
 			value = "/wxa/undocodeaudit",
 			name = "审核撤回",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> undocodeaudit(
-			HttpServletRequest request,
-			@RequestParam(value = "wxaAppId", required = false) String wxaAppId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "wxaAppId", required = false) String wxaAppId) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
