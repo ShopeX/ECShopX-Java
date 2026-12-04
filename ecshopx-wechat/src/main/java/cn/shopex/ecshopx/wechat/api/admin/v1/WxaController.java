@@ -73,6 +73,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateDetailActivate
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1912,13 +1915,133 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "仅上传代码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d/operator_id 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。authorizer_appid 取 JWT"
+					+ "（入编排参数）。**@FlexibleBody(required=false) Map，键表同上架审核（WechatWxaUploadBodyDoc：wxaAppId/wxa_"
+					+ "name/templateName/templateOptions，query 非空白优先）**。wxaAppId 非空白 → 须本公司 bind+未删除（否则嵌入 400+4"
+					+ "00001「小程序未绑定，请重新绑定」）；空白且开放平台开关 openThird=false → 嵌入 400「未配置小程序 AppId 且开放平台已关闭，无法完成域名修改与代"
+					+ "码提交」（openThird=true 允许空白走第三方链）。副作用：onlyCommitTempCode 链（模板校验「授权小程序已绑定其他模版，请换一个重试」400/「当前"
+					+ "小程序未绑定开放平台，请到微信->开放平台开通」400；模板不存在 422；modify_domain「域名配置失败」400；commit 代码）。成功为标准 ApiResul"
+					+ "t {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 @ShopLog；produces=applicati"
+					+ "on/json。@Activated(wechat.wxa.onlycode) 失败 → HTTP 200 + data.status_code=500 + data.code"
+					+ "（400500/400002/42014）。",
+			operationId = "wechat.wxa.onlycode",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "键表同上架审核；query 非空白优先（templateOptions 仅 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaUploadBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "onlycode-body",
+															summary = "仅上传默认模板代码",
+															value =
+															"{\"wxaAppId\":\"wx1234567890abcdef\",\"wxa_name\":\"示例小程序\",\"templateName\":\"yykweisho"
+															+ "p\",\"templateOptions\":{\"extEnable\":true}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422 缺省/部分分支 400；未绑定：400 + code=400001。@Activated 失败：data.status_code=500 + code（400500"
+						+ "/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaOnlycodeSuccessEnvelopeDoc.class,
+													WechatWxaOnlycodeBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaOnlycodeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上传成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-template-conflict",
+											summary = "模板冲突（嵌入 400）",
+											value =
+"{\"data\":{\"message\":\"授权小程序已绑定其他模版，请换一个重试\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定（嵌入 400 + code 400001）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.onlycode】\",\"status_code\":500,\"code\":400"
+													+ "500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；token/序列化异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.onlycode")
 	@PostMapping(
 			value = "/wxa/onlycode",
 			name = "仅上传代码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> commitTempCode(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
