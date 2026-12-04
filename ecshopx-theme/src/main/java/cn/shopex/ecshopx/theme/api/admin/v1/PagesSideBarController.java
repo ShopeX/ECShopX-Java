@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
@@ -95,16 +98,144 @@ public class PagesSideBarController {
 
 	private final PagesSideBarDeleteService pagesSideBarDeleteService;
 
+	@Operation(
+			summary = "侧边栏列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "page/pageSize **必填**（空白 → 422 固定英文 The page field is required. / The page size field is "
+					+ "required.）；trim parseInt 非整数 → The page/page size must be an integer.；<1 → must be at le"
+					+ "ast 1.；pageSize>50 → The page size may not be greater than 50.可选过滤：regionauth_id/id（Long"
+					+ ".parseLong 非 0 才过滤，非法/0/空白 → 忽略）；name（trim 非空白 → LIKE %name%，转义 \\%_）；page_type（trim 非空白"
+					+ " → pages LIKE %,page_type,%）。查询 WHERE company_id+可选过滤 ORDER BY id DESC；total_count=selec"
+					+ "tCount；total=0 → list=[]；分页不重复计数。行恒 8 键 {id,company_id,regionauth_id,name,pages,disabled"
+					+ ",created,updated}（**无 setting**；pages 空白 → 空串否则去首尾逗号拆数组保留空元素；disabled 输出 0/1 整数）。只读，无写副作"
+					+ "用。成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}。@Activated(pages.sideba"
+					+ "r.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLo"
+					+ "g。",
+			operationId = "pages.sidebar.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填；空白 → 422 The page field is required.；非整数/<1 → 对应英文文案）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填；空白/非整数/<1 → 对应英文文案；>50 → The page size may not be greater than 50.）",
+						example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY, required = false,
+						description = "区域ID过滤（非 0 整数才过滤；0/非法/空白 → 忽略）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "id", in = ParameterIn.QUERY, required = false,
+						description = "侧边栏ID过滤（非 0 整数才过滤；0/非法/空白 → 忽略）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(name = "name", in = ParameterIn.QUERY, required = false,
+						description = "名称模糊过滤（trim 非空白 → LIKE %name%）",
+						example = "首页", schema = @Schema(type = "string")),
+				@Parameter(name = "page_type", in = ParameterIn.QUERY, required = false,
+						description = "页面类型过滤（trim 非空白 → pages LIKE %,page_type,%）",
+						example = "index", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 8 键；total=0 时 l"
+						+ "ist=[]）。参数失败：data.status_code=422（分页固定英文文案 / company_id 无效）。@Activated 失败：data.status_co"
+						+ "de=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeSideBarListSuccessEnvelopeDoc.class,
+													ThemeSideBarListBizFailEnvelopeDoc.class,
+													ThemeSideBarListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（pages 已拆数组，disabled=0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":12,\"com"
+													+ "pany_id\":1,\"regionauth_id\":0,\"name\":\"首页侧边栏\",\"pages\":[\"index\",\"goods_detail\""
+													+ "],\"disabled\":0,\"created\":1764892800,\"updated\":1764979200}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page-required",
+											summary = "page 缺失（嵌入 422，固定英文）",
+											value = "{\"data\":{\"message\":\"The page field is required.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pages.sidebar.list】\",\"status_code\":500,\"code\":4005"
+													+ "00}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pages.sidebar.list")
 	@GetMapping(value = "/list", name = "侧边栏列表")
 	public ApiResult<Map<String, Object>> getList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam,
-			@RequestParam(value = "regionauth_id", required = false) String regionauthIdParam,
-			@RequestParam(value = "id", required = false) String idParam,
-			@RequestParam(value = "name", required = false) String nameParam,
-			@RequestParam(value = "page_type", required = false) String pageTypeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeParam,
+			@Parameter(hidden = true) @RequestParam(value = "regionauth_id", required = false) String regionauthIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String idParam,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String nameParam,
+			@Parameter(hidden = true) @RequestParam(value = "page_type", required = false) String pageTypeParam) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
