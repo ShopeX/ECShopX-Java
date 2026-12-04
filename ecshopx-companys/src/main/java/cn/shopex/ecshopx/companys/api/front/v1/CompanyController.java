@@ -45,6 +45,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontRateStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsEnableListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -122,11 +123,70 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "公司物流列表",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001；company_id"
+					+ " 超 int → 嵌入 400 参数错误。distributor_id/supplier_id 可选 Integer（缺省 0）→ 关联过滤维度。**无分页**：superad"
+					+ "min logistics 全表（11 列）合并本租户+店铺+供应商关联行（id ASC；命中 → id/company_id 有值，否则 null）。front 路径 cor"
+					+ "pName/status 筛选恒 null 不生效。data 恒 2 键 {total_count,list}（行恒 13 键）。只读。",
+			operationId = "h5app.wxapp.company.logistics.list",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（缺省 0=平台；关联过滤维度）", example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "supplier_id", in = ParameterIn.QUERY,
+						description = "供应商 id（缺省 0；关联过滤维度）", example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行恒 13 键；id/company_id 未启用 null）。失败：data.status_code=400（参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysLogisticsListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（启用行 id/company_id 有值 + 未启用行 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":[{\"corp_id\":1,\"corp_code\":\"SF\",\"kuaidi_code\":\"shunfeng\",\"full_name\":\"顺丰速运\",\"corp_name\":\"顺丰\",\"order_sort\":0,\"custom\":0,\"created\":1767225600,\"updated\":null,\"phone\":null,\"logo\":null,\"id\":10,\"company_id\":1},{\"corp_id\":2,\"corp_code\":\"YTO\",\"kuaidi_code\":\"yuantong\",\"full_name\":\"圆通速递\",\"corp_name\":\"圆通\",\"order_sort\":0,\"custom\":0,\"created\":1767225600,\"updated\":null,\"phone\":null,\"logo\":null,\"id\":null,\"company_id\":null}]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/company/logistics/list", name = "公司物流列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanyLogisticsList(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) Integer distributorId,
-			@RequestParam(value = "supplier_id", required = false) Integer supplierId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) Integer distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "supplier_id", required = false) Integer supplierId) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data =
 				companyLogisticsListService.getCompanyLogisticsList(
