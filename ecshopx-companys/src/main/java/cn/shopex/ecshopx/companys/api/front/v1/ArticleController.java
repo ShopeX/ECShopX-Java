@@ -1005,18 +1005,109 @@ public class ArticleController {
 	}
 
 	@FrontAuth
+	@Operation(
+			summary = "获取文章列表（需登录）",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth 覆盖类级 @FrontNoAuth**（H5 Bearer JWT 必需，沿用分组默认 FrontToken；拦截器 40"
+					+ "1 Dingo 401001 / 403 disabled 403001）；H5_COMPANY_ID 缺陷 → 401。与 /management 共享 listDataAr"
+					+ "ticleInternal（参数/过滤/响应完全同源）：恒过滤 release_status=true + article_type（缺省 general）；category_"
+					+ "id 非数字 → 嵌入 400 参数错误；title 语言表 contains 与 article_id 并集，否则 LIKE；page/pageSize ≤0 → 1/100"
+					+ "；sort ASC + release_time DESC。data 恒 3 键 {total_count,list,province_list}；行 35 键上限（schem"
+					+ "a 复用 CompanysArticleListRow）。登录用户 bring 行 isPraise 实算。只读。",
+			operationId = "h5app.wxapp.article.usermanagement",
+			parameters = {
+				@Parameter(name = "title", in = ParameterIn.QUERY,
+						description = "标题搜索（先语言表 contains，否则 LIKE；与 article_id 并集）", example = "示例", schema = @Schema(type = "string")),
+				@Parameter(name = "article_id", in = ParameterIn.QUERY,
+						description = "文章 id 多值（非法元素跳过）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "article_type", in = ParameterIn.QUERY,
+						description = "文章类型（缺省 general；bring 行附加关注/点赞键）", example = "general", schema = @Schema(type = "string", defaultValue = "general")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 100；≤0 → 100）", example = "100", schema = @Schema(type = "integer", defaultValue = "100")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；≤0 → 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "category_id", in = ParameterIn.QUERY,
+						description = "栏目 id（非空白非数字 → 400 参数错误）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "province", in = ParameterIn.QUERY,
+						description = "省精确过滤", schema = @Schema(type = "string")),
+				@Parameter(name = "city", in = ParameterIn.QUERY,
+						description = "市精确过滤", schema = @Schema(type = "string")),
+				@Parameter(name = "area", in = ParameterIn.QUERY,
+						description = "区精确过滤", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list,province_list}（行 35 键上限，schema 复用 /management）。失败：data.status_code=400（参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticleListSuccessEnvelopeDoc.class,
+													CompanysArticleListParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（list=[]；行键集见 CompanysArticleListRow）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"province_list\":[]}}"),
+									@ExampleObject(
+											name = "fail-category",
+											summary = "category_id 非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器（JWT 缺失/无效）或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/usermanagement", name = "获取文章列表（需登录）")
 	public ResponseEntity<ApiResult<Map<String, Object>>> listDataArticleUserManagement(
-			HttpServletRequest request,
-			@RequestParam(value = "title", required = false) String title,
-			@RequestParam(value = "article_id", required = false) String[] articleIdParams,
-			@RequestParam(value = "article_type", required = false, defaultValue = "general") String articleType,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "100") int pageSize,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "category_id", required = false) String categoryIdRaw,
-			@RequestParam(value = "province", required = false) String province,
-			@RequestParam(value = "city", required = false) String city,
-			@RequestParam(value = "area", required = false) String area) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "title", required = false) String title,
+			@Parameter(hidden = true) @RequestParam(value = "article_id", required = false) String[] articleIdParams,
+			@Parameter(hidden = true) @RequestParam(value = "article_type", required = false, defaultValue = "general") String articleType,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "100") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "category_id", required = false) String categoryIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "province", required = false) String province,
+			@Parameter(hidden = true) @RequestParam(value = "city", required = false) String city,
+			@Parameter(hidden = true) @RequestParam(value = "area", required = false) String area) {
 		return listDataArticleInternal(
 				request,
 				title,
