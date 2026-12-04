@@ -35,6 +35,11 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthorizerInfoActivatedFa
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBindBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBindBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBindActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -86,10 +91,133 @@ public class AuthorizedController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("url", url)));
 	}
 
+	@Operation(
+			summary = "回调绑定授权",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d/operator_id 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**）。**@FlexibleBody(required=false) "
+					+ "Map**：query/表单参数与 body **恒合并**（body 同名覆盖，非仅 jsonLike）；JSON body 非法 → 真实 400「请求体格式错误」。aut"
+					+ "h_code trim 后交开放平台 queryAuthByAuthorizationCode（authorization_info 缺失/空/appid 空白/authori"
+					+ "zer_info 非对象 → 422「授权数据无效」）；auth_type 可选 woa/wxa 方向校验。校验链：跨公司既有 bind → 422「当前公众号已绑定其他账号，"
+					+ "请解绑后在绑定」（原文错字保留）；仅服务号/小程序（否则「只支持服务号或小程序授权」）；woa+小程序 →「请授权公众号账号」；wxa+公众号 →「请授权小程序账号」；prin"
+					+ "cipal_name=个人 →「不支持个人账号授权，请使用企业账号」；verify id=-1 →「当前账号未认证，不支持绑定」。副作用：既有 appid 刷新 token；本"
+					+ "公司旧服务号换绑置 unbind；wechat_auth INSERT（新）/UPDATE（旧）bind 行；第三方开放平台两次调用。成功为标准 ApiResult {code"
+					+ ":200,msg:success,data}（17 恒有键 + updated_at 条件 + created_at 仅新插入 + authorizer_appid；busin"
+					+ "ess_info/miniprograminfo **JSON 文本原样**）。POST 触发类级 @ShopLog；produces=application/json。@Ac"
+					+ "tivated(wechat.bind) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/4201"
+					+ "4）。",
+			operationId = "wechat.bind",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query/表单参数与 body 恒合并（body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatBindBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "bind-body",
+															summary = "公众号授权回调绑定",
+															value = "{\"auth_code\":\"queryauthcode-demo\",\"auth_type\":\"woa\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=绑定行（17 恒有+2 条件+appid，最多 20 键）。参数/业务失败"
+						+ "：data.status_code=422（文案清单见 WechatBindBizFailData）。@Activated 失败：data.status_code=500 + "
+						+ "code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatBindSuccessEnvelopeDoc.class,
+													WechatBindBizFailEnvelopeDoc.class,
+													WechatBindActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新绑定服务号（20 键含 created_at）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"authorizer_refresh_token\":\"refresh-token"
+													+ "-demo\",\"nick_name\":\"示例公众号\",\"user_name\":\"gh_demo12345678\",\"alias\":\"demo-wecha"
+													+ "t-id\",\"qrcode_url\":\"https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=demo\",\"head"
+													+ "_img\":\"https://wx.qlogo.cn/mmopen/demo/0\",\"service_type_info\":2,\"verify_type_info"
+													+ "\":0,\"business_info\":\"{\\\"open_store\\\":0,\\\"open_scan\\\":0,\\\"open_pay\\\":1,\\"
+													+ "\"open_card\\\":0,\\\"open_shake\\\":0}\",\"principal_name\":\"示例科技有限公司\",\"signature\":"
+													+ "null,\"func_info\":\"1,2,7\",\"miniprograminfo\":null,\"authorizer_appsecret\":null,\"bi"
+													+ "nd_status\":\"bind\",\"company_id\":1,\"operator_id\":10,\"updated_at\":\"2026-12-04 12:"
+													+ "00:00\",\"created_at\":\"2026-12-04 12:00:00\",\"authorizer_appid\":\"wx1234567890abcdef"
+													+ "\"}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "非服务号/小程序（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只支持服务号或小程序授权\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+"{\"data\":{\"message\":\"您没有操作权限【wechat.bind】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；开放平台调用/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.bind")
 	@PostMapping(value = "/bind", name = "回调绑定授权", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> authorizedBind(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
