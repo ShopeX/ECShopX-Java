@@ -31,7 +31,22 @@ import cn.shopex.ecshopx.promotions.service.SmsSignQueryService;
 import cn.shopex.ecshopx.promotions.service.SmsSignSaveService;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateDetailService;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateListService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateUpdateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -52,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-短信", description = "短信账户信息/签名/模板/测试发送（promotions sms）")
 @RestController("promotionsAdminV1Sms")
 @RequestMapping("/api/v1/sms")
 public class SmsController {
@@ -183,9 +199,120 @@ public class SmsController {
 		return raw.toString();
 	}
 
+	@Operation(
+			summary = "短信账户信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。无显式入参。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 恒 2 键：sms_remainder（**Prism sms.newinfo 根对象整包透传**，"
+							+ "键集证据 ecshopx-api Sms.php @SWG + shopex_sms.vue info.all_residual；响应空/非法 JSON/res=fail → **null**）"
+							+ "+ sms_buy_url（本地构造：source=urlencode(base64(JSON{company_id,shopexid=passport_uid}))）。"
+							+ "Prism 会话失败（Redis access/refresh 均缺失等）→ ForbiddenException → ResourceException(msg,403) → "
+							+ "HTTP 200 + data.status_code=**403**（登录有误,请重新登录 / 请重新登录 / 获取Prism永久令牌失败）。"
+							+ "副作用：读 companys.passport_uid；Prism Redis 令牌校验/刷新（可能回写 access/refresh/forever token）；"
+							+ "第三方 POST /smsv2/send（certi_app=sms.newinfo）、可能 /oauth/token、/auth/auth.gettoken。GET 不触发 @ShopLog。"
+							+ "@Activated(**Promotions.sms.basic** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.sms.basic")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键（sms_remainder 可 null）。"
+								+ "Prism 会话失败：data.status_code=403（文案见 PromotionsSmsBasicBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSmsBasicSuccessEnvelopeDoc.class,
+													PromotionsSmsBasicBizFailEnvelopeDoc.class,
+													PromotionsSmsBasicActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "账户余额 435 条（Prism 透传 + 本地购买链接）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"sms_remainder\":{\"msg\":\"1\",\"res\":\"s"
+															+ "ucc\",\"info\":{\"account_info\":{\"mobile\":\"\",\"active\":\"1\",\"entid\":\"881309111"
+															+ "9380\",\"biz_user_id\":\"\"},\"msg\":\"\",\"month_residual\":\"435\",\"all_residual\":\""
+															+ "435\"}},\"sms_buy_url\":\"http://sms.shopex.cn/?ctl=sms&act=prdsList&source=eyJjb21wYW55"
+															+ "X2lkIjoxLCJzaG9wZXhpZCI6Ijg4MTMwOTExMTkzODAifQ%3D%3D\"}}"),
+									@ExampleObject(
+											name = "remainder-null",
+											summary = "Prism 响应空/非法/res=fail（sms_remainder=null，仍 200 成功信封）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"sms_remainder\":null,\"sms_buy_url\":\"http://sms.shopex.cn/?ctl=sms&act=prdsList&source=eyJjb21wYW55X2lkIjoxLCJzaG9wZXhpZCI6Ijg4MTMwOTExMTkzODAifQ%3D%3D\"}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "Prism 会话令牌缺失（嵌入 403）",
+											value = "{\"data\":{\"message\":\"登录有误,请重新登录\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.sms.basic】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Prism 令牌响应非法 JSON（IllegalStateException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.sms.basic")
 	@GetMapping(value = "/basic", name = "短信账户信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSmsBasic(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSmsBasic(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		return ResponseEntity.ok(ApiResult.ok(smsBasicService.getSmsBasic(companyId)));
 	}
