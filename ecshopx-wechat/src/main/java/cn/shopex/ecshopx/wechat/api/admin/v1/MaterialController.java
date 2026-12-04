@@ -59,6 +59,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsUpdateActivatedFailEn
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsImageBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsImageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsImageBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsImageActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -328,13 +332,119 @@ public class MaterialController {
 		}
 	}
 
+	@Operation(
+			summary = "上传图文内图片",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号；均空 → 422「当前账号未绑定公众号，"
+					+ "请先绑定公众号」。**multipart/form-data，仅 file 文件 part**：非 multipart/file 缺失/空 → 422「缺少上传文件」；size"
+					+ "≤0 → 422「上传图片失败」。副作用：临时目录落盘（用后即删）→ 微信 media/uploadimg（图文正文图片，不占素材库额度）写调用。响应剔除 errcode/er"
+					+ "rmsg 透传；**url 必须非空白 String**（缺失 → 422「微信接口调用失败」）；token 空/IO/响应空/非法 JSON 同文案；errcode!=0 →"
+					+ " 422 {微信errmsg}。成功为标准 ApiResult {code:200,msg:success,data:{url}}。POST 触发类级 @ShopLog；pro"
+					+ "duces=application/json。@Activated(wechat.news.image.upload) 失败 → HTTP 200 + data.status_"
+					+ "code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.news.image.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "multipart/form-data：file 文件 part",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = WechatNewsImageBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={url}（微信透传，url 恒有）。参数/业务失败：data.statu"
+						+ "s_code=422（文案清单见 WechatNewsImageBizFailData）。@Activated 失败：data.status_code=500 + code（4"
+						+ "00500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatNewsImageSuccessEnvelopeDoc.class,
+													WechatNewsImageBizFailEnvelopeDoc.class,
+													WechatNewsImageActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上传成功（url）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"https://mmbiz.qpic.cn/mmbiz_jpg/de"
+													+ "mo/0?wx_fmt=jpeg\"}}"),
+									@ExampleObject(
+											name = "fail-file",
+											summary = "文件缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少上传文件\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.news.image.upload】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.news.image.upload")
 	@PostMapping(
 			value = "/news/image",
 			name = "上传图文内图片",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> uploadArticleImage(
-			HttpServletRequest request, @RequestParam(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file) {
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		if (!StringUtils.hasText(authorizerAppid)) {
 			throw new ResourceException("当前账号未绑定公众号，请先绑定公众号");
