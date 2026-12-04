@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,6 +45,8 @@ import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatDomainVerifyBodyD
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatDomainVerifySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatDomainVerifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatDomainVerifyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
@@ -576,14 +579,134 @@ public class WorkWechatController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "导购企微关联",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；类级 DINGO/DINGO_422/unauthorized=true"
+					+ "）。**本方法不读取 JWT company_id，查询不过滤公司（salespersonId 直查 work_wechat_rel，代码原样）**。"
+					+ "path salespersonId / query page・page_size・is_friend・is_bind 均**宽松整数解析（非法 → 0）**；page_size>0 分页（id"
+					+ " 倒序）否则全量；is_friend/is_bind truthy（非空白非 0）时按整数值过滤（非法 → 0 匹配 false）。"
+					+ "data 恒 2 键 total_count/list（total=0 → list=[]）。行恒 13 键：is_friend/is_bind Boolean→1/0；work_userid"
+					+ " 取导购信息；**user_info（45 键，含 password 列原样透出、nickname 恒空串、mobile/username 解密明文）/salesperson_info（24 键，n"
+					+ "ame 与 salesman_name 重复键）无匹配 → []**。批量 members LIMIT 100。只读；GET 不触发类级 @ShopLog。"
+					+ "@Activated(workwechat.rel.list) 失败 → HTTP 200 + data.status_code=500 + data.code（40050"
+					+ "0/400002/42014）。",
+			operationId = "workwechat.rel.list",
+			parameters = {
+				@Parameter(name = "salespersonId", in = ParameterIn.PATH, required = true,
+						description = "导购 id（宽松解析：非整数 → 0 参与查询）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非整数 → 0）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；≤0 → 全量不分页）", example = "20",
+						schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(name = "is_friend", in = ParameterIn.QUERY,
+						description = "好友过滤（缺省 0=不过滤；truthy 时按整数值匹配，非法 → 0）", example = "0",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "is_bind", in = ParameterIn.QUERY,
+						description = "绑定过滤（缺省 0=不过滤；truthy 时按整数值匹配）", example = "0",
+						schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行 13 键 + user_info 45 键/salesperson_info 24 键或 []）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatRelListSuccessEnvelopeDoc.class,
+													WorkWechatRelListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 13 键 + 双信息子对象全量键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+													+ "any_id\":1,\"work_userid\":\"WangWu\",\"salesperson_id\":12,\"external_userid\":\"wmAbCd"
+													+ "EfGh\",\"unionid\":\"oUnion123\",\"user_id\":1001,\"is_friend\":1,\"is_bind\":0,\"bound_"
+													+ "time\":0,\"add_friend_time\":1767225600,\"user_info\":{\"user_id\":1001,\"company_id\":1"
+													+ ",\"grade_id\":1,\"mobile\":\"13800138000\",\"user_card_code\":null,\"authorizer_appid\":"
+													+ "null,\"wxa_appid\":null,\"source_id\":null,\"monitor_id\":null,\"latest_source_id\":null"
+													+ ",\"latest_monitor_id\":null,\"created\":\"1767225600\",\"updated\":null,\"created_year\""
+													+ ":2026,\"created_month\":12,\"created_day\":4,\"offline_card_code\":null,\"inviter_id\":n"
+													+ "ull,\"source_from\":null,\"password\":null,\"disabled\":\"false\",\"use_point\":0,\"rema"
+													+ "rks\":null,\"third_data\":null,\"region_mobile\":null,\"mobile_country_code\":null,\"reg"
+													+ "_distributor\":null,\"reg_salesperson\":null,\"fp_salesperson\":null,\"has_fp\":\"false"
+													+ "\",\"op_distributor\":null,\"username\":\"user1001\",\"name\":null,\"sex\":0,\"birthday"
+													+ "\":null,\"address\":null,\"email\":null,\"industry\":null,\"income\":null,\"edu_backgrou"
+													+ "nd\":null,\"habbit\":null,\"avatar\":null,\"unionid\":\"oUnion123\",\"open_id\":\"\",\"n"
+													+ "ickname\":\"\"},\"salesperson_info\":{\"salesperson_id\":12,\"company_id\":1,\"shop_id\""
+													+ ":\"5\",\"shop_name\":\"示例门店\",\"name\":\"王五\",\"mobile\":\"13700137000\",\"salesperson_t"
+													+ "ype\":\"shopping_guide\",\"created_time\":\"1767225600\",\"user_id\":1001,\"child_count"
+													+ "\":0,\"is_valid\":\"true\",\"role\":\"1\",\"number\":\"\",\"friend_count\":3,\"avatar\":"
+													+ "null,\"work_userid\":\"WangWu\",\"work_clear_userid\":null,\"work_configid\":null,\"work"
+													+ "_qrcode_configid\":null,\"salesperson_job\":\"\",\"employee_status\":1,\"created\":17672"
+													+ "25600,\"updated\":null,\"salesman_name\":\"王五\"}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无关联（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【workwechat.rel.list】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。本方法不读 JWT 业务键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.rel.list")
 	@GetMapping(value = "/rellist/{salespersonId}", name = "导购企微关联")
 	public ApiResult<Map<String, Object>> getWorkWechatList(
-			@PathVariable("salespersonId") String salespersonId,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String page,
-			@RequestParam(value = "page_size", required = false, defaultValue = "20") String pageSize,
-			@RequestParam(value = "is_friend", required = false, defaultValue = "0") String isFriend,
-			@RequestParam(value = "is_bind", required = false, defaultValue = "0") String isBind) {
+			@Parameter(hidden = true) @PathVariable("salespersonId") String salespersonId,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String page,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false, defaultValue = "20") String pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "is_friend", required = false, defaultValue = "0") String isFriend,
+			@Parameter(hidden = true) @RequestParam(value = "is_bind", required = false, defaultValue = "0") String isBind) {
 		Map<String, Object> data = workWechatRelListService.getWorkWechatRelList(salespersonId, page, pageSize, isFriend,
 				isBind);
 		return ApiResult.ok(data);
