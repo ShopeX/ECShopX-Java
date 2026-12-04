@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -397,9 +399,92 @@ public class CustomizePageController {
 	}
 
 	@Activated(routeAlias = "wechat.wxa.customizepage.info")
+	@Operation(
+			summary = "自定义页面详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**无 @Activated、方法不读取 JWT**。路径 i"
+					+ "d：空白/非整数 → 422「自定义页面不存在」；findById 无行同文案（**不过滤 company**，跨公司可查，代码原样）。行=toCustomizePageLis"
+					+ "tRow 恒 11 键（id/regionauth_id null→0）+ 语言覆盖（请求语种；公司取行 company_id）：page_name/page_descript"
+					+ "ion/page_share_title/page_share_desc 译文非空才覆盖主字段并追加**条件键 {字段}_lang={语言:译文}**。只读，无写副作用。成功为"
+					+ "标准 ApiResult {code:200,msg:success,data}。类级 @ShopLog；produces=application/json。",
+			operationId = "wxa.customizepage.info",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+						description = "页面ID（trim Long；空白/非整数/无行 → 422「自定义页面不存在」）",
+						example = "31", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=11 恒有键（译文命中另 4 条件语言键）。参数失败：data.statu"
+						+ "s_code=422（自定义页面不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageInfoSuccessEnvelopeDoc.class,
+													WechatCustomizePageInfoBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（11 键，无译文命中）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":31,\"template_name\":\"yykweishop\","
+													+ "\"company_id\":1,\"regionauth_id\":0,\"page_name\":\"活动页\",\"page_description\":\"双十一活动页"
+													+ "\",\"page_share_title\":\"分享标题\",\"page_share_desc\":\"分享描述\",\"page_share_imageUrl\":\""
+													+ "https://example.com/share.png\",\"is_open\":1,\"page_type\":\"normal\"}}"),
+									@ExampleObject(
+											name = "fail-missing",
+											summary = "页面不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"自定义页面不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内无 JWT 校验。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/customizepage/{id}", name = "自定义页面详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCustomizePageInfo(HttpServletRequest request,
-			@PathVariable("id") String id) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCustomizePageInfo(@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id) {
 		long pageId = parseGetCustomizePageInfoIdFromPath(id);
 		String requestLang = RequestLangTag.current(langueProperties);
 		Map<String, Object> data = customizePageService.getCustomizePageInfo(pageId, requestLang);
