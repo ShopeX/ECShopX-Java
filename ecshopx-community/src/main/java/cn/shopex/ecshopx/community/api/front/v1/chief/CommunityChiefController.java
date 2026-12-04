@@ -23,6 +23,19 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.community.api.admin.v1.CommunityAdminRequestMerge;
@@ -49,6 +62,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-社区团购团长", description = "团长身份与申请（community chief front）")
 @RestController("communityFrontChiefV1Chief")
 @RequestMapping("/api/v1/h5app")
 public class CommunityChiefController {
@@ -150,8 +164,90 @@ public class CommunityChiefController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "检查用户是否是团长",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / 403 disabled 403001）；方法内 co"
+					+ "mpany_id 缺失/非数字/≤0、claims 非 Map、user_id 与 sub 均 0 → 401 Dingo 401001。手机号解析：claims.mobile"
+					+ " 优先，否则 members 表回查；均无 → BadRequest 被捕获转 UnauthorizedException(请重新登录) → 401 Dingo 401001（"
+					+ "固定英文）。无入参。判定链：本租户 user_id 匹配 chief 行 → 命中；否则 chief_mobile 匹配且 user_id=0 的预绑定行 → **认领 UPD"
+					+ "ATE user_id（副作用）**；均无 → status=false、result=[]。命中副作用：会员 username/avatar 与 chief_name/chi"
+					+ "ef_avatar 不一致 → 同步 UPDATE（0 行/重载 null → 422 未查询到更新数据）。result=chief 22 键（regions 双键 JSON "
+					+ "解析；**支付宝/银行卡四键明文**）+ distributors（首个绑定店铺 formatted 行 79 键或平台自营 2 键或 []）。只读为主但含认领/同步写。",
+			operationId = "h5app.wxapp.community.checkChief")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status,result}（result 多态：false → []；true → 23 键对象）。业务失败：data.status_code=422（未查询到更新数据 / 当前用户不是团长）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityCheckChiefSuccessEnvelopeDoc.class,
+													CommunityCheckChiefBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-chief",
+											summary = "是团长（result 23 键；distributors 本例平台自营 2 键，店铺行 79 键见 schema）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"result\":{\"chief_id\":10,"
+					+ "\"company_id\":1,\"chief_name\":\"用户A\",\"chief_avatar\":null,\"chief_mobile\":\"1380013"
+					+ "8000\",\"chief_desc\":null,\"chief_intro\":null,\"province\":null,\"city\":null,\"area\""
+					+ ":null,\"regions_id\":[],\"regions\":[],\"address\":null,\"lng\":null,\"lat\":null,\"user"
+					+ "_id\":1001,\"created_at\":1767225600,\"updated_at\":1767225600,\"alipay_name\":null,\"al"
+					+ "ipay_account\":null,\"bank_name\":null,\"bankcard_no\":null,\"distributors\":{\"distribu"
+					+ "tor_id\":0,\"name\":\"平台自营\"}}}}"),
+									@ExampleObject(
+											name = "success-not-chief",
+											summary = "非团长（status=false，result=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"result\":[]}}"),
+									@ExampleObject(
+											name = "fail-update",
+											summary = "认领/同步 UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 / company_id・claims・user_id 缺陷 / 手机号解析失败（请重新登录转 Unauthorized）。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/checkChief", name = "检查用户是否是团长")
-	public ResponseEntity<ApiResult<Map<String, Object>>> checkChief(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> checkChief(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
