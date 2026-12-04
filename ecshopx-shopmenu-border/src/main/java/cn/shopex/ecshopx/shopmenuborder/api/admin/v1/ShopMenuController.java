@@ -86,6 +86,8 @@ import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderUpdateAct
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDownSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderDownActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1022,9 +1024,118 @@ public class ShopMenuController {
 		}
 	}
 
+	@Operation(
+			summary = "导出平台菜单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → unautho"
+					+ "rized=true → 真实 401 包装 code=401001）。只读，无写副作用。**version 经 request.getParameter 读取**：缺失/空白"
+					+ "/0 → 不限版本；非零整数 → 限定版本；非数字 → 空导出。数据源 shop_menu：disabled=false AND is_show=true（**无 compan"
+					+ "y_id 过滤（实现如此）**）ORDER BY pid,sort LIMIT 1000。**成功直接返回 {\"data\":{name,file}}（无 code/msg "
+					+ "包装）**：name=菜单-yyyy-MM-dd.json（服务器默认时区当日）；file=data:text/plain;base64,{Base64(平铺行数组 JSON)"
+					+ "}——每行=查询平铺 20 键，name 重置为主表原值，name_lang 覆盖为**全部配置语言键**（默认 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/r"
+					+ "u-RU，缺失译文为空串）。@Activated(super.admin.shopmenu.down) 失败 → HTTP 200 + data.status_code=500"
+					+ " + data.code（400500/400002/42014）。",
+			operationId = "super.admin.shopmenu.down",
+			parameters = {
+				@Parameter(name = "version", in = ParameterIn.QUERY,
+						description = "菜单版本（缺失/空白/0 → 不限版本；非零整数 → 限定；非数字 → 空导出 file=Base64([])）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{\"data\":{name,file}}（无 code/msg 包装）**；file 为 Base64 数据 URI（解码即平铺行数组 JSON）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShopmenuBorderDownSuccessEnvelopeDoc.class,
+													ShopmenuBorderDownActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行导出（file 解码后见 decoded-file 说明；name_lang 含全部配置语言）",
+													value =
+													"{\"data\":{\"name\":\"菜单-2026-12-04.json\",\"file\":\"data:text/plain;base64,W3sic2hvcG1"
+													+ "lbnVfaWQiOjEwMSwiY29tcGFueV9pZCI6MCwibmFtZSI6IuWVhuWTgeeuoeeQhiIsInVybCI6Ii9nb29kcyIsInN"
+													+ "vcnQiOjEsImlzX21lbnUiOnRydWUsInBpZCI6MCwiYXBpcyI6Imdvb2RzLmxpc3QiLCJpY29uIjoiZ29vZHMiLCJ"
+													+ "pc19zaG93Ijp0cnVlLCJhbGlhc19uYW1lIjoiZ29vZHMubWFuYWdlIiwidmVyc2lvbiI6MSwiZGlzYWJsZWQiOmZ"
+													+ "hbHNlLCJjcmVhdGVkIjoxNzAwMDAwMDAwLCJ1cGRhdGVkIjoxNzAwMDAwMDAwLCJuYW1lX2xhbmciOnsiemgtQ04"
+													+ "iOiLllYblk4HnrqHnkIYiLCJlbi1DTiI6Ikdvb2RzIiwiYXItU0EiOiIiLCJ6aC1UVyI6IuWVhuWTgeeuoeeQhiI"
+													+ "sImphLUpQIjoiIiwicnUtUlUiOiIifSwibGV2ZWwiOjEsInBhcmVudF9uYW1lIjoi5pegIiwiaXNDaGlsZHJlbk1"
+													+ "lbnUiOmZhbHNlLCJtZW51X3R5cGUiOlsiYWxsIl19XQ==\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "version 非数字/无匹配（file=W10= 即 []）",
+											value = "{\"data\":{\"name\":\"菜单-2026-12-04.json\",\"file\":\"data:text/plain;base64,W10=\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.admin.shopmenu.down】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/序列化异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "super.admin.shopmenu.down")
 	@GetMapping("/shopmenu/down")
-	public ResponseEntity<Map<String, Object>> downShopMenu(HttpServletRequest request)
+	public ResponseEntity<Map<String, Object>> downShopMenu(
+			@Parameter(hidden = true) HttpServletRequest request)
 			throws JsonProcessingException {
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?>)) {
