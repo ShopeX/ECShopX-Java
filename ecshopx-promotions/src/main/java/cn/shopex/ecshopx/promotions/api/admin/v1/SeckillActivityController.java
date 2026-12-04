@@ -57,6 +57,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateActi
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -910,10 +914,126 @@ public class SeckillActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "秒杀状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "**语义为单向结束活动（disabled=true），非启停切换**。JSON body 可省略（@FlexibleBody(required=false)；query 同名键等价合并，body 覆盖 query）："
+							+ "seckill_id 必填正整数（Number 或可 parse 字符串；非法 → 422「秒杀活动 ID 必填」，Controller 与 Service 双重校验）；country_code 可选多语言。"
+							+ "id+company 查无 / UPDATE 0 行 → 422「未查询到更新数据」。**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "副作用（@Transactional）：活动 disabled=true、updated=now + 多语言 updateForSeckill（原值）+ rel_goods 全部 disabled=true"
+							+ " + 删除 promotions_items_tag（tag_type=seckill_type，空白回退 normal）；AFTER_COMMIT EndCommittedEvent → job:138"
+							+ " SalespersonItemsShelvesJob（default 队列；normal→seckill，其他→limited_time_sale）。**不删 Redis 秒杀库存**。PUT 触发 @ShopLog。"
+							+ "@Activated(**Promotions.seckill.statusupdate** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.seckill.statusupdate",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsSeckillUpdateStatusBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "statusupdate-body",
+															summary = "结束秒杀活动 1",
+															value = "{\"seckill_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务/参数失败：data.status_code=422（秒杀活动 ID 必填 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSeckillUpdateStatusSuccessEnvelopeDoc.class,
+													PromotionsSeckillUpdateStatusBizFailEnvelopeDoc.class,
+													PromotionsSeckillUpdateStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "结束成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "seckill_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"秒杀活动 ID 必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无/UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.seckill.statusupdate】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.seckill.statusupdate")
 	@PutMapping(value = "/updatestatus", name = "秒杀状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateStatus(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Locale locale = Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
