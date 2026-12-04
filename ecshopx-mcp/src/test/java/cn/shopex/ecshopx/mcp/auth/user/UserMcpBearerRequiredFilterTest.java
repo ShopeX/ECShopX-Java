@@ -64,4 +64,34 @@ class UserMcpBearerRequiredFilterTest {
 		});
 		assertEquals(401, response.getStatus());
 	}
+
+	@Test
+	void convertsCrossThreadSessionChallengeTo401() throws Exception {
+		UserMcpBearerRequiredFilter filter = new UserMcpBearerRequiredFilter(mcpProperties);
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		request.addHeader("Authorization", "Bearer mem.jwt");
+		request.addHeader("Mcp-Session-Id", "sess-cross");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		filter.doFilter(request, response, (req, res) -> {
+			java.util.concurrent.atomic.AtomicBoolean slot = new java.util.concurrent.atomic.AtomicBoolean(false);
+			UserMcpOAuthChallenge.attach("sess-cross", slot);
+			Thread worker = new Thread(() -> {
+				UserMcpOAuthChallenge.bindSlot(slot);
+				UserMcpOAuthChallenge.bindSession("sess-cross");
+				UserMcpOAuthChallenge.request();
+			});
+			worker.start();
+			try {
+				worker.join();
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(ex);
+			}
+			((jakarta.servlet.http.HttpServletResponse) res).setStatus(200);
+			res.getWriter().write("{\"isError\":true}");
+		});
+		assertEquals(401, response.getStatus());
+		assertTrue(response.getHeader("WWW-Authenticate").contains("mcp-user"));
+	}
 }

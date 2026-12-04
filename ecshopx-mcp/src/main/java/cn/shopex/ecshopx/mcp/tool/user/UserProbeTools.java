@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.mcp.tool.user;
 
+import cn.shopex.ecshopx.mcp.auth.user.UserMcpTransportAuth;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -99,9 +100,15 @@ public final class UserProbeTools {
 
 		@Override
 		public String call(String toolInput, ToolContext toolContext) {
-			Map<String, Object> args = parseArgs(toolInput);
-			String redirect = args.get("redirect") != null ? String.valueOf(args.get("redirect")) : null;
-			return writeJson(gate.whoami(redirect));
+			UserMcpTransportAuth.bindFromToolContext(toolContext);
+			try {
+				Map<String, Object> args = parseArgs(toolInput);
+				String redirect = args.get("redirect") != null ? String.valueOf(args.get("redirect")) : null;
+				return writeJson(gate.whoami(redirect));
+			}
+			finally {
+				UserMcpTransportAuth.unbindToolThread();
+			}
 		}
 
 		private Map<String, Object> parseArgs(String toolInput) {

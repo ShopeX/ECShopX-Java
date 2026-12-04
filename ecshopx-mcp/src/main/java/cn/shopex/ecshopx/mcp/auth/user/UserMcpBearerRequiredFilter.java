@@ -41,10 +41,14 @@ public class UserMcpBearerRequiredFilter extends OncePerRequestFilter {
 		}
 
 		ToolAuthContext.setBearer(authorization.trim());
+		String sessionId = request.getHeader("Mcp-Session-Id");
+		if (StringUtils.hasText(sessionId)) {
+			UserMcpOAuthChallenge.bindSession(sessionId.trim());
+		}
 		ChallengeAwareResponse buffered = new ChallengeAwareResponse(response);
 		try {
 			filterChain.doFilter(request, buffered);
-			if (UserMcpOAuthChallenge.isRequested()) {
+			if (UserMcpOAuthChallenge.isRequested() || UserMcpOAuthChallenge.isRequested(sessionId)) {
 				buffered.sendUnauthorized(wwwAuthenticate());
 			}
 			else {
@@ -65,6 +69,7 @@ public class UserMcpBearerRequiredFilter extends OncePerRequestFilter {
 		finally {
 			ToolAuthContext.clear();
 			UserMcpOAuthChallenge.clear();
+			UserMcpOAuthChallenge.clearSession(sessionId);
 		}
 	}
 

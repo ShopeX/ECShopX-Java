@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.mcp.config;
 
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthMode;
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
+import cn.shopex.ecshopx.mcp.auth.user.UserMcpTransportAuth;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.tool.user.UserProbeTools;
 import cn.shopex.ecshopx.mcp.tool.user.UserWhoamiAuthGate;
@@ -78,6 +79,7 @@ public class UserMcpServerConfiguration {
 		WebMvcStreamableServerTransportProvider transport = WebMvcStreamableServerTransportProvider.builder()
 				.jsonMapper(new JacksonMcpJsonMapper(mcpJsonMapper))
 				.mcpEndpoint(endpoint)
+				.contextExtractor(UserMcpTransportAuth.contextExtractor())
 				.build();
 		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
