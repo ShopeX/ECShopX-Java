@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitBi
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitParam400EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyFieldsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyFieldsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDistributorListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDistributorListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -601,9 +603,84 @@ public class CommunityChiefController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "团长店铺列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims/us"
+					+ "er_id 缺陷 → 401；手机号解析（claims.mobile 优先 → members 回查）均无 → BadRequest 捕获转 Unauthorized(请重新登"
+					+ "录) → 401 Dingo 401001。无入参。守卫：本租户会员无 chief 行 → **422 当前用户不是团长（Resource，非 Forbidden 403）**"
+					+ "。**data 直接为店铺行数组**：绑定店铺 formatted 行 79 键（toApiRow 73 + store_address/store_name/phone/di"
+					+ "stance_show/distance_unit + selfDeliveryRule；见 CommunityChiefDistributorRow）；绑定含 0 → 末尾追"
+					+ "加 {distributor_id:0,name:平台自营}；无绑定 → []。只读无副作用。",
+			operationId = "h5app.wxapp.community.chief.distributor.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=店铺行数组（79 键 formatted 行或平台自营 2 键行）。失败：data.status_code=422（当前用户不是团长）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityChiefDistributorListSuccessEnvelopeDoc.class,
+													CommunityChiefDistributorListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "平台自营绑定（2 键行；店铺绑定形态 79 键见 CommunityChiefDistributorRow）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"distributor_id\":0,\"name\":\"平台自营\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无绑定（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前用户不是团长\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 / company_id・claims・user_id 缺陷 / 手机号解析失败（请重新登录转 Unauthorized）。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/distributor", name = "团长店铺列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getDisitrbutorList(
-			HttpServletRequest request) {
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
