@@ -113,6 +113,7 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewBizFailEnv
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewCheckFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplatesListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -2267,11 +2268,110 @@ public class WxaController {
 			unauthorized = true,
 			notFound = true)
 	@Activated(routeAlias = "wechat.wxa.template.list")
+	@Operation(
+			summary = "模版列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；方法级 DINGO/DINGO_422）。无显式入参；JWT a"
+					+ "uthorizer_appid 被读取但 **service 未使用（代码原样）**。数据源：ecshopx.wechat.template-list-use-fallback"
+					+ "-only=true 或 wxapp_template 未禁用行为空 → **fallback 分支**（配置 ecshopx.wechat.wxa-template-list"
+					+ "-fallback-keys 逗号分隔 key，逐 key 读 wxa-template-fallback.{key}.* 5 属性；缺省空 → list=[]）；否则 **D"
+					+ "B 分支**（未禁用 created 倒序 LIMIT 100，domain JSON + Redis 五列合并去重）。行形态：DB 分支 16 键（toTemplateRow"
+					+ "Map 14 键含 **desc 与 description 同值重复键** + template_name + is_open=true）；fallback 分支**裁剪为 "
+					+ "9 键**（key_name/name/tag/template_id/version/desc/domain/template_name/is_open；domain 五列各"
+					+ "字符串数组）。只读，无写副作用；GET 不触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.templ"
+					+ "ate.list，与 /wxa/gettemplateweapplist 共用) 失败 → HTTP 200 + data.status_code=500 + data.cod"
+					+ "e（400500/400002/42014）。",
+			operationId = "wechat.wxa.templates.list"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={list}（DB 分支 16 键行 / fallback 分支 9 键行"
+						+ "；无数据 → []）。无业务失败形态。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaTemplatesListSuccessEnvelopeDoc.class,
+													WechatWxaTemplateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-db",
+											summary = "DB 分支（16 键行；desc/description 重复键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":3,\"key_name\":\"yykweisho"
+													+ "p\",\"name\":\"默认商城模板\",\"tag\":\"default\",\"template_id\":12,\"template_id_2\":0,\"ver"
+													+ "sion\":\"v1.0.0\",\"is_only\":false,\"description\":\"默认模板\",\"domain\":{\"requestdomain"
+													+ "\":[],\"wsrequestdomain\":[],\"uploaddomain\":[],\"downloaddomain\":[],\"webviewdomain\""
+													+ ":[]},\"is_disabled\":false,\"created\":\"2026-01-01T00:00:00\",\"updated\":\"2026-01-01T"
+													+ "00:00:00\",\"desc\":\"默认模板\",\"template_name\":\"yykweishop\",\"is_open\":true}]}}"),
+									@ExampleObject(
+											name = "success-fallback",
+											summary = "fallback 分支（9 键裁剪行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"key_name\":\"yykweishop\",\"nam"
+													+ "e\":\"默认商城模板\",\"tag\":\"default\",\"template_id\":12,\"version\":\"v1.0.0\",\"desc\":\""
+													+ "默认模板\",\"domain\":{\"requestdomain\":[],\"wsrequestdomain\":[],\"uploaddomain\":[],\"dow"
+													+ "nloaddomain\":[],\"webviewdomain\":[]},\"template_name\":\"yykweishop\",\"is_open\":true"
+													+ "}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无模板且无 fallback 配置（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.template.list】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxa/templates/list",
 			name = "模版列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getTemplateList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTemplateList(@Parameter(hidden = true) HttpServletRequest request) {
 		String authorizerAppid = null;
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (attr instanceof Map<?, ?> map) {
