@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
@@ -108,9 +111,130 @@ public class WebMenuController {
 		return ApiResult.ok(webMenuCreateService.create(companyId, body));
 	}
 
+	@Operation(
+			summary = "Web菜单详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map、compan"
+					+ "y_id 缺失/空白字符串/非数字/≤0 → **UnauthorizedException「company_id 无效」→ 真实 401 包装 code=401001**，非"
+					+ " 422）。路径 id：空白/非整数/≤0 → 422「菜单不存在」；菜单行不存在/跨公司 → 同文案。命中 → data 恒 7 键 {id,name,key,status,"
+					+ "created_at,updated_at,items}（时间格式化 yyyy-MM-dd HH:mm:ss，null→null）。items：web_menu_items W"
+					+ "HERE menu_id+company_id ORDER BY parent_id,sort,id 升序建树（parent_id null/0 → 根；**父缺失的孤儿节点丢"
+					+ "弃**）；节点恒 10 键 {id,parent_id,name,image_url,link_type,link_value,link_extra,sort,status,c"
+					+ "hildren}；link_extra DB JSON 解码为对象/数组（空白/非法/标量 → []）；children 递归同构，叶子 []。只读，无写副作用。成功为标准 A"
+					+ "piResult {code:200,msg:success,data}。@Activated(webmenu.detail) 失败 → HTTP 200 + data.sta"
+					+ "tus_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "webmenu.detail",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+						description = "Web 菜单ID（trim 后须正整数；空白/非整数/≤0/行不存在/跨公司 → 422「菜单不存在」）",
+						example = "5", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 7 键（items 树节点恒 10 键）。参数/业务失败：data.s"
+						+ "tatus_code=422（菜单不存在）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeWebMenuDetailSuccessEnvelopeDoc.class,
+													ThemeWebMenuDetailBizFailEnvelopeDoc.class,
+													ThemeWebMenuDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "两级树（根+子节点）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":5,\"name\":\"主导航\",\"key\":\"main\","
+													+ "\"status\":1,\"created_at\":\"2026-12-04 10:00:00\",\"updated_at\":\"2026-12-04 12:00:00"
+													+ "\",\"items\":[{\"id\":101,\"parent_id\":0,\"name\":\"首页\",\"image_url\":\"https://exampl"
+													+ "e.com/menu/home.png\",\"link_type\":\"url\",\"link_value\":\"/index\",\"link_extra\":{},"
+													+ "\"sort\":0,\"status\":1,\"children\":[{\"id\":102,\"parent_id\":101,\"name\":\"新品\",\"im"
+													+ "age_url\":null,\"link_type\":\"url\",\"link_value\":\"/new\",\"link_extra\":[],\"sort\":"
+													+ "1,\"status\":1,\"children\":[]}]}]}}"),
+									@ExampleObject(
+											name = "success-empty-items",
+											summary = "无菜单项（items=[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":5,\"name\":\"主导航\",\"key\":\"main\","
+													+ "\"status\":1,\"created_at\":\"2026-12-04 10:00:00\",\"updated_at\":\"2026-12-04 12:00:00"
+													+ "\",\"items\":[]}}"),
+									@ExampleObject(
+											name = "fail-menu-missing",
+											summary = "菜单不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"菜单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+"{\"data\":{\"message\":\"您没有操作权限【webmenu.detail】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 三来源（均 unauthorized=true 包装）：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}；"
+								+ "**company_id claim 缺失/空白/非数字/≤0 → message 为「company_id 无效」**（同 401001 包装，非 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}"),
+									@ExampleObject(
+											name = "unauthorized-company-id",
+											summary = "company_id claim 无效（真实 401，非 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "webmenu.detail")
 	@GetMapping(value = "/{id}", name = "Web菜单详情")
-	public ApiResult<Map<String, Object>> detail(HttpServletRequest request, @PathVariable("id") String id) {
+	public ApiResult<Map<String, Object>> detail(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id) {
 		long companyId = parseCompanyId(request);
 		long menuId = parseMenuId(id);
 		return ApiResult.ok(webMenuDetailService.detail(menuId, companyId));
