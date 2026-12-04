@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicDetailActivatedFailEnv
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTopicSetTopBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -924,9 +927,119 @@ public class TopicController {
 		}
 	}
 
+	@Operation(
+			summary = "话题置顶",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 "
+					+ "标准 ApiResult {code:401,msg:未登录}；company_id 缺省 1）。**无 @Activated**。@FlexibleBody(required"
+					+ "=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body。topic_id 必填（缺失/null/空白串/空集合 → 422「top"
+					+ "ic_id参数不能为空」）；标量或数组；**无去重**。元素正整数（Number longValue 截断小数）：≤0/非字符串非数字 → 422「topic_id 参数格式错"
+					+ "误」；字符串非数字 → 422「未查询到更新数据」。**非法 JSON body 不产生真实 400**（required=false → null，落到 topic_id 缺"
+					+ "失 422）。副作用（**无事务**）：先清本租户全部 is_top=1 → 0/p_order=0（**先于逐 id 校验，失败时清置顶与已处理行仍持久化**）；再逐 id "
+					+ "本租户 select LIMIT 1（无行 → 422 未查询到更新数据，**拒绝式守卫，与删除静默跳过不同**），命中 → is_top=1、p_order=(n-k)*-1"
+					+ "（首个 -n … 末个 -1）、updated=now + 操作日志（失败忽略）。成功 data 恒 2 键：allUpdate（每 id 一项 {is_top:1,p_ord"
+					+ "er}）+ message=置顶成功。POST 触发类级 @ShopLog。",
+			operationId = "ugc.topic.settop",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "topic_id 标量或数组（正整数；按输入顺序置顶，无去重）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcTopicSetTopBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "topic-settop-body",
+															summary = "批量置顶话题",
+															value = "{\"topic_id\":[1,2]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={allUpdate,message:置顶成功}。业务失败：data.status_code=422（topic_id参数不能为空 / topic_id 参数格式错误 / 未查询到更新数据）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcTopicSetTopSuccessEnvelopeDoc.class,
+													WsugcTopicSetTopBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "批量置顶成功（allUpdate 每项 is_top=1，p_order 首个 -n … 末个 -1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"allUpdate\":[{\"is_top\":1,\"p_order\":-2}"
+					+ ",{\"is_top\":1,\"p_order\":-1}],\"message\":\"置顶成功\"}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "topic_id 缺失/空白/空集合（嵌入 422）",
+											value = "{\"data\":{\"message\":\"topic_id参数不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "topic_id 元素 ≤0/非数字类型（嵌入 422）",
+											value = "{\"data\":{\"message\":\"topic_id 参数格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "字符串元素非数字/本租户无匹配行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（清置顶已持久化，无事务）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/settop", name = "话题置顶")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setTopTopic(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
