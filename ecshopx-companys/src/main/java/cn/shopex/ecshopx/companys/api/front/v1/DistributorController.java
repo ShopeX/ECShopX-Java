@@ -132,8 +132,78 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(distributorWxappBindCheckoutService.checkDistributor(request)));
 	}
 
+	@Operation(
+			summary = "是否配送员",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；H5_COMPANY_ID 缺陷 → 4"
+					+ "01；claims 无有效 user_id → 401 请重新登录（Dingo 401001）。无入参（身份全 JWT）。与 bind/checkout 差异：**无 dian"
+					+ "wu 开关分支**；operator_type 恒 self_delivery_staff（不按 productModel 切换）；ids 空守卫仅对 self_deliver"
+					+ "y_staff 类型（msg 账号未绑定店铺）。operator 命中 → operator 键（25 列 + distributors enrich，password tru"
+					+ "thy 移除）；**GET 但含副作用**：无 wxa 绑定行 → 删旧插新（同 bind/checkout）。result=8 键关系行或 []；status=result "
+					+ "非空。",
+			operationId = "h5app.wxapp.distributor.deliverystaff.checkout")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status,result[,msg][,operator]}（schema 复用 bind/checkout）。无 422/400 业务分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysBindCheckoutSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "已绑定（result 8 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"result\":{\"id\":1,\"company_id\":1,\"app_id\":\"wx1234567890abcdef\",\"app_type\":\"wxa\",\"openid\":\"oX123\",\"unionid\":\"\",\"operator_id\":1001,\"bound_time\":1767225600}}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "无 mobile/无 operator（status=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"result\":[]}}"),
+									@ExampleObject(
+											name = "success-no-shop",
+											summary = "配送员未绑定店铺（msg 条件键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"result\":[],\"msg\":\"账号未绑定店铺\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 / company_id 缺陷 / claims 无 user_id（请重新登录）。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/deliverystaff/checkout", name = "是否配送员")
-	public ResponseEntity<ApiResult<Map<String, Object>>> checkDeliveryStaff(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> checkDeliveryStaff(@Parameter(hidden = true) HttpServletRequest request) {
 		return ResponseEntity.ok(ApiResult.ok(distributorWxappBindCheckoutService.checkDeliveryStaff(request)));
 	}
 }
