@@ -55,7 +55,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.topic.TopicCreateService;
@@ -131,7 +130,7 @@ public class TopicController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
 					+ " ApiResult {code:401,msg:未登录}；company_id 缺省 1）。**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT"
-					+ " 时 query 非空白先入、body 覆盖；否则仅 body；JSON body 非法 → 真实 400。"
+					+ " 时 query 非空白先入、body 覆盖；否则仅 body；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "topic_name 必填（null/trim 空白 → 422「话题名称不能为空」）；**本租户同名且非本行 → 422「同名话题已存在」**。topic_id 缺席/null/空白/≤0 → 新建；正整数"
 					+ " → 更新（无行 → 422「未查询到更新数据」；他租户 → 422「无权访问该话题」；非整数 → 422「topic_id 格式无效」）。新建/更新恒重置 user_id=0/p_order=0/is_top="
 					+ "0/source=2。副作用：INSERT/UPDATE topic + 操作日志（失败忽略）。"
@@ -183,17 +182,6 @@ public class TopicController {
 											summary = "话题名称不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"话题名称不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -906,7 +894,7 @@ public class TopicController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map 或 **company_id"
 					+ " 缺失/非数字/≤0 → 真实 401 标准 ApiResult {code:401,msg:未登录}**）。**无 @Activated**。@FlexibleBody(required=false)"
-					+ " Map：JSON CT 时 query 先入、body 覆盖；form 时 topic_id/topic_id[] 原始非空串去重覆盖；JSON body 非法 → 真实 400。"
+					+ " Map：JSON CT 时 query 先入、body 覆盖；form 时 topic_id/topic_id[] 原始非空串去重覆盖；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "topic_id 必填（null/空集合 → 422「topic_id参数不能为空」）；标量或数组；可解析 long 去重后**仅删除本租户拥有的行（他租户/不存在 id 静默跳过，与评论删除同模式、与笔记删除的拒绝式守卫不同）**；不可解析元素仅回显。"
 					+ "副作用（**事务**）：话题多语言行删除 + DELETE topic 批量 + 操作日志（失败忽略）。"
 					+ "成功 data 恒 2 键：topic_id 回显（集合 → token 数组；标量 → 单个 token）+ message=删除成功。POST 触发类级 @ShopLog。",
@@ -952,17 +940,6 @@ public class TopicController {
 											summary = "topic_id参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"topic_id参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

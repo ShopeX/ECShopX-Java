@@ -47,7 +47,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.badge.BadgeCreateService;
@@ -106,7 +105,7 @@ public class BadgeController {
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **Unauth"
 					+ "orizedException「未登录」；类级 Dingo 未开 unauthorized → 真实 401 标准 ApiResult {code:401,msg:未登录}**）。**无"
 					+ " @Activated**。@FlexibleBody(required=false) Map：**Content-Type 含 application/json 时 query 非空白值先入、body"
-					+ " 全键覆盖；否则仅 body**；JSON body 非法 → 真实 400。"
+					+ " 全键覆盖；否则仅 body**；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "badge_id 缺席/null/空白 → 新建；整数 → 更新（行不存在 → 422「未查询到更新数据」；他租户 → 422「无权访问该角标」；非整数 → 422「badge_id 格式无"
 					+ "效」）。badge_name 必填（422「角标名称不能为空」；本租户同名且非本行 → 422「同名角标已存在」）。badge_memo 可 null。新建/更新恒重置 p_order=0/so"
 					+ "urce=2/is_top=0/status=1（enabled 新建 1 更新保留）；operator_id/mobile/company_id 取 JWT（company_id 缺省 1）。"
@@ -159,17 +158,6 @@ public class BadgeController {
 											summary = "角标名称不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"角标名称不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -590,7 +578,7 @@ public class BadgeController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
 					+ " ApiResult {code:401,msg:未登录}，类级 Dingo 未开 unauthorized）。**无 @Activated**。@FlexibleBody(required=fals"
-					+ "e) Map：JSON CT 时 query 非空白值先入、body 全键覆盖；否则仅 body；JSON body 非法 → 真实 400。"
+					+ "e) Map：JSON CT 时 query 非空白值先入、body 全键覆盖；否则仅 body；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "badge_id 必填（null/空数组 → 422「badge_id参数不能为空」）；标量或数组；**可解析 long 的元素去重参与删除，不可解析元素仅回显不删除**；待删 id 无行/行数不匹配/他租户行 →"
 					+ " 422「无权访问该角标」；全部不可解析 → 不删除仍成功。副作用：DELETE badge 批量 + 操作日志（失败忽略）。"
 					+ "成功 data 恒 2 键：badge_id=**请求 token 原样回显数组**（Long 或 trim 字符串；标量也回显单元素数组）+ message=删除成功。POST 触发类级 @ShopLog。",
@@ -640,17 +628,6 @@ public class BadgeController {
 											summary = "badge_id参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"badge_id参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

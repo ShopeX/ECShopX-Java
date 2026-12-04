@@ -56,7 +56,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.post.PostCreateService;
 import cn.shopex.ecshopx.wsugc.service.post.PostDeleteService;
@@ -125,7 +124,7 @@ public class PostController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1，不抛 401）。"
 					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body；JS"
-					+ "ON body 非法 → 真实 400。18 键白名单。cover 必填（422「封面图不能为空」）；image_path 必填**非空数组**（逗号拼接）；images 提供时不可空（数组 JSON 序列化）；topics/b"
+					+ "ON body 非法**不报错**（required=false → null，按字段缺失 422）。18 键白名单。cover 必填（422「封面图不能为空」）；image_path 必填**非空数组**（逗号拼接）；images 提供时不可空（数组 JSON 序列化）；topics/b"
 					+ "adges/goods 逗号拼接（空 → null）；image_tag JSON 序列化。post_id 正整数=更新（无行 422「未查询到更新数据」；他租户 422「无权访问该笔记」；非整数 422「post_id"
 					+ " 格式无效」），否则新建。恒重置 source=2/user_id=0/enabled=1/status=1；**is_top=1 → 落库 0 并触发置顶上限 2 篇淘汰**（created 倒序保留最新 2）。"
 					+ "副作用：INSERT/UPDATE post + 重建 post_topic/post_badge 关联（非法 badge 段跳过）+ 置顶淘汰；无事务注解（代码原样）。operator_id 取 JWT（local"
@@ -188,17 +187,6 @@ public class PostController {
 											summary = "image_path参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"image_path参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -295,7 +283,7 @@ public class PostController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
 					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body；JS"
-					+ "ON body 非法 → 真实 400。**仅编辑 topics/badges/is_top/p_order/operator_id（title/content 等其余键被忽略，与发布端点不同）**。"
+					+ "ON body 非法**不报错**（required=false → null）。**仅编辑 topics/badges/is_top/p_order/operator_id（title/content 等其余键被忽略，与发布端点不同）**。"
 					+ "post_id 必填正整数（缺席/null/空白/≤0 → 422「post_id不能为空」；非整数 → 422「post_id 格式无效」；无行 → 422「未查询到更新数据」；他租户 → 422「无权访问该笔记」）。"
 					+ "topics/badges 有效值才更新并重建关联（逗号拼接；非法 badge 段跳过）；**p_order/is_top 恒写入（缺省 0 会重置既有值，代码原样）**；is_top=1 → 落库 0/p_orde"
 					+ "r=0 并触发置顶上限 2 篇淘汰。operator_id 取 JWT（local profile 可用 body.user_id 兜底）。无事务注解。"
@@ -354,17 +342,6 @@ public class PostController {
 											summary = "无权访问该笔记（嵌入 422）",
 											value = "{\"data\":{\"message\":\"无权访问该笔记\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -429,7 +406,7 @@ public class PostController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
 					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id"
-					+ "/post_id[] 可解析 long 去重覆盖 + badges/badges[] 原始串去重覆盖为数组；JSON body 非法 → 真实 400。"
+					+ "/post_id[] 可解析 long 去重覆盖 + badges/badges[] 原始串去重覆盖为数组；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "badges 必填非空（422「badges参数不能为空」）；post_id 必填（422「post_id参数不能为空」；元素须可解析整数否则 422「post_id 格式无效」）。"
 					+ "**双维度拒绝式租户守卫**：post 无行/行数不匹配/他租户 → 422「无权访问该笔记」；可解析 badge id 无行/他租户 → 422「无权访问该角标」。"
 					+ "副作用：逐 post 重建 post_badge（truthy 可解析元素才建关联）+ **UPDATE post.badges=全部元素逗号串（含无效段，代码原样）**/updated；无事务注解。"
@@ -476,17 +453,6 @@ public class PostController {
 											summary = "badges参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"badges参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -551,7 +517,7 @@ public class PostController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
 					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id"
-					+ "/post_id[] 可解析 long 去重覆盖；JSON body 非法 → 真实 400。"
+					+ "/post_id[] 可解析 long 去重覆盖；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "status 必填非 0 整数（缺席/null/0 → 422「status参数不能为空」；小数/Boolean/非整数串 → 422「status参数格式无效」）。post_id 必填（null/空集合 → 422"
 					+ "「post_id参数不能为空」；**元素全部须可解析整数**否则 422「post_id 格式无效」，与评论审核的字符串保留不同）。refuse_reason 可 null（落库空串）。"
 					+ "**拒绝式租户守卫**：无行/行数不匹配/他租户 → 422「无权访问该笔记」。副作用：UPDATE post.status/manual_refuse_reason/updated + **stat"
@@ -601,17 +567,6 @@ public class PostController {
 											summary = "status参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"status参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -1221,7 +1176,7 @@ public class PostController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/空 Map → **真实 401 标准"
 					+ " ApiResult {code:401,msg:未登录}**；company_id 非数字 → 0 参与守卫）。**无 @Activated、无类级 @ShopLog**。@FlexibleBody(requi"
-					+ "red=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id/post_id[] 可解析 long 去重覆盖；JSON body 非法 → 真实 400。"
+					+ "red=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 post_id/post_id[] 可解析 long 去重覆盖；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "post_id 必填（null/空白/空集合 → 422「post_id参数不能为空」）。数组：可解析元素去重须非空；**待删 id 无行/行数不匹配/他租户/companyId≤0 → 422「无权访问该笔记」（拒绝式守卫，与评论删除的静默跳过不同）**。"
 					+ "标量不可解析串 → 不删除直接成功回显。副作用：**软删除 UPDATE post.disabled=1**（非物理删除）。"
 					+ "成功 data 恒 2 键：post_id 回显（数组 → token 数组；标量 → 标量）+ message=删除成功。",
@@ -1271,17 +1226,6 @@ public class PostController {
 											summary = "post_id参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"post_id参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

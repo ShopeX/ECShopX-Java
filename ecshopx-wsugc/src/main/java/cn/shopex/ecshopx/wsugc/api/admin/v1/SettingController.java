@@ -37,7 +37,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingGetActivatedFai
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingSaveBizFailEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -90,7 +89,7 @@ public class SettingController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
 					+ " ApiResult {code:401,msg:未登录}；company_id 宽松解析缺省 0）。**无 @Activated**。@FlexibleBody(required=false) M"
-					+ "ap：JSON CT 时 query 先入（保留空串）、body 覆盖；否则仅 body；**query type=/setting= 空串显式保留**；JSON body 非法 → 真实 400。"
+					+ "ap：JSON CT 时 query 先入（保留空串）、body 覆盖；否则仅 body；**query type=/setting= 空串显式保留**；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "type null → point（文案分支 point/official/video/contentCheck）。setting 必填 JSON 对象或等价字符串（null/空白/空对象 → 422「setti"
 					+ "ng 不能为空」；非法 JSON → 422「setting 不是合法的 JSON」；其他类型 → 422「setting 须为 JSON 对象」）；键=keyname（固定可证键见获取端点），值 String 化（Map/Li"
 					+ "st JSON 序列化；null → 空串）。**contentCheck_url SSRF 守卫：非空仅允许 https://api.weixin.qq.com**（422 专属文案；尾斜杠归一化）。"
@@ -143,17 +142,6 @@ public class SettingController {
 													"{\"data\":{\"message\":\"contentCheck_url 仅允许 https://api.weixin.qq.com\",\"status_code"
 													+ "\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

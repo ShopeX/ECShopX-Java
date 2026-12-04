@@ -47,7 +47,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.comment.CommentDeleteService;
@@ -113,7 +112,7 @@ public class CommentController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；**方法内 JWT 缺失不抛 401**（operatorJwt 取空 Map），"
 					+ "company_id 缺失/非数字/≤0 → **422「无相关企业信息！」**。**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT 时 quer"
-					+ "y 非空白先入、body 覆盖；form 时 comment_id/comment_id[] 原始非空串去重覆盖；JSON body 非法 → 真实 400。"
+					+ "y 非空白先入、body 覆盖；form 时 comment_id/comment_id[] 原始非空串去重覆盖；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "status 必填非 0 整数（缺席/null/0 → 422「status参数不能为空」；小数/Boolean/非整数串 → 422「status参数格式无效」）。comment_id 必填（null/空集合"
 					+ " → 422「comment_id参数不能为空」；元素 null/Boolean/空白 → 422「comment_id 格式无效」；非整数串保留参与 IN 并回显）。refuse_reason 可 null（落库空串）。"
 					+ "副作用：UPDATE comment（company_id 限定，**不校验影响行数**）+ **status=4 逐条给本租户评论作者发站内拒绝消息**（system/refuseComment，标题「您的评论包含违规内容,他人将不可见」，失败忽"
@@ -163,17 +162,6 @@ public class CommentController {
 											summary = "无相关企业信息！（嵌入 422）",
 											value = "{\"data\":{\"message\":\"无相关企业信息！\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -610,7 +598,7 @@ public class CommentController {
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map 或 **company_id"
 					+ " 缺失/非数字/≤0 → 真实 401 标准 ApiResult {code:401,msg:未登录}**，类级 Dingo 未开 unauthorized）。**无 @Activated**。"
 					+ "@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；**form 时 comment_id/comment_id[] 原始非空串去重覆盖**"
-					+ "（多值 → 数组，单值 → 标量）；JSON body 非法 → 真实 400。"
+					+ "（多值 → 数组，单值 → 标量）；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "comment_id 必填（null/空数组 → 422「comment_id参数不能为空」）；标量或数组；可解析 long 去重后**仅删除本租户拥有的行（他租户/不存在 id 静默跳过不报错，与角标删除的拒绝式守卫不同）**；不可解"
 					+ "析元素仅回显。副作用：评论多语言行删除 + DELETE comment 批量 + 操作日志（失败忽略）。"
 					+ "成功 data 恒 2 键：comment_id=请求 token 原样回显数组 + message=删除成功。POST 触发类级 @ShopLog。",
@@ -652,17 +640,6 @@ public class CommentController {
 											summary = "comment_id参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"comment_id参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =

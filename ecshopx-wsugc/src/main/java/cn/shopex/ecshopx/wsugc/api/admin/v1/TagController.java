@@ -48,7 +48,6 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
-import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.tag.TagCreateService;
@@ -115,7 +114,7 @@ public class TagController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
 					+ " ApiResult {code:401,msg:未登录}）。**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、b"
-					+ "ody 覆盖；否则仅 body；JSON body 非法 → 真实 400。"
+					+ "ody 覆盖；否则仅 body；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "tag_name 必填（null/trim 空白 → 422「tag名称不能为空」）；**同名查重全局不限租户（代码原样）**→ 422「同名标签已存在」。恒置 user_id=0/p_order"
 					+ "=0/source=2；operator_id/mobile/company_id 取 JWT（mobile 缺省字符串0、company_id 缺省 1；local profile 可用 body.user_id 兜底操作人）。"
 					+ "副作用：INSERT tag + 操作日志（失败忽略）。成功 data=标签行 16 字段 + message=创建成功（恒 17 键，键按字母序）。POST 触发类级 @ShopLog。",
@@ -166,17 +165,6 @@ public class TagController {
 											summary = "tag名称不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"tag名称不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
@@ -275,7 +263,7 @@ public class TagController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
 					+ "**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；form 时 tag_id/tag_id[] 可解析"
-					+ " long 去重覆盖；JSON body 非法 → 真实 400。"
+					+ " long 去重覆盖；**非法 JSON body 不报错**（required=false → null，按字段缺失走 422）。"
 					+ "status 必填非 0 整数（缺席/null/0 → 422「status参数不能为空」；小数/Boolean/非整数串 → 422「status参数格式无效」）。tag_id 必填（null/空集合 → 422"
 					+ "「tag_id参数不能为空」；元素全部须可解析整数否则 422「tag_id 格式无效」）。refuse_reason 可 null（落库空串）。"
 					+ "**拒绝式租户守卫**：无行/行数不匹配/他租户 → 422「无权访问该标签」。副作用：UPDATE tag.status/manual_refuse_reason/**manual_verify_tim"
@@ -326,17 +314,6 @@ public class TagController {
 											summary = "status参数不能为空（嵌入 422）",
 											value = "{\"data\":{\"message\":\"status参数不能为空\",\"status_code\":422}}")
 								})),
-		@ApiResponse(
-				responseCode = "400",
-				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
-				content =
-						@Content(
-								mediaType = "application/json",
-								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
-								examples =
-										@ExampleObject(
-												name = "fail-parse",
-												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
 		@ApiResponse(
 				responseCode = "401",
 				description =
