@@ -102,6 +102,10 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveBodyD
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcLoginPageSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterSaveBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterSaveActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -801,10 +805,140 @@ public class PcTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "头尾部保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody 类型化 DTO（PcTemplateHeaderFooterSaveRequest，2 键：page_name/config，未知键忽略）**；"
+					+ "JSON 与表单/query 双通道等价。body 整体缺失 → 422「请求体不能为空」。page_name trim 必填（缺失/空白 → 422「未查询到更新数据」）；>"
+					+ "20 字符 → 422「page_name 长度不能超过 20」。config 任意 JSON（null/缺失 → params=null；字符串原样；对象/数组序列化；失败 "
+					+ "→ 422「config 不是合法 JSON」）。副作用（@Transactional）：theme_pc_template_content UPSERT（WHERE comp"
+					+ "any_id+name 精确匹配，ID 升序 LIMIT 1；无则 INSERT theme_pc_template_id=0、sort_by=null）；**默认语种写主表 "
+					+ "params 并同步语言分表（非空字段才同步）；非默认语种主表 params 置 null，只写分表 name/params**；INSERT/UPDATE 影响非 1 或回读"
+					+ "失败 → 422「未查询到更新数据」。成功为标准 ApiResult {code:200,msg:success,data}（保存后 selectById 原始行恒 8 键，*"
+					+ "*无语言覆盖**；非默认语种 params=null）。POST 触发类级 @ShopLog。@Activated(pctemplate.saveHeaderOrFooter)"
+					+ " 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pctemplate.saveHeaderOrFooter",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePcTemplateHeaderFooterSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-body",
+															summary = "保存 header 装修配置",
+															value =
+																	"{\"page_name\":\"header\",\"config\":{\"type\":\"W0001\",\"data\":{}}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=保存后原始行恒 8 键。参数/业务失败：data.status_code="
+						+ "422（文案清单见 ThemePcTemplateHeaderFooterSaveBizFailData）。@Activated 失败：data.status_code=500"
+						+ " + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcTemplateHeaderFooterSaveSuccessEnvelopeDoc.class,
+													ThemePcTemplateHeaderFooterSaveBizFailEnvelopeDoc.class,
+													ThemePcTemplateHeaderFooterSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "默认语种保存成功（8 键原始行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"theme_pc_template_content_id\":3001,\"comp"
+													+ "any_id\":1,\"theme_pc_template_id\":0,\"name\":\"header\",\"params\":\"{\\\"type\\\":\\"
+													+ "\"W0001\\\",\\\"data\\\":{}}\",\"created\":1764892800,\"updated\":1764979200,\"sort_by\""
+													+ ":null}}"),
+									@ExampleObject(
+											name = "fail-page-name",
+											summary = "page_name 超长（嵌入 422）",
+											value =
+"{\"data\":{\"message\":\"page_name 长度不能超过 20\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.saveHeaderOrFooter】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON / 字段类型不匹配（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.saveHeaderOrFooter")
 	@PostMapping(value = "/saveHeaderOrFooter", name = "头尾部保存")
 	public ApiResult<Map<String, Object>> saveHeaderOrFooter(
-			HttpServletRequest request, @FlexibleBody PcTemplateHeaderFooterSaveRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PcTemplateHeaderFooterSaveRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
