@@ -48,6 +48,11 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatParamMissingFailEnvelopeD
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsCreateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -750,13 +755,138 @@ public class MaterialController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "创建图文",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号；均空 → 422「当前账号未绑定公众号，"
+					+ "请先绑定公众号」。**@FlexibleBody(required=false) JsonNode，根对象含 body 键**：根 null → 422「请填写图文参数」；**"
+					+ "根非对象 → 422「当前账号未绑定公众号，请先绑定公众号」（复用文案，代码原样）**。body 须非空数组（缺失/null/空串/「0」/0/false/空数组/非数组 → "
+					+ "422「请填写图文参数」）；元素须对象；**最多 8 篇**（≥9 → 422「最多添加8个图文」）。文章 7 键：title/author/content/thumb_med"
+					+ "ia_id 必填非空白（否则 422「请填写完整的图文消息」）；digest/content_source_url 空白 → 空串；show_cover_pic 归一化 0/1"
+					+ "。副作用：微信 add_news 写调用；响应空/非法 JSON/media_id 缺失空白 → 422「微信接口调用失败」；errcode!=0 → 422 {微信errms"
+					+ "g}。成功为标准 ApiResult {code:200,msg:success,data:{media_id}}（恒 1 键，trim）。POST 触发类级 @ShopLog"
+					+ "；produces=application/json。@Activated(wechat.material.news.add) 失败 → HTTP 200 + data.sta"
+					+ "tus_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.material.news.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "根对象 {body:[文章]}；1..8 篇",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatNewsCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "news-body",
+															summary = "单篇图文",
+															value =
+															"{\"body\":[{\"title\":\"示例图文标题\",\"author\":\"示例作者\",\"content\":\"<p>示例正文</p>\",\"thumb"
+															+ "_media_id\":\"THUMB_MEDIA_ID_DEMO\",\"digest\":\"示例摘要\",\"content_source_url\":\"https:/"
+															+ "/example.com/article\",\"show_cover_pic\":1}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={media_id}。参数/业务失败：data.status_code=4"
+						+ "22（文案清单见 WechatNewsCreateBizFailData）。@Activated 失败：data.status_code=500 + code（400500/4"
+						+ "00002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatNewsCreateSuccessEnvelopeDoc.class,
+													WechatNewsCreateBizFailEnvelopeDoc.class,
+													WechatNewsCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（media_id）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"media_id\":\"NEWS_MEDIA_ID_DEMO\"}}"),
+									@ExampleObject(
+											name = "fail-incomplete",
+											summary = "必填缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写完整的图文消息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.material.news.add】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readTree 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.material.news.add")
 	@PostMapping(
 			value = "/news",
 			name = "创建图文",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> createNews(
-			HttpServletRequest request, @FlexibleBody(required = false) JsonNode root) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) JsonNode root) {
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		if (!StringUtils.hasText(authorizerAppid)) {
 			throw new ResourceException("当前账号未绑定公众号，请先绑定公众号");
