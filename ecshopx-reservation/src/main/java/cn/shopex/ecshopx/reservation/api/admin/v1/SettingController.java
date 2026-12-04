@@ -55,6 +55,11 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailWrapped
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingGetForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingSaveBodyDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingSaveForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationSettingSaveSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -104,10 +109,136 @@ public class SettingController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "保存预约的详细配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（reservation.setting.save）+ 公司激活校验。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：reservationMode/condition/interval/maxLimitDay(≥1)/sms_delay(≥1，**下划线键**)/"
+							+ "minLimitHour(≥30，实为分钟)/resourceName/cancelMinute 必填（批「，」连接末尾带「，」）；cancelMinute 严格整数；"
+							+ "**minLimitHour < cancelMinute** 否则 422；limitType 可选（not_open/limit_days/limit_nums；limit_days/nums 时 limit 必填数字；"
+							+ "not_open 清空限制 a:0:{}；缺省不改限制列）。**upsert**：company 查无 INSERT 否则 updateById。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status}}**，status 为服务层 5 键 Map"
+							+ "（id/company_id/time_interval/resource_name/max_limit_day）。副作用：写 reservation_setting（限制 PHP 序列化）+ 操作员日志（失败忽略）。"
+							+ "@Activated(reservation.setting.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "reservation.setting.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ReservationSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "setting-save-body",
+															summary = "资源位模式 30 分钟间隔、限 3 天",
+													value =
+													"{\"reservationMode\":1,\"condition\":1,\"interval\":30,\"maxLimitDay\":7,\"sms_delay\":2"
+															+ ",\"minLimitHour\":60,\"resourceName\":\"包厢\",\"cancelMinute\":120,\"limitType\":\"limit_"
+															+ "days\",\"limit\":3}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（5 键结果 Map）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 ReservationSettingSaveBizFailData）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationSettingSaveSuccessEnvelopeDoc.class,
+													ReservationSettingSaveBizFailEnvelopeDoc.class,
+													ReservationSettingSaveForbiddenDingoEnvelopeDoc.class,
+													ReservationSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=5 键 Map）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"id\":1,\"company_id\":1,\"time"
+															+ "_interval\":30,\"resource_name\":\"包厢\",\"max_limit_day\":7}}}"),
+									@ExampleObject(
+											name = "fail-cross",
+											summary = "minLimitHour ≥ cancelMinute（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"取消预约提前分钟数必须大于最小可预约周期值\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "limit 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"预约限制数据必须为整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限失败（嵌入 403）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.setting.save】\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.setting.save】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "reservation.setting.save")
 	@PostMapping(value = "/reservation/setting", name = "保存预约的详细配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setSetting(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
