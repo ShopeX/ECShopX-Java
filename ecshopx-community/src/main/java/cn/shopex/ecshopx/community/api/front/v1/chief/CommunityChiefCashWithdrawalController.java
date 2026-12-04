@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalLis
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplyMoney400EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalAccountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalAccountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
@@ -312,8 +314,85 @@ public class CommunityChiefCashWithdrawalController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "提现账户",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。无入参。守卫：chiefId≤0/团长行无/他租户 → 422 团长信息获取失败。data 恒 4 键（alipay_"
+					+ "name/alipay_account/bank_name/bankcard_no，**DB 原值明文**，可 null）。只读无副作用。",
+			operationId = "h5app.wxapp.community.chief.cash_withdrawal.account.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=账户 4 键（明文）。失败：data.status_code=422（团长信息获取失败）或 403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityWithdrawalAccountSuccessEnvelopeDoc.class,
+													CommunityWithdrawalAccountBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已设置账户（4 键明文）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"alipay_name\":\"张三\",\"alipay_account\":\"zhangsan@example.com\",\"bank_name\":\"工商银行\",\"bankcard_no\":\"6222020200112233445\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置（4 键全 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"alipay_name\":null,\"alipay_account\":null,\"bank_name\":null,\"bankcard_no\":null}}"),
+									@ExampleObject(
+											name = "fail-chief",
+											summary = "团长行缺失/他租户（嵌入 422）",
+											value = "{\"data\":{\"message\":\"团长信息获取失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/cash_withdrawal/account", name = "提现账户")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalAccount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalAccount(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
