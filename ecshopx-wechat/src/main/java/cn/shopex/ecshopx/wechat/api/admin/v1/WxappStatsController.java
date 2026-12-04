@@ -38,6 +38,12 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsRetainBizFailEnve
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsRetainWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsRetainUnboundFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsRetainActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateWxFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsSummaryByDateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
@@ -104,9 +110,145 @@ public class WxappStatsController {
 			unauthorized = true,
 			notFound = true)
 	@Activated(routeAlias = "wechat.wxa.stats.summarytrend")
+	@Operation(
+			summary = "某天概况趋势",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；方法级 DINGO/DINGO_422）。**@Flexible"
+					+ "Body(required=false) Map**：query 归并后 body.putAll 全键覆盖（含 null）；JSON body 非法 → 真实 400「请求体格"
+					+ "式错误」。wxaAppId falsy → 422「wxappid 必填」；date falsy → 昨日 yyyyMMdd（系统时区）；数字须整数（小数 → 422「date"
+					+ " 须为 yyyyMMdd 整数日期」）；须 8 位数字（否则 422「date 须为 8 位 yyyyMMdd」）且真实日历日（否则 422「date 非法或不存在该日历日」）"
+					+ "。token 未绑定/解绑（400001）→ **重映射嵌入 500**；无本公司绑定校验。data：当日行=微信 dailyvisittrend list[0] 被 dail"
+					+ "ysummarytrend list[0] 覆盖合并（无数据用固定占位 7+4 键值 0）+ **18 环比键**（session_cnt/visit_pv/visit_uv/"
+					+ "visit_uv_new/share_pv/share_uv × dayRate 前1天/weekRate 前7天/monthRate 前1自然月；(当日-基期)*100/基期"
+					+ " HALF_UP 2 位；**基期 0 → 空串**）。指标宽松数字化失败 → 422「指标字段无法解析为数字: {key}」。微信 WxError：40001/40014/4"
+					+ "1001/42001 → 真实 401；-1 → 嵌入 500；其他 → errmsg+errcode 原值。只读微信查询（8 次 datacube）。POST 触发类级 @S"
+					+ "hopLog；produces=application/json。@Activated(wechat.wxa.stats.summarytrend，与 /summarytren"
+					+ "d 共用) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.stats.summarybydate",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query 归并后 body 全键覆盖（含 null）；wxaAppId 必填，date 缺省昨日",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaStatsSummaryByDateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "summarybydate-body",
+															summary = "查询指定日概况",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\",\"date\":\"20261203\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=当日指标行（占位 10 键或微信透传）+18 环比键（基期 0 → 空串）。"
+						+ "参数/配置失败：data.status_code=422（wxappid 必填 / date 三类格式错误 / 指标无法解析 / 组件・ticket・直连密钥 / 微信接口请求"
+						+ "失败）。微信 datacube 业务失败：data.status_code=500（errcode -1）或 errcode 原值。token 未绑定/解绑：data.stat"
+						+ "us_code=500（400001 重映射，无 code 键）。@Activated 失败：data.status_code=500 + code（400500/400002"
+						+ "/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaStatsSummaryByDateSuccessEnvelopeDoc.class,
+													WechatWxaStatsSummaryByDateBizFailEnvelopeDoc.class,
+													WechatWxaStatsSummaryByDateWxFailEnvelopeDoc.class,
+													WechatWxaStatsSummaryByDateUnboundFailEnvelopeDoc.class,
+													WechatWxaStatsSummaryByDateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "当日行 9 键 + 18 环比键（空串=基期 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"ref_date\":\"20261203\",\"session_cnt\":88"
+													+ ",\"visit_pv\":150,\"visit_uv\":60,\"visit_uv_new\":12,\"stay_time_session\":45.2,\"visit"
+													+ "_depth\":2.5,\"visit_total\":1200,\"share_pv\":9,\"share_uv\":5,\"session_cnt_dayRate\":"
+													+ "10.0,\"session_cnt_weekRate\":-5.26,\"session_cnt_monthRate\":\"\",\"visit_pv_dayRate\":"
+													+ "20.0,\"visit_pv_weekRate\":0.0,\"visit_pv_monthRate\":8.7,\"visit_uv_dayRate\":9.09,\"vi"
+													+ "sit_uv_weekRate\":-1.64,\"visit_uv_monthRate\":15.38,\"visit_uv_new_dayRate\":50.0,\"vis"
+													+ "it_uv_new_weekRate\":-25.0,\"visit_uv_new_monthRate\":\"\",\"share_pv_dayRate\":12.5,\"s"
+													+ "hare_pv_weekRate\":\"\",\"share_pv_monthRate\":28.57,\"share_uv_dayRate\":25.0,\"share_u"
+													+ "v_weekRate\":\"\",\"share_uv_monthRate\":66.67}}"),
+									@ExampleObject(
+											name = "fail-date",
+											summary = "date 非 8 位（嵌入 422）",
+											value = "{\"data\":{\"message\":\"date 须为 8 位 yyyyMMdd\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-busy",
+											summary = "微信 errcode -1（嵌入 500）",
+											value = "{\"data\":{\"message\":\"微信系统繁忙, 请稍后重试\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "token 未绑定/解绑（400001 重映射为嵌入 500，无 code）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.stats.summarytrend】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 datacube WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/summarybydate", name = "某天概况趋势", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getSummaryByDate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
