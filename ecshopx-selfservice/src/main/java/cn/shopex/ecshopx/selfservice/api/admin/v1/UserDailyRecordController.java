@@ -58,6 +58,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalDateLis
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -148,9 +151,113 @@ public class UserDailyRecordController {
 		return result;
 	}
 
+	@Operation(
+			summary = "获取体测表单配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "无业务入参；只读，无写副作用。数据源 **Redis 键 settingPhysical:{company_id}**（由 POST 同路径「配置体测表单」写入，仅 temp_"
+					+ "id/status 两键）；键缺失/空白/非法 JSON/非对象 → 默认 {status:0,temp_id:0}；缓存对象整体透传（status/temp_id 缺失补 0"
+					+ "）。**temp_name 条件键**：temp_id 有效正整数且当前公司模板存在 → 模板名（请求语言多语言覆盖）；非法字符串/非数字类型/模板缺失 → 空串；temp_i"
+					+ "d 为 0/\"0\"/空串/false → 缺失。成功为标准 ApiResult {code:200,msg:success,data}。@Activated(selfhel"
+					+ "p.setting.physical.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/4"
+					+ "2014）。",
+			operationId = "selfhelp.setting.physical.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status,temp_id}（+条件键 temp_name）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfservicePhysicalSettingGetSuccessEnvelopeDoc.class,
+													SelfservicePhysicalSettingGetBizFailEnvelopeDoc.class,
+													SelfservicePhysicalSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已启用并绑定模板（含 temp_name）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"temp_id\":1,\"status\":1,\"temp_name\":\"通"
+													+ "用体测表\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（Redis 键缺失，默认值）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0,\"temp_id\":0}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.setting.physical.get】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 连接异常未捕获走此形态（多语言覆盖读失败静默）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.setting.physical.get")
 	@GetMapping(value = "/selfhelp/setting/physical", name = "获取体测表单配置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSettingPhysical(HttpServletRequest httpRequest) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSettingPhysical(
+			@Parameter(hidden = true) HttpServletRequest httpRequest) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
