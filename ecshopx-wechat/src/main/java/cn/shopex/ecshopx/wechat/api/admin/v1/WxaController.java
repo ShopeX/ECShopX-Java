@@ -58,6 +58,7 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindSetActivated
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaConfigDetailPlainFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -1529,9 +1530,66 @@ public class WxaController {
 		throw new BadRequestException("自动发布参数错误", 422);
 	}
 
+	@Operation(
+			summary = "获取上架配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**桩端点**：方法体仅返回 HTTP 200 空响应体（Re"
+					+ "sponseEntity<Void>），不读取 JWT、不读取路径 wxaAppId、无任何业务逻辑/副作用。**本方法与类级均无 @DingoResponse** → @Ac"
+					+ "tivated 失败时 GlobalExceptionHandler 走非 Dingo 分支：**真实 HTTP 500 标准 ApiResult {code:500,msg:"
+					+ "异常文案}**（非嵌入 200）。@Activated(routeAlias=\"wechat.wxa.config.detail\")；类级 @ShopLog。",
+			operationId = "wechat.wxa.config.detail",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.PATH, required = true,
+						description = "小程序 appid（**桩端点不读取**，任意值均 200 空体）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 **空响应体**（桩端点，无 JSON）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"真实 HTTP 500：@Activated(wechat.wxa.config.detail) 失败（无 Dingo 注解 → 非 Dingo 分支）→ {code:500,msg:异常文案}；其他未处理异常固定「服务器内部错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatWxaConfigDetailPlainFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-activated",
+												value = "{\"code\":500,\"msg\":\"未激活\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.config.detail")
 	@GetMapping(value = "/wxa/config/{wxaAppId}", name = "获取上架配置")
-	public ResponseEntity<Void> getConfigDetail(@PathVariable("wxaAppId") String wxaAppId) {
+	public ResponseEntity<Void> getConfigDetail(@Parameter(hidden = true) @PathVariable("wxaAppId") String wxaAppId) {
 		return ResponseEntity.ok().build();
 	}
 
