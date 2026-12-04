@@ -33,6 +33,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageSalespersonSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageSalespersonBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
@@ -724,9 +726,93 @@ public class CustomizePageController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "导购货架首页",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；类级 DINGO/DINGO_422，**无方法级 @DingoResponse、无 @A"
+					+ "ctivated**）。query template_name：业务必填（trim 后缺失/空白 → **BadRequest(msg,422)「模版名称不能为空」**）。查询"
+					+ " company_id+page_type=salesperson+template_name LIMIT 1：命中 → data={id}。**未命中 → GET 自动创建默"
+					+ "认页**（page_name/page_description=导购货架首页、page_share_title/desc=导购货架、is_open=1、regionauth_i"
+					+ "d=0）→ data={新 id}；请求语言（CountryCodeLocaleFilter/LocaleContextHolder，缺省 default-lang）非 zh-"
+					+ "CN 时写 4 键初始语言行（page_name/page_description/page_share_title/page_share_desc）；此时 company_i"
+					+ "d <1 或 >int max → 422「商户标识超出有效范围」；新 id 超 int max → 422「数据标识超出有效范围」。成功为标准 ApiResult {code"
+					+ ":200,msg:success,data:{id}}（恒 1 键）。GET 不触发类级 @ShopLog；produces=application/json。",
+			operationId = "wechat.wxa.salesperson.customizepage",
+			parameters = {
+				@Parameter(name = "template_name", in = ParameterIn.QUERY, required = true,
+						description = "小程序模板 key（Spring 可缺省但业务必填：trim 后空白 → 422「模版名称不能为空」）",
+						example = "yykweishop", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={id}（既有行或自动创建的新页 id）。参数/业务失败：data.sta"
+						+ "tus_code=422（登录上下文无效 / 模版名称不能为空 / 商户标识・数据标识超出有效范围）。无 @Activated 失败形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageSalespersonSuccessEnvelopeDoc.class,
+													WechatCustomizePageSalespersonBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中或自动创建（返回页面 id）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":301}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "模版名称不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模版名称不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言写异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/salesperson/customizepage", name = "导购货架首页", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSalespersonCustomizePage(HttpServletRequest request,
-			@RequestParam(value = "template_name", required = false) String templateName) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSalespersonCustomizePage(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "template_name", required = false) String templateName) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		String requestLang = RequestLangTag.current(langueProperties);
 		return ResponseEntity.ok(ApiResult.ok(
