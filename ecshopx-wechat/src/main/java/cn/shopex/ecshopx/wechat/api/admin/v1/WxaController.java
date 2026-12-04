@@ -55,6 +55,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindSetBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindSetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -731,12 +734,117 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "上传小程序码base64",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。appid 链：query wxaAppId 非空白 → 用之；否则"
+					+ " JWT authorizer_appid；均空 → 422「需显式 wxaAppId 或 JWT authorizer_appid」。须本公司 bind+未删除（否则嵌入 4"
+					+ "00+400001「小程序未绑定，请重新绑定」）。query page：trim 空白 → 缺省 pages/index。**其余全部 query 参数进 scene**：原始"
+					+ " queryString 逐段 URL 解码（非法编码 → 422「查询参数编码无效」；首个同名保留；剔除 regionauth_id/wxaAppId/page/collec"
+					+ "tion_id；空/「undefined」/「0」值剔除；distributor_id 改名 did）；空集 → scene=「1」。副作用：微信 getwxacodeunli"
+					+ "mit（env_version=release，auto_color=true）；41030 → 422「小程序页面尚未发布或未通过审核」；其他 WxError → 422 {"
+					+ "errmsg}；响应空 →「获取小程序码失败：响应为空」。成功为标准 ApiResult {code:200,msg:success,data:{base64Image}}（d"
+					+ "ata:image/jpg;base64, 前缀）。类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.co"
+					+ "deunlimit) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.codeunlimit.qrcode",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.QUERY,
+						description = "小程序 appid（非空白优先于 JWT authorizer_appid；均空 → 422；须本公司已绑定）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "小程序页面路径（trim；缺省 pages/index；未发布 → 422「小程序页面尚未发布或未通过审核」）",
+						example = "pages/index", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（可选；非空非「0」时进 scene 并改名 did）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={base64Image}。参数/业务失败：data.status_cod"
+						+ "e=422（文案清单见 WechatWxaCodeunlimitBizFailData）；未绑定：400 + code=400001。@Activated 失败：data.st"
+						+ "atus_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaCodeunlimitSuccessEnvelopeDoc.class,
+													WechatWxaCodeunlimitBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaCodeunlimitActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "小程序码 Base64",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"base64Image\":\"data:image/jpg;base64,/9j/"
+													+ "4AAQSkZJRg==\"}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "页面未发布（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定（嵌入 400 + code 400001）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.codeunlimit】\",\"status_code\":500,\"code\":"
+													+ "400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.codeunlimit")
 	@GetMapping(
 			value = "/wxa/codeunlimit",
 			name = "上传小程序码base64",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> uploadWxaCodeUnlimit(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> uploadWxaCodeUnlimit(@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
