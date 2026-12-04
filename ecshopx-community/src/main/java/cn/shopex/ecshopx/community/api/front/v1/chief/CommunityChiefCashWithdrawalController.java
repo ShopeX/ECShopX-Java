@@ -27,6 +27,9 @@ import cn.shopex.ecshopx.community.service.CommunityChiefCashWithdrawalFrontQuer
 import cn.shopex.ecshopx.community.service.CommunityChiefService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalListParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalApplyMoney400EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
@@ -77,11 +80,112 @@ public class CommunityChiefCashWithdrawalController {
 		this.communityChiefCashWithdrawalApplyService = communityChiefCashWithdrawalApplyService;
 	}
 
+	@Operation(
+			summary = "团长提现申请",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401。**团长解析拒绝为 ResourceException → 嵌入 422 只有团长才能操作**（resolveChiefIdForCashWithdrawalAp"
+					+ "ply，与列表端点 Forbidden 403 不同）。query money：**BigDecimal FLOOR 取整分**（空白 → 0 → 422 最少1元；非数字/超"
+					+ " long → 嵌入 400 提现金额格式错误；超 int → 同 400）；pay_type 缺省 wechat（trim 小写；wechat/alipay/bankcard"
+					+ "，其他值不校验预设）。守卫（422）：无绑定店铺 → 当前团长没有配置店铺；<100 分 → 佣金提现最少为1元；wechat >80000 分 → 佣金单次最多提现800元；"
+					+ "锁行无 → 不是团长，不可以申请；alipay 未设账号/姓名 → 请先设置提现支付宝账号信息；bankcard 未设银行/卡号 → 请先设置提现银行卡信息；可提现佣金不足 →"
+					+ " 申请提现金额额度超出限制。副作用（事务 READ_COMMITTED + 团长行 FOR UPDATE 锁防并发透支）：INSERT 提现单 status=apply（mob"
+					+ "ile 加密；wechat pay_account=claims.open_id；alipay 预设账号姓名；bankcard 预设卡号银行，account_name=clai"
+					+ "ms.username；wxa_appid=claims.wxapp_appid 兜底 wxa_appid）。成功 data=新提现单恒 16 键（同列表行）。",
+			operationId = "h5app.wxapp.community.chief.cash_withdrawal.apply",
+			parameters = {
+				@Parameter(name = "money", in = ParameterIn.QUERY, required = true,
+						description = "提现金额（**按分处理**：BigDecimal setScale(0,FLOOR) 取整；≥100 分即 1 元；wechat ≤80000 分即 800 元）", example = "100", schema = @Schema(type = "string")),
+				@Parameter(name = "pay_type", in = ParameterIn.QUERY,
+						description = "支付方式（缺省 wechat；trim 小写；wechat/alipay/bankcard）", example = "wechat", schema = @Schema(type = "string", defaultValue = "wechat"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=新提现单恒 16 键（status=apply）。失败：data.status_code=422（九种文案）或 400（提现金额格式错误，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityWithdrawalApplySuccessEnvelopeDoc.class,
+													CommunityWithdrawalApplyBizFailEnvelopeDoc.class,
+													CommunityWithdrawalApplyMoney400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "微信提现成功（16 键；pay_account=open_id）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"distributor_id\""
+					+ ":0,\"chief_id\":10,\"pay_account\":\"oX1234567890\",\"account_name\":\"用户A\",\"bank_name"
+					+ "\":null,\"mobile\":\"13800138000\",\"money\":100,\"status\":\"apply\",\"remarks\":null,"
+					+ "\"pay_type\":\"wechat\",\"wxa_appid\":\"wx1234567890abcdef\",\"created\":1767225600,\"up"
+					+ "dated\":1767225600,\"created_date\":\"2026-01-01 00:00:00\"}}"),
+									@ExampleObject(
+											name = "fail-min",
+											summary = "低于 1 元（嵌入 422）",
+											value = "{\"data\":{\"message\":\"佣金提现最少为1元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max",
+											summary = "wechat 超 800 元（嵌入 422）",
+											value = "{\"data\":{\"message\":\"佣金单次最多提现800元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-balance",
+											summary = "佣金不足（嵌入 422）",
+											value = "{\"data\":{\"message\":\"申请提现金额额度超出限制\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-money-format",
+											summary = "金额非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"提现金额格式错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（**嵌入 422**，与列表端点 403 不同）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常事务回滚后走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/cash_withdrawal", name = "团长提现申请")
 	public ResponseEntity<ApiResult<Map<String, Object>>> applyCashWithdrawal(
-			HttpServletRequest request,
-			@RequestParam(name = "money", required = false) String moneyParam,
-			@RequestParam(name = "pay_type", required = false) String payTypeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "money", required = false) String moneyParam,
+			@Parameter(hidden = true) @RequestParam(name = "pay_type", required = false) String payTypeParam) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
