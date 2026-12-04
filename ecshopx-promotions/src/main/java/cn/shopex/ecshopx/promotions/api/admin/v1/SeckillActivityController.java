@@ -50,6 +50,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillItemListBi
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillItemListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillSearchItemsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillSearchItemsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillSearchItemsSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -995,9 +998,164 @@ public class SeckillActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "搜索商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。"
+							+ "入参（getParameter 直读）：**page/pageSize 必填**（缺失/非整数/page＜1 → 422「获取商品列表出错.」硬编码）；"
+							+ "**activity_start_time/activity_end_time/activity_release_time 必填**（弹性秒/毫秒/yyyy-MM-dd 系统时区/datetime 固定 Asia/Shanghai；"
+							+ "release≤start<end 否则 422）；seckill_type（缺省 normal）、distributor_id（CSV → guard shop_ids）、"
+							+ "marketing_type+activity_id（**同传 → 按满减等 marketing guard 排除自身；否则秒杀 guard 排除自身**）；"
+							+ "商品筛选透传 GoodsItemsListParamBuilder（item_name/keywords/item_bn/goods_bn/barcode/type/item_type/nospec/approve_status/audit_status/"
+							+ "brand_id/special_type/store_gt・lt/price_gt・lt/store_status/is_gift/is_market/is_taobao/is_medicine/is_prescription/is_warning/"
+							+ "rebate/rebate_type/supplier_id/supplier_name/item_source/item_holder/operate_source/from_page/pathSource/templates_id/"
+							+ "consume_type/distributor_approve_status/created_time_start・end/is_sku 等；语义同商品列表端点）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：{list:{validItems,invalidItems}}"
+							+ "（**逐 SKU 跨活动 guard 冲突行归 invalidItems**，行复用 GoodsItemsListRow）；端口早退 → {list:[],total_count:0}。"
+							+ "副作用：无（只读 + 逐行 guard 查询）；GET 不触发 @ShopLog。"
+							+ "@Activated(**Promotions.seckill.search.item.list** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.seckill.search.item.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data {list:{validItems,invalidItems}} 或早退 {list:[],total_count:0}。"
+								+ "参数失败：data.status_code=422（获取商品列表出错. / 时间文案族）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSeckillSearchItemsSuccessEnvelopeDoc.class,
+													PromotionsSeckillSearchItemsBizFailEnvelopeDoc.class,
+													PromotionsSeckillSearchItemsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "选品分组（行仅示意部分键，全量见 GoodsItemsListRow）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":{\"validItems\":[{\"item_id\":101,\"goods_id\":11,"
+															+ "\"item_name\":\"口罩\",\"price\":10000,\"approve_status\":\"onsale\"}],"
+															+ "\"invalidItems\":[{\"item_id\":102,\"goods_id\":12,\"item_name\":\"冲突商品\"}]}}}"),
+									@ExampleObject(
+											name = "success-early-empty",
+											summary = "端口早退（list []、total_count 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-paging",
+											summary = "page/pageSize 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-time",
+											summary = "时间缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动时间必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.seckill.search.item.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@Parameter(in = ParameterIn.QUERY, name = "page", required = true,
+			description = "页码（**必填 ≥1 整数**；缺失/非整数/＜1 → 嵌入 422「获取商品列表出错.」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "pageSize", required = true,
+			description = "每页条数（**必填整数**；缺失/非整数 → 同 422）",
+			schema = @Schema(type = "string"), example = "20")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_start_time", required = true,
+			description = "活动开始时间（**必填**；弹性秒/毫秒/yyyy-MM-dd/datetime；start≥end → 422「开始时间须早于结束时间」）",
+			schema = @Schema(type = "string"), example = "2026-12-10 10:00:00")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_end_time", required = true,
+			description = "活动结束时间（**必填**，格式同 start）",
+			schema = @Schema(type = "string"), example = "2026-12-10 12:00:00")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_release_time", required = true,
+			description = "活动发布时间（**必填**；release>start → 422「发布时间不能晚于开始时间」）",
+			schema = @Schema(type = "string"), example = "2026-12-10 09:00:00")
+	@Parameter(in = ParameterIn.QUERY, name = "seckill_type",
+			description = "秒杀类型（缺省 normal；guard 用）",
+			schema = @Schema(type = "string", defaultValue = "normal"), example = "normal")
+	@Parameter(in = ParameterIn.QUERY, name = "distributor_id",
+			description = "店铺 ID CSV（guard shop_ids 取正整数；亦透传商品列表 distributor 分支）",
+			schema = @Schema(type = "string"), example = "5")
+	@Parameter(in = ParameterIn.QUERY, name = "marketing_type",
+			description = "满减等 marketing 类型（**与 activity_id 同传 → 走 marketing guard 排除自身**；否则秒杀 guard）",
+			schema = @Schema(type = "string"), example = "full_minus")
+	@Parameter(in = ParameterIn.QUERY, name = "activity_id",
+			description = "编辑中的活动 ID（>0 时 guard 排除自身：marketing_id 或 exclude_seckill_id）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(in = ParameterIn.QUERY, name = "keywords",
+			description = "商品关键词（透传商品列表筛选：名称/货号模糊）",
+			schema = @Schema(type = "string"), example = "口罩")
+	@Parameter(in = ParameterIn.QUERY, name = "item_name",
+			description = "商品名模糊（透传商品列表筛选）",
+			schema = @Schema(type = "string"), example = "口罩")
+	@Parameter(in = ParameterIn.QUERY, name = "is_sku",
+			description = "SKU 维度（\"true\"（忽略大小写）→ SKU 行；否则 default 商品行）",
+			schema = @Schema(type = "string"), example = "true")
+	@Parameter(in = ParameterIn.QUERY, name = "operate_source",
+			description = "来源（缺省 platform；supplier → 供应商分支）",
+			schema = @Schema(type = "string"), example = "platform")
 	@Activated(routeAlias = "Promotions.seckill.search.item.list")
 	@GetMapping(value = "/search/items", name = "搜索商品")
-	public ResponseEntity<ApiResult<Map<String, Object>>> searchItems(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> searchItems(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
 		Locale locale = Optional.ofNullable(LocaleContextHolder.getLocale()).orElse(Locale.SIMPLIFIED_CHINESE);
