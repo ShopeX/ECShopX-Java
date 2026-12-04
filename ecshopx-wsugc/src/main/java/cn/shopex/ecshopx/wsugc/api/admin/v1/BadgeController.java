@@ -23,6 +23,22 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.badge.BadgeCreateService;
@@ -48,6 +64,7 @@ import org.springframework.web.bind.annotation.RestController;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-UGC角标", description = "UGC 角标管理（ugc badge）")
 @RestController("wsugcAdminV1Badge")
 @RequestMapping("/api/v1/ugc/badge")
 public class BadgeController {
@@ -74,9 +91,130 @@ public class BadgeController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "新建角标",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **Unauth"
+					+ "orizedException「未登录」；类级 Dingo 未开 unauthorized → 真实 401 标准 ApiResult {code:401,msg:未登录}**）。**无"
+					+ " @Activated**。@FlexibleBody(required=false) Map：**Content-Type 含 application/json 时 query 非空白值先入、body"
+					+ " 全键覆盖；否则仅 body**；JSON body 非法 → 真实 400。"
+					+ "badge_id 缺席/null/空白 → 新建；整数 → 更新（行不存在 → 422「未查询到更新数据」；他租户 → 422「无权访问该角标」；非整数 → 422「badge_id 格式无"
+					+ "效」）。badge_name 必填（422「角标名称不能为空」；本租户同名且非本行 → 422「同名角标已存在」）。badge_memo 可 null。新建/更新恒重置 p_order=0/so"
+					+ "urce=2/is_top=0/status=1（enabled 新建 1 更新保留）；operator_id/mobile/company_id 取 JWT（company_id 缺省 1）。"
+					+ "副作用：INSERT/UPDATE badge + 操作日志（失败忽略）。成功 data 恒 19 键（行 18 字段 + message=创建角标成功/更新角标成功）。POST 触发类级 @Sh"
+					+ "opLog。",
+			operationId = "ugc.badge.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "badge_name 必填；badge_id 有值走更新；JSON CT 时 query 先入 body 覆盖",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcBadgeCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "badge-create-body",
+															summary = "新建角标",
+															value = "{\"badge_name\":\"新品\",\"badge_memo\":\"新品上架角标\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=角标行 19 键（含 message）。业务失败：data.status_code=422（badge_id 格式无效 / 角标名称不能为空 / 同名角标已存在 / 未查询到更新数据 / 无权访问该角标）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcBadgeCreateSuccessEnvelopeDoc.class,
+													WsugcBadgeCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（19 键；message=创建角标成功）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"badge_id\":1,\"badge_name\":\"新品\",\"badge"
+													+ "_memo\":\"新品上架角标\",\"created\":1767225600,\"p_order\":0,\"is_top\":0,\"user_id\":0,\"com"
+													+ "pany_id\":1,\"enabled\":1,\"status\":1,\"operator_id\":1001,\"source\":2,\"updated\":176"
+													+ "7225600,\"ai_verify_time\":null,\"manual_verify_time\":null,\"manual_refuse_reason\":nul"
+													+ "l,\"ai_refuse_reason\":null,\"mobile\":\"\",\"message\":\"创建角标成功\"}}"),
+									@ExampleObject(
+											name = "fail-dup",
+											summary = "同名角标已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"同名角标已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "角标名称不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"角标名称不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map（类级 Dingo 未开 unauthorized）→ 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（操作日志异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/create", name = "新建角标")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createBadge(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
