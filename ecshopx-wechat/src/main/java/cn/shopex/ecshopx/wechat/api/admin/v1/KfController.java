@@ -42,6 +42,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfCreateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfCreateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -103,12 +107,124 @@ public class KfController {
 		this.wechatOfficialAccountKfDeleteService = wechatOfficialAccountKfDeleteService;
 	}
 
+	@Operation(
+			summary = "添加客服",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号。**multipart/form-dat"
+					+ "a**：avatar 文件 part（@RequestParam MultipartFile）+ @FlexibleBody Map（query/表单与 body 恒合并）。w"
+					+ "x_name/nick trim（**均无必填校验**，null → 空串）；kf_account=wx_name@公众号alias。avatar 非空但 size≤0/临时文"
+					+ "件读写失败 → 422「上传头像失败」（临时文件用后即删）。绑定校验：appid 空白 → 嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」；wechat_auth "
+					+ "无行 → 嵌入 400+code 400001「当前公众号或小程序未绑定或已解绑，请重新授权」；alias 空白 → 422「当前公众号未设置微信号，请先设置微信号」。副作用链"
+					+ "：微信 kfaccount/add（**errcode!=0 → 跳过邀请与头像仍返回成功**；WxErrorException → 真实 500）→ inviteworker"
+					+ "（errcode!=0 仅日志；WxErrorException → 真实 500）→ 头像上传（失败 → 422「微信客服上传头像接口返回无法解析」）。无本地存储写入。成功为"
+					+ "标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 @ShopLog；produce"
+					+ "s=application/json。@Activated(wechat.create.kfs) 失败 → HTTP 200 + data.status_code=500 + "
+					+ "data.code（400500/400002/42014）。",
+			operationId = "wechat.create.kfs",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "multipart/form-data：wx_name/nick 字段 part + avatar 文件 part（query/表单与 body 恒合并）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = WechatKfCreateBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（add errcode!=0 跳过后续仍成功）"
+						+ "。业务失败：data.status_code=422（未设置微信号 / 上传头像失败 / 头像接口无法解析）；绑定校验：data.status_code=400（解绑分支含 c"
+						+ "ode=400001）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatKfCreateSuccessEnvelopeDoc.class,
+													WechatKfCreateBizFailEnvelopeDoc.class,
+													WechatKfDeleteUnboundFailEnvelopeDoc.class,
+													WechatKfCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "添加成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-alias",
+											summary = "公众号未设置微信号（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前公众号未设置微信号，请先设置微信号\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "已解绑（嵌入 400 + code 400001）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.create.kfs】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；**add/invite WxErrorException → IllegalStateException 走此形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.create.kfs")
 	@PostMapping(value = "/kfs", name = "添加客服", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> createWechatKf(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			@RequestParam(value = "avatar", required = false) MultipartFile avatar) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(hidden = true) @RequestParam(value = "avatar", required = false) MultipartFile avatar) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
