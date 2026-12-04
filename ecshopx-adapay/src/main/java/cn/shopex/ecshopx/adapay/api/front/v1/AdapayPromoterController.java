@@ -24,6 +24,22 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCertGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCertBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterIdentityFailEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCompanyFailEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthUnauthorizedEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthDisabledEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -40,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-AdaPay分销员认证", description = "AdaPay 分销员实名认证（adapay promoter）")
 @RestController("adapayPromoterFrontV1")
 @RequestMapping("/api/v1/h5app/wxapp/adapay")
 public class AdapayPromoterController {
@@ -50,10 +67,111 @@ public class AdapayPromoterController {
 		this.adapayPromoterCertService = adapayPromoterCertService;
 	}
 
+	@Operation(
+			summary = "获取分销员认证信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（分组默认 FrontToken）：缺失/无效 → 真实 401 Dingo {code:401001"
+					+ "}；disabled → 真实 403 {code:403001}。方法内：H5_COMPANY_ID 缺失/非数字/≤0 → 真实 401 Dingo {code:40100"
+					+ "1}（unauthorized=true 原文不透传）；claims.user_id 缺失/0/非数字/超 int → HTTP 200 嵌入 400「用户身份无效」（**类级"
+					+ " DINGO_400 非 422**）。is_data_masking：null → true；trim 空串/\"0\" → false（明文）；其他 → true（脱敏：手"
+					+ "机前3+******+第10位起；银行卡前4+12星+倒数第2位起3位**末位丢弃**；身份证/姓名仅留末位/末字）。promoter 表无本租户行 → HTTP 200 嵌入"
+					+ " 422「非推广员不能分销员认证」。成功响应**非标准 ApiResult：仅 {data:...}**；无认证行 → data 6 键（member_id=0、四字段空串、c"
+					+ "ert_status=[]，无 settle_account_id）；有认证行 → 7 键（settle_account_id=最新结算行，无结算行空串；cert_status"
+					+ " 6 键对象，audit_value 5 枚举映射）。只读无副作用；无 @ShopLog。",
+			operationId = "h5app.wxapp.adapay.popularize.cert.get",
+			parameters = {
+				@Parameter(name = "is_data_masking", in = ParameterIn.QUERY,
+						description = "是否脱敏（缺省 true；trim 空串/0 → 明文；其他值 → 脱敏）", example = "1", schema = @Schema(type = "string", defaultValue = "1"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:...}（无 code/msg）**，data 6 键（无认证行）或 7 键（有认证行）。业务失败：data.status_code=422（非推广员不能分销员认证）或 400（用户身份无效，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AdapayPromoterCertGetSuccessEnvelopeDoc.class,
+													AdapayPromoterCertBizFailEnvelopeDoc.class,
+													AdapayPromoterIdentityFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有认证行（7 键；缺省脱敏；cert_status 6 键对象）",
+											value = "{\"data\":{\"member_id\":1,\"tel_no\":\"138******00\",\"card_id\":\"6222************000"
+					+ "\",\"cert_id\":\"*****************X\",\"card_name\":\"*三\",\"settle_account_id\":\"66660"
+					+ "00123456789\",\"cert_status\":{\"audit_state\":\"E\",\"audit_value\":\"AUDIT_SUCCESS\","
+					+ "\"audit_desc\":\"\",\"error_info\":\"\",\"create_time\":\"1767225600\",\"update_time\":"
+					+ "\"1767225600\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无认证行（6 键；member_id=0；cert_status=[]；无 settle_account_id）",
+											value = "{\"data\":{\"member_id\":0,\"tel_no\":\"\",\"card_id\":\"\",\"cert_id\":\"\",\"card_name"
+					+ "\":\"\",\"cert_status\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-promoter",
+											summary = "非推广员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"非推广员不能分销员认证\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "JWT user_id 无效（嵌入 400，DINGO_400）",
+											value = "{\"data\":{\"message\":\"用户身份无效\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器（JWT 缺失/无效）；方法内 H5_COMPANY_ID 缺失/非数字/≤0（unauthorized=true）。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-interceptor",
+												summary = "FrontAuth 拦截器（JWT 缺失/无效）",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayPromoterCompanyFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-company",
+												summary = "方法内 company_id 无效（同形态）",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled=true/1/true → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthDisabledEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/popularize/cert", name = "获取分销员认证信息")
 	public ResponseEntity<Map<String, Object>> getCertInfo(
-			HttpServletRequest request,
-			@RequestParam(name = "is_data_masking", required = false) String isDataMaskingRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "is_data_masking", required = false) String isDataMaskingRaw) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long promoterUserId = parsePromoterUserIdFromRequest(request);
 		boolean dataMasking;
