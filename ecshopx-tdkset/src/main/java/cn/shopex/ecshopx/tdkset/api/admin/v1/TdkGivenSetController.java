@@ -62,6 +62,10 @@ import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenInfoTypeFailEnvelopeDoc;
 import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenSaveBodyDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenSaveActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -255,12 +259,139 @@ public class TdkGivenSetController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "TDK特定页面信息添加&修改",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **unaut"
+					+ "horized=true → 真实 401 包装 code=401001**）。company_id 缺失/≤0 / 公司不存在或禁用 / 菜单权限不足 → **HTTP 20"
+					+ "0 嵌入 403**（文案同获取端点）。**type 仅 details/list**（其他 → 控制器直接 200 {data:{message:类型错误,status_co"
+					+ "de:422}}）。**@FlexibleBody(required=false) Map，读取 title/mate_description/mate_keywords/co"
+					+ "untry_code**；JSON 请求扁平参数+body 合并（body 覆盖），非 JSON 仅 body。三文本键 toString（null → 空串，**无必填校验*"
+					+ "*）；mate_keywords 中文逗号转英文。**副作用：Redis 整键覆盖写 TdkGiven_{type}_{company_id}={语言:{title,mate_"
+					+ "description,mate_keywords,update_time=now}}——其他语言切片丢失（实现如此）**；成功后写操作员日志（四键 params 快照）。成功"
+					+ "为标准 ApiResult {code:200,msg:success,data:[]}（**恒空数组**）。POST 触发 @ShopLog。@Activated(pcdec"
+					+ "oration.tdkgivenset.save) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002"
+					+ "/42014）。",
+			operationId = "pcdecoration.tdkgivenset.save",
+			parameters = {
+				@Parameter(name = "type", in = ParameterIn.PATH, required = true,
+						description = "页面类型（**仅 details/list**；其他 → 200 嵌入 422「类型错误」）",
+						example = "details", schema = @Schema(type = "string", allowableValues = {"details", "list"}))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = TdkGivenSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "save-body",
+															summary = "保存中文切片（中文逗号将转英文；键亦可走 query）",
+													value =
+													"{\"title\":\"商品详情页\",\"mate_description\":\"精选好物\",\"mate_keywords\":\"好物，精选\",\"country"
+													+ "_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，**data=[] 空数组**。"
+								+ "type 非法：{data:{message:类型错误,status_code:422}}；激活/权限失败：data.status_code=403；"
+								+ "保存失败/多语言配置缺失：data.status_code=422；"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													TdkGivenSaveSuccessEnvelopeDoc.class,
+													TdkGivenInfoTypeFailEnvelopeDoc.class,
+													TdksetForbiddenDingoEnvelopeDoc.class,
+													TdkGivenSaveBizFailEnvelopeDoc.class,
+													TdkGivenSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（data=[]）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "type 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"类型错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "Redis 写入失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"保存失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pcdecoration.tdkgivenset.save】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略）。"
+								+ "**服务内激活/权限失败走 200 嵌入 403，非本形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；操作员日志写入异常未捕获走此形态（Redis 写入异常已包装 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pcdecoration.tdkgivenset.save")
 	@PostMapping(value = "/pcdecoration/tdkgivenset/{type}", name = "TDK特定页面信息添加&修改")
 	public ResponseEntity<?> save(
-			HttpServletRequest request,
-			@PathVariable("type") String type,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("type") String type,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
