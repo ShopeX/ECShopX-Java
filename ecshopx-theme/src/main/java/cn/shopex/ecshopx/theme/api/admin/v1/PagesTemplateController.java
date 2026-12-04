@@ -90,6 +90,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -126,14 +129,156 @@ public class PagesTemplateController {
 
 	private final PagesTemplateWidgetItemsService pagesTemplateWidgetItemsService;
 
+	@Operation(
+			summary = "模板列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**distributor_id typed Integer（非整数 → 真实 400「参数类型错误: distributor_id」）**；缺省/负数 → 0，且 ≤0 时回"
+					+ "退 JWT distributor_id（>0 才用）；**dist>0 且 weapp_pages=index → 自动 distributor_index**。weapp_"
+					+ "pages 缺省 index；page 缺省 1（非整数/<1 → 422「page 无效」）；pageSize 缺省 50（非整数 → 422「pageSize 无效」；**"
+					+ "≤0 回退 50**）。**regionauth_id 键存在即等值过滤**（空白 → 0；BigDecimal 整值解析，非法 → 422「regionauth_id 无效」"
+					+ "）。header country-code 决定译文语言（缺省 zh-CN）。查询限当前公司+distributor_id+weapp_pages+未删除，created_at"
+					+ " 倒序。成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}；行恒 20 键（16 基础 + *_lan"
+					+ "g 三键 + regionauth_name；template_content 字符串 {} 归一 \"[]\"）。@Activated(pagestemplate.lists"
+					+ ") 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pagestemplate.lists",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（typed Integer；非整数 → 真实 400；缺省/负数 → 0 并回退 JWT distributor_id；>0 且 index → distributor_index）",
+						example = "0", schema = @Schema(type = "integer")),
+				@Parameter(name = "weapp_pages", in = ParameterIn.QUERY,
+						description = "小程序页面标识（缺省 index；店铺场景 index 自动转 distributor_index）",
+						example = "index", schema = @Schema(type = "string", defaultValue = "index")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非整数/<1 → 422「page 无效」）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 50；非整数 → 422「pageSize 无效」；≤0 回退 50）", example = "50",
+						schema = @Schema(type = "string", defaultValue = "50")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域授权ID（**键存在即等值过滤**；空白 → 0；整值数字解析，非法 → 422「regionauth_id 无效」）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "country-code", in = ParameterIn.HEADER,
+						description = "译文语言（缺省 zh-CN；trim）", example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 20 键）。"
+								+ "参数/业务失败：data.status_code=422（page 无效 / pageSize 无效 / regionauth_id 无效 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateListSuccessEnvelopeDoc.class,
+													ThemePagesTemplateListBizFailEnvelopeDoc.class,
+													ThemePagesTemplateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（20 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"pages_templat"
+													+ "e_id\":101,\"company_id\":1,\"regionauth_id\":0,\"distributor_id\":0,\"template_name\":"
+													+ "\"default\",\"template_title\":\"默认首页模板\",\"template_pic\":\"https://cdn.example.com/tpl"
+													+ "/1.png\",\"template_type\":0,\"element_edit_status\":2,\"status\":1,\"timer_status\":2,"
+													+ "\"timer_time\":null,\"template_status_modify_time\":1764892800,\"weapp_pages\":\"index\""
+													+ ",\"template_content\":\"[]\",\"lang\":null,\"template_name_lang\":{\"zh-CN\":\"default\""
+													+ "},\"template_title_lang\":{\"zh-CN\":\"默认首页模板\"},\"template_content_lang\":{\"zh-CN\":\""
+													+ "[]\"},\"regionauth_name\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无模板",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"page 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.lists】\",\"status_code\":500,\"code\":400"
+													+ "500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（typed Integer 绑定失败）：{code:400,msg:\"参数类型错误: distributor_id\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: distributor_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.lists")
 	@GetMapping(value = "/lists", name = "模板列表")
 	public ApiResult<Map<String, Object>> lists(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) Integer distributorId,
-			@RequestParam(value = "weapp_pages", required = false, defaultValue = "index") String weappPages,
-			@RequestParam(value = "page", required = false) String pageStr,
-			@RequestParam(value = "pageSize", required = false) String pageSizeStr) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) Integer distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "weapp_pages", required = false, defaultValue = "index") String weappPages,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageStr,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeStr) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
