@@ -66,6 +66,12 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageBizFailE
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageUnboundFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendWxFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitTrendActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
@@ -625,10 +631,145 @@ public class WxappStatsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "访问趋势",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；方法级 DINGO/DINGO_422）。**@Flexible"
+					+ "Body(required=false) Map**：query 归并后 body.putAll 全键覆盖（含 null）；JSON body 非法 → 真实 400「请求体格"
+					+ "式错误」。wxaAppId falsy → 422「wxappid 必填」；**token 预检先于 queryType 校验**（未绑定/解绑 400001 → 重映射嵌入 "
+					+ "500）；无本公司绑定校验。queryType falsy → yesterday；字符串 trim 后须 yesterday/weekly/monthly（非字符串/枚举外 "
+					+ "→ 422「时间间隔不符合要求！」）。窗口（系统时区）：yesterday=昨日；weekly=today-7..昨日；monthly=today-30..昨日。data 恒数"
+					+ "组：yesterday → dailyvisittrend list 全行；**weekly 首日周一 → weeklyvisittrend / monthly 首日 1 号 "
+					+ "→ monthlyvisittrend list 全行**（无数据 → []）；否则逐日循环（每日 list[0] 或 7 键 0 占位：ref_date/session_cn"
+					+ "t/visit_pv/visit_uv/visit_uv_new/stay_time_session/visit_depth）。**ref_date 归一化**：yyyyMMd"
+					+ "d → yyyy-MM-dd；yyyyMMdd-yyyyMMdd 区间 → 首日 yyyy-MM-dd；无法解析原样。微信行其余键透传。微信 WxError：40001/400"
+					+ "14/41001/42001 → 真实 401；-1 → 嵌入 500；其他 → errmsg+errcode 原值；非 WxError → 422「微信接口请求失败」。只读微"
+					+ "信查询（1 或 7/30 次）。POST 触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.stats"
+					+ ".visittrend) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.stats.visittrend",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query 归并后 body 全键覆盖（含 null）；wxaAppId 必填，queryType 缺省 yesterday",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaStatsVisitTrendBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "visittrend-body",
+															summary = "查询昨日访问趋势",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\",\"queryType\":\"yesterday\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=行数组（ref_date 归一化 yyyy-MM-dd，区间取首日；单日/"
+						+ "周/月无数据 → []；逐日无数据 → 7 键 0 占位）。参数/配置失败：data.status_code=422（wxappid 必填 / 时间间隔不符合要求！/ 组件・t"
+						+ "icket・直连密钥 / 微信接口请求失败）。微信 datacube 业务失败：data.status_code=500（errcode -1）或 errcode 原值。tok"
+						+ "en 未绑定/解绑：data.status_code=500（400001 重映射，无 code 键）。@Activated 失败：data.status_code=500 +"
+						+ " code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaStatsVisitTrendSuccessEnvelopeDoc.class,
+													WechatWxaStatsVisitTrendBizFailEnvelopeDoc.class,
+													WechatWxaStatsVisitTrendWxFailEnvelopeDoc.class,
+													WechatWxaStatsVisitTrendUnboundFailEnvelopeDoc.class,
+													WechatWxaStatsVisitTrendActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "行数组（7 键；ref_date=yyyy-MM-dd）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"ref_date\":\"2026-12-03\",\"session_cnt\""
+													+ ":88,\"visit_pv\":150,\"visit_uv\":60,\"visit_uv_new\":12,\"stay_time_session\":45.2,\"vi"
+													+ "sit_depth\":2.5}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "单日/周/月形态微信无数据（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-querytype",
+											summary = "queryType 枚举外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"时间间隔不符合要求！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-busy",
+											summary = "微信 errcode -1（嵌入 500）",
+											value = "{\"data\":{\"message\":\"微信系统繁忙, 请稍后重试\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "token 未绑定/解绑（400001 重映射为嵌入 500，无 code）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.stats.visittrend】\",\"status_code\":500,\"co"
+													+ "de\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 datacube WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.stats.visittrend")
 	@PostMapping(value = "/visittrend", name = "访问趋势", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getVisitTrend(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
