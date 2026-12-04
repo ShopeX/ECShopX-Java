@@ -21,7 +21,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * 仅 OpenAPI 文档；更新页面配置参数失败信封（HTTP 仍 200）：
- * BadRequestException → 方法级 DINGO {"data":{message,status_code:422}}（无 code 键）。
+ * BadRequestException → 方法级 DINGO/DINGO_400 {"data":{message,status_code:400}}（无 code 键；BadRequest(msg) 无嵌入码时缺省 400）。
  */
 @Schema(name = "WechatWxaPageParamsUpdateBizFailEnvelope")
 public class WechatWxaPageParamsUpdateBizFailEnvelopeDoc {

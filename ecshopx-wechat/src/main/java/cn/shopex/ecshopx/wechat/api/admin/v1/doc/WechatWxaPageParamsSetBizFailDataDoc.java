@@ -20,7 +20,7 @@ package cn.shopex.ecshopx.wechat.api.admin.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；保存页面挂件配置参数/业务失败 data（message + status_code 422，无 code 键；HTTP 仍 200）。
+ * 仅 OpenAPI 文档；保存页面挂件配置参数/业务失败 data（message + status_code 400，无 code 键；HTTP 仍 200；方法级 DINGO_400）。
  */
 @Schema(name = "WechatWxaPageParamsSetBizFailData")
 public class WechatWxaPageParamsSetBizFailDataDoc {
@@ -28,6 +28,6 @@ public class WechatWxaPageParamsSetBizFailDataDoc {
 	@Schema(description = "错误文案：登录上下文无效（JWT company_id 缺失/非数字）/ 小程序模板不存在 / params 须为 JSON 对象或数组（字符串非法 JSON/标量/其他类型）", example = "params 须为 JSON 对象或数组")
 	public String message;
 
-	@Schema(description = "嵌入状态码，固定 422（HTTP 仍为 200）", example = "422")
+	@Schema(description = "嵌入状态码，固定 400（方法级 DINGO_400；HTTP 仍为 200）", example = "400")
 	public Integer status_code;
 }

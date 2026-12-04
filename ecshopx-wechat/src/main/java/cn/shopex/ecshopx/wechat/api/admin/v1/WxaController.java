@@ -87,6 +87,11 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateBodyDo
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllMissingRowFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsSettingAllActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1242,15 +1247,15 @@ public class WxaController {
 			summary = "保存页面挂件配置",
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
-					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。**@FlexibleBody(required=false) Ma"
-					+ "p**：template_name/page_name/name query 优先 body String 化覆盖；params body containsKey 优先否则 q"
-					+ "uery 参数；JSON body 非法 → 真实 400「请求体格式错误」。template_name pc/h5/app 直通否则须模板行（422「小程序模板不存在」）；p"
-					+ "age_name 空白 → index；name=组件名可 null。params：Map 深拷贝 / List → 数字键索引 Map / JSON 字符串须对象或数组（否则"
-					+ " 422「params 须为 JSON 对象或数组」）；null → {}。副作用：INSERT weapp_setting（version=v1.0.0/pages_temp"
-					+ "late_id=0/sort_by=0，params 旧序列化格式）+ **回填新 id 进 params 再 UPDATE**（无语言分表写入）。成功为标准 ApiResul"
-					+ "t {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 @ShopLog；produces=applicati"
-					+ "on/json。@Activated(wechat.wxa.pageparams.setting.set) 失败 → HTTP 200 + data.status_code=5"
-					+ "00 + data.code（400500/400002/42014）。",
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 方法级 DINGO_400 → HTTP 200 嵌入 status_code=400**）。**@Flex"
+					+ "ibleBody(required=false) Map**：template_name/page_name/name query 优先 body String 化覆盖；par"
+					+ "ams body containsKey 优先否则 query 参数；JSON body 非法 → 真实 400「请求体格式错误」。template_name pc/h5/ap"
+					+ "p 直通否则须模板行（400「小程序模板不存在」）；page_name 空白 → index；name=组件名可 null。params：Map 深拷贝 / List → 数字"
+					+ "键索引 Map / JSON 字符串须对象或数组（否则 400「params 须为 JSON 对象或数组」）；null → {}。副作用：INSERT weapp_settin"
+					+ "g（version=v1.0.0/pages_template_id=0/sort_by=0，params 旧序列化格式）+ **回填新 id 进 params 再 UPDAT"
+					+ "E**（无语言分表写入）。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触发类级 "
+					+ "@ShopLog；produces=application/json。@Activated(wechat.wxa.pageparams.setting.set) 失败 → HT"
+					+ "TP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
 			operationId = "wechat.wxa.pageparams.setting.set",
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -1272,8 +1277,8 @@ public class WxaController {
 				responseCode = "200",
 				description =
 						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
-						+ "e=422（模板不存在 / params 格式 / 登录上下文无效）。@Activated 失败：data.status_code=500 + code（400500/4000"
-						+ "02/42014）。",
+						+ "e=400（模板不存在 / params 格式 / 登录上下文无效；方法级 DINGO_400）。@Activated 失败：data.status_code=500 + co"
+						+ "de（400500/400002/42014）。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1291,8 +1296,8 @@ public class WxaController {
 											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
 									@ExampleObject(
 											name = "fail-params",
-											summary = "params 格式非法（嵌入 422）",
-											value = "{\"data\":{\"message\":\"params 须为 JSON 对象或数组\",\"status_code\":422}}"),
+											summary = "params 格式非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"params 须为 JSON 对象或数组\",\"status_code\":400}}"),
 									@ExampleObject(
 											name = "fail-activated",
 											summary = "@Activated 菜单权限失败（status_code=500 + code）",
@@ -1314,7 +1319,7 @@ public class WxaController {
 		@ApiResponse(
 				responseCode = "401",
 				description =
-						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 400 非 401。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1817,13 +1822,14 @@ public class WxaController {
 			summary = "更新页面配置",
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
-					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。**@FlexibleBody(required=false) Ma"
-					+ "p**：id/params body 非 null 值优先，否则 query/表单参数；JSON body 非法 → 真实 400「请求体格式错误」。id：数字/整数串 → W"
-					+ "HERE id=值；**null/空白 → WHERE id IS NULL**；非整数 → -1（均不校验影响行数，0 行仍成功）。params：**serializeLoo"
-					+ "se 宽松序列化原样存**（null → N;；字符串尝试 JSON；Map/List/标量均可，无格式校验）。副作用：UPDATE weapp_setting params（"
-					+ "company_id+id）+ **id>0 时同步默认语言分表**。成功为标准 ApiResult {code:200,msg:success,data:{status:tr"
-					+ "ue}}（恒 1 键）。PUT 触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.pageparams"
-					+ ".setting.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 方法级 DINGO_400 → HTTP 200 嵌入 status_code=400**）。**@Flex"
+					+ "ibleBody(required=false) Map**：id/params body 非 null 值优先，否则 query/表单参数；JSON body 非法 → 真实"
+					+ " 400「请求体格式错误」。id：数字/整数串 → WHERE id=值；**null/空白 → WHERE id IS NULL**；非整数 → -1（均不校验影响行数，0 "
+					+ "行仍成功）。params：**serializeLoose 宽松序列化原样存**（null → N;；字符串尝试 JSON；Map/List/标量均可，无格式校验）。副作用：U"
+					+ "PDATE weapp_setting params（company_id+id）+ **id>0 时同步默认语言分表**。成功为标准 ApiResult {code:200,"
+					+ "msg:success,data:{status:true}}（恒 1 键）。PUT 触发类级 @ShopLog；produces=application/json。@Acti"
+					+ "vated(wechat.wxa.pageparams.setting.update) 失败 → HTTP 200 + data.status_code=500 + data."
+					+ "code（400500/400002/42014）。",
 			operationId = "wechat.wxa.pageparams.setting.update",
 			requestBody =
 					@io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -1843,7 +1849,8 @@ public class WxaController {
 				responseCode = "200",
 				description =
 						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（0 行更新也 true）。参数失败：data."
-						+ "status_code=422（登录上下文无效）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+						+ "status_code=400（登录上下文无效；方法级 DINGO_400）。@Activated 失败：data.status_code=500 + code（400500/"
+						+ "400002/42014）。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1861,8 +1868,8 @@ public class WxaController {
 											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
 									@ExampleObject(
 											name = "fail-context",
-											summary = "登录上下文无效（嵌入 422）",
-											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}"),
+											summary = "登录上下文无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":400}}"),
 									@ExampleObject(
 											name = "fail-activated",
 											summary = "@Activated 菜单权限失败（status_code=500 + code）",
@@ -1884,7 +1891,7 @@ public class WxaController {
 		@ApiResponse(
 				responseCode = "401",
 				description =
-						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 400 非 401。",
 				content =
 						@Content(
 								mediaType = "application/json",
@@ -1956,13 +1963,137 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "保存页面配置全集",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 方法级 DINGO_400 → HTTP 200 嵌入 status_code=400**）。**@Flex"
+					+ "ibleBody(required=false) Map**：template_name/page_name/version query 优先 body String 化覆盖（"
+					+ "不 trim）；distributor_id/config body 非 null 值优先（config 含 null 也优先）否则 query；JSON body 非法 → "
+					+ "真实 400「请求体格式错误」。template_name pc/h5/app 直通否则须 wxapp_template 行或 fallback 配置（400「小程序模板不存在"
+					+ "」；fallback domain 非法 → 400「选择的小程序模板不存在」）。page_name 空白 → index。distributor_id truthy（非 nu"
+					+ "ll/false/0/\"0\"/空串）→ version=shop_+后缀（true→1；整数值数字→long 串；其余 String trim）且 version 参数忽略"
+					+ "；否则 version 空白 → **v1.0.1**。config：数组（元素须对象，sort=下标+1）/ 对象（值须对象，sort=整数键+1，非整数键→1）/ JSON"
+					+ " 字符串（解析后同上）；缺失/null/非法 → 400「config 须为合法 JSON」；空集合 → 清空该页面既有配置。副作用（事务）：行 id>0 → UPDATE 既"
+					+ "有行（company/template/page/version 不匹配 → **422「配置不存在」回滚**）；否则 INSERT 并回填自增 id 进 params；均同步"
+					+ "默认语言分表；**未出现的既有行连语言分表一并删除**（pages_template_id 固定 0）。成功为标准 ApiResult {code:200,msg:succes"
+					+ "s,data:{status:true}}（恒 1 键）。POST 触发类级 @ShopLog；produces=application/json。@Activated(wec"
+					+ "hat.wxa.pageparams.setting.all.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400"
+					+ "500/400002/42014）。",
+			operationId = "wechat.wxa.pageparams.setting.all.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "template_name/page_name/version query 优先；distributor_id/config body 非 null 值优先（config 亦可为对象或 JSON 字符串）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaPageParamsSettingAllBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "setting-all-body",
+															summary = "更新一行 + 新增一行（未列出的既有行被删除）",
+															value =
+													"{\"template_name\":\"yykweishop\",\"page_name\":\"index\",\"version\":\"v1.0.1\",\"confi"
+													+ "g\":[{\"id\":501,\"name\":\"goodsScroll\",\"is_open\":true,\"data\":[{\"item_id\":4001}]"
+													+ "},{\"name\":\"searchBar\",\"is_open\":true}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数失败：data.status_code=4"
+						+ "00（登录上下文无效 / 模板不存在 / config 须为合法 JSON；方法级 DINGO_400）。更新行不存在或归属不符：data.status_code=422（配置"
+						+ "不存在；resource=DINGO，事务回滚）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPageParamsSettingAllSuccessEnvelopeDoc.class,
+													WechatWxaPageParamsSettingAllParamFailEnvelopeDoc.class,
+													WechatWxaPageParamsSettingAllMissingRowFailEnvelopeDoc.class,
+													WechatWxaPageParamsSettingAllActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "全集保存成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-config",
+											summary = "config 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"config 须为合法 JSON\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-missing-row",
+											summary = "更新行不存在/归属不符（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"配置不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.pageparams.setting.all.set】\",\"status_code"
+													+ "\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 400 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.pageparams.setting.all.set")
 	@PostMapping(
 			value = "/wxa/pageparams/setting_all",
 			name = "保存页面配置全集",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> savePageAllParams(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
