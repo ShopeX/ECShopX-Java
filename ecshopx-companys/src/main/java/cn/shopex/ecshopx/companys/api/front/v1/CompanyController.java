@@ -43,6 +43,19 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontRateStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -50,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-店铺设置", description = "H5 店铺公开设置查询（companys front）")
 @RestController("companysFrontV1CompanyWxapp")
 @RequestMapping("/api/v1/h5app")
 public class CompanyController {
@@ -123,8 +137,68 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "评价状态",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：FrontNoAuth 拦截器匿名 company_id 解析链（appid query/h"
+					+ "eader → 固定公司配置 → query company_id → Origin 域名），全失败或方法内 H5_COMPANY_ID 缺失/非数字/≤0 → 真实 401 "
+					+ "Dingo {code:401001}（类级 unauthorized=true 原文不透传）。无业务入参。Redis TradeRateSetting:{companyId}"
+					+ "：JSON 对象**全量透传**（固定可证键 rate_status，写入分支唯一键）；无值/数组/非对象/非法 JSON → 仅 {rate_status:false}。只读"
+					+ "无业务失败分支。",
+			operationId = "h5app.traderate.getstatus",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid（匿名解析第一优先；也可 authorizer-appid header）", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id（匿名解析第三优先）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=评价设置（rate_status + 历史透传键；无配置仅 rate_status=false）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontRateStatusSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已开启评价",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rate_status\":true}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置/非法 JSON（rate_status=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rate_status\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/traderate/getstatus", name = "评价状态")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRateSettingStatus(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRateSettingStatus(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data = tradeRateSettingRedisService.getRateSettingStatus(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
