@@ -80,6 +80,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateCopyBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateCopySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateCopyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateCopyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -527,10 +530,117 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateCopyService.copy(companyId, pagesTemplateId, locale));
 	}
 
+	@Operation(
+			summary = "废弃模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "路径 pages_template_id 严格 Long>0（空白/非整数/≤0 → 422「pages_template_id 无效」）。模板须属当前公司且未删除（否则 42"
+					+ "2「未查询到更新数据」）；**启用中（status=1）不可删**（422「当前模板为启用状态，无法删除」）。副作用：**软删除** deleted_at=当日零点（Asia/"
+					+ "Shanghai）；成功后删除组件商品分组数据（groupKey=widget-{id}，goods 模块）；**方法无 @Transactional**。成功为标准 ApiR"
+					+ "esult {code:200,msg:success,data:{status:true}}。DELETE 触发 @ShopLog。@Activated(pagestempl"
+					+ "ate.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "pagestemplate.delete",
+			parameters = {
+				@Parameter(name = "pages_template_id", in = ParameterIn.PATH, required = true,
+						description = "模板ID（严格整数>0；违规 → 422「pages_template_id 无效」；须属当前公司且未删除、非启用中）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。"
+								+ "业务/参数失败：data.status_code=422（pages_template_id 无效 / 未查询到更新数据 / 当前模板为启用状态，无法删除 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateDeleteSuccessEnvelopeDoc.class,
+													ThemePagesTemplateDeleteBizFailEnvelopeDoc.class,
+													ThemePagesTemplateDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "废弃成功（软删除）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-active",
+											summary = "启用中不可删（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前模板为启用状态，无法删除\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "ID 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"pages_template_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.delete】\",\"status_code\":500,\"code\":40"
+													+ "0500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/分组数据删除异常未捕获走此形态（方法无 @Transactional）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.delete")
 	@DeleteMapping(value = "/del/{pages_template_id}", name = "废弃模板")
 	public ApiResult<Map<String, Object>> delete(
-			HttpServletRequest request, @PathVariable("pages_template_id") String pagesTemplateIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("pages_template_id") String pagesTemplateIdRaw) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
