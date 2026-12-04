@@ -47,6 +47,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyDeleteActivat
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyAddBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKeywordReplyAddActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -109,11 +113,125 @@ public class MessageReplyController {
 		this.subscribeReplyQueryService = subscribeReplyQueryService;
 	}
 
+	@Operation(
+			summary = "新增关键字回复",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **BadRe"
+					+ "quest「登录上下文无效」→ 嵌入 422**；appid=JWT authorizer_appid trim）。**@FlexibleBody(required=false"
+					+ ") Map**：body 键优先（含 null），否则 query/表单参数（keywords_rule 取原始参数串不 trim）；JSON body 非法 → 真实 400"
+					+ "「请求体格式错误」。校验链：keywords_rule 须对象数组或 JSON 数组字符串（null/空白/非法/元素非对象 → 422「请填写必填参数」）；rule_name"
+					+ " 非空非「0」；同名已存在 → 422「当前规则已存在，请换一个规则名称」；reply_type String 化仅 text/image/news/card；reply_co"
+					+ "ntent String 化非空非「0」（均「请填写必填参数」）；元素 keyword PHP 真值才保留（全剔除 → 422「请填写关键字」）；保留元素 reply_mode"
+					+ " 仅 equal/contain（否则 422「关键字匹配模式只支持equal或者contain」）。副作用：Redis HSET autoreply:{sha1(appid+"
+					+ "keyword_autoreply_info)} 字段 rule_name（rule_name/keywords_rule/reply_type/reply_content 4"
+					+ " 键 JSON；无 DB 写入）。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。POST 触"
+					+ "发类级 @ShopLog；produces=application/json。@Activated(wechat.keyword.messagereply.add) 失败 → "
+					+ "HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.keyword.messagereply.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "body 键优先，否则 query/表单参数；keywords_rule 支持数组或 JSON 数组字符串",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatKeywordReplyAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "add-body",
+															summary = "contain 匹配文本回复",
+															value =
+															"{\"rule_name\":\"欢迎规则\",\"keywords_rule\":[{\"keyword\":\"优惠\",\"reply_mode\":\"contain"
+															+ "\"}],\"reply_type\":\"text\",\"reply_content\":\"回复：优惠活动进行中\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422（文案清单见 WechatKeywordReplyAddBizFailData）。@Activated 失败：data.status_code=500 + code（"
+						+ "400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatKeywordReplyAddSuccessEnvelopeDoc.class,
+													WechatKeywordReplyAddBizFailEnvelopeDoc.class,
+													WechatKeywordReplyAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-dup-rule",
+											summary = "规则名重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前规则已存在，请换一个规则名称\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.keyword.messagereply.add】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/序列化异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.keyword.messagereply.add")
 	@PostMapping(value = "/keyword/reply", name = "新增关键字回复", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> addKeywordReply(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
