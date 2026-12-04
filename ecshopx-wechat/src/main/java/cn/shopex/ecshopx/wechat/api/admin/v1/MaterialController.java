@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialUploadSuccessEnve
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialUploadBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialUploadActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatParamMissingFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialStatsActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -637,9 +640,107 @@ public class MaterialController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "素材状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号；均空 → 422「当前账号未绑定公众号，"
+					+ "请先绑定公众号」。无 query/path/body 入参。微信 get_materialcount：响应剔除 errcode/errmsg 透传（已证键 image_coun"
+					+ "t/news_count/video_count）+ **恒追加 image_limit/news_limit/video_limit**（5000-image_count /"
+					+ " 5000-news_count / 1000-video_count；count 缺失 → 满额；count 非数字/超 int → 422「微信接口调用失败」）。失败：Wx"
+					+ "ErrorException → 422 {异常message}；响应空/非法 JSON → 422「微信接口调用失败」；errcode!=0 → 422 {微信errmsg}"
+					+ "（空时「微信接口错误」）。成功为标准 ApiResult {code:200,msg:success,data}。副作用：微信第三方只读调用。类级 @ShopLog。@Acti"
+					+ "vated(wechat.material.stats) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400"
+					+ "002/42014）。",
+			operationId = "wechat.material.stats")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=微信统计透传 + 恒 3 limit 键。参数/业务失败：data.sta"
+						+ "tus_code=422（文案清单见 WechatMaterialStatsBizFailData）。@Activated 失败：data.status_code=500 + "
+						+ "code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatMaterialStatsSuccessEnvelopeDoc.class,
+													WechatMaterialStatsBizFailEnvelopeDoc.class,
+													WechatMaterialStatsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "统计 + 剩余额度（已证键样例）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"image_count\":12,\"news_count\":3,\"video_"
+													+ "count\":1,\"image_limit\":4988,\"news_limit\":4997,\"video_limit\":999}}"),
+									@ExampleObject(
+											name = "fail-wx",
+											summary = "微信调用失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"微信接口调用失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.material.stats】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.material.stats")
 	@GetMapping(value = "/material/stats", name = "素材状态")
-	public ApiResult<Map<String, Object>> getMaterialStats(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getMaterialStats(@Parameter(hidden = true) HttpServletRequest request) {
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		if (!StringUtils.hasText(authorizerAppid)) {
 			throw new ResourceException("当前账号未绑定公众号，请先绑定公众号");
