@@ -58,6 +58,11 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeUpdateActivat
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeUpdateBodyDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeUpdateForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeCreateBodyDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeCreateForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftTypeUpdateSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -110,10 +115,123 @@ public class WorkShiftTypeController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "添加排班类型",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（shift.type.create）+ 公司激活校验。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：typeName/beginTime/endTime 必填非空（批全角「，」连接无尾逗号）；"
+							+ "**时间无格式/先后校验原样落库**；无长度/重名校验。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status}}**，status 为服务层 5 键 Map"
+							+ "（type_id/type_name/company_id/begin_time/end_time）。副作用：INSERT work_shift_type（status=valid、created=updated=now；"
+							+ "**无 @Transactional**）+ 操作员日志（失败忽略）。"
+							+ "@Activated(shift.type.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shift.type.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WorkShiftTypeCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "新增早班 09:00-18:00",
+															value = "{\"typeName\":\"早班\",\"beginTime\":\"09:00\",\"endTime\":\"18:00\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（5 键结果 Map）。"
+								+ "参数失败：data.status_code=422（批文案）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkShiftTypeCreateSuccessEnvelopeDoc.class,
+													WorkShiftTypeCreateBizFailEnvelopeDoc.class,
+													WorkShiftTypeCreateForbiddenDingoEnvelopeDoc.class,
+													WorkShiftTypeCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（status=5 键 Map）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"type_id\":3,\"type_name\":\"早班\","
+															+ "\"company_id\":1,\"begin_time\":\"09:00\",\"end_time\":\"18:00\"}}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填批（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"类型名称必填，开始时间必填，结束时间必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shift.type.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；ID 未回填（IllegalStateException）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shift.type.create")
 	@PostMapping(value = "/shifttype", name = "添加排班类型")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createShiftType(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
