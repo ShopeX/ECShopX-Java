@@ -51,6 +51,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareSetBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeMemberCenterShareSetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -67,10 +71,131 @@ public class MemberCenterShareController {
 
 	private final MemberCenterShareSetService memberCenterShareSetService;
 
+	@Operation(
+			summary = "设置会员中心分享",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**类型化 @FlexibleBody DTO（4 键，未知键忽略）**：share_title trim 必填（422「缺少分享标题」）；share_description "
+					+ "trim 必填（422「缺少模板展示类型」——历史文案，实为分享描述）；**落库为原始值（未 trim）**；两图片键 null → 空串。**upsert：每公司一行**——"
+					+ "不存在 INSERT（created=updated=now）；存在覆盖 UPDATE（updated=now；0 行 → 422「未查询到更新数据」）。成功为标准 ApiRe"
+					+ "sult {code:200,msg:success,data}（行恒 8 键）。副作用 @Transactional。POST 触发 @ShopLog。@Activated("
+					+ "memberCenterShare.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42"
+					+ "014）。",
+			operationId = "memberCenterShare.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemeMemberCenterShareSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set-body",
+															summary = "设置分享标题/描述/双端图片",
+													value =
+													"{\"share_title\":\"会员中心\",\"share_description\":\"欢迎来到会员中心\",\"share_pic_wechatapp\":\"h"
+													+ "ttps://cdn.example.com/share/wx.png\",\"share_pic_h5\":\"https://cdn.example.com/share/h"
+													+ "5.png\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 8 键设置后行。"
+								+ "业务/参数失败：data.status_code=422（缺少分享标题 / 缺少模板展示类型 / company_id 无效 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeMemberCenterShareSetSuccessEnvelopeDoc.class,
+													ThemeMemberCenterShareSetBizFailEnvelopeDoc.class,
+													ThemeMemberCenterShareSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（8 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"theme_member_center_share_id\":1,\"company"
+													+ "_id\":1,\"share_title\":\"会员中心\",\"share_description\":\"欢迎来到会员中心\",\"share_pic_wechatap"
+													+ "p\":\"https://cdn.example.com/share/wx.png\",\"share_pic_h5\":\"https://cdn.example.com/"
+													+ "share/h5.png\",\"created\":1764892800,\"updated\":1764979200}}"),
+									@ExampleObject(
+											name = "fail-title",
+											summary = "share_title 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少分享标题\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-description",
+											summary = "share_description 缺失（嵌入 422 历史文案）",
+											value = "{\"data\":{\"message\":\"缺少模板展示类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【memberCenterShare.set】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "memberCenterShare.set")
 	@PostMapping(value = "/set", name = "设置会员中心分享")
 	public ApiResult<Map<String, Object>> set(
-			HttpServletRequest request, @FlexibleBody MemberCenterShareSetRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody MemberCenterShareSetRequest body) {
 		long companyId = requireCompanyIdFromOperatorJwt(request);
 
 		String title = body.getShareTitle() == null ? "" : body.getShareTitle().trim();
