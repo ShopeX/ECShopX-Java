@@ -67,6 +67,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDomainListBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDomainListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDomainListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDomainListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -533,13 +537,109 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "获取小程序模版详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。query template_id：trim 后**前导数字解析**"
+					+ "（PHP intval 式；缺省 → null 参与查询）。模板按 template_id+未禁用 LIMIT 1（无行 → 422「小程序模板不存在或已禁用」）。data=模"
+					+ "板行 14 键（template_id/template_id_2 null→0；is_only/is_disabled Boolean；domain JSON+Redis 五"
+					+ "列合并；**desc 与 description 同值重复键**，代码原样）+ authorizer 恒有：本公司 weapp 行（company+key_name）无 → {"
+					+ "}；有但 appid 空/授权行缺失 → 422「授权数据不一致」；命中 → 16 键子对象（business_info JSON 解码 + weapp 12 键子对象）。只读"
+					+ "，无写副作用。成功为标准 ApiResult {code:200,msg:success,data}。类级 @ShopLog；produces=application/json"
+					+ "。@Activated(wechat.wxa.template.detail) 失败 → HTTP 200 + data.status_code=500 + data.code"
+					+ "（400500/400002/42014）。",
+			operationId = "wechat.wxa.template.detail",
+			parameters = {
+				@Parameter(name = "template_id", in = ParameterIn.QUERY,
+						description = "微信模板ID（trim 前导数字解析；缺省 null；无启用行 → 422「小程序模板不存在或已禁用」）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=模板 14 键 + authorizer（16 键子对象或 {}）。参数/"
+						+ "业务失败：data.status_code=422（模板不存在或已禁用 / 授权数据不一致 / 登录上下文无效）。@Activated 失败：data.status_code="
+						+ "500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaTemplateDetailSuccessEnvelopeDoc.class,
+													WechatWxaTemplateDetailBizFailEnvelopeDoc.class,
+													WechatWxaTemplateDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "模板详情（authorizer={} 无绑定）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":3,\"key_name\":\"yykweishop\",\"name"
+													+ "\":\"标准商城模板\",\"tag\":\"default\",\"template_id\":12,\"template_id_2\":0,\"version\":\"1"
+													+ ".0.0\",\"is_only\":false,\"description\":\"标准商城\",\"domain\":{\"requestdomain\":[\"https"
+													+ "://api.example.com\"]},\"is_disabled\":false,\"created\":1764892800,\"updated\":17648928"
+													+ "00,\"desc\":\"标准商城\",\"authorizer\":{}}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "模板不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在或已禁用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.template.detail】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.template.detail")
 	@GetMapping(
 			value = "/wxa/gettemplateweappdetail",
 			name = "获取小程序模版详情",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getTemplateWeappDetail(
-			@RequestParam(value = "template_id", required = false) String templateIdRaw) {
+			@Parameter(hidden = true) @RequestParam(value = "template_id", required = false) String templateIdRaw) {
 		Integer templateIdNullable;
 		if (templateIdRaw == null) {
 			templateIdNullable = null;
