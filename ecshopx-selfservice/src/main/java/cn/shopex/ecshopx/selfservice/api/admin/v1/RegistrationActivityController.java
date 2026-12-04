@@ -67,6 +67,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationAct
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityEasylistSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInvalidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInvalidBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInvalidActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityEasylistBizFailEnvelopeDoc;
@@ -647,9 +650,118 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "过期报名活动",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=false → 真实 401 plain {code:401,msg:固定英文句}，无 401001 包装**；company_id 缺失/空白/非数字/"
+					+ "≤0 → 422「company_id 无效」）。**入参 activity_id 不在方法签名中：经 request.getParameter 读取（query 或 form"
+					+ " 均可；JSON body 不读取）**；严格 Long.parseLong（trim 后），\"12abc\"/小数/空白/≤0 → **200 成功 data=[]（无操作"
+					+ "）**。租户校验（ECX-10926）：当前公司无此活动 → 422「无权访问该报名活动」。副作用：UPDATE registration_activity **仅 set e"
+					+ "nd_time=now-3600（提前一小时过期，即作废）**，不改 updated 等其他字段；**方法名 restoreData 为历史命名，实际语义是作废**。成功 → "
+					+ "标准 ApiResult {code:200,msg:success,data:{status:影响行数}}（**status 为整数非布尔**；同秒重复作废可为 0）。POS"
+					+ "T 触发 @ShopLog。@Activated(selfhelp.registrationActivity.invalid) 失败 → HTTP 200 + data.sta"
+					+ "tus_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationActivity.invalid",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY,
+						description = "报名活动ID（query 或 form 传递；严格整数解析（Long.parseLong，非 intval 前缀）；缺失/非法/≤0 → 200 data=[] 无操作；须属于当前公司）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data={status:影响行数}（整数）"
+								+ "或 []（activity_id 缺失/非法/≤0，无操作）。"
+								+ "业务失败：data.status_code=422（无权访问该报名活动 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationActivityInvalidSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationActivityInvalidBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationActivityInvalidActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "作废成功（end_time 置为 now-3600）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":1}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "activity_id 缺失/非法（无操作，data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "当前公司无此活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该报名活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationActivity.invalid】\",\"status_code"
+													+ "\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → **unauthorized=false → plain ApiResult {code:401,msg:固定英文句}**"
+								+ "（原文案透出，无 401001 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													SelfserviceAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"Failed to authenticate because of bad credentials or an invalid "
+											+ "authorization header.\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（本方法无 @Transactional）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationActivity.invalid")
 	@PostMapping(value = "/selfhelp/registrationActivity/invalid", name = "过期报名活动")
-	public ResponseEntity<ApiResult<Object>> restoreData(HttpServletRequest httpRequest) {
+	public ResponseEntity<ApiResult<Object>> restoreData(@Parameter(hidden = true) HttpServletRequest httpRequest) {
 		// ECX-10926：作废报名活动须限定当前租户
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
