@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -191,9 +194,115 @@ public class KfController {
 		}
 	}
 
+	@Operation(
+			summary = "客服列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号（均无 → 空串）。无 query/pat"
+					+ "h/body 入参。绑定校验：appid 空白 → **嵌入 400**「当前账号未绑定公众号或小程序，请先授权绑定」；wechat_auth 无行 → **嵌入 400 + "
+					+ "code 400001**「当前公众号或小程序未绑定或已解绑，请重新授权」。微信 getkflist：返回空 → 422「微信接口返回为空」；errcode!=0 → 422 "
+					+ "{微信errmsg}（空时「微信获取客服列表失败」）；kf_list 元素**原样透传**（已证键 kf_id，其余键微信定义）。getonlinekflist 成功且非空 →"
+					+ " 按 kf_id 比对**追加条件键 is_online**（失败/空 → 不追加，仍成功）；WxErrorException/处理异常 → **真实 500**（Illega"
+					+ "lStateException）。成功为标准 ApiResult {code:200,msg:success,data:{list}}。副作用：两次微信第三方只读调用，无本地写"
+					+ "入。类级 @ShopLog。@Activated(wechat.lists.kfs) 失败 → HTTP 200 + data.status_code=500 + data.c"
+					+ "ode（400500/400002/42014）。",
+			operationId = "wechat.lists.kfs")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={list}（行微信透传 + 条件 is_online；无客服 []）。业"
+						+ "务失败：data.status_code=422（微信返回空/errmsg）；绑定校验：data.status_code=400（解绑分支含 code=400001）。@Act"
+						+ "ivated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatKfListSuccessEnvelopeDoc.class,
+													WechatKfListBizFailEnvelopeDoc.class,
+													WechatKfDeleteUnboundFailEnvelopeDoc.class,
+													WechatKfListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一客服在线（已证键样例）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"kf_id\":1001,\"is_online\":true}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无客服（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-wx-empty",
+											summary = "微信返回空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"微信接口返回为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "已解绑（嵌入 400 + code 400001）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.lists.kfs】\",\"status_code\":500,\"code\":400500"
+													+ "}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；**微信列表 WxErrorException/处理异常 → IllegalStateException 走此形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.lists.kfs")
 	@GetMapping(value = "/kfs", name = "客服列表")
-	public ApiResult<Map<String, Object>> lists(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> lists(@Parameter(hidden = true) HttpServletRequest request) {
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		List<Map<String, Object>> list = wechatOfficialAccountKfListService.lists(authorizerAppid);
 		return ApiResult.ok(Map.of("list", list));
