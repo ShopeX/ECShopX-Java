@@ -114,6 +114,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewCheckFailE
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSubmitReviewActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplatesListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeSecretFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1111,15 +1115,120 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "体验二维码base64",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。query wxaAppId：trim 后缺失/"
+					+ "空白/**字符串0** → 422「wxaAppId 不能为空」；须本公司绑定行（无 → **code=400001+status_code=400「小程序未绑定，请重新绑定」"
+					+ "**）。query is_direct（缺省 0）：空白/0 → 微信 getwxacode（无 path 体验码）；非空非 0 → createwxaqrcode（**pat"
+					+ "h=/pages/index，width=430**）。绑定行 is_direct=1 走直连（secret 空白 → **code=400001+status_code=40"
+					+ "0「当前公众号或小程序未配置secret」**），否则第三方运行时。微信失败：WxErrorException → **toResource 嵌入 422 微信原文（不映射真实"
+					+ " 401）**；响应空 → 422「获取体验版二维码失败：响应为空」；响应为 JSON（首非空白字符 {）→ 422 errmsg 原文/「获取体验版二维码失败」。成功 dat"
+					+ "a={base64Image:\"data:image/jpg;base64,...\"}（恒 1 键）。副作用：微信二维码生成调用；无本地写库。produces=applic"
+					+ "ation/json。@Activated(wechat.wxa.testqrcode) 失败 → HTTP 200 + data.status_code=500 + data"
+					+ ".code（400500/400002/42014）。",
+			operationId = "wechat.wxa.testqrcode",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.QUERY, required = true,
+						description = "小程序 appid（Spring 可缺省但业务必填：缺失/空白/字符串0 → 422；须本公司绑定）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "is_direct", in = ParameterIn.QUERY,
+						description = "带页面路径开关（缺省 0；空白/0 → getwxacode 无 path；非空非 0 → createwxaqrcode path=/pages/index width=430）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={base64Image}（data URI）。参数/微信失败：data."
+						+ "status_code=422（登录上下文无效 / wxaAppId 不能为空 / 响应为空 / 微信 errmsg 原文）。未绑定/直连 secret 缺失：data.cod"
+						+ "e=400001 + status_code=400（两种文案）。@Activated 失败：data.status_code=500 + code（400500/400002"
+						+ "/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaTestQrcodeSuccessEnvelopeDoc.class,
+													WechatWxaTestQrcodeBizFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaTestQrcodeSecretFailEnvelopeDoc.class,
+													WechatWxaTestQrcodeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "体验二维码 data URI（示例 Base64 截断）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"base64Image\":\"data:image/jpg;base64,/9j/4AAQSkZJRg==\"}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "wxaAppId 不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"wxaAppId 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-secret",
+											summary = "直连 secret 缺失（code=400001 + status_code=400）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未配置secret\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.testqrcode】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422；微信 WxError 走 toResource 嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；运行时异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.testqrcode")
 	@GetMapping(
 			value = "/wxa/testqrcode",
 			name = "体验二维码base64",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getTestQrcode(
-			HttpServletRequest request,
-			@RequestParam(value = "wxaAppId", required = false) String wxaAppId,
-			@RequestParam(value = "is_direct", defaultValue = "0") String isDirect) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "wxaAppId", required = false) String wxaAppId,
+			@Parameter(hidden = true) @RequestParam(value = "is_direct", defaultValue = "0") String isDirect) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
