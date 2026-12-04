@@ -29,6 +29,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatCustomerNotifyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAppNotifyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.service.WorkWechatAppNotifyService;
 import cn.shopex.ecshopx.workwechat.service.WorkWechatCustomerNotifyService;
@@ -66,15 +67,92 @@ public class WorkWechatCallbackController {
 		this.reportNotifyService = reportNotifyService;
 	}
 
+	@Operation(
+			summary = "企业微信回调",
+			description =
+					"**鉴权面：公开回调（非 admin JWT）**——类无 @AdminAuth，OperatorJwtAuthenticationFilter 对 /api/v1/wor"
+					+ "kwechat/notify/ 前缀显式跳过；安全性由企微 WXBizMsgCrypt 签名校验（配置 agents.app.token/aes_key + corpid；"
+					+ "**token/aes_key 空白 → 422「企业微信配置无效」**，与 customer 回调不同）。@RequestMapping 无 method 限定（任意 HTTP "
+					+ "method）；无 @Activated；类级 DINGO/DINGO_422/unauthorized=false。"
+					+ "路径 corpid → Redis configcropid 取配置（无 → 422「您还没有配置企业微信信息！」）。"
+					+ "**echostr 参数存在（含空值）→ URL 验证分支**：verifyUrl 成功 → 200 text/plain 解密明文；失败 → 200 空体。"
+					+ "否则 body 非空 → decryptMsg：成功 → 解析事件 XML **仅记日志，无业务处理/无写库**（解析失败也仅 warn）→ 200 空体；解密失败/无 body → 200 "
+					+ "空体。无 @ShopLog。",
+			operationId = "workwechat.notify",
+			parameters = {
+				@Parameter(name = "corpid", in = ParameterIn.PATH, required = true,
+						description = "企业微信 corpid（Redis configcropid 索引键）",
+						example = "ww1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "msg_signature", in = ParameterIn.QUERY,
+						description = "企业微信消息签名（缺失按空串参与验签，失败 → 200 空体）",
+						example = "5d197f6fa8b17cbfd29a1a4b1345b6abc1567890", schema = @Schema(type = "string")),
+				@Parameter(name = "timestamp", in = ParameterIn.QUERY,
+						description = "时间戳（验签参数）", example = "1767225600", schema = @Schema(type = "string")),
+				@Parameter(name = "nonce", in = ParameterIn.QUERY,
+						description = "随机串（验签参数）", example = "abc123", schema = @Schema(type = "string")),
+				@Parameter(name = "echostr", in = ParameterIn.QUERY,
+						description = "URL 验证加密串（**参数存在即走验证分支，含空值**；成功返回解密明文 text/plain）",
+						example = "encrypted-echostr", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "事件推送时为企微加密 XML 原文（POST）；GET URL 验证无 body",
+							content =
+									@Content(
+											mediaType = "application/xml",
+											schema = @Schema(type = "string"),
+											examples =
+													@ExampleObject(
+															name = "encrypted-event",
+															summary = "企微加密事件 XML（Encrypt 节点；解密后仅记日志）",
+															value = "<xml><Encrypt><![CDATA[encrypted-event-payload]]></Encrypt></xml>"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三种形态：URL 验证成功 → text/plain 解密明文 echostr；验证失败/解密失败/事件仅日志/无 body → 空响应体；配置缺失/无效 → Dingo 信封 data.status_code=422。",
+				content = {
+						@Content(
+								mediaType = "text/plain",
+								schema = @Schema(type = "string"),
+								examples =
+										@ExampleObject(
+												name = "verify-echo",
+												summary = "URL 验证成功（解密明文 echostr）",
+												value = "1234567890123456")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAppNotifyBizFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-config",
+												summary = "配置无效（嵌入 422；HTTP 仍 200）",
+												value = "{\"data\":{\"message\":\"企业微信配置无效\",\"status_code\":422}}"))
+						}),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；本 service 无 catch-all，运行时异常（如 Redis 故障）走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@RequestMapping(value = "/notify/{corpid}", name = "企业微信回调")
 	public ResponseEntity<?> notify(
-			@PathVariable("corpid") String corpid,
-			HttpServletRequest request,
-			@RequestParam(value = "msg_signature", required = false) String msgSignature,
-			@RequestParam(value = "timestamp", required = false) String timestamp,
-			@RequestParam(value = "nonce", required = false) String nonce,
-			@RequestParam(value = "echostr", required = false) String echostr,
-			@RequestBody(required = false) String rawBody) {
+			@Parameter(hidden = true) @PathVariable("corpid") String corpid,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "msg_signature", required = false) String msgSignature,
+			@Parameter(hidden = true) @RequestParam(value = "timestamp", required = false) String timestamp,
+			@Parameter(hidden = true) @RequestParam(value = "nonce", required = false) String nonce,
+			@Parameter(hidden = true) @RequestParam(value = "echostr", required = false) String echostr,
+			@Parameter(hidden = true) @RequestBody(required = false) String rawBody) {
 		boolean echostrParamPresent = request.getParameter("echostr") != null;
 		Map<String, String> queryParams = new LinkedHashMap<>();
 		queryParams.put("msg_signature", msgSignature);
