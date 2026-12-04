@@ -83,6 +83,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateCopyActivatedF
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -345,12 +348,148 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateEditService.handleEdit(companyId, effective));
 	}
 
+	@Operation(
+			summary = "模板详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**pages_template_id 为 typed Long（非整数 → 真实 400「参数类型错误: pages_template_id」）**；缺失/模板不存在/已删除"
+					+ "/跨公司 → **200 成功 data=[]**。version 缺省 v1.0.2（装修组件版本过滤）；**header country-code 决定译文语言（缺省 zh"
+					+ "-CN）**。详情行恒 19 键：16 基础键中 **template_content 替换为对象 {list（组件行恒 6 键，params 动态装修配置+固定 user_i"
+					+ "d/distributor_id/e_activity_id，goodsScroll/goodsGrid/goodsGridTab/contentpart/shop/store"
+					+ " 组件富化）,config（含 name+base 的 params 深拷贝数组）}**；语言覆盖 template_name/template_title 并恒追加 *_la"
+					+ "ng 三键（单键 {语言:文本}）。组件 params 解码非 Map → 422「装修配置格式无效」。只读，无写副作用。@Activated(pagestemplate.de"
+					+ "tail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pagestemplate.detail",
+			parameters = {
+				@Parameter(name = "pages_template_id", in = ParameterIn.QUERY,
+						description = "模板ID（typed Long；非整数 → 真实 400；缺失/不存在/已删除 → 200 data=[]）",
+						example = "101", schema = @Schema(type = "integer", format = "int64")),
+				@Parameter(name = "version", in = ParameterIn.QUERY,
+						description = "装修组件版本（缺省 v1.0.2）", example = "v1.0.2",
+						schema = @Schema(type = "string", defaultValue = "v1.0.2")),
+				@Parameter(name = "country-code", in = ParameterIn.HEADER,
+						description = "译文语言（缺省 zh-CN；trim）", example = "zh-CN",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=详情行（恒 19 键）或 []（ID 缺失/不存在）。"
+								+ "业务失败：data.status_code=422（company_id 无效 / 装修配置格式无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateDetailSuccessEnvelopeDoc.class,
+													ThemePagesTemplateDetailBizFailEnvelopeDoc.class,
+													ThemePagesTemplateDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（19 键，template_content 对象）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pages_template_id\":101,\"company_id\":1,"
+													+ "\"regionauth_id\":0,\"distributor_id\":0,\"template_name\":\"default\",\"template_title"
+													+ "\":\"默认首页模板\",\"template_pic\":\"https://cdn.example.com/tpl/1.png\",\"template_type\":0"
+													+ ",\"element_edit_status\":2,\"status\":1,\"timer_status\":2,\"timer_time\":null,\"templat"
+													+ "e_status_modify_time\":1764892800,\"weapp_pages\":\"index\",\"template_content\":{\"list"
+													+ "\":[{\"id\":5001,\"template_name\":\"default\",\"company_id\":1,\"name\":\"goodsScroll\""
+													+ ",\"page_name\":\"index\",\"params\":{\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐商品"
+													+ "\"},\"user_id\":0,\"distributor_id\":0,\"e_activity_id\":0,\"more\":false,\"data\":[]}}]"
+													+ ",\"config\":[{\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐商品\"},\"user_id\":0,\"dis"
+													+ "tributor_id\":0,\"e_activity_id\":0,\"more\":false,\"data\":[]}]},\"lang\":null,\"templa"
+													+ "te_name_lang\":{\"zh-CN\":\"default\"},\"template_title_lang\":{\"zh-CN\":\"默认首页模板\"},\""
+													+ "template_content_lang\":{\"zh-CN\":null}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "ID 缺失/不存在（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "装修配置格式无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"装修配置格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.detail】\",\"status_code\":500,\"code\":40"
+													+ "0500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（typed Long 绑定失败）：{code:400,msg:\"参数类型错误: pages_template_id\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeTypeMismatchEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-type",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: pages_template_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/富化查询异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.detail")
 	@GetMapping(value = "/detail", name = "模板详情")
 	public ApiResult<Object> detail(
-			HttpServletRequest request,
-			@RequestParam(value = "pages_template_id", required = false) Long pagesTemplateId,
-			@RequestParam(value = "version", required = false, defaultValue = "v1.0.2") String version) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "pages_template_id", required = false) Long pagesTemplateId,
+			@Parameter(hidden = true) @RequestParam(value = "version", required = false, defaultValue = "v1.0.2") String version) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
