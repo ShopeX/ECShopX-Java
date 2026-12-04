@@ -24,6 +24,22 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTagCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTagCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcTagCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.tag.TagCreateService;
@@ -55,6 +71,7 @@ import org.springframework.web.bind.annotation.RestController;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-UGC图片标签", description = "UGC 图片标签管理（ugc tag）")
 @RestController("wsugcAdminV1Tag")
 @RequestMapping("/api/v1/ugc/tag")
 public class TagController {
@@ -84,10 +101,127 @@ public class TagController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "新建图片标签",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}）。**无 @Activated**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、b"
+					+ "ody 覆盖；否则仅 body；JSON body 非法 → 真实 400。"
+					+ "tag_name 必填（null/trim 空白 → 422「tag名称不能为空」）；**同名查重全局不限租户（代码原样）**→ 422「同名标签已存在」。恒置 user_id=0/p_order"
+					+ "=0/source=2；operator_id/mobile/company_id 取 JWT（mobile 缺省字符串0、company_id 缺省 1；local profile 可用 body.user_id 兜底操作人）。"
+					+ "副作用：INSERT tag + 操作日志（失败忽略）。成功 data=标签行 16 字段 + message=创建成功（恒 17 键，键按字母序）。POST 触发类级 @ShopLog。",
+			operationId = "ugc.tag.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "tag_name 必填（全局唯一）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcTagCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tag-create-body",
+															summary = "新建图片标签",
+															value = "{\"tag_name\":\"秋季新品\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=标签行 17 键（含 message=创建成功）。业务失败：data.status_code=422（tag名称不能为空 / 同名标签已存在）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcTagCreateSuccessEnvelopeDoc.class,
+													WsugcTagCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（17 键）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"ai_refuse_reason\": null, \"ai_verify"
+													+ "_time\": null, \"company_id\": 1, \"created\": 1767225600, \"enabled\": 1, \"manual_refu"
+													+ "se_reason\": null, \"manual_verify_time\": null, \"message\": \"创建成功\", \"mobile\": \"0"
+													+ "\", \"operator_id\": 1001, \"p_order\": 0, \"source\": 2, \"status\": 1, \"tag_id\": 1, "
+													+ "\"tag_name\": \"秋季新品\", \"updated\": 1767225600, \"user_id\": 0}}"),
+									@ExampleObject(
+											name = "fail-dup",
+											summary = "同名标签已存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"同名标签已存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "tag名称不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"tag名称不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（操作日志异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/create", name = "新建图片标签")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createTag(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
