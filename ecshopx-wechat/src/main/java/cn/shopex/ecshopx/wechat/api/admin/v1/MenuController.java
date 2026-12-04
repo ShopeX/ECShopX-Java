@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMenuAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMenuAddActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMenuTreeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMenuTreeActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.wechat.service.WechatMenuService;
@@ -370,9 +372,104 @@ public class MenuController {
 		return ResponseEntity.ok(ApiResult.ok(serviceResult));
 	}
 
+	@Operation(
+			summary = "菜单树",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**；appid/company_id 取自 JWT，缺失 → 空串参与哈希）。无 query/path/body 入参。只读 Redis "
+					+ "menuTree:{sha1(appid+companyId+menu_tree)}：键缺失/空白/非法 JSON/空数组 → data=[]（**无未绑定校验**，与添加/删"
+					+ "除不同）。行=存储原样透传 + 归一化：menu_type 归一化 int（null/非法/空串→0，true→1）；second_menu **恒为数组**（缺失/非 Lis"
+					+ "t/空 → []，元素透传且 menu_type 同样归一化）；其余键为添加/删除时写入原样（name/content/news_type/url/appid/pagepath"
+					+ "/wxsys 等）。成功为标准 ApiResult {code:200,msg:success,data:[...]}。只读，无写副作用。类级 @ShopLog；produce"
+					+ "s=application/json。@Activated(wechat.get_menu) 失败 → HTTP 200 + data.status_code=500 + da"
+					+ "ta.code（400500/400002/42014）。",
+			operationId = "wechat.get_menu")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=菜单树行数组（menu_type 归一化 int，second_menu "
+						+ "恒数组；无树 []）。本端点无业务 422 分支。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatMenuTreeSuccessEnvelopeDoc.class,
+													WechatMenuTreeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一主菜单（归一化后）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"name\":\"主菜单\",\"menu_type\":1,\"news_typ"
+													+ "e\":\"text\",\"content\":\"回复文本\",\"second_menu\":[]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无树（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.get_menu】\",\"status_code\":500,\"code\":400500}"
+													+ "}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.get_menu")
 	@GetMapping(value = "/menutree", name = "菜单树")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getMenuTree(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getMenuTree(@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map)) {
 			throw new UnauthorizedException("未登录");
