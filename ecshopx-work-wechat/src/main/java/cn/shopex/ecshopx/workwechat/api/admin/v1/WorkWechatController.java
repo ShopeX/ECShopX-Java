@@ -49,6 +49,9 @@ import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelListSuccessEnv
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatRelLogsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatReportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatReportBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatReportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
@@ -420,9 +423,101 @@ public class WorkWechatController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "获取企业微信通讯录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/company_id 缺"
+					+ "失/非数字 → 真实 401「未登录」包装；类级 DINGO/DINGO_422/unauthorized=true）。无显式入参。"
+					+ "配置校验：未配置 → 422「您还没有配置企业微信信息！」；corpid/agents.app/agent_id/secret 缺失各有专属 422 文案（**校验的是导购小程序"
+					+ " app 而非 report**，代码原样）。企微 access_token 不可用 → 422「企业微信 access_token 不可用，请检查配置」。"
+					+ "副作用：企微 department/list 只读查询（errcode 非 0 → 422「企业微信错误: errcode=..., errmsg=...」原文拼接；传输/JSON 异常 → 42"
+					+ "2「企业微信接口调用失败」）；无本地写库。"
+					+ "data=部门树数组：企微 department 行透传（固定可证键 id/parentid；其余键企微定义），按 id/parentid 组树，**children 条件键**（有子才出现）；无部门 →"
+					+ " []。GET 不触发类级 @ShopLog。@Activated(workwechat.report.info) 失败 → HTTP 200 + data.status_co"
+					+ "de=500 + data.code（400500/400002/42014）。",
+			operationId = "workwechat.report.info"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=部门树数组（id/parentid/children 条件键 + 企微其余键透传；无部门 → []）。失败：data.status_code=422（配置系/token/企微错误原文）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatReportSuccessEnvelopeDoc.class,
+													WorkWechatReportBizFailEnvelopeDoc.class,
+													WorkWechatReportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "部门树（示例仅 id/parentid/children；企微其余键透传）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":1,\"parentid\":0,\"children\":[{\"id\":2,\"parentid\":1}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无部门（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-token",
+											summary = "access_token 不可用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业微信 access_token 不可用，请检查配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx",
+											summary = "企微业务失败原文拼接（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业微信错误: errcode=60011, errmsg=no privilege\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【workwechat.report.info】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器或 JWT 缺失/company_id 缺失・非数字（UnauthorizedException「未登录」，文案不透传）→ Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.report.info")
 	@GetMapping(value = "/report", name = "获取企业微信通讯录")
-	public ApiResult<List<Map<String, Object>>> getReport(HttpServletRequest request) {
+	public ApiResult<List<Map<String, Object>>> getReport(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
