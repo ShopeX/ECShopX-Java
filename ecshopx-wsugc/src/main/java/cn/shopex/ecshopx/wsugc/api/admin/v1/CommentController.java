@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -34,6 +35,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -236,11 +239,113 @@ public class CommentController {
 		}
 	}
 
+	@Operation(
+			summary = "评论详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 取 JWT 缺省 1；语言=country_code 缺省 zh-CN）。query comment_id：**缺失/空白/非整数"
+					+ "/查无本租户行 → data.comment_info=null 不报错**。"
+					+ "命中 → comment_info 键 ksort：基础 9 键（content null→空串、likes null→字符串0）+ **created 被覆盖为相对时间文本**（刚刚/N分钟前/HH:mm/昨天・前天"
+					+ "HH:mm/N天前/MM-dd/yyyy-MM-dd；≤0 空串）+ created_text/nickname/headimgurl/status_text + **userInfo**（members 29 键 + info"
+					+ " 18 键覆盖 + 两占位空数组 + **nickanme（拼写原样）**/headimgurl；无会员行 → 4 键；mobile/username DB 加密值原样）+ content_lang/reply_nick"
+					+ "name 条件键（语言译文/reply_user_id>0）。只读；GET 不触发类级 @ShopLog。@Activated(ugc.comment.detail) 失败 → HTTP 200 +"
+					+ " data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "ugc.comment.detail",
+			parameters = {
+				@Parameter(name = "comment_id", in = ParameterIn.QUERY,
+						description = "评论 id（缺失/空白/非整数/查无 → comment_info=null 不报错）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={comment_info}（命中 → 键排序详情行；未命中 → null）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcCommentDetailSuccessEnvelopeDoc.class,
+													WsugcCommentDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（userInfo 为无会员行 4 键形态；条件键本例无）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"comment_info\": {\"comment_id\": 101,"
+													+ " \"company_id\": 1, \"content\": \"好物推荐\", \"created\": \"刚刚\", \"created_text\": \"2026"
+													+ "-01-01 00:00:00\", \"headimgurl\": \"\", \"likes\": \"0\", \"nickname\": \"用户A\", \"post"
+													+ "_id\": 10, \"reply_user_id\": null, \"status\": 1, \"status_text\": \"审核通过\", \"user_id"
+													+ "\": 1001, \"userInfo\": {\"nickanme\": \"用户A\", \"headimgurl\": \"\", \"requestFields\":"
+													+ " [], \"datapassRequestFields\": []}}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "缺失/查无（comment_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"comment_info\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【ugc.comment.detail】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.comment.detail")
 	@GetMapping(value = "/detail", name = "评论详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCommentDetail(
-			HttpServletRequest request,
-			@RequestParam(value = "comment_id", required = false) String commentId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "comment_id", required = false) String commentId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
