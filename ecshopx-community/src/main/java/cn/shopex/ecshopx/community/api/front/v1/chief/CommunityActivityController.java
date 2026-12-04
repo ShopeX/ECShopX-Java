@@ -100,7 +100,7 @@ public class CommunityActivityController {
 					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / 403 disabled 403001）；方法内 co"
 					+ "mpany_id 缺失/非数字/≤0 → 401 Dingo 401001；团长解析：claims 非 Map 或 JWT chief_id 缺失且会员（user_id 兜底 "
 					+ "sub）回表 community_chief 无行 → ForbiddenException → **HTTP 200 嵌入 403「只有团长才能操作」**。双路径同一方法：/"
-					+ "wxapp/community/activity/lists 与 /wxapp/community/chief/activity。page/page_size int（缺省 1"
+					+ "wxapp/community/activity/lists 与 GET /wxapp/community/chief/activity（同一 @GetMapping 双 value；springdoc 为两路径输出同一 operationId h5app.wxapp.community.activity.lists 的重复操作，本清单两条目共享此注解）。page/page_size int（缺省 1"
 					+ "/20；<1 钳到 1；非数字 → Spring 类型转换失败真实 400）；activity_status trim 非空 → 精确过滤（private/public/pro"
 					+ "tected/success/fail DB 值）；order_by=order_num → 订单数 SQL 排序分页；否则 created_at DESC。**查询仅过滤 c"
 					+ "hief_id（无 company_id 条件）**。行 34 键上限：主表 17（start/end_time 非 0 转 yyyy-MM-dd HH:mm:ss 文本）+ "
