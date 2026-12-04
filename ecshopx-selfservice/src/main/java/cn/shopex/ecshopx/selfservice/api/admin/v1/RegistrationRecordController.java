@@ -55,6 +55,22 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportSuccessEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -63,6 +79,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-报名记录", description = "报名记录列表/详情/更新/审核/核销/导出（selfservice registration record）")
 @RestController("selfserviceRegistrationRecordAdminV1")
 @RequestMapping("/api/v1")
 public class RegistrationRecordController {
@@ -394,15 +411,144 @@ public class RegistrationRecordController {
 		return ResponseEntity.ok(ApiResult.ok(resultMap));
 	}
 
+	@Operation(
+			summary = "导出报名记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **类注"
+					+ "解 unauthorized=true → 真实 401 包装 {data:{message:\"Unable to authenticate user.\",code:401"
+					+ "001,status_code:401}}**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。**activity_id 必填>0"
+					+ "**（缺失/空白/≤0 → 422「请选择要导出的活动」（Locale 消息）；非整数 → 422「activity_id 参数格式错误」）。start_time/end_ti"
+					+ "me **成对提供才生效**，过滤报名记录 **created（报名时间）**；非纯数字/超 int 范围 → 422「时间参数格式错误」。mobile 为**精确匹配**（明"
+					+ "文加密后 eq 加密列）。计数 0 → 422「导出有误,暂无数据导出」；>15000 → 422「导出数据不能超过15000条」。x-datapass-block（query"
+					+ " 优先，header 兜底）**原样透传**进导出任务 payload.datapass_block（缺省空串）。operator_id 取 JWT（非法/缺失容错为 0）；o"
+					+ "perator_type=supplier 时 supplier_id=operator_id。**成功直接返回 {\"status\":true}（无 code/msg/da"
+					+ "ta 包装）**；副作用：ASYNC Redis slow 队列 job:14:EspierBundle\\\\Jobs\\\\ExportFileJob（type=selfo"
+					+ "rm_registration_record），结果见导出记录。@DataPass 审计。@Activated(selfhelp.registrationRecord.expo"
+					+ "rt) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationRecord.export",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "报名活动ID（**必填>0**；缺失/≤0 → 422「请选择要导出的活动」；非整数 → 422「activity_id 参数格式错误」）",
+						example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "start_time", in = ParameterIn.QUERY,
+						description = "报名时间下界（Unix 秒，过滤 created；须与 end_time 成对提供；非纯数字/超 int 范围 → 422「时间参数格式错误」）",
+						example = "1764000000", schema = @Schema(type = "string")),
+				@Parameter(name = "end_time", in = ParameterIn.QUERY,
+						description = "报名时间上界（Unix 秒；规则同 start_time）",
+						example = "1765000000", schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "手机号（trim 后加密精确匹配加密列；空白忽略）",
+						example = "13800138000", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.QUERY,
+						description = "数据通行证屏蔽标记（原样字符串透传进导出任务；query 优先，同名 header 兜底；缺省空串）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.HEADER,
+						description = "同上（query 未提供时读取本 header）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{\"status\":true}（任务已受理，无 code/msg/data 包装）**。"
+								+ "业务/参数失败：Dingo data.status_code=422（文案清单见 SelfserviceRegistrationRecordExportBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationRecordExportSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationRecordExportBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationRecordExportActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导出任务已受理（ASYNC Redis slow 队列）",
+													value =
+													"{\"status\":true}"),
+									@ExampleObject(
+											name = "fail-select",
+											summary = "activity_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择要导出的活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-nodata",
+											summary = "无数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出有误,暂无数据导出\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max",
+											summary = "超过 15000 条（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导出数据不能超过15000条\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationRecord.export】\",\"status_code\":5"
+													+ "00,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；队列/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "selfhelp.registrationRecord.export")
 	@GetMapping(value = "/selfhelp/registrationRecord/export", name = "导出报名记录")
 	public ResponseEntity<Map<String, Object>> exportRegistrationRecord(
-			HttpServletRequest httpRequest,
-			@RequestParam(name = "activity_id", required = false) String activityIdParam,
-			@RequestParam(name = "start_time", required = false) String startTimeRaw,
-			@RequestParam(name = "end_time", required = false) String endTimeRaw,
-			@RequestParam(name = "mobile", required = false) String mobileRaw) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(name = "activity_id", required = false) String activityIdParam,
+			@Parameter(hidden = true) @RequestParam(name = "start_time", required = false) String startTimeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "end_time", required = false) String endTimeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobileRaw) {
 		Locale locale = LocaleContextHolder.getLocale();
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
