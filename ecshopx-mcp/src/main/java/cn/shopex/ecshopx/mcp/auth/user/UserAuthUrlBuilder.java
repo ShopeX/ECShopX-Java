@@ -25,7 +25,11 @@ public final class UserAuthUrlBuilder {
 	}
 
 	public boolean isAuthUrlFallback(boolean useExternalAuthorize) {
-		return useExternalAuthorize && !StringUtils.hasText(properties.getUser().getAuthorizeUrl());
+		return useExternalAuthorize && !hasExternalAuthorizeUrl();
+	}
+
+	public boolean hasExternalAuthorizeUrl() {
+		return StringUtils.hasText(properties.getUser().getAuthorizeUrl());
 	}
 
 	public String buildExternalAuthUrl(String redirect) {

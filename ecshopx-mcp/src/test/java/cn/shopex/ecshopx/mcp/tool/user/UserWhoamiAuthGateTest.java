@@ -1,6 +1,8 @@
 package cn.shopex.ecshopx.mcp.tool.user;
 
+import cn.shopex.ecshopx.mcp.auth.user.UserAuthMode;
 import cn.shopex.ecshopx.mcp.auth.user.UserMcpOAuthChallenge;
+import cn.shopex.ecshopx.mcp.auth.user.UserMcpOAuthRequiredException;
 import cn.shopex.ecshopx.mcp.config.McpProperties;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
@@ -20,6 +22,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UserWhoamiAuthGateTest {
@@ -27,6 +30,8 @@ class UserWhoamiAuthGateTest {
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	private MockWebServer server;
+
+	private McpProperties props;
 
 	private UserWhoamiAuthGate gate;
 
@@ -36,10 +41,9 @@ class UserWhoamiAuthGateTest {
 		ToolAuthContext.clear();
 		server = new MockWebServer();
 		server.start();
-		McpProperties props = new McpProperties();
+		props = new McpProperties();
 		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
-		ApiLoopbackClient client = new ApiLoopbackClient(props, RestClient.builder());
-		gate = new UserWhoamiAuthGate(new UserAuthUrlBuilder(props), client, MAPPER);
+		gate = new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
 	}
 
 	@AfterEach
@@ -57,56 +61,51 @@ class UserWhoamiAuthGateTest {
 	}
 
 	@Test
-	void whoamiExternalReturnsNeedAuthUrl() {
-		McpProperties props = new McpProperties();
-		props.getUser().setAuthorizeUrl("https://h5.example.com/subpages/auth/login");
-		gate = new UserWhoamiAuthGate(new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
-
-		Map<String, Object> result = gate.whoami(Boolean.TRUE, "/pages/cart/index");
-
+	void modeAMissingTokenReturnsNeedAuthWithAuthUrl() {
+		props.getUser().setAuthorizeUrl("https://h5.example.com/login");
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		Map<String, Object> result = gate.whoami("/pages/member/index");
 		assertEquals(Boolean.TRUE, result.get("need_auth"));
 		assertTrue(String.valueOf(result.get("auth_url")).contains("redirect="));
 		assertFalse(UserMcpOAuthChallenge.isRequested());
-		assertNull(result.get("auth_mode"));
 	}
 
 	@Test
-	void whoamiSelfRequestsOAuthChallenge() {
-		Map<String, Object> result = gate.whoami(Boolean.FALSE, "/pages/member/index");
-
+	void modeAMissingTokenWithoutAuthorizeUrl() {
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		Map<String, Object> result = gate.whoami(null);
 		assertEquals(Boolean.TRUE, result.get("need_auth"));
-		assertEquals("oauth", result.get("auth_mode"));
-		assertTrue(UserMcpOAuthChallenge.isRequested());
+		assertEquals("authorize_url_unconfigured", result.get("auth_error"));
 		assertNull(result.get("auth_url"));
 	}
 
 	@Test
-	void whoamiExternalFallbackMarksFallbackAndChallenges() {
-		Map<String, Object> result = gate.whoami(Boolean.TRUE, "/pages/cart/index");
-
-		assertEquals(Boolean.TRUE, result.get("need_auth"));
-		assertEquals("oauth", result.get("auth_mode"));
-		assertEquals(Boolean.TRUE, result.get("auth_url_fallback"));
+	void modeBMissingTokenChallenges() {
+		gate = new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		assertThrows(UserMcpOAuthRequiredException.class, () -> gate.whoami(null));
 		assertTrue(UserMcpOAuthChallenge.isRequested());
 	}
 
 	@Test
-	void whoamiWithBearerLoopbacksMember() throws Exception {
-		server.enqueue(new MockResponse()
-				.setResponseCode(200)
-				.setBody("""
-						{"code":200,"data":{"user_id":42,"mobile":"13800138000","nickname":"demo"}}
-						"""));
+	void modeBInvalidTokenChallenges() throws Exception {
+		server.enqueue(new MockResponse().setResponseCode(401).setBody("{}"));
+		ToolAuthContext.setBearer("Bearer bad");
+		gate = new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		assertThrows(UserMcpOAuthRequiredException.class, () -> gate.whoami(null));
+	}
 
+	@Test
+	void whoamiParsesMemberInfo() throws Exception {
+		server.enqueue(new MockResponse().setResponseCode(200).setBody(
+				"{\"code\":200,\"data\":{\"memberInfo\":{\"user_id\":42,\"mobile\":\"13800138000\",\"username\":\"demo\"}}}"));
 		ToolAuthContext.setBearer("Bearer mem.jwt");
-		Map<String, Object> result = gate.whoami(null, null);
-
+		gate = new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		Map<String, Object> result = gate.whoami(null);
 		assertEquals(Boolean.TRUE, result.get("ok"));
-		assertNull(result.get("need_auth"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> member = (Map<String, Object>) result.get("member");
 		assertEquals(42, member.get("user_id"));
-		assertEquals("13800138000", member.get("mobile"));
+		assertEquals("demo", member.get("nickname"));
 
 		RecordedRequest request = server.takeRequest();
 		assertEquals("GET", request.getMethod());
