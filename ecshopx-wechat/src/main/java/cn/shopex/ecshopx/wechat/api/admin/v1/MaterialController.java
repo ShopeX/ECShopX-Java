@@ -21,6 +21,22 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -59,6 +75,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信素材", description = "微信公众号素材上传/列表/删除/图文（wechat material）")
 @RestController("wechatAdminV1Material")
 @RequestMapping("/api/v1/wechat")
 public class MaterialController {
@@ -202,14 +219,114 @@ public class MaterialController {
 		return ApiResult.ok(payload);
 	}
 
+	@Operation(
+			summary = "删除素材",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid trim → 回退本公司 bind+服务号；均空 → 422「当前账号未绑"
+					+ "定公众号，请先绑定公众号」。query media_id：缺失/空白 → 422「请传入素材media_id」；**按逗号拆分（split(\",\",-1) 保留空段）逐段调"
+					+ "微信 del_material**。失败：token 空/响应空/非法 JSON → 422「微信接口调用失败」；errcode!=0 → 422 {微信errmsg}（空时「"
+					+ "微信接口错误」）；RestClient/运行时异常 → 422 {异常message}（空时「微信接口调用失败」）。副作用：微信第三方写调用（无本地 DB/Redis 写入）。"
+					+ "成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。DELETE 触发类级 @ShopLog；pr"
+					+ "oduces=application/json。@Activated(wechat.material.delete) 失败 → HTTP 200 + data.status_c"
+					+ "ode=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.material.delete",
+			parameters = {
+				@Parameter(name = "media_id", in = ParameterIn.QUERY, required = true,
+						description = "素材 media_id（缺失/空白 → 422「请传入素材media_id」；逗号分隔多个，保留空段逐段删除）",
+						example = "MEDIA_ID_DEMO", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422（文案清单见 WechatMaterialDeleteBizFailData）。@Activated 失败：data.status_code=500 + code（4"
+						+ "00500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatMaterialDeleteSuccessEnvelopeDoc.class,
+													WechatMaterialDeleteBizFailEnvelopeDoc.class,
+													WechatMaterialDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-media-id",
+											summary = "media_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请传入素材media_id\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.material.delete】\",\"status_code\":500,\"code\":"
+													+ "400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.material.delete")
 	@DeleteMapping(
 			value = "/material",
 			name = "删除素材",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteMaterial(
-			HttpServletRequest request,
-			@RequestParam(value = "media_id", required = false) String mediaId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "media_id", required = false) String mediaId) {
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		if (!StringUtils.hasText(authorizerAppid)) {
 			throw new ResourceException("当前账号未绑定公众号，请先绑定公众号");
