@@ -36,6 +36,11 @@ import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailDingoEnve
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyOmsSettingSetBodyDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyOmsSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyOmsSettingSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyOmsSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.thirdparty.service.oms.OmsSettingAdminService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -71,11 +76,135 @@ public class OmsController {
 		this.omsSettingAdminService = omsSettingAdminService;
 	}
 
+	@Operation(
+			summary = "OMS对接配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **真实 401 固定文案 code=401001**；≤0 不拦截）。**@FlexibleBody(required=false) Map + mer"
+					+ "geInputLikeFlexibleResolver**：jsonLike → query/表单与 body 合并（body 覆盖）；否则 body 优先；JSON body"
+					+ " 非法 → 真实 400「请求体格式错误」。**仅读取 config 键**（其余键忽略；config 缺失=null → 存空串，查询回 []）：字符串原样存；数字/布尔 S"
+					+ "tring.valueOf；Map/List/数组/其他对象序列化（失败 → 422「配置序列化失败」）。消费方已证键（orders InvoicePushOmsJobServ"
+					+ "ice）：host/node（空白回退 node_id）/secret，三者 trim 非空才推送发票。副作用：Redis SET OmsSettingReidsId:{sha"
+					+ "1(companyId)}（无 TTL，无 DB 写入）；写入 DataAccessException → 422「Redis 不可用，请稍后重试」。成功为**裸 {data:"
+					+ "{status:true}} 信封（无 code/msg）**。POST 触发类级 @ShopLog；produces=application/json。@Activated("
+					+ "third.oms.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42"
+					+ "014）。",
+			operationId = "third.oms.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "仅读取 config 键；可缺省（config=null → 存空串）；jsonLike 时 query/表单与 body 合并",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThirdPartyOmsSettingSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set-body",
+															summary = "保存 OMS 连接配置",
+															value =
+															"{\"config\":{\"host\":\"https://oms.example.com/api\",\"node\":\"node-001\",\"secret\":"
+															+ "\"oms-demo-secret\"}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸 {data:{status:true}}。业务失败：data.status_code=422（配置序列化失败 / Redis 不可用，请稍后重试）。"
+						+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyOmsSettingSetSuccessEnvelopeDoc.class,
+													ThirdPartyOmsSettingSetBizFailEnvelopeDoc.class,
+													ThirdPartyOmsSettingSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=true）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-redis",
+											summary = "Redis 不可用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"Redis 不可用，请稍后重试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【third.oms.setting.set】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map / company_id 缺失或非数字 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyAuthFailDingoEnvelopeDoc.class,
+													ThirdPartyAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "third.oms.setting.set")
 	@PostMapping(value = "/third/oms/setting", name = "OMS对接配置", produces = MediaType.APPLICATION_JSON_VALUE)
 	public Map<String, Object> setOmsSetting(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
