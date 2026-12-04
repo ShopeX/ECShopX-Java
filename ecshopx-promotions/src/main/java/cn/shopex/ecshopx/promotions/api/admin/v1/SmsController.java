@@ -38,6 +38,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsBasicSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSendTestActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSendTestBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSendTestBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSendTestSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateUpdateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -402,10 +406,135 @@ public class SmsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "测试短信",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：tmpl_name/mobile/content 必填（422 各自文案；template_name 备用键实际不可达）。"
+							+ "mobile 支持逗号分隔多号码（全空段 → 嵌入 400）；content 为正文，{{中文标签}} 占位按测试数据替换"
+							+ "（trade_pay_success：支付时间=now、支付金额=99999.99；registration_result_notice：活动名称/审核结果；其他模板不替换）。"
+							+ "签名取 sms_idiograph（未设置 → 嵌入 **400**「签名未设置,不能发送短信」）；模板 smsType/remark 取 sms_template 查无回退内置注册表"
+							+ "（再查无 → 422「未知短信模板」）；fan-out 追加「 拒收请回复R」且网关 smsType=MARKETING（否则 NOTICE）；签名 OEM 数云前置、否则后置。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。"
+							+ "第三方副作用：数云网关 POST /captcha/1.0/sms/send（未配置/无响应/code!=0 → 嵌入 **403** 族）；本地只读。POST 触发 @ShopLog。"
+							+ "方法级 @DingoResponse badRequest=**DINGO_400**（覆盖类级 422）。"
+							+ "@Activated(**Promotions.sms.send.test** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.sms.send.test",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsSmsSendTestBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "send-test-body",
+															summary = "支付成功模板测试（占位符自动替换）",
+															value =
+																	"{\"tmpl_name\":\"trade_pay_success\",\"mobile\":\"13800138000\","
+																			+ "\"content\":\"您已支付{{支付金额}}元，支付时间{{支付时间}}。\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务/参数失败：data.status_code=422（必填/未知模板）、400（签名未设置/手机号全空段）、403（网关失败族），"
+								+ "文案清单见 PromotionsSmsSendTestBizFailData。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSmsSendTestSuccessEnvelopeDoc.class,
+													PromotionsSmsSendTestBizFailEnvelopeDoc.class,
+													PromotionsSmsSendTestActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发送成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-tmpl",
+											summary = "tmpl_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"短信模板名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-sign",
+											summary = "签名未设置（嵌入 400）",
+											value = "{\"data\":{\"message\":\"签名未设置,不能发送短信\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-gateway",
+											summary = "数云网关未配置/无响应（嵌入 403）",
+											value = "{\"data\":{\"message\":\"短信网关无有效响应\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.sms.send.test】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.sms.send.test")
 	@PostMapping(value = "/send/test", name = "测试短信")
 	public ResponseEntity<ApiResult<Map<String, Object>>> sendSmsTest(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 
 		Map<String, Object> jwt = readOperatorJwtMap(request);
