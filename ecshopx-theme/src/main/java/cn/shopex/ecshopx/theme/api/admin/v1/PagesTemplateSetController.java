@@ -45,6 +45,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -59,6 +60,8 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetSetBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetSetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateSetInfoActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -213,12 +216,125 @@ public class PagesTemplateSetController {
 		return ApiResult.ok(pagesTemplateSetSaveService.set(companyId, requestLang, payload));
 	}
 
+	@Operation(
+			summary = "模板展示设置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "pages_template_id/regionauth_id 宽松 Long 解析（缺省/非法 → 0）定位唯一设置行；**无记录 → 200 成功 data=[]**。命中"
+					+ " → 行 11 键 + **条件键 tab_bar_lang**（非默认语种且语言分表 tab_bar 非宽松空时 {规范化语言:分表值}，tab_bar 同步显示分表值；默认"
+					+ "语种读主表）。只读，无写副作用。成功为标准 ApiResult {code:200,msg:success,data}。@Activated(pagestemplateset."
+					+ "getInfo) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopL"
+					+ "og。",
+			operationId = "pagestemplateset.getInfo",
+			parameters = {
+				@Parameter(name = "pages_template_id", in = ParameterIn.QUERY,
+						description = "模板ID（宽松 Long 解析；缺省/非法 → 0）", example = "101",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域授权ID（宽松 Long 解析；缺省/非法 → 0）", example = "0",
+						schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=设置行（11 键+条件键 tab_bar_lang）或 []（无记录）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateSetInfoSuccessEnvelopeDoc.class,
+													ThemePagesTemplateSetSetBizFailEnvelopeDoc.class,
+													ThemePagesTemplateSetInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（默认语种，11 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"regionauth_id\":"
+													+ "0,\"index_type\":1,\"pages_template_id\":101,\"is_enforce_sync\":2,\"is_open_recommend\""
+													+ ":2,\"is_open_wechatapp_location\":1,\"is_open_scan_qrcode\":2,\"tab_bar\":\"{\\\"list\\"
+													+ "\":[{\\\"text\\\":\\\"首页\\\",\\\"pagePath\\\":\\\"/pages/index\\\"}]}\",\"is_open_offici"
+													+ "al_account\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplateset.getInfo】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplateset.getInfo")
 	@GetMapping(value = "/setInfo", name = "模板展示设置信息")
 	public ApiResult<Object> getInfo(
-			HttpServletRequest request,
-			@RequestParam(name = "pages_template_id", required = false, defaultValue = "0") String pagesTemplateIdParam,
-			@RequestParam(name = "regionauth_id", required = false, defaultValue = "0") String regionauthIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "pages_template_id", required = false, defaultValue = "0") String pagesTemplateIdParam,
+			@Parameter(hidden = true) @RequestParam(name = "regionauth_id", required = false, defaultValue = "0") String regionauthIdParam) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
