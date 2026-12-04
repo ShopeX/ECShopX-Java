@@ -59,6 +59,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingUpda
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingUpdateBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceFormSettingListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -561,12 +564,116 @@ public class FormSettingController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取表单元素配置项详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → 固定英文句"
+							+ "→ unauthorized=true 真实 401 包装 code=401001；company_id 缺失/非数字 → 422「company_id 无效」）。"
+							+ "入参：id path（**空白/0/非数字/查无/他公司 → 空数组 [] 不报错，不读多语言**）；country_code query（缺省 zh-CN，field_title 覆盖）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：命中 → 恒 12 键（**较列表少 created/updated**；options JSON 解析）；否则 []。只读。"
+							+ "@Activated(selfhelp.form.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.form.info")
+	@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+			description = "配置 ID（空白/0/非数字/查无/跨公司 → 不报错 data=[]）",
+			schema = @Schema(type = "string"), example = "2")
+	@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+			description = "多语言语言标签（缺省 zh-CN；field_title 非空覆盖）",
+			schema = @Schema(type = "string"), example = "zh-CN")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 命中 12 键 / 无效/查无 → []。"
+								+ "参数失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceFormSettingInfoSuccessEnvelopeDoc.class,
+													SelfserviceFormSettingInfoBizFailEnvelopeDoc.class,
+													SelfserviceFormSettingInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（12 键含 options）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":2,\"company_id\":1,\"distributor_id\""
+															+ ":0,\"field_title\":\"就餐人数\",\"field_name\":\"diners\",\"pic_name\":null,\"form_element\""
+															+ ":\"select\",\"status\":1,\"sort\":1,\"is_required\":false,\"image_url\":\"\",\"options\""
+															+ ":[{\"value\":\"1-2人\",\"image_url\":null},{\"value\":\"3-5人\",\"image_url\":null}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "id 无效/查无/跨公司（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.form.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.form.info")
 	@GetMapping(value = "/selfhelp/formdata/{id}", name = "获取表单元素配置项详情")
 	public ApiResult<Object> getDataInfo(
-			HttpServletRequest httpRequest,
-			@PathVariable("id") String id,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
