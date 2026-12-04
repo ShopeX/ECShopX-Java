@@ -49,6 +49,8 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategory
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategoryBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCopySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCopyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateRowDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateDupDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -505,13 +507,117 @@ public class CustomizePageController {
 	}
 
 	@Activated(routeAlias = "wechat.wxa.customizepage.list")
+	@Operation(
+			summary = "自定义页面列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；distributor_id 取 JWT parseLongOrZero）。**无 @Ac"
+					+ "tivated**。page/pageSize：null/空串/「0」→ 缺省 1/20；否则**前导数字解析**（PHP intval 式，非法 → 0）。page_type"
+					+ "：null/空/「0」→ normal（恒参与 WHERE）。**template_name 键缺席 → WHERE template_name IS NULL**（提供键才 "
+					+ "eq trim 值，空串也 eq）；regionauth_id 键提供才过滤（parseLongOrZero）。ORDER BY id DESC；total=0 → list="
+					+ "[]。行 11 恒有键 + regionauth_name（非空列表恒追加，无匹配空串）+ 4 条件语言键（page_name/page_description/page_sh"
+					+ "are_title/page_share_desc 译文覆盖）；**page_type=category 时命中绑定行追加 category_id/category_name*"
+					+ "*（一级分类，主类目属性随产品模型，JWT distributor_id 参与）。只读，无写副作用。成功为标准 ApiResult {code:200,msg:success,"
+					+ "data:{total_count,list}}。类级 @ShopLog；produces=application/json。",
+			operationId = "wxa.customizepage.list",
+			parameters = {
+				@Parameter(name = "template_name", in = ParameterIn.QUERY,
+						description = "模板名过滤（**键缺席 → template_name IS NULL**；提供键 eq trim 值）",
+						example = "yykweishop", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（null/空/「0」→ 1；前导数字解析）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（null/空/「0」→ 20；前导数字解析）",
+						example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "page_type", in = ParameterIn.QUERY,
+						description = "页面类型（null/空/「0」→ normal；恒参与 WHERE；category 触发分类绑定回填）",
+						example = "normal", schema = @Schema(type = "string")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域ID过滤（键提供才过滤；parseLongOrZero）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行 11 恒有+regionauth"
+						+ "_name+条件键；total=0 时 []）。参数失败：data.status_code=422（登录上下文无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageListSuccessEnvelopeDoc.class,
+													WechatCustomizePageListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（12 键含 regionauth_name）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":31,\"tem"
+													+ "plate_name\":\"yykweishop\",\"company_id\":1,\"regionauth_id\":0,\"page_name\":\"活动页\","
+													+ "\"page_description\":\"双十一活动页\",\"page_share_title\":null,\"page_share_desc\":null,\"pag"
+													+ "e_share_imageUrl\":null,\"is_open\":1,\"page_type\":\"normal\",\"regionauth_name\":\"\"}"
+													+ "]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-context",
+											summary = "登录上下文无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/customizepage/list", name = "自定义页面列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCustomizepageList(HttpServletRequest request,
-			@RequestParam(name = "template_name", required = false) String templateName,
-			@RequestParam(name = "page", required = false) String pageRaw,
-			@RequestParam(name = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(name = "page_type", required = false) String pageTypeRaw,
-			@RequestParam(name = "regionauth_id", required = false) String regionauthIdRaw) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCustomizepageList(@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "template_name", required = false) String templateName,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "page_type", required = false) String pageTypeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "regionauth_id", required = false) String regionauthIdRaw) {
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		@SuppressWarnings("unchecked")
