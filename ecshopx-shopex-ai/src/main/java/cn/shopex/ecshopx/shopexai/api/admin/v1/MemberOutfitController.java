@@ -42,6 +42,61 @@ import cn.shopex.ecshopx.shopexai.api.admin.v1.doc.ShopexAiServerErrorEnvelopeDo
 @RequestMapping("/api/v1/member/outfit")
 public class MemberOutfitController {
 
+	@Operation(
+			summary = "创建模特",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。"
+							+ "**占位实现：方法直接返回 HTTP 200 空响应体（ResponseEntity<Void>），无任何入参（不读取 body/query）、无 data/信封、无副作用**；"
+							+ "无 @DingoResponse/@Activated/@ShopLog。",
+			operationId = "shopexai.member.outfit.model.create")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200，**空响应体**（占位实现，无 JSON 内容）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 writeUnauthorized）：缺失/非法 Bearer → 固定英文句；"
+								+ "token 过期/校验失败 → 「登录验证错误」；Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiAuthFailDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 抛 ResourceException →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（占位方法本身无异常路径）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/model", name = "创建模特")
 	public ResponseEntity<Void> createModel() {
 		return ResponseEntity.ok().build();
