@@ -47,6 +47,7 @@ class PagesTemplateWidgetItemsServiceDistributorPriceTest {
 	@Mock ActivitiesMapper activitiesMapper;
 	@Mock EmployeePurchaseActivityItemsPriceOverlayService overlayService;
 	@Mock WxappStandardDistributorSkuListReplaceService wxappStandardDistributorSkuListReplaceService;
+	@Mock cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 
 	private PagesTemplateWidgetItemsService service;
 
@@ -66,7 +67,8 @@ class PagesTemplateWidgetItemsServiceDistributorPriceTest {
 						pointsmallItemsAdminListService,
 						activitiesMapper,
 						overlayService,
-						wxappStandardDistributorSkuListReplaceService);
+						wxappStandardDistributorSkuListReplaceService,
+						wxappGoodsPresaleEnricher);
 	}
 
 	@Test

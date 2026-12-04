@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.goods.service.ItemsGroupGetGroupItemsService;
 import cn.shopex.ecshopx.goods.service.items.ItemsCategoryItemIdResolver;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListMemberPriceApplyService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListQueryOrchestrator;
+import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsPresaleEnricher;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappStandardDistributorSkuListReplaceService;
 import cn.shopex.ecshopx.pointsmall.domain.PointsmallItems;
 import cn.shopex.ecshopx.pointsmall.mapper.PointsmallItemsMapper;
@@ -74,6 +75,7 @@ public class PagesTemplateWidgetItemsService {
 	private final EmployeePurchaseActivityItemsPriceOverlayService
 			employeePurchaseActivityItemsPriceOverlayService;
 	private final WxappStandardDistributorSkuListReplaceService wxappStandardDistributorSkuListReplaceService;
+	private final WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 
 	public Map<String, Object> getWidgetItems(long companyId, String acceptLanguage, PagesTemplateWidgetItemsQuery q) {
 		return getWidgetItems(companyId, acceptLanguage, q, null);
@@ -239,6 +241,9 @@ public class PagesTemplateWidgetItemsService {
 		if (eActivityId > 0L && list != null && !list.isEmpty()) {
 			employeePurchaseActivityItemsPriceOverlayService.overlayActivityPrice(
 					list, companyId, eActivityId);
+		}
+		if (list != null && !list.isEmpty()) {
+			wxappGoodsPresaleEnricher.enrichListRows(companyId, list);
 		}
 		out.put("data", list);
 

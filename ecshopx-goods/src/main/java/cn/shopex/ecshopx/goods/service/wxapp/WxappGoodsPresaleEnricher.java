@@ -3,6 +3,7 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleEmbedGoodsIdResolver;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -15,11 +16,15 @@ public class WxappGoodsPresaleEnricher {
 
 	private final GoodsPresaleDisplayService goodsPresaleDisplayService;
 	private final ItemsRepository itemsRepository;
+	private final GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver;
 
 	public WxappGoodsPresaleEnricher(
-			GoodsPresaleDisplayService goodsPresaleDisplayService, ItemsRepository itemsRepository) {
+			GoodsPresaleDisplayService goodsPresaleDisplayService,
+			ItemsRepository itemsRepository,
+			GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver) {
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
 		this.itemsRepository = itemsRepository;
+		this.goodsPresaleEmbedGoodsIdResolver = goodsPresaleEmbedGoodsIdResolver;
 	}
 
 	public void enrichListRows(long companyId, List<Map<String, Object>> rows) {
@@ -45,14 +50,26 @@ public class WxappGoodsPresaleEnricher {
 			return goodsId;
 		}
 		long itemId = toLong(row.get("item_id"));
-		if (itemId <= 0) {
-			return 0L;
+		if (itemId > 0) {
+			Items it = itemsRepository.getByItemIdAndCompany(itemId, companyId);
+			if (it != null && it.getGoodsId() != null && it.getGoodsId() > 0) {
+				return it.getGoodsId();
+			}
 		}
-		Items it = itemsRepository.getByItemIdAndCompany(itemId, companyId);
-		if (it == null || it.getGoodsId() == null) {
-			return 0L;
+		if (isSupplierSourcedRow(row)) {
+			long supplierSkuId = toLong(row.get("supplier_item_id"));
+			if (supplierSkuId <= 0) {
+				supplierSkuId = itemId;
+			}
+			if (supplierSkuId > 0) {
+				return goodsPresaleEmbedGoodsIdResolver.resolveForEmbedSave(companyId, supplierSkuId, "supplier");
+			}
 		}
-		return it.getGoodsId();
+		return 0L;
+	}
+
+	private static boolean isSupplierSourcedRow(Map<String, Object> row) {
+		return toLong(row.get("supplier_id")) > 0L || toLong(row.get("supplier_item_id")) > 0L;
 	}
 
 	private static boolean isEmptyItemStub(Map<String, Object> detail) {

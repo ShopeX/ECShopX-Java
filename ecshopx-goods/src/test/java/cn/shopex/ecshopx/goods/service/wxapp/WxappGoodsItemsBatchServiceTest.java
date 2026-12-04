@@ -28,25 +28,27 @@ class WxappGoodsItemsBatchServiceTest {
 	private ItemsRepository itemsRepository;
 	@Mock
 	private ItemsListMultiLangApplier itemsListMultiLangApplier;
+	@Mock
+	private WxappGoodsPresaleEnricher wxappGoodsPresaleEnricher;
 
 	private WxappGoodsItemsBatchService sut;
 
 	@BeforeEach
 	void setUp() {
-		sut = new WxappGoodsItemsBatchService(itemsRepository, itemsListMultiLangApplier);
+		sut = new WxappGoodsItemsBatchService(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
 	}
 
 	@Test
 	void execute_emptyItemIds_returnsEmptyWithoutQuery() {
 		assertTrue(sut.execute(COMPANY_ID, "", "zh-CN").isEmpty());
 		assertTrue(sut.execute(COMPANY_ID, "  ", "zh-CN").isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
 	}
 
 	@Test
 	void execute_invalidItemIds_returnsEmptyWithoutQuery() {
 		assertTrue(sut.execute(COMPANY_ID, "abc,0,-1", "zh-CN").isEmpty());
-		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier);
+		verifyNoInteractions(itemsRepository, itemsListMultiLangApplier, wxappGoodsPresaleEnricher);
 	}
 
 	@Test
@@ -69,6 +71,7 @@ class WxappGoodsItemsBatchServiceTest {
 		ArgumentCaptor<List<Map<String, Object>>> rowsCaptor = ArgumentCaptor.forClass(List.class);
 		verify(itemsListMultiLangApplier).applyToRows(eq(COMPANY_ID), eq("zh-CN"), rowsCaptor.capture());
 		assertEquals(2, rowsCaptor.getValue().size());
+		verify(wxappGoodsPresaleEnricher).enrichListRows(COMPANY_ID, result);
 	}
 
 	@Test

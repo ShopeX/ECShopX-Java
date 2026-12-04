@@ -141,7 +141,9 @@ class GoodsPresaleStockServiceTest {
 	@Test
 	void clearByGoodsDelegatesToRepository() {
 		when(itemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(2);
+		when(supplierItemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(3);
 
-		assertThat(service.clearByGoods(COMPANY_ID, GOODS_ID)).isEqualTo(2);
+		assertThat(service.clearByGoods(COMPANY_ID, GOODS_ID)).isEqualTo(5);
+		verify(supplierItemsRepository).clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID);
 	}
 }

@@ -815,6 +815,17 @@ public class ItemsListQueryRepository {
 		return cn.shopex.ecshopx.common.goods.GoodsPresaleListQueryFilter.resolvePresaleGoodsFilter(p);
 	}
 
+	private static boolean truthy(Object o) {
+		if (o == null) {
+			return false;
+		}
+		if (o instanceof Boolean b) {
+			return b;
+		}
+		String s = o.toString().trim();
+		return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
+	}
+
 	private static String str(Object o) {
 		return o == null ? "" : o.toString();
 	}

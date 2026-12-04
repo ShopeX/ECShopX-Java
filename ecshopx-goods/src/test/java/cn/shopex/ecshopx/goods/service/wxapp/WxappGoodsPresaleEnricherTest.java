@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleEmbedGoodsIdResolver;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,12 +28,13 @@ class WxappGoodsPresaleEnricherTest {
 
 	@Mock GoodsPresaleDisplayService displayService;
 	@Mock ItemsRepository itemsRepository;
+	@Mock GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver;
 
 	WxappGoodsPresaleEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		enricher = new WxappGoodsPresaleEnricher(displayService, itemsRepository);
+		enricher = new WxappGoodsPresaleEnricher(displayService, itemsRepository, goodsPresaleEmbedGoodsIdResolver);
 	}
 
 	@Test
@@ -58,6 +60,18 @@ class WxappGoodsPresaleEnricherTest {
 
 		Map<String, Object> row = Map.of("item_id", 8240L);
 		assertThat(enricher.resolveGoodsId(COMPANY_ID, row)).isEqualTo(2002L);
+	}
+
+	@Test
+	void resolveGoodsIdSupplierRowUsesEmbedResolver() {
+		when(goodsPresaleEmbedGoodsIdResolver.resolveForEmbedSave(38L, 9001L, "supplier")).thenReturn(5500L);
+
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("item_id", 8240L);
+		row.put("supplier_id", 12L);
+		row.put("supplier_item_id", 9001L);
+
+		assertThat(enricher.resolveGoodsId(38L, row)).isEqualTo(5500L);
 	}
 
 	@Test

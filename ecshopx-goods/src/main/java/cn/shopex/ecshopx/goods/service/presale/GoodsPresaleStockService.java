@@ -299,8 +299,10 @@ public class GoodsPresaleStockService {
 		return itemsRepository.increasePresaleStock(itemId, qty);
 	}
 
-	/** 预售结束清零该商品全部 SKU 预售库存（AC-006），返回受影响行数。 */
+	/** 预售结束清零该商品全部 SKU 预售库存（AC-006），平台与供应商 SKU 均清零，返回受影响行数合计。 */
 	public int clearByGoods(long companyId, long goodsId) {
-		return itemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
+		int platform = itemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
+		int supplier = supplierItemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
+		return platform + supplier;
 	}
 }

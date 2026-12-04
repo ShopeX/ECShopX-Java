@@ -15,6 +15,7 @@ import cn.shopex.ecshopx.goods.domain.GoodsRelationChangeLog;
 import cn.shopex.ecshopx.goods.mapper.GoodsRelationChangeLogMapper;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,13 +40,16 @@ class GoodsPresaleEndProcessServiceTest {
 
 	@Mock ItemsRepository itemsRepository;
 
+	@Mock SupplierItemsRepository supplierItemsRepository;
+
 	@Mock GoodsRelationChangeLogMapper changeLogMapper;
 
 	GoodsPresaleEndProcessService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleEndProcessService(presaleConfigRepository, stockService, itemsRepository, changeLogMapper);
+		service = new GoodsPresaleEndProcessService(
+				presaleConfigRepository, stockService, itemsRepository, supplierItemsRepository, changeLogMapper);
 	}
 
 	private GoodsPresaleConfig config(String endAction) {
@@ -82,11 +86,14 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(config("offline")));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(2);
+		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(1);
 
 		int succeeded = service.processDuePresales();
 
 		assertThat(succeeded).isEqualTo(1);
 		verify(itemsRepository).updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock");
+		verify(supplierItemsRepository).updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock");
 		verify(presaleConfigRepository).markEnded(eq(CONFIG_ID), anyInt());
 	}
 
@@ -100,6 +107,8 @@ class GoodsPresaleEndProcessServiceTest {
 		when(presaleConfigRepository.listDueForEndProcessing(anyInt(), anyInt()))
 				.thenReturn(List.of(failed, ok));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(0);
+		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
 
 		int succeeded = service.processDuePresales();
@@ -118,10 +127,28 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(failing));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
+		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(0);
 
 		service.processDuePresales();
 
 		verify(presaleConfigRepository).markFailed(eq(CONFIG_ID), anyInt(), eq(5), any());
+	}
+
+	/** 仅供应商 SKU 存在时，平台下架 0 行但供应商下架成功仍算完成。 */
+	@Test
+	void processDuePresalesOfflineSucceedsWhenOnlySupplierSkusUpdated() {
+		when(presaleConfigRepository.listDueForEndProcessing(anyInt(), anyInt()))
+				.thenReturn(List.of(config("offline")));
+		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(0);
+		when(supplierItemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(2);
+
+		int succeeded = service.processDuePresales();
+
+		assertThat(succeeded).isEqualTo(1);
+		verify(presaleConfigRepository).markEnded(eq(CONFIG_ID), anyInt());
 	}
 
 	/** 幂等：end_status 已非 running 的行不会被重复扫描（由仓储条件保证），服务层直接跳过。 */

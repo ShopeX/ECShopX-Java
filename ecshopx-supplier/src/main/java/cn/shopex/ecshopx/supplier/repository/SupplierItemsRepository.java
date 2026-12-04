@@ -299,6 +299,51 @@ public class SupplierItemsRepository {
 		mapper.update(null, u);
 	}
 
+	/**
+	 * 预售结束清零该商品全部供应商 SKU 预售库存（不碰普通库存 store）。
+	 *
+	 * <p>{@code productKey} 与 {@code goods_presale_config.goods_id} 一致（供应商侧常为 goods_id、
+	 * default_item_id 或单 SKU 的 item_id）。
+	 */
+	public int clearPresaleStockByCompanyAndGoods(long companyId, long productKey) {
+		if (companyId <= 0L || productKey <= 0L) {
+			return 0;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
+		applyCompanyAndPresaleProductKey(u, companyId, productKey);
+		u.set(SupplierItems::getPresaleStock, 0);
+		u.set(SupplierItems::getUpdated, now);
+		return mapper.update(null, u);
+	}
+
+	/** 按预售 productKey 批量更新供应商 SKU 状态（预售结束 end_action=offline 下架用）。 */
+	public int updateApproveStatusByCompanyAndGoods(long companyId, long productKey, String approveStatus) {
+		if (companyId <= 0L || productKey <= 0L) {
+			return 0;
+		}
+		int now = (int) (System.currentTimeMillis() / 1000L);
+		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
+		applyCompanyAndPresaleProductKey(u, companyId, productKey);
+		u.ne(SupplierItems::getApproveStatus, approveStatus);
+		u.set(SupplierItems::getApproveStatus, approveStatus);
+		u.set(SupplierItems::getUpdated, now);
+		return mapper.update(null, u);
+	}
+
+	/**
+	 * 供应商 SPU 在 {@code goods_presale_config} 中的主键口径：goods_id → default_item_id → item_id。
+	 */
+	private static void applyCompanyAndPresaleProductKey(
+			LambdaUpdateWrapper<SupplierItems> w, long companyId, long productKey) {
+		w.eq(SupplierItems::getCompanyId, companyId);
+		w.and(q -> q.eq(SupplierItems::getGoodsId, productKey)
+				.or()
+				.eq(SupplierItems::getDefaultItemId, productKey)
+				.or()
+				.eq(SupplierItems::getItemId, productKey));
+	}
+
 	public List<SupplierItems> listByCompanyAndItemIds(long companyId, Collection<Long> itemIds) {
 		if (itemIds == null || itemIds.isEmpty()) {
 			return List.of();

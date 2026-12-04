@@ -6,6 +6,7 @@ import cn.shopex.ecshopx.goods.domain.GoodsRelationChangeLog;
 import cn.shopex.ecshopx.goods.mapper.GoodsRelationChangeLogMapper;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
@@ -18,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>触发 = 支付窗口截止（定金预售看 tail_end、全款预售看 full_end）；
  * 动作（单条同事务）= 预售库存全 SKU 清零 + 按 end_action 处理
- * （normal_sale→按普通商品售卖，无需动作 / offline→商品下架）+ 审计 + 已结束标记幂等。
+ * （normal_sale→按普通商品售卖，无需动作 / offline→平台与供应商 SKU 下架）+ 审计 + 已结束标记幂等。
  * 管理员手动关闭开关 ≠ 预售结束（数据保留可重开，enabled 不改动）。
  * 恢复推荐资格 = end_status 置 ended 后互斥口径不再拦截（F-209 AC-005），历史关系不自动恢复。
  * 单条失败 try/catch 隔离：fail_count 累加，连续 5 次置 end_status=failed 停止自动重试。
@@ -42,16 +43,20 @@ public class GoodsPresaleEndProcessService {
 
 	private final ItemsRepository itemsRepository;
 
+	private final SupplierItemsRepository supplierItemsRepository;
+
 	private final GoodsRelationChangeLogMapper changeLogMapper;
 
 	public GoodsPresaleEndProcessService(
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			GoodsPresaleStockService stockService,
 			ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository,
 			GoodsRelationChangeLogMapper changeLogMapper) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.stockService = stockService;
 		this.itemsRepository = itemsRepository;
+		this.supplierItemsRepository = supplierItemsRepository;
 		this.changeLogMapper = changeLogMapper;
 	}
 
@@ -94,8 +99,10 @@ public class GoodsPresaleEndProcessService {
 
 	private void offlineGoods(long companyId, long goodsId) {
 		// 下架 = approve_status 置 instock（不可销售），与现有商品状态枚举一致
-		int updated = itemsRepository.updateApproveStatusByCompanyAndGoods(companyId, goodsId, "instock");
-		if (updated <= 0) {
+		int platformUpdated = itemsRepository.updateApproveStatusByCompanyAndGoods(companyId, goodsId, "instock");
+		int supplierUpdated =
+				supplierItemsRepository.updateApproveStatusByCompanyAndGoods(companyId, goodsId, "instock");
+		if (platformUpdated <= 0 && supplierUpdated <= 0) {
 			throw new ResourceException("预售结束下架失败：商品 SKU 状态未变更");
 		}
 	}
