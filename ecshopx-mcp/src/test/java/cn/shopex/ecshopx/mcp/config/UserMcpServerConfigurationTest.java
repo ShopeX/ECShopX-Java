@@ -92,16 +92,23 @@ class UserMcpServerConfigurationTest {
 				.collect(Collectors.toSet());
 		assertEquals(
 				Set.of(
-						"mcp_user_ping",
 						"mcp_user_whoami",
 						"mcp_user_orders_list",
 						"mcp_user_order_get",
 						"mcp_user_order_logistics",
 						"mcp_user_order_items_status",
 						"mcp_user_member_benefits",
+						"mcp_user_addresses_list",
 						"mcp_user_promotions_list",
 						"mcp_user_stores_nearby",
-						"mcp_user_goods_recommend"),
+						"mcp_user_goods_recommend",
+						"mcp_user_goods_search",
+						"mcp_user_goods_get",
+						"mcp_user_coupons_list",
+						"mcp_user_points_get",
+						"mcp_user_aftersales_list",
+						"mcp_user_aftersales_get",
+						"mcp_user_cart_get"),
 				names);
 	}
 

@@ -18,7 +18,6 @@ import java.util.Map;
 
 public final class UserProbeTools {
 
-	public static final String PING_TOOL_NAME = "mcp_user_ping";
 	public static final String WHOAMI_TOOL_NAME = "mcp_user_whoami";
 
 	private static final String WHOAMI_INPUT_SCHEMA = """
@@ -30,7 +29,7 @@ public final class UserProbeTools {
 	}
 
 	public static List<ToolCallback> callbacks(UserWhoamiAuthGate gate, ObjectMapper objectMapper) {
-		return List.of(new PingToolCallback(gate, objectMapper), new WhoamiToolCallback(gate, objectMapper));
+		return List.of(new WhoamiToolCallback(gate, objectMapper));
 	}
 
 	public static List<ToolCallback> callbacks(
@@ -49,48 +48,10 @@ public final class UserProbeTools {
 		tools.addAll(UserPromotionTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserStoreTools.callbacks(gate, loopbackClient, objectMapper, companyId));
 		tools.addAll(UserGoodsTools.callbacks(gate, loopbackClient, objectMapper, companyId));
+		tools.addAll(UserAssetTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserAftersalesTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserCartTools.callbacks(gate, loopbackClient, objectMapper));
 		return tools;
-	}
-
-	private static final class PingToolCallback implements ToolCallback {
-
-		private final UserWhoamiAuthGate gate;
-		private final ObjectMapper objectMapper;
-		private final ToolDefinition definition;
-
-		private PingToolCallback(UserWhoamiAuthGate gate, ObjectMapper objectMapper) {
-			this.gate = gate;
-			this.objectMapper = objectMapper;
-			this.definition = DefaultToolDefinition.builder()
-					.name(PING_TOOL_NAME)
-					.description("Public health probe for the ECShopX user MCP server.")
-					.inputSchema("{\"type\":\"object\",\"additionalProperties\":false}")
-					.build();
-		}
-
-		@Override
-		public ToolDefinition getToolDefinition() {
-			return definition;
-		}
-
-		@Override
-		public String call(String toolInput) {
-			return call(toolInput, null);
-		}
-
-		@Override
-		public String call(String toolInput, ToolContext toolContext) {
-			return writeJson(gate.ping());
-		}
-
-		private String writeJson(Map<String, Object> payload) {
-			try {
-				return objectMapper.writeValueAsString(payload);
-			}
-			catch (JsonProcessingException ex) {
-				throw new IllegalStateException("Unable to serialize probe tool result", ex);
-			}
-		}
 	}
 
 	private static final class WhoamiToolCallback implements ToolCallback {

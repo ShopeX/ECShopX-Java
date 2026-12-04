@@ -115,6 +115,48 @@ class UserMemberBenefitsToolTest {
 	}
 
 	@Test
+	void nestedMemberInfoGradeIsParsedLikeWxappMemberPayload() throws Exception {
+		server.enqueue(new MockResponse()
+				.setResponseCode(200)
+				.setBody("""
+						{"code":200,"data":{\
+						"memberInfo":{\
+						"user_id":278,\
+						"mobile":"156******91",\
+						"grade_id":28,\
+						"gradeInfo":{"grade_id":28,"grade_name":"蓝钻会员","description":"等级优惠8折","privileges":{"discount":0,"discount_desc":"10"}}\
+						},\
+						"vipgrade":{"is_vip":false,"is_had_vip":true,"grade_name":"Pro","discount":10,"valid":false}\
+						}}
+						"""));
+		ToolAuthContext.setBearer("Bearer mem.jwt");
+
+		JsonNode body = MAPPER.readTree(benefits.call("{}"));
+		assertEquals(true, body.path("ok").asBoolean());
+		assertEquals(true, body.path("is_member").asBoolean());
+		assertEquals(28, body.path("grade").path("grade_id").asInt());
+		assertEquals("蓝钻会员", body.path("grade").path("grade_name").asText());
+		assertEquals("等级优惠8折", body.path("grade").path("description").asText());
+
+		boolean sawGradeBenefit = false;
+		boolean sawExpiredVip = false;
+		for (JsonNode b : body.path("benefits")) {
+			if ("grade".equals(b.path("type").asText())) {
+				sawGradeBenefit = true;
+				assertEquals("蓝钻会员", b.path("name").asText());
+				assertTrue(b.path("available").asBoolean());
+			}
+			if ("vip_grade".equals(b.path("type").asText())) {
+				sawExpiredVip = true;
+				assertEquals("Pro", b.path("name").asText());
+				assertFalse(b.path("available").asBoolean());
+			}
+		}
+		assertTrue(sawGradeBenefit);
+		assertTrue(sawExpiredVip);
+	}
+
+	@Test
 	void missingMemberPayloadIsNotFabricatedAsMember() throws Exception {
 		server.enqueue(new MockResponse()
 				.setResponseCode(200)
