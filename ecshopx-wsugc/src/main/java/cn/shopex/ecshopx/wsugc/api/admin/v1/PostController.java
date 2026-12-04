@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -37,6 +38,8 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostCreateBizFailEnvelopeDo
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -556,11 +559,123 @@ public class PostController {
 		}
 	}
 
+	@Operation(
+			summary = "笔记详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 缺省 1；语言=country_code 缺省 zh-CN）。query post_id：**缺失/空白/非整数/查无本租户行"
+					+ " → data.post_info=null 不报错**。命中 → post_info 键 ksort：postToSnakeMap 42 键经变换——**mobile/ip 非 null 移除**；topics/badges"
+					+ " 有效值 → 展开对象数组（topic 4 键/badge 裁剪 9 键，仅本租户命中，badges 限 status=1）+ topics_origin/badges_origin 原串；**goods 有效值"
+					+ " → goods 模块商品详情数组**；status int 化+status_text；created_text；userInfo（user_id=0 → 官方账号 2 键；非 0 → member+wechat 白名单，so"
+					+ "urce=2 无 mobile）；like/favorite/follow_status 恒 0；**user_id_auth 详情恒空串**；verify_time null→null/0→字符串0/其他→字符串；images/im"
+					+ "age_tag 空白→null；**refuse_reason 双空连同 _lang 移除**；5 个 *_lang 条件键（title/address/content/两 reason）。只读。"
+					+ "@Activated(ugc.post.detail) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/4"
+					+ "2014）。",
+			operationId = "ugc.post.detail",
+			parameters = {
+				@Parameter(name = "post_id", in = ParameterIn.QUERY,
+						description = "笔记 id（缺失/空白/非整数/查无 → post_info=null 不报错）",
+						example = "10", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={post_info}（命中 → 键排序详情行；未命中 → null）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPostDetailSuccessEnvelopeDoc.class,
+													WsugcPostDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "官方笔记命中（topics 展开；refuse_reason 双空已移除；mobile/ip 已移除）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"post_info\": {\"address\": null, \"ai"
+													+ "_verify_time\": null, \"badges\": null, \"company_id\": 1, \"content\": \"今天分享一套秋季穿搭\", "
+													+ "\"content_status\": null, \"cover\": \"https://cdn.example.com/cover.jpg\", \"created\":"
+													+ " 1767225600, \"created_text\": \"2026-01-01 00:00:00\", \"disabled\": null, \"enabled\":"
+													+ " 1, \"favorite_status\": 0, \"follow_status\": 0, \"goods\": null, \"image_path\": \"ugc"
+													+ "/2026/1.jpg\", \"image_status\": null, \"image_tag\": null, \"images\": null, \"is_draft"
+													+ "\": null, \"is_top\": 0, \"like_status\": 0, \"likes\": null, \"manual_verify_time\": nu"
+													+ "ll, \"mediacheck_traceid\": null, \"operator_id\": 1001, \"p_order\": 0, \"position\": n"
+													+ "ull, \"post_id\": 10, \"share_nums\": null, \"source\": 2, \"status\": 1, \"status_text"
+													+ "\": \"审核通过\", \"title\": \"秋季穿搭分享\", \"title_status\": null, \"topics\": [{\"topic_id\":"
+													+ " 1, \"topic_name\": \"秋季穿搭\", \"status\": 1, \"created\": 1767225600}], \"topics_origin"
+													+ "\": \"1\", \"trace_ids\": null, \"updated\": 1767225600, \"userInfo\": {\"nickname\": \""
+													+ "官方账号\", \"headimgurl\": \"\"}, \"user_id\": 0, \"user_id_auth\": \"\", \"video\": null, "
+													+ "\"video_place\": null, \"video_ratio\": null, \"video_thumb\": null, \"view_auth\": null"
+													+ "}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "缺失/查无（post_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"post_info\":null}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【ugc.post.detail】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表/goods 服务异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.post.detail")
 	@GetMapping(value = "/detail", name = "笔记详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPostDetail(
-			HttpServletRequest request,
-			@RequestParam(value = "post_id", required = false) String postId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "post_id", required = false) String postId) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
