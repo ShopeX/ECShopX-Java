@@ -30,6 +30,19 @@ import cn.shopex.ecshopx.community.dto.MemberH5ActivityListParams;
 import cn.shopex.ecshopx.community.mapper.CommunityChiefDistributorMapper;
 import cn.shopex.ecshopx.community.service.CommunityActivityService;
 import cn.shopex.ecshopx.community.service.CommunityItemsListService;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -49,6 +62,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-社区团购会员", description = "会员端团购活动与商品（community member）")
 @RestController("communityFrontMemberV1Activity")
 @RequestMapping("/api/v1/h5app")
 public class CommunityActivityController {
@@ -66,14 +80,89 @@ public class CommunityActivityController {
 		this.communityItemsListService = communityItemsListService;
 	}
 
+	@Operation(
+			summary = "会员端活动列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺失/非数字/≤0"
+					+ " → 401。**不要求团长身份**（JWT chief_id>0 时附加过滤，否则全租户）。page/page_size int（缺省 1/20；<1 钳到 1）。tab_s"
+					+ "tatus 归一（all/waiting/end/running；空白/未知 → all）：waiting → public 且 start>now；running → pub"
+					+ "lic 且 start≤now≤end；end → status IN(public,success,fail) 且 end<now；all/未知 → status IN(pu"
+					+ "blic,success,fail)。activity_name trim 非空 → contains LIKE %name%；order_by=order_num → 订单数"
+					+ " SQL 排序分页，否则 created_at DESC。行结构与团长列表同源（34 键上限 + items 96 键 + ziti 22 键，schema 复用 Commun"
+					+ "ityActivityListRow）。只读无业务失败分支。",
+			operationId = "h5app.wxapp.community.member.activity.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 钳到 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；<1 钳到 1）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "tab_status", in = ParameterIn.QUERY,
+						description = "标签（all/waiting/end/running；空白/未知归 all）", example = "all", schema = @Schema(type = "string", defaultValue = "all")),
+				@Parameter(name = "activity_name", in = ParameterIn.QUERY,
+						description = "活动名 contains 过滤（trim 非空才生效）", example = "水果", schema = @Schema(type = "string")),
+				@Parameter(name = "order_by", in = ParameterIn.QUERY,
+						description = "排序（order_num → 订单数排序；其他 → created_at DESC）", example = "order_num", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 34 键上限，schema 复用团长列表）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityMemberActivityListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（list=[]；命中行 34 键见 CommunityActivityListRow）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/member/activity", name = "会员端活动列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
-			@RequestParam(name = "tab_status", required = false, defaultValue = "all") String tabStatus,
-			@RequestParam(name = "activity_name", required = false) String activityName,
-			@RequestParam(name = "order_by", required = false) String orderBy) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(name = "tab_status", required = false, defaultValue = "all") String tabStatus,
+			@Parameter(hidden = true) @RequestParam(name = "activity_name", required = false) String activityName,
+			@Parameter(hidden = true) @RequestParam(name = "order_by", required = false) String orderBy) {
 		page = Math.max(1, page);
 		pageSize = Math.max(1, pageSize);
 		long companyId = parseCompanyIdFromRequest(request);
