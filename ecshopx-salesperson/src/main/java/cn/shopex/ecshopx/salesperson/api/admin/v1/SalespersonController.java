@@ -80,6 +80,8 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorUpda
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorUpdateBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -323,6 +325,85 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", payload));
 	}
 
+	@Operation(
+			summary = "获取店铺导购员权限集合",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ @Activated 菜单校验；"
+							+ "**方法体不读 Operator JWT**（无 company_id 校验）。无入参。"
+							+ "**成功为 HTTP 200 {\"data\":map}（直接 Map，无 code/msg 信封键）**，data 为硬编码键控 Map："
+							+ "1=发货管理、2=导购数据、3=售后管理、4=订单操作记录（每项 key/name 字符串）。纯静态只读；GET 不触发 @ShopLog。"
+							+ "@Activated(distribution.salesman.role.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.salesman.role.list")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{1..4:{key,name}}}（**无 code/msg 信封键**）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonRoleListSuccessEnvelopeDoc.class,
+													SalespersonRoleListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "4 项固定权限",
+													value =
+													"{\"data\":{\"1\":{\"key\":\"1\",\"name\":\"发货管理\"},\"2\":{\"key\":\"2\",\"name\":\"导购数据"
+															+ "\"},\"3\":{\"key\":\"3\",\"name\":\"售后管理\"},\"4\":{\"key\":\"4\",\"name\":\"订单操作记录\"}}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesman.role.list】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器）：缺失/非法 Authorization、token 过期/解析失败 → Dingo "
+								+ "{data:{message,status_code:401}}（无 code 键）。方法体无 UnauthorizedException 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+														"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+																+ "\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesman.role.list")
 	@GetMapping(value = "/distributor/salesman/role", name = "获取店铺导购员权限集合")
 	public ResponseEntity<Map<String, Object>> getSalesmanRoleList() {
