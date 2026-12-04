@@ -49,6 +49,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSignSaveActiva
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSignSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSignSaveBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSignSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateUpdateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -353,10 +357,132 @@ public class SmsController {
 				ApiResult.ok(smsTemplateDetailService.getSmsTemplateDetail(companyId, tmplName.trim())));
 	}
 
+	@Operation(
+			summary = "更新短信模版",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：template_name 必填（422「短信模板名称必填」）；"
+							+ "is_open 归一（**键缺省/null → false**；true/1 → true、false/0 → false；其他字符串原样落库）；"
+							+ "content 可选（**null/false/0/0串/空串忽略**；truthy 时 1～500 字否则 422）。"
+							+ "**upsert**：DB 行存在 → UPDATE is_open(+content)（OEM 数云另重写 send_time_desc=默认模板 JSON，默认缺失 → 422「模板配置异常」）；"
+							+ "查无 → 内置默认注册表 INSERT（再查无 → 422「未知短信模板」；content 缺省默认内容）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status:true}}**。本地写库；无第三方/异步。PATCH 触发 @ShopLog。"
+							+ "@Activated(**Promotions.sms.template.up** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.sms.template.up",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsSmsTemplateUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "template-update-body",
+															summary = "开启模板并改内容",
+															value =
+																	"{\"template_name\":\"trade_pay_success\",\"is_open\":true,"
+																			+ "\"content\":\"您已支付{{支付金额}}元，支付时间{{支付时间}}。\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status=true。"
+								+ "业务/参数失败：data.status_code=422（短信模板名称必填 / 模板内容有效长度1-500个字符 / 未知短信模板 / 模板配置异常）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSmsTemplateUpdateSuccessEnvelopeDoc.class,
+													PromotionsSmsTemplateUpdateBizFailEnvelopeDoc.class,
+													PromotionsSmsTemplateUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "template_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"短信模板名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unknown",
+											summary = "DB 与默认注册表均查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未知短信模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-length",
+											summary = "内容长度越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模板内容有效长度1-500个字符\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.sms.template.up】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.sms.template.up")
 	@PatchMapping(value = "/template", name = "更新短信模版")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateSmsTemplate(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
