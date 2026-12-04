@@ -26,7 +26,23 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SpecificCrowdDiscountCreateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -47,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-定向促销", description = "定向人群折扣创建/更新/列表/详情/日志（promotions specific crowd）")
 @RestController("promotionsAdminV1SpecificCrowdDiscount")
 @RequestMapping("/api/v1/specific/crowd")
 public class SpecificCrowdDiscountController {
@@ -64,10 +81,138 @@ public class SpecificCrowdDiscountController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "创建定向促销",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "语言取 **country_code 请求头**（下划线转横线；非法回退 zh-CN）。JSON body（query 同名键等价合并，body 覆盖 query）："
+							+ "specific_id 必填正整数（member_tag 校验存在性）；discount 必填 1-100 整数；limit_total_money 必填元数字 ×100 DOWN 存分（>Int32 → 422）；"
+							+ "cycle_type 缺省 1（=2 时 start_time 必填非 0，**实现仅检查 start**）；时间秒/毫秒（整数位数>10 ÷1000）；status 缺省 1；"
+							+ "specific_type 缺省 member_tag（其他值不校验原样落库）。**id 非空且非 0 → 本 POST 转更新分支**（查无 → 422「未查询到更新数据」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data=写入行恒 12 键（limit_total_money 分；新建 updated=null）。"
+							+ "副作用（类级 @Transactional）：INSERT/UPDATE specific_crowd_discount；无多语言/异步/第三方。POST 触发 @ShopLog。"
+							+ "@Activated(specific.crowd.discount.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "specific.crowd.discount.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsSpecificCrowdDiscountCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "指定周期 90 折限额 100 元",
+													value =
+													"{\"specific_id\":5,\"specific_type\":\"member_tag\",\"cycle_type\":2,\"start_time\":1765"
+															+ "332000,\"end_time\":1765418400,\"discount\":90,\"limit_total_money\":\"100.00\",\"status"
+															+ "\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 12 键写入行。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsSpecificCrowdDiscountCreateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSpecificCrowdDiscountCreateSuccessEnvelopeDoc.class,
+													PromotionsSpecificCrowdDiscountCreateBizFailEnvelopeDoc.class,
+													PromotionsSpecificCrowdDiscountCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（限额 10000 分；updated=null）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"specific_type\":"
+															+ "\"member_tag\",\"specific_id\":5,\"cycle_type\":2,\"start_time\":1765332000,\"end_time\""
+															+ ":1765418400,\"discount\":90,\"limit_total_money\":10000,\"status\":1,\"created\":1764892"
+															+ "800,\"updated\":null}}"),
+									@ExampleObject(
+											name = "fail-crowd",
+											summary = "specific_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择针对人群\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-discount",
+											summary = "折扣越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"周期内优惠折扣必须1-100的整数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-cycle",
+											summary = "指定周期缺开始时间（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"指定周期时，开始时间和结束时间必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【specific.crowd.discount.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "specific.crowd.discount.add")
 	@PostMapping(value = "/discount", name = "创建定向促销")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createSpecificCrowdDiscount(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		Map<String, Object> jwt = readOperatorJwtMap(request);
 		long companyId = readCompanyIdFromOperatorJwtMap(jwt);
