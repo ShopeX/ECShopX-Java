@@ -278,6 +278,55 @@ public class AftersalesController {
 		return ResponseEntity.ok(ApiResult.ok(aftersalesFrontWxappApplyService.apply(request, merged)));
 	}
 
+	@Operation(
+			summary = "编辑售后单",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（缺失/无效 → 真实 401 Dingo {code:401001}；claims.disabled → 真实 403 Dingo {code:403001}）。"
+					+ "**桩端点**：方法体仅返回 HTTP 200 空响应体（ResponseEntity<Void>），无入参、不读取 JWT 属性、无任何业务逻辑/副作用。"
+					+ "类级 DINGO/DINGO_400/unauthorized=true（本方法不触发）。",
+			operationId = "h5app.wxapp.aftersales.modify"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 **空响应体**（桩端点，无 JSON）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：H5 Bearer JWT 缺失/无效/过期 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案「服务器内部错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/aftersales/modify", name = "编辑售后单")
 	public ResponseEntity<Void> modify() {
 		return ResponseEntity.ok().build();
