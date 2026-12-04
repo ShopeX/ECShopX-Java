@@ -66,6 +66,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationAct
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityEasylistSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityEasylistBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityEasylistActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteBizFailEnvelopeDoc;
@@ -354,11 +357,142 @@ public class RegistrationActivityController {
 						fieldTitle)));
 	}
 
+	@Operation(
+			summary = "获取报名活动详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=false → 真实 401 plain {code:401,msg:固定英文句}，无 401001 包装**；company_id 缺失/空白/非数字/"
+					+ "≤0 → 422「company_id 无效」）。只读，无写库/异步/第三方副作用。activity_id 按 PHP intval 前缀解析（\"12abc\"→12；空/非"
+					+ "法/0 → **200 成功 data={enterprise_list:[],distributor_list:[]}**）；活动不存在/跨租户（ECX-10916 联查 c"
+					+ "ompany_id）→ **200 成功 data=[]**。详情恒 34 键（31 实体键 + area_name/enterprise_list/distributor_l"
+					+ "ist）+ **条件键 member_level_list**（member_level 非空且非\"0\"时）。9 个文本字段按请求语言多语言覆盖（失败静默）；area_na"
+					+ "me=地址 label 无分隔符拼接；**会员卡/VIP 等级、enterprises、关联店铺查询均不带公司过滤（实现如此）**；enterprise_list"
+					+ " 元素 distributor_id=0 时名称取平台自营信息。@Activated(selfhelp.registrationActivity.info) 失败 → HTTP"
+					+ " 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationActivity.info",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY,
+						description = "报名活动ID（intval 前缀解析，\"12abc\"→12；缺失/非法/解析为 0 → 200 空信息对象；不存在/跨租户 → 200 data=[]）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=详情对象（34 键+条件键 member_level_list）"
+								+ "或 {enterprise_list:[],distributor_list:[]}（activity_id 解析为 0）或 []（不存在/跨租户）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationActivityInfoSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationActivityInfoBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationActivityInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（含条件键 member_level_list：会员卡+VIP 各一）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":101,\"temp_id\":1,\"activity"
+													+ "_name\":\"新品试吃报名\",\"start_time\":1765000000,\"end_time\":1765600000,\"join_limit\":50,"
+													+ "\"is_sms_notice\":true,\"is_wxapp_notice\":false,\"created\":1764892800,\"updated\":1764"
+													+ "892800,\"company_id\":1,\"area\":\"110000,110100\",\"place\":\"科技园活动中心\",\"address\":\"科"
+													+ "苑路 15 号\",\"intro\":\"新品试吃线下活动\",\"show_fields\":\"[\\\"name\\\",\\\"mobile\\\"]\",\"pic"
+													+ "s\":\"[\\\"https://cdn.example.com/reg/1.jpg\\\"]\",\"gift_points\":100,\"is_allow_dupli"
+													+ "cate\":0,\"is_allow_cancel\":1,\"is_offline_verify\":1,\"is_need_check\":0,\"is_white_li"
+													+ "st\":0,\"enterprise_ids\":\"8\",\"group_no\":\"G001\",\"member_level\":\"1,vip\",\"distr"
+													+ "ibutor_ids\":\"12,15\",\"join_tips\":\"每人限报一次\",\"submit_form_tips\":\"提交后请等待审核\",\"cont"
+													+ "ent\":\"<p>活动详情</p>\",\"distributor_id\":0,\"member_level_list\":[{\"grade_id\":1,\"grad"
+													+ "e_name\":\"银卡\"},{\"lv_type\":\"vip\",\"grade_name\":\"VIP会员\"}],\"area_name\":\"北京市市辖区"
+													+ "\",\"enterprise_list\":[{\"id\":8,\"company_id\":1,\"distributor_id\":12,\"operator_id\""
+													+ ":1,\"name\":\"示例科技有限公司\",\"enterprise_sn\":\"ENT0008\",\"logo\":\"https://cdn.example.co"
+													+ "m/ent/8.png\",\"qr_code_bg_image\":\"\",\"is_employee_check_enabled\":false,\"auth_type"
+													+ "\":\"mobile\",\"disabled\":false,\"sort\":0,\"created\":1764000000,\"updated\":176400000"
+													+ "0,\"distributor_name\":\"城东门店\"}],\"distributor_list\":[{\"distributor_id\":12,\"name\":"
+													+ "\"城东门店\",\"address\":\"科苑路 15 号\"},{\"distributor_id\":15,\"name\":\"城西门店\",\"address\":"
+													+ "\"科技路 2 号\"}]}}"),
+									@ExampleObject(
+											name = "success-noid",
+											summary = "activity_id 缺失/解析为 0（空信息对象）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"enterprise_list\":[],\"distributor_list\":"
+											+ "[]}}"),
+									@ExampleObject(
+											name = "success-notfound",
+											summary = "活动不存在/跨租户（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationActivity.info】\",\"status_code\":5"
+													+ "00,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → **unauthorized=false → plain ApiResult {code:401,msg:固定英文句}**"
+								+ "（原文案透出，无 401001 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													SelfserviceAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"Failed to authenticate because of bad credentials or an invalid "
+											+ "authorization header.\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（多语言覆盖读失败仅 debug 日志，不影响响应）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationActivity.info")
 	@GetMapping(value = "/selfhelp/registrationActivity/get", name = "获取报名活动详情")
 	public ResponseEntity<ApiResult<Object>> getDataInfo(
-			HttpServletRequest httpRequest,
-			@RequestParam(name = "activity_id", required = false) String activityId) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(name = "activity_id", required = false) String activityId) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
