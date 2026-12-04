@@ -38,9 +38,25 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminBizFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminNoticeInfoSuccessEnvelopeDoc;
 
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-平台公告", description = "平台公告列表/详情（super-admin shop notice）")
 @RestController("superAdminV1ShopNotice")
 @RequestMapping("/api/v1/notice")
 public class ShopNoticeController {
@@ -120,9 +136,108 @@ public class ShopNoticeController {
 		return noticeIdParam == null || noticeIdParam.isBlank() || "0".equals(noticeIdParam.trim());
 	}
 
+	@Operation(
+			summary = "公告详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → Unautho"
+					+ "rizedException（未登录）；**本控制器无类级 @DingoResponse → 真实 HTTP 401 plain {code:401,msg:未登录}**）。只"
+					+ "读，无写副作用；**本端点无 @Activated**。notice_id 空白/\"0\" → **真实 HTTP 422 {code:422,msg:参数错误}**（无注解"
+					+ " ResourceException 分支）；非纯数字（可负号）/超 Long 范围/记录不存在 → **200 成功 data=[]**；命中 → data=公告行恒 7 键"
+					+ "。selectById 直查**无公司过滤（平台级公告，实现如此）**。成功为标准 ApiResult {code:200,msg:success,data}。类级 @Shop"
+					+ "Log。",
+			operationId = "super.notice.info",
+			parameters = {
+				@Parameter(name = "notice_id", in = ParameterIn.PATH, required = true,
+						description = "公告ID（空白/\"0\" → 真实 422「参数错误」；非纯数字/超 Long/不存在 → 200 data=[]）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=公告行（恒 7 键）或 []（非法 ID/不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminNoticeInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "公告详情（7 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"notice_id\":1,\"type\":\"system\",\"title"
+													+ "\":\"系统维护通知\",\"web_link\":\"https://example.com/notice/1\",\"is_publish\":true,\"create"
+													+ "d\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "非法 ID/不存在（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description = "真实 HTTP 422（无注解 ResourceException）：notice_id 空白/\"0\" → {code:422,msg:\"参数错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminBizFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-param",
+												value = "{\"code\":422,\"msg\":\"参数错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → **无类级注解 → plain {code:401,msg:\"未登录\"}**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SuperAdminAuthFailDingoEnvelopeDoc.class,
+													SuperAdminAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/{notice_id}", name = "公告详情")
 	public ResponseEntity<ApiResult<Object>> getShopNoticeInfo(
-			HttpServletRequest request, @PathVariable("notice_id") String noticeIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("notice_id") String noticeIdParam) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
