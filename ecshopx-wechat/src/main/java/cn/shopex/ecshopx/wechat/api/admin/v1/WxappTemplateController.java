@@ -31,6 +31,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxappTemplateDomainGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxappTemplateDomainGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxappTemplateDomainSetBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxappTemplateDomainSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxappTemplateDomainSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
@@ -107,9 +111,122 @@ public class WxappTemplateController {
 	}
 
 	@Activated(routeAlias = "wechat.wxappTemplate.domain")
+	@Operation(
+			summary = "设置小程序域名",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；类级 DINGO/DINGO_422）。"
+					+ "**@FlexibleBody(required=false) 类型 DTO（WxappTemplateSetDomainRequest，非 Map）**：body.domain 5 键 String；"
+					+ "JSON body 非法 → 真实 400「请求体格式错误」。**common.system-is-saas=true → 422「当前系统无权限」**。"
+					+ "requestdomain 必填（domain 缺席/null/trim 空白/字符串0 → 422「request合法域名必填」）；其余 4 键 null → 空串，值 trim。"
+					+ "副作用：**5 个共享 Redis 键覆盖写**（缺席键写空串，非增量）；无 DB 写。成功为标准 ApiResult {code:200,msg:succ"
+					+ "ess,data:{status:true}}。PUT 触发类级 @ShopLog；produces=application/json。"
+					+ "@Activated(wechat.wxappTemplate.domain，与 GET /domain 共用) 失败 → HTTP 200 + data.status_code=500 + "
+					+ "data.code（400500/400002/42014）。",
+			operationId = "wechat.wxappTemplate.domain.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "domain 5 键 String；requestdomain 必填；缺席键覆盖写空串",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxappTemplateDomainSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "domain-set-body",
+															summary = "覆盖写五列全局域名",
+															value =
+													"{\"domain\":{\"requestdomain\":\"https://api.example.com\",\"wsrequestdomain\":\"wss://w"
+													+ "s.example.com\",\"uploaddomain\":\"https://api.example.com\",\"downloaddomain\":\"https:"
+													+ "//cdn.example.com\",\"webviewdomain\":\"https://m.example.com\"}}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。业务失败：data.status_code=422（当前系统无权限 / request合法域名必填）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxappTemplateDomainSetSuccessEnvelopeDoc.class,
+													WechatWxappTemplateDomainSetBizFailEnvelopeDoc.class,
+													WechatWxappTemplateDomainGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-request-required",
+											summary = "request合法域名必填（嵌入 422）",
+											value = "{\"data\":{\"message\":\"request合法域名必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-saas",
+											summary = "SaaS 模式禁写（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前系统无权限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【wechat.wxappTemplate.domain】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/domain", name = "设置小程序域名", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> setDomain(
-			@FlexibleBody(required = false) WxappTemplateSetDomainRequest body) {
+			@io.swagger.v3.oas.annotations.Parameter(hidden = true) @FlexibleBody(required = false) WxappTemplateSetDomainRequest body) {
 		WxappTemplateSetDomainRequest.Domain domain = body == null ? null : body.getDomain();
 		wxaTemplateDomainInfoService.setDomain(new WxappTemplateDomainRedisPayload(
 				domain == null ? null : domain.getRequestdomain(),
