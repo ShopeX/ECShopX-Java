@@ -49,6 +49,7 @@ import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontInfoSuccessE
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontPriceSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontPriceBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontRemindSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -970,8 +971,73 @@ public class AftersalesController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("price", price)));
 	}
 
+	@Operation(
+			summary = "售后提醒内容获取",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（401 Dingo 401001 / 403 disabled 403001）；身份 WxappMe"
+					+ "mberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 401）；**company_id 不校验格式**（null → Redis k"
+					+ "ey 后缀空串）。无入参。Redis aftersalesRemind:{company_id}：无值/非法 JSON/空对象 → {intro:空串,is_open:fals"
+					+ "e}；命中 → 存储 Map putAll 透传（固定键 intro/is_open + 保存时写入的 company_id 等动态键），intro 规范化字符串（null →"
+					+ " 空串）、**is_open 仅存储值为字符串 true 才 true**（布尔 true 也归 false）。只读无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.aftersales.remind.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={intro,is_open}（+存储透传键）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontRemindSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中配置（intro/is_open + company_id 透传）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"intro\":\"支持7天无理由退货\",\"is_open\":true,\"company_id\":1}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（intro 空串、is_open=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"intro\":\"\",\"is_open\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器；service mergeJwtCompanyId 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/aftersales/remind/detail", name = "售后提醒内容获取")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRemind(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRemind(@Parameter(hidden = true) HttpServletRequest request) {
 		return ResponseEntity.ok(ApiResult.ok(aftersalesRemindService.getRemind(request, false)));
 	}
 }
