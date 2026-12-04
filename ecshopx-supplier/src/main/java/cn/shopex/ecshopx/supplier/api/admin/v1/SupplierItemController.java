@@ -52,6 +52,9 @@ import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierServerErrorEnvelopeDo
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewBodyDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchSyncToPoolBodyDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchSyncToPoolBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchSyncToPoolActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -214,10 +217,127 @@ public class SupplierItemController {
 		return ResponseEntity.ok(out);
 	}
 
+	@Operation(
+			summary = "批量同步供应商商品到商品池",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody Map 仅读取 item_ids**（逗号分隔字符串；body null → 422「请求体不能为空」；空白/全空段 → 422「请选择需要同步"
+					+ "的商品」；非整数段 → 422「item_ids 格式错误」；**去重保序逐 ID 执行**）。**成功直接返回已处理商品ID JSON 数组（无 ApiResult 包装）*"
+					+ "*。副作用：逐 ID 调 goods 模块 syncToPool（**每 ID 独立 @Transactional**）：归属校验（422「商品不存在或无权」）→ **仅 au"
+					+ "dit_status=approved 可同步**（422「仅审核通过的商品可同步到商品池」）→ 按供应商 SKU 全量 UPSERT 平台商品池 items（distribu"
+					+ "tor_id=0；既有副本按 supplier_item_id/item_bn 匹配更新，缺失新建；同步规格/规格图片/库存，解析失败 → 422 各文案）；**循环无整体事务"
+					+ "——失败前已同步的不回滚**。POST 触发 @ShopLog。@Activated(supplier.batch_sync_to_pool) 失败 → HTTP 200 + "
+					+ "data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "supplier.batch_sync_to_pool",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SupplierBatchSyncToPoolBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "sync-body",
+															summary = "同步两个已审核商品",
+													value =
+													"{\"item_ids\":\"101,102\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**已处理商品ID JSON 数组（无 ApiResult 包装，去重后顺序）**。"
+								+ "业务/参数失败：Dingo data.status_code=422（文案清单见 SupplierBatchSyncToPoolBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierBatchSyncToPoolBizFailEnvelopeDoc.class,
+													SupplierBatchSyncToPoolActivatedFailEnvelopeDoc.class
+												}),
+								array = @ArraySchema(schema = @Schema(type = "integer", format = "int64")),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已处理ID数组",
+													value =
+													"[101,102]"),
+									@ExampleObject(
+											name = "fail-approved",
+											summary = "商品未审核通过（嵌入 422）",
+											value = "{\"data\":{\"message\":\"仅审核通过的商品可同步到商品池\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ids",
+											summary = "item_ids 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择需要同步的商品\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.batch_sync_to_pool】\",\"status_code\":500,\"co"
+													+ "de\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（单 ID 事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.batch_sync_to_pool")
 	@PostMapping(value = "/batch_sync_to_pool", name = "批量同步供应商商品到商品池")
 	public ResponseEntity<List<Long>> batchSyncToPool(
-			HttpServletRequest httpRequest, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		if (body == null) {
 			throw new BadRequestException("请求体不能为空");
 		}
