@@ -1,11 +1,16 @@
 package cn.shopex.ecshopx.mcp.config;
 
+import cn.shopex.ecshopx.mcp.auth.user.UserAuthMode;
 import cn.shopex.ecshopx.mcp.auth.user.UserAuthUrlBuilder;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
+import cn.shopex.ecshopx.mcp.tool.user.UserProbeTools;
+import cn.shopex.ecshopx.mcp.tool.user.UserWhoamiAuthGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -22,7 +27,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringJUnitConfig(classes = UserMcpServerConfigurationTest.TestContext.class)
 @WebAppConfiguration
@@ -33,20 +41,65 @@ class UserMcpServerConfigurationTest {
 	private RouterFunction<ServerResponse> userMcpRouterFunction;
 
 	@Autowired
+	@Qualifier("userMcpExtRouterFunction")
+	private RouterFunction<ServerResponse> userMcpExtRouterFunction;
+
+	@Autowired
+	@Qualifier("userMcpRuntime")
 	private UserMcpRuntime userMcpRuntime;
+
+	@Autowired
+	@Qualifier("userMcpExtRuntime")
+	private UserMcpRuntime userMcpExtRuntime;
+
+	@Autowired
+	private McpProperties mcpProperties;
 
 	@Test
 	void loadsSecondRouterBean() {
 		assertNotNull(userMcpRouterFunction);
+		assertNotNull(userMcpExtRouterFunction);
 	}
 
 	@Test
 	void userMcpServerRegistersProbeToolsOnly() {
-		McpSyncServer userMcpSyncServer = userMcpRuntime.server();
+		assertProbeToolsOnly(userMcpRuntime);
+		assertProbeToolsOnly(userMcpExtRuntime);
+	}
+
+	@Test
+	void whoamiSchemaOmitsUseExternalAuthorize() {
+		ObjectMapper mapper = new ObjectMapper();
+		UserWhoamiAuthGate gate = new UserWhoamiAuthGate(
+				UserAuthMode.OAUTH_B,
+				new UserAuthUrlBuilder(new McpProperties()),
+				new ApiLoopbackClient(new McpProperties(), RestClient.builder()),
+				mapper);
+		String schema = whoamiInputSchema(UserProbeTools.callbacks(gate, mapper));
+		assertFalse(schema.contains("use_external_authorize"));
+		assertTrue(schema.contains("redirect"));
+	}
+
+	@Test
+	void buildsDistinctEndpoints() {
+		assertNotEquals(UserMcpPathSupport.oauthPath(mcpProperties), UserMcpPathSupport.extPath(mcpProperties));
+	}
+
+	private static void assertProbeToolsOnly(UserMcpRuntime runtime) {
+		McpSyncServer userMcpSyncServer = runtime.server();
 		Set<String> names = userMcpSyncServer.listTools().stream()
 				.map(McpSchema.Tool::name)
 				.collect(Collectors.toSet());
 		assertEquals(Set.of("mcp_user_ping", "mcp_user_whoami"), names);
+	}
+
+	private static String whoamiInputSchema(java.util.List<ToolCallback> callbacks) {
+		return callbacks.stream()
+				.map(ToolCallback::getToolDefinition)
+				.filter(def -> UserProbeTools.WHOAMI_TOOL_NAME.equals(def.name()))
+				.map(ToolDefinition::inputSchema)
+				.findFirst()
+				.orElseThrow();
 	}
 
 	@Configuration

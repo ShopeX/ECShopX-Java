@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
@@ -29,12 +28,19 @@ import java.util.List;
 public class UserMcpServerConfiguration {
 
 	@Bean
-	UserWhoamiAuthGate userWhoamiAuthGate(
+	UserWhoamiAuthGate userWhoamiAuthGateB(
 			UserAuthUrlBuilder authUrlBuilder,
 			ApiLoopbackClient loopbackClient,
 			@Qualifier("objectMapper") ObjectMapper objectMapper) {
-		// TODO Task 4: split into mode-specific beans (OAUTH_B / EXTERNAL_A).
 		return new UserWhoamiAuthGate(UserAuthMode.OAUTH_B, authUrlBuilder, loopbackClient, objectMapper);
+	}
+
+	@Bean
+	UserWhoamiAuthGate userWhoamiAuthGateA(
+			UserAuthUrlBuilder authUrlBuilder,
+			ApiLoopbackClient loopbackClient,
+			@Qualifier("objectMapper") ObjectMapper objectMapper) {
+		return new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, authUrlBuilder, loopbackClient, objectMapper);
 	}
 
 	/**
@@ -43,18 +49,28 @@ public class UserMcpServerConfiguration {
 	 * as beans — Spring AI Admin autoconfig injects those types and a second bean
 	 * steals {@code /api/mcp-user}.
 	 */
-	@Bean(destroyMethod = "close")
+	@Bean(value = "userMcpRuntime", destroyMethod = "close")
 	UserMcpRuntime userMcpRuntime(
 			@Qualifier("objectMapper") ObjectMapper objectMapper,
 			McpProperties props,
+			@Qualifier("userWhoamiAuthGateB") UserWhoamiAuthGate gateB) {
+		UserMcpPathSupport.requireDistinctUserPaths(props);
+		return createRuntime(objectMapper, UserMcpPathSupport.oauthPath(props), "ecshopx-user", gateB);
+	}
+
+	@Bean(value = "userMcpExtRuntime", destroyMethod = "close")
+	UserMcpRuntime userMcpExtRuntime(
+			@Qualifier("objectMapper") ObjectMapper objectMapper,
+			McpProperties props,
+			@Qualifier("userWhoamiAuthGateA") UserWhoamiAuthGate gateA) {
+		return createRuntime(objectMapper, UserMcpPathSupport.extPath(props), "ecshopx-user-ext", gateA);
+	}
+
+	static UserMcpRuntime createRuntime(
+			ObjectMapper objectMapper,
+			String endpoint,
+			String serverName,
 			UserWhoamiAuthGate gate) {
-		String endpoint = props.getUser().getPath();
-		if (!StringUtils.hasText(endpoint)) {
-			endpoint = "/api/mcp-user";
-		}
-		if (!endpoint.startsWith("/")) {
-			endpoint = "/" + endpoint;
-		}
 		// Cursor sends newer client capability fields (e.g. elicitation.form) that MCP SDK
 		// 0.16 schema classes do not declare; ignore unknowns so initialize can succeed.
 		ObjectMapper mcpJsonMapper = objectMapper.copy()
@@ -66,7 +82,7 @@ public class UserMcpServerConfiguration {
 		List<ToolCallback> tools = UserProbeTools.callbacks(gate, objectMapper);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
 		McpSyncServer server = McpServer.sync(transport)
-				.serverInfo("ecshopx-user", "0.1.0")
+				.serverInfo(serverName, "0.1.0")
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(true).build())
 				.tools(specs)
 				.build();
@@ -74,7 +90,13 @@ public class UserMcpServerConfiguration {
 	}
 
 	@Bean("userMcpRouterFunction")
-	RouterFunction<ServerResponse> userMcpRouterFunction(UserMcpRuntime userMcpRuntime) {
+	RouterFunction<ServerResponse> userMcpRouterFunction(@Qualifier("userMcpRuntime") UserMcpRuntime userMcpRuntime) {
 		return userMcpRuntime.routerFunction();
+	}
+
+	@Bean("userMcpExtRouterFunction")
+	RouterFunction<ServerResponse> userMcpExtRouterFunction(
+			@Qualifier("userMcpExtRuntime") UserMcpRuntime userMcpExtRuntime) {
+		return userMcpExtRuntime.routerFunction();
 	}
 }

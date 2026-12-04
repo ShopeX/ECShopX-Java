@@ -19,9 +19,8 @@ public final class UserProbeTools {
 	public static final String WHOAMI_TOOL_NAME = "mcp_user_whoami";
 
 	private static final String WHOAMI_INPUT_SCHEMA = """
-			{"type":"object","properties":{"use_external_authorize":{"type":"boolean",\
-			"description":"Prefer the configured external H5 authorize page when true"},\
-			"redirect":{"type":"string","description":"H5 redirect path after external login"}},\
+			{"type":"object","properties":{"redirect":{"type":"string",\
+			"description":"H5 redirect path after external login"}},\
 			"additionalProperties":false}""";
 
 	private UserProbeTools() {
@@ -102,7 +101,6 @@ public final class UserProbeTools {
 		public String call(String toolInput, ToolContext toolContext) {
 			Map<String, Object> args = parseArgs(toolInput);
 			String redirect = args.get("redirect") != null ? String.valueOf(args.get("redirect")) : null;
-			// TODO Task 4: drop use_external_authorize from tool schema; mode comes from gate wiring.
 			return writeJson(gate.whoami(redirect));
 		}
 
