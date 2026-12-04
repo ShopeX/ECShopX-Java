@@ -70,6 +70,10 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationCreateBodyDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationCreateForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationPeriodActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationPeriodBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationPeriodForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationPeriodSuccessEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -790,9 +794,133 @@ public class ReservationController {
 		}
 	}
 
+	@Operation(
+			summary = "获取每天预约时间段",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（reservation.get.everydaytime）+ 公司激活校验。"
+							+ "入参 2 query：shopId/dateDay **必填非空**（缺失批「，」连接末尾带「，」422）；dateDay ISO 日/Unix 秒归一（系统时区；均非法 → epoch 0）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 双形态：命中 → 恒 3 键 tableTitle（首行仅 begin=资源名；"
+							+ "时段行 begin/end HH:mm，自门店 hour 营业窗按 setting.timeInterval 分钟切片，**末段 end 可越过营业结束**）"
+							+ "/maxLimitDay/minLimitHour（字符串，null → 空串）；**其余不满足一律空数组 []**"
+							+ "（shopId undefined/非数字、setting 查无/间隔≤0、门店查无/过期/hour 非法、跨公司、切片空）。只读。"
+							+ "@Activated(reservation.get.everydaytime) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "reservation.get.everydaytime")
+	@Parameter(
+			name = "shopId",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "门店 ID（**必填非空**；缺失 → 422「门店必填，」；undefined/非数字 → 不报错 data=[]）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@Parameter(
+			name = "dateDay",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "日期（**必填非空**；yyyy-MM-dd 或 Unix 秒（系统时区归一）；均非法 → 按 epoch 0 日切片；缺失 → 422「日期必填，」）",
+			schema = @Schema(type = "string"),
+			example = "2026-12-10")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 命中 3 键 / 不满足 → []。"
+								+ "参数失败：data.status_code=422（门店必填，/日期必填，）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationPeriodSuccessEnvelopeDoc.class,
+													ReservationPeriodBizFailEnvelopeDoc.class,
+													ReservationPeriodForbiddenDingoEnvelopeDoc.class,
+													ReservationPeriodActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "营业 10:00-11:00、间隔 30 分钟（首行资源名）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tableTitle\":[{\"begin\":\"包厢\"},{\"begin"
+															+ "\":\"10:00\",\"end\":\"10:30\"},{\"begin\":\"10:30\",\"end\":\"11:00\"}],\"maxLimitDay\""
+															+ ":\"7\",\"minLimitHour\":\"2\"}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "门店/设置/营业窗不满足（data 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填批（嵌入 422）",
+											value = "{\"data\":{\"message\":\"门店必填，日期必填，\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限失败（嵌入 403）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.get.everydaytime】\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【reservation.get.everydaytime】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "reservation.get.everydaytime")
 	@GetMapping(value = "/reservation/period", name = "获取每天预约时间段")
-	public ResponseEntity<ApiResult<Object>> getEveryDayTimePeriod(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getEveryDayTimePeriod(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
