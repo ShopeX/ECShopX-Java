@@ -78,6 +78,10 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftDeleteBizFailEnve
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftDeleteBodyDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftDeleteForbiddenDingoEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftListForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.WorkShiftListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 
@@ -565,12 +569,142 @@ public class WorkShiftController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", statusPayload)));
 	}
 
+	@Operation(
+			summary = "排班列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（work.shift.getlist）+ 公司激活校验。"
+							+ "入参 2 query：shopId/dateData **必填非空**（批「，」连接末尾带「，」）；dateData=**「起秒-止秒」两段整数**（否则 422「周期时间格式无效」）；"
+							+ "有资源位时 shopId 须数字（否则 422「店铺id格式无效」）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**：weekDay 恒 7 键（monday=begin..saturday=begin+5 天、sunday=end，"
+							+ "**标签固定周一..周日与真实星期无关**）；有 active 资源位才追加 resourceLevel（资源位 12 键 + 星期键单元格："
+							+ "区间 DB 排班（同星期取最新）＞默认排班占位（id=0）＞类型覆写；休息/类型查无 → typeName=休息/typeId 字符串 -1）。"
+							+ "默认排班数据非法 → 422「默认排班数据解析失败」。只读。"
+							+ "@Activated(work.shift.getlist) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "work.shift.getlist")
+	@Parameter(
+			name = "shopId",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "门店 ID（**必填非空**；缺失 → 422「店铺id必填，」；有资源位时非数字 → 422「店铺id格式无效」）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@Parameter(
+			name = "dateData",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "周期（**必填**；格式「起Unix秒-止Unix秒」，如 1765123200-1765641600；缺失 → 422「周期时间必填，」；格式非法 → 422「周期时间格式无效」）",
+			schema = @Schema(type = "string"),
+			example = "1765123200-1765641600")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data weekDay 恒 7 键 + resourceLevel 条件数组。"
+								+ "参数/业务失败：data.status_code=422；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkShiftListSuccessEnvelopeDoc.class,
+													WorkShiftListBizFailEnvelopeDoc.class,
+													WorkShiftListForbiddenDingoEnvelopeDoc.class,
+													WorkShiftListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 资源位（monday DB 排班 + tuesday 默认休息占位；单元格键仅出现的星期）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"weekDay\":{\"monday\":{\"ymd\":\"2026-12-0"
+															+ "7\",\"md\":\"周一(12-07)\"},\"tuesday\":{\"ymd\":\"2026-12-08\",\"md\":\"周二(12-08)\"},\"we"
+															+ "dnesday\":{\"ymd\":\"2026-12-09\",\"md\":\"周三(12-09)\"},\"thursday\":{\"ymd\":\"2026-12-"
+															+ "10\",\"md\":\"周四(12-10)\"},\"friday\":{\"ymd\":\"2026-12-11\",\"md\":\"周五(12-11)\"},\"sa"
+															+ "turday\":{\"ymd\":\"2026-12-12\",\"md\":\"周六(12-12)\"},\"sunday\":{\"ymd\":\"2026-12-13"
+															+ "\",\"md\":\"周日(12-13)\"}},\"resourceLevel\":[{\"resourceLevelId\":3,\"companyId\":\"1\","
+															+ "\"shopId\":\"5\",\"shopName\":\"示例门店\",\"name\":\"包厢A\",\"description\":\"可容纳 6 人\",\"st"
+															+ "atus\":\"active\",\"imageUrl\":\"https://cdn.example.com/room.jpg\",\"quantity\":\"1\","
+															+ "\"created\":1764806400,\"updated\":null,\"materialIds\":[10,11],\"monday\":{\"id\":8,\"c"
+															+ "ompanyId\":1,\"shopId\":5,\"resourceLevelId\":3,\"workDate\":1765332000,\"shiftTypeId\":"
+															+ "2,\"created\":1764806400,\"typeId\":2,\"typeName\":\"早班\",\"beginTime\":\"09:00\",\"endT"
+															+ "ime\":\"18:00\",\"status\":\"valid\"},\"tuesday\":{\"id\":0,\"companyId\":1,\"shopId\":5"
+															+ ",\"resourceLevelId\":3,\"shiftTypeId\":-1,\"typeName\":\"休息\",\"beginTime\":\"00:00\",\""
+															+ "endTime\":\"23:59\",\"typeId\":\"-1\"}}]}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填批（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺id必填，周期时间必填，\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-range",
+											summary = "dateData 格式非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"周期时间格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【work.shift.getlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "work.shift.getlist")
 	@GetMapping(value = "/workshift", name = "排班列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getListWorkShift(
-			HttpServletRequest request,
-			@RequestParam(value = "shopId", required = false) String shopId,
-			@RequestParam(value = "dateData", required = false) String dateData) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "shopId", required = false) String shopId,
+			@Parameter(hidden = true) @RequestParam(value = "dateData", required = false) String dateData) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
