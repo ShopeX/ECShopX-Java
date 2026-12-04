@@ -56,6 +56,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsCreateActivatedFailEn
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatNewsDetailActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -974,9 +977,119 @@ public class MaterialController {
 		return null;
 	}
 
+	@Operation(
+			summary = "图文详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号；均空 → 422「当前账号未绑定公众号，"
+					+ "请先绑定公众号」。**通配路径 /news/****：materialId 取 URI 中 /news/ 后剩余段（URL 解码 + trim；缺失/空白 → 422「缺少图文"
+					+ "素材ID」）。**materialId 为 http(s)/ftp/www 开头 URL → 直接返回 {down_url:该URL}，不调微信**。否则调微信 get_mat"
+					+ "erial：响应**原样透传（含 errcode/errmsg）**；响应空/非对象/errcode!=0/任何异常 → **data=[]（静默仍 200）**。已证消费键 "
+					+ "down_url/description（视频列表回填），其余键微信定义。成功为标准 ApiResult {code:200,msg:success,data}。副作用：微信第"
+					+ "三方只读调用。类级 @ShopLog。@Activated(wechat.material.news.get) 失败 → HTTP 200 + data.status_code"
+					+ "=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.material.news.get",
+			parameters = {
+				@Parameter(name = "materialId", in = ParameterIn.PATH, required = true,
+						description = "图文素材 media_id（URI /news/ 后剩余段，URL 解码 trim；http(s)/ftp/www 开头 → 直接回显 {down_url}）",
+						example = "NEWS_MEDIA_ID_DEMO", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=微信响应透传对象 / {down_url}（URL 形态 id）/ []（"
+						+ "失败静默）。参数失败：data.status_code=422（缺少图文素材ID / 未绑定公众号）。@Activated 失败：data.status_code=500 + "
+						+ "code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatNewsDetailSuccessEnvelopeDoc.class,
+													WechatNewsDetailBizFailEnvelopeDoc.class,
+													WechatNewsDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "微信响应透传（已证键样例）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"down_url\":\"https://api.weixin.qq.com/cgi"
+													+ "-bin/material/get?demo\",\"description\":\"示例视频\",\"errcode\":0,\"errmsg\":\"ok\"}}"),
+									@ExampleObject(
+											name = "success-url-id",
+											summary = "URL 形态 id（直接回显 down_url）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"down_url\":\"https://example.com/video.mp4\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "微信失败静默（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "素材ID 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少图文素材ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.material.news.get】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（素材获取异常已捕获转 data=[]）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.material.news.get")
 	@GetMapping(value = "/news/**", name = "图文详情")
-	public ApiResult<Object> getNewsMaterial(HttpServletRequest request) {
+	public ApiResult<Object> getNewsMaterial(@Parameter(hidden = true) HttpServletRequest request) {
 		String materialId = extractNewsMaterialIdFromRequestUri(request);
 		String authorizerAppid = resolveAuthorizerAppid(request);
 		if (!StringUtils.hasText(authorizerAppid)) {
