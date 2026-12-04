@@ -25,6 +25,21 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.community.service.CommunityChiefCashWithdrawalApplyService;
 import cn.shopex.ecshopx.community.service.CommunityChiefCashWithdrawalFrontQueryService;
 import cn.shopex.ecshopx.community.service.CommunityChiefService;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWithdrawalListParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -44,6 +59,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-社区团购提现", description = "团长佣金提现（community chief cash withdrawal）")
 @RestController("communityFrontChiefV1CashWithdrawal")
 @RequestMapping("/api/v1/h5app")
 public class CommunityChiefCashWithdrawalController {
@@ -83,11 +99,104 @@ public class CommunityChiefCashWithdrawalController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = false)
+	@Operation(
+			summary = "团长提现列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → 嵌入 403 只有团长才能操作。**方法级 DINGO_422 覆盖类级 DINGO_400**：page 必填正整数（缺失/非数字/<1 → 422"
+					+ " 分页参数错误）；pageSize 必填 1..50（缺失/非数字/越界 → 422 每页最多查询50条数据）。查询本租户+本团长提现单 created DESC；行恒 16 "
+					+ "键（**mobile 解密明文**；status 5 枚举 apply/reject/success/process/failed；created_date 文本 null 按"
+					+ " 0）。只读无副作用。",
+			operationId = "h5app.wxapp.community.chief.cash_withdrawal.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填正整数；否则 422 分页参数错误）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 1..50；否则 422 每页最多查询50条数据）", example = "20", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 16 键）。失败：data.status_code=422（分页参数错误 / 每页最多查询50条数据，方法级 DINGO_422）或 403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityWithdrawalListSuccessEnvelopeDoc.class,
+													CommunityWithdrawalListParamFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（16 键行；mobile 解密明文）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+					+ "any_id\":1,\"distributor_id\":0,\"chief_id\":10,\"pay_account\":\"6222020200112233445\","
+					+ "\"account_name\":\"张三\",\"bank_name\":\"工商银行\",\"mobile\":\"13800138000\",\"money\":100,"
+					+ "\"status\":\"apply\",\"remarks\":null,\"pay_type\":\"bank\",\"wxa_appid\":null,\"created"
+					+ "\":1767225600,\"updated\":null,\"created_date\":\"2026-01-01 00:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无提现单（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每页最多查询50条数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/cash_withdrawal", name = "团长提现列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String pageParam,
-			@RequestParam(name = "pageSize", required = false) String pageSizeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeParam) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
