@@ -60,6 +60,21 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shopmenuborder.api.admin.v1.doc.ShopmenuBorderGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -68,6 +83,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-平台菜单", description = "平台级 shop_menu 管理（shopmenu-border：查询/增改删/导入导出）")
 @RestController("shopmenuBorderAdminV1")
 @RequestMapping("/api/v1")
 public class ShopMenuController {
@@ -103,9 +119,134 @@ public class ShopMenuController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取平台菜单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **unaut"
+					+ "horized=true → 真实 401 包装 code=401001**）。只读，无写副作用。**version 经 request.getParameter 读取（不在签"
+					+ "名）**：键缺失 → 1；显式空白/非整数 → **200 成功 {tree:[],list:[]}**（非报错）。country_code 决定名称译文语言（缺失回退请求语言"
+					+ "/默认，clamp 到支持语言）。数据源 shop_menu：**company_id=0（平台级）** AND disabled=false AND version=? OR"
+					+ "DER BY pid,sort **LIMIT 1000**。成功为标准 ApiResult {code:200,msg:success,data:{tree,list}}：t"
+					+ "ree 仅 is_show 真值行（children 自相似结构，menu_type 仅深度≤2 节点）；list 恒 20 键（含 parent_name/isChildre"
+					+ "nMenu/level/menu_type；is_show=false 行仍在 list）；name 请求语言译文覆盖并附条件键 name_lang；menu_type 值域 "
+					+ "all/b2c/platform/standard/in_purchase（无关联默认 [\"all\"]）。@Activated(super.admin.shopmenu.g"
+					+ "et) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "super.admin.shopmenu.get",
+			parameters = {
+				@Parameter(name = "version", in = ParameterIn.QUERY,
+						description = "菜单版本（**键缺失 → 1**；显式空白/非整数 → 200 空结果 {tree:[],list:[]}）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "名称译文语言（如 zh-CN/en-US；clamp 到支持语言；缺失回退请求语言/默认）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={tree,list}"
+								+ "（version 显式非法或无匹配行时两者均 []）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShopmenuBorderGetSuccessEnvelopeDoc.class,
+													ShopmenuBorderGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "两级菜单（tree 含 children；list 两行）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"tree\":[{\"shopmenu_id\":101,\"company_id"
+													+ "\":0,\"name\":\"商品管理\",\"url\":\"/goods\",\"sort\":1,\"is_menu\":true,\"pid\":0,\"apis\""
+													+ ":\"goods.list,goods.get\",\"icon\":\"goods\",\"is_show\":true,\"alias_name\":\"goods.man"
+													+ "age\",\"version\":1,\"disabled\":false,\"created\":1700000000,\"updated\":1700000000,\"n"
+													+ "ame_lang\":{\"zh-CN\":\"商品管理\"},\"level\":1,\"isChildrenMenu\":true,\"menu_type\":[\"all"
+													+ "\"],\"children\":[{\"shopmenu_id\":102,\"company_id\":0,\"name\":\"商品列表\",\"url\":\"/goo"
+													+ "ds/list\",\"sort\":1,\"is_menu\":true,\"pid\":101,\"apis\":\"goods.list\",\"icon\":\"\","
+													+ "\"is_show\":true,\"alias_name\":\"goods.list\",\"version\":1,\"disabled\":false,\"create"
+													+ "d\":1700000000,\"updated\":1700000000,\"level\":2,\"isChildrenMenu\":false,\"menu_type\""
+													+ ":[\"all\"]}]}],\"list\":[{\"shopmenu_id\":101,\"company_id\":0,\"name\":\"商品管理\",\"url\""
+													+ ":\"/goods\",\"sort\":1,\"is_menu\":true,\"pid\":0,\"apis\":\"goods.list,goods.get\",\"ic"
+													+ "on\":\"goods\",\"is_show\":true,\"alias_name\":\"goods.manage\",\"version\":1,\"disabled"
+													+ "\":false,\"created\":1700000000,\"updated\":1700000000,\"name_lang\":{\"zh-CN\":\"商品管理\""
+													+ "},\"level\":1,\"parent_name\":\"无\",\"isChildrenMenu\":true,\"menu_type\":[\"all\"]},{\""
+													+ "shopmenu_id\":102,\"company_id\":0,\"name\":\"商品列表\",\"url\":\"/goods/list\",\"sort\":1,"
+													+ "\"is_menu\":true,\"pid\":101,\"apis\":\"goods.list\",\"icon\":\"\",\"is_show\":true,\"al"
+													+ "ias_name\":\"goods.list\",\"version\":1,\"disabled\":false,\"created\":1700000000,\"upda"
+													+ "ted\":1700000000,\"level\":2,\"parent_name\":\"商品管理\",\"isChildrenMenu\":false,\"menu_ty"
+													+ "pe\":[\"all\"]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "version 非法/无匹配（空结果）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"tree\":[],\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.admin.shopmenu.get】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（原文案「未登录」被替换）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（译文读失败静默）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "super.admin.shopmenu.get")
 	@GetMapping("/shopmenu")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getShopMenu(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getShopMenu(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawJwt = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
