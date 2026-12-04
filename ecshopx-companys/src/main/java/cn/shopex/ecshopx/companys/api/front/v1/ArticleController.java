@@ -43,6 +43,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -85,11 +88,84 @@ public class ArticleController {
 		this.articleDetailQueryService = articleDetailQueryService;
 	}
 
+	@Operation(
+			summary = "文章关注",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：company_id 双源（H5_COMPANY_ID 优先 → query company"
+					+ "_id；均无效 → **嵌入 400 参数错误**，非 401）。path article_id 严格 ≥1 整数（空白/0/非数字/<1 → 嵌入 400 获取关注信息错误!"
+					+ "）。守卫：本租户无文章行 → 422 文章不存在。**GET 但有副作用**：Redis HINCRBY articleFocus:{companyId} field=arti"
+					+ "cle_id +1（每次调用递增，无幂等/去重）。成功 data 恒 1 键 {count}（递增后计数）。",
+			operationId = "h5app.wxapp.article.focus",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 id（≥1 整数；否则 400 获取关注信息错误!）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "公司 id（H5_COMPANY_ID 优先；均无效 → 400 参数错误）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={count}（递增后）。失败：data.status_code=422（文章不存在）或 400（获取关注信息错误! / 参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticleFocusSuccessEnvelopeDoc.class,
+													CompanysArticleFocusBizFailEnvelopeDoc.class,
+													CompanysArticleFocusParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "关注计数递增",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":1}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "文章不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"文章不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "article_id 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"获取关注信息错误!\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 双源无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器匿名解析全失败）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。注：本方法 company_id 双源兜底，拦截器失败即 401 先于方法。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/focus/{article_id}", name = "文章关注")
 	public ResponseEntity<ApiResult<Map<String, Object>>> articleFocus(
-			HttpServletRequest request,
-			@PathVariable("article_id") String articleIdRaw,
-			@RequestParam(value = "company_id", required = false) String companyIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdParam) {
 		if (articleIdRaw == null) {
 			throw new BadRequestException("获取关注信息错误!");
 		}
