@@ -32,6 +32,20 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunOpenPlatformConfigGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.shuyun.api.admin.v1.doc.ShuyunOpenPlatformConfigGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -40,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-数云开放网关", description = "数云开放平台配置获取/保存（shuyun open-platform）")
 @RestController("shuyunOpenPlatformConfigAdminV1")
 @RequestMapping("/api/v1")
 public class ShuyunOpenPlatformConfigController {
@@ -54,9 +69,110 @@ public class ShuyunOpenPlatformConfigController {
 		this.openPlatformConfigService = openPlatformConfigService;
 	}
 
+	@Operation(
+			summary = "数云开放网关配置-获取",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map / company"
+					+ "_id 缺失或非数字 → UnauthorizedException（未登录）→ **unauthorized=true → 真实 401 包装 code=401001**）。"
+					+ "无业务入参；只读，无写副作用。data 恒 7 键（company_id/plat_code/app_id/app_secret_masked/access_token/is_"
+					+ "enabled/is_over_due）；无配置记录 → 默认视图（plat_code=OFFLINE、字符串空串、is_enabled=false）。**app_secret"
+					+ "_masked 与 access_token 均为掩码（ECX-10945 不返回原文）**：空白 → 空串；≤4 位 → ****；否则 ****+末 4 位。is_over"
+					+ "_due 为字符串 \"0\"/\"1\"（无记录空串）。成功为标准 ApiResult {code:200,msg:success,data}。@Activated(shuy"
+					+ "un.open_platform.config.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400"
+					+ "002/42014）。",
+			operationId = "shuyun.open_platform.config.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 7 键（含无记录默认视图）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShuyunOpenPlatformConfigGetSuccessEnvelopeDoc.class,
+													ShuyunOpenPlatformConfigGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置（密钥/令牌掩码）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"plat_code\":\"OFFLINE\","
+													+ "\"app_id\":\"sy-app-001\",\"app_secret_masked\":\"****9f3a\",\"access_token\":\"****b7c2"
+													+ "\",\"is_enabled\":true,\"is_over_due\":\"0\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置记录（默认视图）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"plat_code\":\"OFFLINE\","
+											+ "\"app_id\":\"\",\"app_secret_masked\":\"\",\"access_token\":\"\",\"is_enabled\":false,\""
+											+ "is_over_due\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shuyun.open_platform.config.get】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map/company_id 无效 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ShuyunAuthFailDingoEnvelopeDoc.class,
+													ShuyunAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShuyunServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shuyun.open_platform.config.get")
 	@GetMapping(value = "/shuyun/open-platform/config", name = "数云开放网关配置-获取")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getConfig(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getConfig(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = companyId(request);
 		Map<String, Object> data = openPlatformConfigService.getAdminView(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
