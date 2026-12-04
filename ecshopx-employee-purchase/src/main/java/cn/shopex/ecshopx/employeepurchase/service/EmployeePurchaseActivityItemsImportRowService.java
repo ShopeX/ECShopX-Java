@@ -48,6 +48,7 @@ public class EmployeePurchaseActivityItemsImportRowService {
 	private final ActivityGoodsMapper activityGoodsMapper;
 	private final DistributorItemsRepository distributorItemsRepository;
 	private final EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
+	private final EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
 
 	public EmployeePurchaseActivityItemsImportRowService(
 			ActivitiesMapper activitiesMapper,
@@ -55,13 +56,15 @@ public class EmployeePurchaseActivityItemsImportRowService {
 			ActivityItemsMapper activityItemsMapper,
 			ActivityGoodsMapper activityGoodsMapper,
 			DistributorItemsRepository distributorItemsRepository,
-			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService) {
+			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService,
+			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard) {
 		this.activitiesMapper = activitiesMapper;
 		this.itemsMapper = itemsMapper;
 		this.activityItemsMapper = activityItemsMapper;
 		this.activityGoodsMapper = activityGoodsMapper;
 		this.distributorItemsRepository = distributorItemsRepository;
 		this.employeePurchaseActivityItemsCategoryRedisService = employeePurchaseActivityItemsCategoryRedisService;
+		this.employeePurchasePresaleItemGuard = employeePurchasePresaleItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -92,6 +95,7 @@ public class EmployeePurchaseActivityItemsImportRowService {
 
 		long rowDistributorId = parseLongOrZero(row.get("distributor_id"), distributorId);
 		Items item = resolveImportItem(companyId, itemBn, rowDistributorId);
+		employeePurchasePresaleItemGuard.assertNotActivePresale(companyId, item.getItemId());
 
 		int activityStore = 0;
 		if (!ifShareStore) {

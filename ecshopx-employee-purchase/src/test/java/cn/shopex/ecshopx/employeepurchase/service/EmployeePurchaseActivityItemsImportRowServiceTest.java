@@ -50,6 +50,9 @@ class EmployeePurchaseActivityItemsImportRowServiceTest {
 	@Mock
 	private EmployeePurchaseActivityItemsCategoryRedisService categoryRedisService;
 
+	@Mock
+	private EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
+
 	private EmployeePurchaseActivityItemsImportRowService service;
 
 	@BeforeAll
@@ -66,7 +69,8 @@ class EmployeePurchaseActivityItemsImportRowServiceTest {
 				activityItemsMapper,
 				activityGoodsMapper,
 				distributorItemsRepository,
-				categoryRedisService);
+				categoryRedisService,
+				employeePurchasePresaleItemGuard);
 	}
 
 	@Test

@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -61,6 +62,9 @@ class EmployeePurchaseActivityItemWriteServiceCompanyScopeTest {
 	@Mock
 	private EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
 
+	@Mock
+	private EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
+
 	private EmployeePurchaseActivityItemWriteService service;
 
 	@BeforeAll
@@ -77,7 +81,8 @@ class EmployeePurchaseActivityItemWriteServiceCompanyScopeTest {
 						activitiesMapper,
 						itemsMapper,
 						employeePurchaseActivityItemInsertMapper,
-						employeePurchaseActivityItemsCategoryRedisService);
+						employeePurchaseActivityItemsCategoryRedisService,
+						employeePurchasePresaleItemGuard);
 	}
 
 	@Test
@@ -138,6 +143,7 @@ class EmployeePurchaseActivityItemWriteServiceCompanyScopeTest {
 		item.setPrice(9900);
 		item.setStore(50);
 		when(itemsMapper.selectList(any())).thenReturn(List.of(item));
+		when(employeePurchasePresaleItemGuard.withoutActivePresale(eq(11L), any())).thenAnswer(inv -> inv.getArgument(1));
 
 		service.writeOneBatch(77L, 11L, List.of(101L), 0L, null);
 

@@ -39,16 +39,19 @@ public class EmployeePurchaseActivityItemWriteService {
 	private final ItemsMapper itemsMapper;
 	private final EmployeePurchaseActivityItemInsertMapper employeePurchaseActivityItemInsertMapper;
 	private final EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService;
+	private final EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard;
 
 	public EmployeePurchaseActivityItemWriteService(
 			ActivitiesMapper activitiesMapper,
 			ItemsMapper itemsMapper,
 			EmployeePurchaseActivityItemInsertMapper employeePurchaseActivityItemInsertMapper,
-			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService) {
+			EmployeePurchaseActivityItemsCategoryRedisService employeePurchaseActivityItemsCategoryRedisService,
+			EmployeePurchasePresaleItemGuard employeePurchasePresaleItemGuard) {
 		this.activitiesMapper = activitiesMapper;
 		this.itemsMapper = itemsMapper;
 		this.employeePurchaseActivityItemInsertMapper = employeePurchaseActivityItemInsertMapper;
 		this.employeePurchaseActivityItemsCategoryRedisService = employeePurchaseActivityItemsCategoryRedisService;
+		this.employeePurchasePresaleItemGuard = employeePurchasePresaleItemGuard;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -77,6 +80,10 @@ public class EmployeePurchaseActivityItemWriteService {
 							.select(Items::getItemId, Items::getGoodsId, Items::getPrice, Items::getStore));
 			if (itemRows.isEmpty()) {
 				throw new ResourceException("请选择活动商品");
+			}
+			itemRows = employeePurchasePresaleItemGuard.withoutActivePresale(companyId, itemRows);
+			if (itemRows.isEmpty()) {
+				return;
 			}
 			int now = (int) (System.currentTimeMillis() / 1000);
 			List<ActivityItemInsertRow> itemInsertRows = new ArrayList<>();
