@@ -33,6 +33,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveBodyDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatServerErrorEnvelopeDoc;
@@ -184,12 +189,144 @@ public class WorkWechatMessageTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "通知模板保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/company_id 缺"
+					+ "失/非数字 → 真实 401「未登录」包装；类级 DINGO/DINGO_422/unauthorized=true）。路径 templateId 枚举：waitingDeliv"
+					+ "eryNotice/salespersonTaskNotice/completeTaskNotice（外 → 422「没有该通知模版类型」）。"
+					+ "**@FlexibleBody(required=false) Map，5 键白名单（containsKey 保留否则 null）**。**双分支**：title 非 null → 全"
+					+ "量保存（title/description 须 String trim 4-12 字符，各有专属 422 文案；disabled/emphasis_first_item 必填非 null，**字符"
+					+ "串 true 才 true**；content 非 null 须合法 JSON 串/Map/List 否则 422「通知模板内容格式错误」，null 不写 content 列）→ upsert 行；"
+					+ "title null/缺席 → **部分更新仅 disabled 生效**（无行/0 行 → 422「未查询到更新数据」）。"
+					+ "成功 data 多态：全量 → 9 键行（template_id/templateId 重复键，content 解码）；部分 → **请求 5 键原值回显（可含 null，非 DB 行）**。"
+					+ "副作用：INSERT/UPDATE work_wechat_message_template（事务）。PUT 触发类级 @ShopLog。"
+					+ "@Activated(workwechat.message.template.save) 失败 → HTTP 200 + data.status_code=500 + da"
+					+ "ta.code（400500/400002/42014）。",
+			operationId = "workwechat.message.template.save",
+			parameters = {
+				@Parameter(name = "templateId", in = ParameterIn.PATH, required = true,
+						description = "模板类型 key（枚举 waitingDeliveryNotice/salespersonTaskNotice/completeTaskNotice）",
+						example = "waitingDeliveryNotice", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "5 键白名单；title 非 null 走全量保存，否则部分更新仅 disabled 生效",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WorkWechatMsgTemplateSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "template-save-body",
+															summary = "全量保存待发货通知模板",
+															value =
+													"{\"title\":\"待发货通知\",\"description\":\"您有新的待发货订单\",\"disabled\":\"false\",\"emphasis_fir"
+													+ "st_item\":\"false\",\"content\":[{\"keyname\":\"订单编号\",\"value\":\"202612040001\"}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=全量 9 键行 或 部分更新 5 键回显（可含 null）。失败：data.status_code=422（类型/长度/必填/格式/无行系文案）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatMsgTemplateSaveSuccessEnvelopeDoc.class,
+													WorkWechatMsgTemplateSaveBizFailEnvelopeDoc.class,
+													WorkWechatMsgTemplateSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-full",
+											summary = "全量保存（upsert 后 9 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"template_id\":\""
+													+ "waitingDeliveryNotice\",\"templateId\":\"waitingDeliveryNotice\",\"disabled\":false,\"em"
+													+ "phasis_first_item\":false,\"title\":\"待发货通知\",\"description\":\"您有新的待发货订单\",\"content\":"
+													+ "[{\"keyname\":\"订单编号\",\"value\":\"202612040001\"}]}}"),
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分更新（请求 5 键回显，null 原样）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"title\":null,\"description\":null,\"conten"
+													+ "t\":null,\"emphasis_first_item\":null,\"disabled\":\"true\"}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型枚举外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有该通知模版类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-title-len",
+											summary = "标题长度外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业微信通知模板标题长度在4-12个字符\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【workwechat.message.template.save】\",\"status_code\":500"
+													+ ",\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器或 JWT 缺失/company_id 缺失・非数字（UnauthorizedException「未登录」，文案不透传）→ Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.message.template.save")
 	@PutMapping(value = "/{templateId}", name = "通知模板保存")
 	public ApiResult<Map<String, Object>> saveTemplate(
-			HttpServletRequest request,
-			@PathVariable("templateId") String templateId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("templateId") String templateId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = readCompanyId(request);
 		Map<String, Object> source = body == null ? Collections.emptyMap() : body;
 		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
