@@ -29,11 +29,12 @@ public class UserAuthorizationServerMetadataController {
 	public Map<String, Object> metadata() {
 		String base = McpPublicUrls.publicBase(mcpProperties);
 		String userPath = McpPublicUrls.userMcpPath(mcpProperties);
+		String issuer = base + userPath;
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("issuer", base);
-		body.put("authorization_endpoint", base + userPath + "/oauth/authorize");
-		body.put("token_endpoint", base + userPath + "/oauth/token");
-		body.put("registration_endpoint", base + userPath + "/oauth/register");
+		body.put("issuer", issuer);
+		body.put("authorization_endpoint", issuer + "/oauth/authorize");
+		body.put("token_endpoint", issuer + "/oauth/token");
+		body.put("registration_endpoint", issuer + "/oauth/register");
 		body.put("code_challenge_methods_supported", List.of("S256"));
 		body.put("response_types_supported", List.of("code"));
 		return body;

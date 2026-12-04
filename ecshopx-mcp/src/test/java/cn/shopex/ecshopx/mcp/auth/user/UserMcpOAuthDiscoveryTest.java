@@ -87,4 +87,12 @@ class UserMcpOAuthDiscoveryTest {
 				.andExpect(jsonPath("$.authorization_endpoint")
 						.value("https://mcp.example.com/api/acme-mcp-user/oauth/authorize"));
 	}
+
+	@Test
+	void externalOptionalPathDoesNotServeUserAuthorizationServerMetadata() throws Exception {
+		discoveryMvc.perform(get("/.well-known/oauth-authorization-server/api/mcp-user-ext"))
+				.andExpect(status().isNotFound());
+		discoveryMvc.perform(get("/api/mcp-user-ext/.well-known/oauth-authorization-server"))
+				.andExpect(status().isNotFound());
+	}
 }

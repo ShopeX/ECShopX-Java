@@ -28,8 +28,11 @@ public class UserProtectedResourceMetadataController {
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public Map<String, Object> metadata() {
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("resource", McpPublicUrls.userMcpResourceUrl(mcpProperties));
-		body.put("authorization_servers", List.of(McpPublicUrls.publicBase(mcpProperties)));
+		// Advertise the user MCP path as AS identifier so clients resolve
+		// /.well-known/oauth-authorization-server/api/mcp-user (not the Admin root AS).
+		String userIssuer = McpPublicUrls.userMcpResourceUrl(mcpProperties);
+		body.put("resource", userIssuer);
+		body.put("authorization_servers", List.of(userIssuer));
 		body.put("bearer_methods_supported", List.of("header"));
 		return body;
 	}
