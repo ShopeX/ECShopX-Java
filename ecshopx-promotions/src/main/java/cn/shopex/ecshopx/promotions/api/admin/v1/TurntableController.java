@@ -61,6 +61,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopySucc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSetBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableConfigSetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListBizFailEnvelopeDoc;
@@ -118,10 +122,146 @@ public class TurntableController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "大转盘配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：**新建/编辑双语义**——id 缺失/空白/0 → 新建；否则编辑。"
+							+ "必填：begin_time/end_time（Unix 秒，无日期字符串；begin<end 且 end>now）、cost_value(>0)、limit_total/limit_day(非负，0=不限，"
+							+ "total>0 时 day≤total)、prize_data（数组或 JSON 数组字符串；元素 name≤5 字/type 仅 thanks・points・coupon・coupons/"
+							+ "probability 0～100 合计≤100/**至少一个 thanks**/points value>0/coupon(s) value+dailyStock 必填；兼容旧键 prize_title・prize_type・"
+							+ "prize_value・prize_probability・daily_stock・stock）。**编辑：begin_time 强制沿用库内、cost_value 冻结库内值、已结束（now≥end）不可编辑、"
+							+ "config_version 乐观锁必填等于库内值（UPDATE WHERE 带版本）**。activity_type 强制 wheel、cost_type=2、新建 area_id=0。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{result:true,id,config_version}}**（新建 1 / 编辑 db+1）。"
+							+ "副作用（@Transactional）：INSERT/UPDATE lucky_draw_activity + 多语言 activity_name/intro；无异步任务。POST 触发 @ShopLog。"
+							+ "本 POST 与 GET /turntableconfig（promotions.turntable.config.get）共用 mapping.name，operationId 用真实 alias 区分。"
+							+ "@Activated(promotions.turntable.config.set) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.config.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsTurntableConfigSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "config-set-body",
+															summary = "编辑活动 1（乐观锁版本 1；coupon+thanks 两奖项）",
+													value =
+													"{\"id\":1,\"config_version\":1,\"begin_time\":1765332000,\"end_time\":1765418400,\"cost_"
+															+ "value\":10,\"limit_total\":3,\"limit_day\":1,\"activity_name\":\"双12大转盘\",\"intro\":\"转盘"
+															+ "抽奖\",\"prize_data\":[{\"sort\":1,\"name\":\"满减券\",\"type\":\"coupon\",\"value\":\"10\","
+															+ "\"probability\":10,\"dailyStock\":100},{\"sort\":2,\"name\":\"谢谢惠顾\",\"type\":\"thanks\""
+															+ ",\"value\":null,\"probability\":90}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 result=true/id/config_version（新建 1、编辑 db+1）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 PromotionsTurntableConfigSetBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableConfigSetSuccessEnvelopeDoc.class,
+													PromotionsTurntableConfigSetBizFailEnvelopeDoc.class,
+													PromotionsTurntableConfigSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功（版本 1 → 2）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true,\"id\":1,\"config_version\":"
+															+ "2}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填缺失类统一折叠（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请检查配置，必填项不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-conflict",
+											summary = "乐观锁版本不等/UPDATE 0 行（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"活动配置已被他人修改，请刷新后重试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ended",
+											summary = "已结束活动编辑（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动已结束，不可编辑\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-prize-range",
+											summary = "奖项范围类错误（硬编码「; 」连接，嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"奖项[0]: name 不超过5字; 概率之和不得大于 100\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.config.set】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.turntable.config.set")
 	@PostMapping(value = "/turntableconfig", name = "大转盘配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setTurntableConfig(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		merged.put("company_id", companyId);
