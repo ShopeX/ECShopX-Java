@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontRateStatusSucces
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsEnableListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysPrivacySettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5CompanySettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5CompanySettingBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -107,8 +109,78 @@ public class CompanyController {
 		this.languageSettingRedisService = languageSettingRedisService;
 	}
 
+	@Operation(
+			summary = "商城配置",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。无业务入参；语言=R"
+					+ "equestLangTag。data=wxShopsSetting:{sha1(companyId)} 语言切片 putAll（写侧固定键 logo/intro/brand_n"
+					+ "ame/background 透传；切片空无这些键）+ customer_switch 恒写入（base setting intValue 否则 0）+ open_divide"
+					+ "d 恒写入（内层透传 + status 仅字符串 true → true；缺省 {status:false,template_id:0}）。失败（422）：langue.lis"
+					+ "t 空且 loaded 非空 → 不存在的多语言配置，请在多语言模块（langue）中补齐后再试；open_divided Redis IO/解析失败 → 店铺隔离白名单设置读"
+					+ "写失败。只读。",
+			operationId = "h5app.wxapp.company.setting",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=切片条件键 + customer_switch + open_divided。失败：data.status_code=422（多语言配置缺失 / 白名单读写失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysH5CompanySettingSuccessEnvelopeDoc.class,
+													CompanysH5CompanySettingBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有语言切片（logo/intro/brand_name/background + 恒 2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"logo\":\"https://img.example.com/logo.png\",\"intro\":\"示例店铺\",\"brand_name\":\"示例品牌\",\"background\":null,\"customer_switch\":0,\"open_divided\":{\"status\":false,\"template_id\":0}}}"),
+									@ExampleObject(
+											name = "success-minimal",
+											summary = "无切片（仅恒 2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"customer_switch\":0,\"open_divided\":{\"status\":false,\"template_id\":0}}}"),
+									@ExampleObject(
+											name = "fail-lang",
+											summary = "多语言配置缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不存在的多语言配置，请在多语言模块（langue）中补齐后再试\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；wxShopsSetting Redis 读取异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/company/setting", name = "商城配置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanySetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCompanySetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		String requestLang = RequestLangTag.current(langueProperties);
 		Map<String, Object> data = h5CompanySettingService.getCompanySetting(companyId, requestLang);
