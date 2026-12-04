@@ -1,7 +1,6 @@
 package cn.shopex.ecshopx.mcp.auth.user;
 
 import cn.shopex.ecshopx.mcp.config.McpProperties;
-import cn.shopex.ecshopx.mcp.config.McpPublicUrls;
 import org.springframework.util.StringUtils;
 
 import java.net.URLEncoder;
@@ -17,17 +16,6 @@ public final class UserAuthUrlBuilder {
 		this.properties = properties;
 	}
 
-	public UserAuthDecision decide(boolean useExternalAuthorize) {
-		if (useExternalAuthorize && StringUtils.hasText(properties.getUser().getAuthorizeUrl())) {
-			return UserAuthDecision.EXTERNAL_A;
-		}
-		return UserAuthDecision.SELF_OAUTH_B;
-	}
-
-	public boolean isAuthUrlFallback(boolean useExternalAuthorize) {
-		return useExternalAuthorize && !hasExternalAuthorizeUrl();
-	}
-
 	public boolean hasExternalAuthorizeUrl() {
 		return StringUtils.hasText(properties.getUser().getAuthorizeUrl());
 	}
@@ -41,9 +29,5 @@ public final class UserAuthUrlBuilder {
 		String target = StringUtils.hasText(redirect) ? redirect.trim() : DEFAULT_H5_REDIRECT;
 		String encoded = URLEncoder.encode(target, StandardCharsets.UTF_8);
 		return base.contains("?") ? base + "&redirect=" + encoded : base + "?redirect=" + encoded;
-	}
-
-	public String selfAuthorizePath() {
-		return McpPublicUrls.userMcpPath(properties) + "/oauth/authorize";
 	}
 }

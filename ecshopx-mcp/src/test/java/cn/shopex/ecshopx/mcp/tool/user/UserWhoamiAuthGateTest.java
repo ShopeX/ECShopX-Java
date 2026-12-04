@@ -54,10 +54,10 @@ class UserWhoamiAuthGateTest {
 	}
 
 	@Test
-	void pingAlwaysOk() {
-		Map<String, Object> result = gate.ping();
-		assertEquals(Boolean.TRUE, result.get("ok"));
-		assertEquals("ecshopx-user", result.get("server"));
+	void pingReturnsServerNameForMode() {
+		assertEquals("ecshopx-user", gate.ping().get("server"));
+		gate = new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), loopbackClient(props), MAPPER);
+		assertEquals("ecshopx-user-ext", gate.ping().get("server"));
 	}
 
 	@Test

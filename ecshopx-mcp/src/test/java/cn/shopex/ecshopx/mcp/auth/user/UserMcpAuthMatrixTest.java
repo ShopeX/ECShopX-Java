@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.mcp.auth.user;
 
 import cn.shopex.ecshopx.mcp.auth.McpBearerAuthFilter;
 import cn.shopex.ecshopx.mcp.config.McpProperties;
+import cn.shopex.ecshopx.mcp.config.McpPublicUrls;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.tool.ToolAuthContext;
 import cn.shopex.ecshopx.mcp.tool.user.UserWhoamiAuthGate;
@@ -94,7 +95,7 @@ class UserMcpAuthMatrixTest {
 		});
 
 		assertEquals(200, response.getStatus());
-		assertTrue(pingJson.get() != null && pingJson.get().contains("ecshopx-user"));
+		assertTrue(pingJson.get() != null && pingJson.get().contains("ecshopx-user-ext"));
 		assertNull(ToolAuthContext.getBearer());
 		assertNull(response.getHeader("WWW-Authenticate"));
 	}
@@ -139,6 +140,25 @@ class UserMcpAuthMatrixTest {
 		assertNull(body.get().get("auth_url"));
 		assertFalse(UserMcpOAuthChallenge.isRequested());
 		assertNull(response.getHeader("WWW-Authenticate"));
+	}
+
+	@Test
+	void bInvalidBearerWhoamiReturns401WithUserPrm() throws Exception {
+		server.enqueue(new MockResponse().setResponseCode(401).setBody("{}"));
+
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mcp-user");
+		request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer expired.jwt");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		bFilter.doFilter(request, response, (req, res) -> gate.whoami(null));
+
+		assertEquals(401, response.getStatus());
+		String wwwAuthenticate = response.getHeader("WWW-Authenticate");
+		assertTrue(wwwAuthenticate != null && wwwAuthenticate.contains("realm=\"mcp-user\""));
+		assertTrue(wwwAuthenticate.contains(McpPublicUrls.userResourceMetadataUrl(mcpProperties)));
+
+		RecordedRequest recorded = server.takeRequest();
+		assertEquals("Bearer expired.jwt", recorded.getHeader(HttpHeaders.AUTHORIZATION));
 	}
 
 	@Test

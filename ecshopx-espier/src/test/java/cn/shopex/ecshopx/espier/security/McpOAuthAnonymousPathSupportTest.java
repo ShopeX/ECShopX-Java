@@ -14,6 +14,13 @@ class McpOAuthAnonymousPathSupportTest {
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp/oauth/authorize/login"));
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp-user"));
 		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp-user/oauth/authorize"));
+		assertTrue(McpOAuthAnonymousPathSupport.matches("/api/mcp-user-ext"));
+	}
+
+	@Test
+	void doesNotMatchHypotheticalExtOAuthSubpaths() {
+		assertFalse(McpOAuthAnonymousPathSupport.matches("/api/mcp-user-ext/oauth/authorize"));
+		assertFalse(McpOAuthAnonymousPathSupport.matches("/api/mcp-user-ext/oauth/token"));
 	}
 
 	@Test

@@ -8,12 +8,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class UserAuthUrlBuilderTest {
 
 	@Test
-	void externalWhenFlagTrueAndBaseConfigured() {
+	void buildExternalAuthUrlWhenBaseConfigured() {
 		McpProperties props = new McpProperties();
 		props.getUser().setAuthorizeUrl("https://h5.example.com/subpages/auth/login");
 		UserAuthUrlBuilder builder = new UserAuthUrlBuilder(props);
 
-		assertEquals(UserAuthDecision.EXTERNAL_A, builder.decide(true));
+		assertTrue(builder.hasExternalAuthorizeUrl());
 		String url = builder.buildExternalAuthUrl("/pages/cart/index");
 		assertTrue(url.startsWith("https://h5.example.com/subpages/auth/login?"));
 		assertTrue(url.contains("redirect="));
@@ -21,20 +21,10 @@ class UserAuthUrlBuilderTest {
 	}
 
 	@Test
-	void fallbackSelfWhenExternalRequestedButBaseEmpty() {
+	void hasExternalAuthorizeUrlFalseWhenBlank() {
 		McpProperties props = new McpProperties();
 		UserAuthUrlBuilder builder = new UserAuthUrlBuilder(props);
-		assertEquals(UserAuthDecision.SELF_OAUTH_B, builder.decide(true));
-		assertTrue(builder.isAuthUrlFallback(true));
-	}
-
-	@Test
-	void selfWhenFlagFalseOrOmitted() {
-		McpProperties props = new McpProperties();
-		props.getUser().setAuthorizeUrl("https://h5.example.com/login");
-		UserAuthUrlBuilder builder = new UserAuthUrlBuilder(props);
-		assertEquals(UserAuthDecision.SELF_OAUTH_B, builder.decide(false));
-		assertFalse(builder.isAuthUrlFallback(false));
+		assertFalse(builder.hasExternalAuthorizeUrl());
 	}
 
 	@Test

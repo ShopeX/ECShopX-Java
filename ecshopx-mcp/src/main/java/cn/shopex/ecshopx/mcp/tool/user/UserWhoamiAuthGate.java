@@ -44,7 +44,7 @@ public final class UserWhoamiAuthGate {
 	public Map<String, Object> ping() {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("ok", true);
-		body.put("server", "ecshopx-user");
+		body.put("server", mode == UserAuthMode.EXTERNAL_A ? "ecshopx-user-ext" : "ecshopx-user");
 		return body;
 	}
 

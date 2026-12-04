@@ -37,6 +37,10 @@ public final class McpOAuthAnonymousPathSupport {
 		if ("/api/mcp-user".equals(servletPath) || servletPath.startsWith("/api/mcp-user/")) {
 			return true;
 		}
+		// A ext MCP JSON-RPC only (no OAuth routes under ext).
+		if ("/api/mcp-user-ext".equals(servletPath)) {
+			return true;
+		}
 		if (WELL_KNOWN_AUTHORIZATION_SERVER.equals(servletPath)
 				|| servletPath.startsWith(WELL_KNOWN_AUTHORIZATION_SERVER + "/")) {
 			return true;
