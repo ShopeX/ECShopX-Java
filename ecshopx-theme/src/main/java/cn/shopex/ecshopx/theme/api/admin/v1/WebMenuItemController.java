@@ -21,6 +21,22 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuItemDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuItemDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeWebMenuItemDeleteActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
@@ -50,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @RequiredArgsConstructor
+@Tag(name = "管理端-Web菜单项", description = "Web 端商城菜单项增删改与排序（theme web-menus items）")
 @RestController("themeAdminV1WebMenuItem")
 @RequestMapping("/api/v1/web-menus/{menuId}/items")
 public class WebMenuItemController {
@@ -95,12 +112,119 @@ public class WebMenuItemController {
 				parsePathId(itemId), parsePathId(menuId), companyId, body == null ? Map.of() : body));
 	}
 
+	@Operation(
+			summary = "删除Web菜单项",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map、compan"
+					+ "y_id 缺失/空白字符串/非数字/≤0 → **UnauthorizedException「company_id 无效」→ 真实 401 包装 code=401001**，非"
+					+ " 422）。路径 menuId/itemId：String 接收，空白/非整数 → **按 0 处理**（查询无行 → 422「菜单项不存在」）；项不存在/跨菜单/跨公司 → "
+					+ "同文案。副作用（@Transactional）：物理 DELETE web_menu_items **本项+全部后代**（同菜单同公司全量行按 parent_id 建索引，栈式"
+					+ "收集去重防环；WHERE id IN）。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。DEL"
+					+ "ETE 触发类级 @ShopLog。@Activated(webmenu.items.delete) 失败 → HTTP 200 + data.status_code=500 "
+					+ "+ data.code（400500/400002/42014）。",
+			operationId = "webmenu.items.delete",
+			parameters = {
+				@Parameter(name = "menuId", in = ParameterIn.PATH, required = true,
+						description = "所属 Web 菜单ID（空白/非整数 → 按 0 查询 → 422「菜单项不存在」）",
+						example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "itemId", in = ParameterIn.PATH, required = true,
+						description = "菜单项ID（空白/非整数 → 按 0 查询；行不存在/跨菜单/跨公司 → 422「菜单项不存在」）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422（菜单项不存在）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeWebMenuItemDeleteSuccessEnvelopeDoc.class,
+													ThemeWebMenuItemDeleteBizFailEnvelopeDoc.class,
+													ThemeWebMenuItemDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（含后代，status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-item-missing",
+											summary = "菜单项不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"菜单项不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【webmenu.items.delete】\",\"status_code\":500,\"code\":40"
+													+ "0500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 三来源（均 unauthorized=true 包装）：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}；"
+								+ "**company_id claim 缺失/空白/非数字/≤0 → message 为「company_id 无效」**（同 401001 包装，非 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}"),
+									@ExampleObject(
+											name = "unauthorized-company-id",
+											summary = "company_id claim 无效（真实 401，非 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "webmenu.items.delete")
 	@DeleteMapping(value = "/{itemId}", name = "删除Web菜单项")
 	public ApiResult<Map<String, Object>> delete(
-			HttpServletRequest request,
-			@PathVariable("menuId") String menuId,
-			@PathVariable("itemId") String itemId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("menuId") String menuId,
+			@Parameter(hidden = true) @PathVariable("itemId") String itemId) {
 		long companyId = parseCompanyId(request);
 		webMenuItemDeleteService.delete(parsePathId(itemId), parsePathId(menuId), companyId);
 		return ApiResult.ok(Map.of("status", Boolean.TRUE));
