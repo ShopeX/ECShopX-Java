@@ -32,8 +32,12 @@ import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontParam400Envelope
 import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.comments.api.front.v1.doc.CommentsFrontListUserFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -212,8 +216,120 @@ public class CommentsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取评论列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / 403 disabled 403001）；方法内再次 "
+					+ "verify（同 1540 形态）；company_id 缺失/非数字/≤0 → 嵌入 411「无相关企业信息！」（无 code 键）。query：is_hide 键存在且非 "
+					+ "null → hid 过滤（Boolean 原值；Number ≠0；字符串 0/1/true/false 大小写不敏感，其他 → 嵌入 400「is_hide 参数无效」）；"
+					+ "shop_id truthy（非空白非 0）→ 精确过滤。page_no 优先 pageNo（≤0 → 400 页码必须大于 0；非数字 → 400 页码格式无效；缺省 1）；"
+					+ "pageSize ≤0 → 400 每页条数必须大于 0；非数字 → 400 每页条数格式无效；**>0 裁剪上限 50，缺省 50**。排序 stuck DESC + cre"
+					+ "ated DESC。行 13 键（无 source）+ enrich 恒 3 键（nickname/headimgurl/create_date Asia/Shanghai y"
+					+ "yyy-MM-dd）；**任一行用户信息缺失 → 整体 422 用户信息错误**；空页无 enrich。只读无副作用。",
+			operationId = "h5app.wxapp.comments.list",
+			parameters = {
+				@Parameter(name = "is_hide", in = ParameterIn.QUERY,
+						description = "隐藏过滤（键存在即生效；0/1/true/false；其他 → 400 is_hide 参数无效）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY,
+						description = "门店 id 精确过滤（非空白非 0 才生效）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "page_no", in = ParameterIn.QUERY,
+						description = "页码（优先于 pageNo；缺省 1；≤0/非数字 → 400）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageNo", in = ParameterIn.QUERY,
+						description = "页码别名（page_no 缺席时生效）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 50；>0 裁剪上限 50；≤0/非数字 → 400）", example = "50", schema = @Schema(type = "string", defaultValue = "50"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 16 键）。失败：data.status_code=400（分页/is_hide 五文案）或 422（用户信息错误）或 411（无相关企业信息！）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommentsFrontListSuccessEnvelopeDoc.class,
+													CommentsFrontListParam400EnvelopeDoc.class,
+													CommentsFrontListUserFailEnvelopeDoc.class,
+													CommentsFrontParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 16 键：13 基础 + nickname/headimgurl/create_date）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"comment_id\":"
+					+ "1,\"company_id\":\"1\",\"user_id\":\"1001\",\"shop_id\":\"0\",\"content\":\"这件商品质量非常好，值得"
+					+ "购买！\",\"pics\":[\"https://img.example.com/1.jpg\"],\"is_reply\":false,\"reply_content\":"
+					+ "null,\"stuck\":false,\"hid\":false,\"reply_time\":null,\"created\":1767225600,\"updated"
+					+ "\":1767225600,\"nickname\":\"用户A\",\"headimgurl\":\"https://img.example.com/avatar.jpg\""
+					+ ",\"create_date\":\"2026-01-01\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空页（list=[]，无 enrich）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "页码非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"页码格式无效\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-hide",
+											summary = "is_hide 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"is_hide 参数无效\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-user",
+											summary = "任一行用户信息缺失（嵌入 422，整体失败）",
+											value = "{\"data\":{\"message\":\"用户信息错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company-411",
+											summary = "JWT company_id 无效（嵌入 411，无 code 键）",
+											value = "{\"data\":{\"message\":\"无相关企业信息！\",\"status_code\":411}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 disabled → 401002（拦截器先拒，理论形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommentsFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002；理论形态）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommentsFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommentsFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/comments")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getComments(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getComments(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
