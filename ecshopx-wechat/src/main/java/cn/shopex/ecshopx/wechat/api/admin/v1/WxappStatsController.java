@@ -60,6 +60,12 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitDistSuccessE
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitDistBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitDistWxFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitDistActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageWxFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaStatsVisitPageActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
@@ -458,10 +464,147 @@ public class WxappStatsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "访问页面",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult；方法级 DINGO/DINGO_422）。**@Flexible"
+					+ "Body(required=false) Map**：query 归并后 body.putAll 全键覆盖（含 null）；JSON body 非法 → 真实 400「请求体格"
+					+ "式错误」。wxaAppId falsy → 422「wxappid 必填」；**token 预检先于 queryType 校验**（未绑定/解绑 400001 → 重映射嵌入 "
+					+ "500）；无本公司绑定校验。queryType falsy → yesterday；字符串 trim 后须 yesterday/weekly/monthly（非字符串/枚举外 "
+					+ "→ 422「时间间隔不符合要求！」）。窗口（系统时区）：yesterday=昨日；weekly=today-7..昨日；monthly=today-30..昨日。data 多态"
+					+ "：yesterday → 微信 visitpage 响应整体透传；weekly/monthly → 固定 3 键 {ref_date:beginYmd-endYmd, list"
+					+ ", total}：**list 按微信数组下标跨日合并（非按页面路径匹配，代码原样）**——首日该下标行整体透传，后续日仅 7 指标（page_visit_pv/page_vi"
+					+ "sit_uv/page_staytime_pv/entrypage_pv/exitpage_pv/page_share_pv/page_share_uv）BigDecimal "
+					+ "累加（宽松解析 null/无法解析→0；整数→long 否则 double）；total=7 指标合计（无行 → 各 0）。微信 WxError：40001/40014/410"
+					+ "01/42001 → 真实 401；-1 → 嵌入 500；其他 → errmsg+errcode 原值；非 WxError → 422「微信接口请求失败」。只读微信查询（1 "
+					+ "或 7/30 次）。POST 触发类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.stats.visit"
+					+ "page) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.stats.visitpage",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query 归并后 body 全键覆盖（含 null）；wxaAppId 必填，queryType 缺省 yesterday",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaStatsVisitPageBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "visitpage-body",
+															summary = "查询近 7 天访问页面",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\",\"queryType\":\"weekly\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success。data：yesterday=微信响应透传（键微信定义）；weekly/monthl"
+						+ "y={ref_date,list,total}（list 按下标跨日合并，total 7 指标合计）。参数/配置失败：data.status_code=422（wxappid "
+						+ "必填 / 时间间隔不符合要求！/ 组件・ticket・直连密钥 / 微信接口请求失败）。微信 datacube 业务失败：data.status_code=500（errcod"
+						+ "e -1）或 errcode 原值。token 未绑定/解绑：data.status_code=500（400001 重映射，无 code 键）。@Activated 失败：d"
+						+ "ata.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaStatsVisitPageSuccessEnvelopeDoc.class,
+													WechatWxaStatsVisitPageBizFailEnvelopeDoc.class,
+													WechatWxaStatsVisitPageWxFailEnvelopeDoc.class,
+													WechatWxaStatsVisitPageUnboundFailEnvelopeDoc.class,
+													WechatWxaStatsVisitPageActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-aggregate",
+											summary = "weekly/monthly 聚合（示例 1 行；list 按下标合并 + total 合计）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"ref_date\":\"20261127-20261203\",\"list\":"
+													+ "[{\"page_visit_pv\":300,\"page_visit_uv\":120,\"page_staytime_pv\":4500.5,\"entrypage_pv"
+													+ "\":80,\"exitpage_pv\":60,\"page_share_pv\":18,\"page_share_uv\":10}],\"total\":{\"page_v"
+													+ "isit_pv\":300,\"page_visit_uv\":120,\"page_staytime_pv\":4500.5,\"entrypage_pv\":80,\"ex"
+													+ "itpage_pv\":60,\"page_share_pv\":18,\"page_share_uv\":10}}}"),
+									@ExampleObject(
+											name = "success-single",
+											summary = "yesterday 微信响应透传（键微信定义；此例为无数据空对象形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{}}"),
+									@ExampleObject(
+											name = "fail-querytype",
+											summary = "queryType 枚举外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"时间间隔不符合要求！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-busy",
+											summary = "微信 errcode -1（嵌入 500）",
+											value = "{\"data\":{\"message\":\"微信系统繁忙, 请稍后重试\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "token 未绑定/解绑（400001 重映射为嵌入 500，无 code）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"status_code\":500}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.stats.visitpage】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 datacube WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.stats.visitpage")
 	@PostMapping(value = "/visitpage", name = "访问页面", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getVisitPage(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
