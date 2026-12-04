@@ -70,10 +70,13 @@ public class GoodsPresaleConfigRepository {
 	public List<GoodsPresaleConfig> listDueForEndProcessing(int now, int limit) {
 		LambdaQueryWrapper<GoodsPresaleConfig> w = new LambdaQueryWrapper<>();
 		w.eq(GoodsPresaleConfig::getEnabled, true)
-				.eq(GoodsPresaleConfig::getEndStatus, "running")
+				.in(GoodsPresaleConfig::getEndStatus, "running", "failed")
 				.and(q -> q.and(d -> d.eq(GoodsPresaleConfig::getPresaleType, "deposit")
-						.isNotNull(GoodsPresaleConfig::getTailEnd)
-						.lt(GoodsPresaleConfig::getTailEnd, now))
+						.and(t -> t.and(a -> a.isNotNull(GoodsPresaleConfig::getTailEnd)
+										.lt(GoodsPresaleConfig::getTailEnd, now))
+								.or(a -> a.isNull(GoodsPresaleConfig::getTailEnd)
+										.isNotNull(GoodsPresaleConfig::getDepositEnd)
+										.lt(GoodsPresaleConfig::getDepositEnd, now))))
 					.or(f -> f.eq(GoodsPresaleConfig::getPresaleType, "full")
 							.isNotNull(GoodsPresaleConfig::getFullEnd)
 							.lt(GoodsPresaleConfig::getFullEnd, now)))
@@ -81,12 +84,14 @@ public class GoodsPresaleConfigRepository {
 		return mapper.selectList(w);
 	}
 
-	/** 标记预售结束（幂等：仅 end_status=running 时生效），返回是否生效。 */
+	/** 标记预售结束（幂等：running/failed → ended），返回是否生效。 */
 	public boolean markEnded(long id, int now) {
 		LambdaUpdateWrapper<GoodsPresaleConfig> u = new LambdaUpdateWrapper<>();
-		u.eq(GoodsPresaleConfig::getId, id).eq(GoodsPresaleConfig::getEndStatus, "running");
+		u.eq(GoodsPresaleConfig::getId, id).in(GoodsPresaleConfig::getEndStatus, "running", "failed");
 		u.set(GoodsPresaleConfig::getEndStatus, "ended");
 		u.set(GoodsPresaleConfig::getEndedAt, now);
+		u.set(GoodsPresaleConfig::getFailCount, 0);
+		u.set(GoodsPresaleConfig::getLastError, null);
 		u.set(GoodsPresaleConfig::getUpdated, now);
 		return mapper.update(null, u) > 0;
 	}

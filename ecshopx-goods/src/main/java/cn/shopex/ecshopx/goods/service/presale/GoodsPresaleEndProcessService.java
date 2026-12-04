@@ -5,7 +5,9 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.GoodsRelationChangeLog;
 import cn.shopex.ecshopx.goods.mapper.GoodsRelationChangeLogMapper;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.time.Instant;
 import java.util.List;
@@ -45,6 +47,8 @@ public class GoodsPresaleEndProcessService {
 
 	private final SupplierItemsRepository supplierItemsRepository;
 
+	private final GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
+
 	private final GoodsRelationChangeLogMapper changeLogMapper;
 
 	public GoodsPresaleEndProcessService(
@@ -52,11 +56,13 @@ public class GoodsPresaleEndProcessService {
 			GoodsPresaleStockService stockService,
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
+			GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver,
 			GoodsRelationChangeLogMapper changeLogMapper) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.stockService = stockService;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
+		this.supplierEndTargetResolver = supplierEndTargetResolver;
 		this.changeLogMapper = changeLogMapper;
 	}
 
@@ -85,9 +91,16 @@ public class GoodsPresaleEndProcessService {
 		long companyId = config.getCompanyId();
 		long goodsId = config.getGoodsId();
 		if (!"ended".equals(config.getEndStatus())) {
-			stockService.clearByGoods(companyId, goodsId);
+			int cleared = stockService.clearByGoods(companyId, goodsId);
+			var supplierItemIds = supplierEndTargetResolver.resolveSupplierItemIds(companyId, goodsId);
+			if (cleared == 0 && supplierItemIds.isEmpty()) {
+				log.warn(
+						"[presale-end] companyId={} goodsId={} no platform/supplier SKU matched for stock clear",
+						companyId,
+						goodsId);
+			}
 			if ("offline".equals(config.getEndAction())) {
-				offlineGoods(companyId, goodsId);
+				offlineGoods(companyId, goodsId, supplierItemIds);
 			}
 			insertLog(config, now);
 			if (!presaleConfigRepository.markEnded(config.getId(), now)) {
@@ -97,12 +110,41 @@ public class GoodsPresaleEndProcessService {
 		}
 	}
 
-	private void offlineGoods(long companyId, long goodsId) {
+	private void offlineGoods(long companyId, long goodsId, List<Long> supplierItemIds) {
 		int platformUpdated = itemsRepository.updateApproveStatusByCompanyAndGoods(companyId, goodsId, "instock");
-		int supplierUpdated = supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(companyId, goodsId);
-		if (platformUpdated <= 0 && supplierUpdated <= 0) {
+		int supplierUpdated =
+				supplierItemsRepository.offlineForPresaleEndByCompanyAndItemIds(companyId, supplierItemIds);
+		if (platformUpdated <= 0 && supplierUpdated <= 0 && !alreadyOffline(companyId, goodsId, supplierItemIds)) {
 			throw new ResourceException("预售结束下架失败：商品 SKU 状态未变更");
 		}
+	}
+
+	/** 平台/供应商 SKU 已是下架态（instock + 供应不可售）时，更新行数为 0 仍视为成功。 */
+	private boolean alreadyOffline(long companyId, long goodsId, List<Long> supplierItemIds) {
+		for (Items platform : itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false)) {
+			if (platform.getApproveStatus() != null && !"instock".equals(platform.getApproveStatus())) {
+				return false;
+			}
+		}
+		if (supplierItemIds == null || supplierItemIds.isEmpty()) {
+			return true;
+		}
+		for (Long supplierItemId : supplierItemIds) {
+			if (supplierItemId == null || supplierItemId <= 0L) {
+				continue;
+			}
+			SupplierItems row = supplierItemsRepository.getByItemIdAndCompany(supplierItemId, companyId);
+			if (row == null) {
+				continue;
+			}
+			if (row.getIsMarket() != null && row.getIsMarket() == 1) {
+				return false;
+			}
+			if (row.getApproveStatus() != null && !"instock".equals(row.getApproveStatus())) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private void insertLog(GoodsPresaleConfig config, int now) {

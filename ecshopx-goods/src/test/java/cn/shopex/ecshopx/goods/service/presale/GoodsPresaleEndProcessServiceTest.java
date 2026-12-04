@@ -42,14 +42,26 @@ class GoodsPresaleEndProcessServiceTest {
 
 	@Mock SupplierItemsRepository supplierItemsRepository;
 
+	@Mock GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
+
 	@Mock GoodsRelationChangeLogMapper changeLogMapper;
 
 	GoodsPresaleEndProcessService service;
 
+	private static final List<Long> SUPPLIER_SKU_IDS = List.of(501L, 502L);
+
 	@BeforeEach
 	void setUp() {
 		service = new GoodsPresaleEndProcessService(
-				presaleConfigRepository, stockService, itemsRepository, supplierItemsRepository, changeLogMapper);
+				presaleConfigRepository,
+				stockService,
+				itemsRepository,
+				supplierItemsRepository,
+				supplierEndTargetResolver,
+				changeLogMapper);
+		when(supplierEndTargetResolver.resolveSupplierItemIds(COMPANY_ID, GOODS_ID)).thenReturn(SUPPLIER_SKU_IDS);
+		when(supplierEndTargetResolver.resolveSupplierItemIds(eq(COMPANY_ID), eq(3003L))).thenReturn(List.of());
+		when(stockService.clearByGoods(anyLong(), anyLong())).thenReturn(1);
 	}
 
 	private GoodsPresaleConfig config(String endAction) {
@@ -86,14 +98,14 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(config("offline")));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(2);
-		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndItemIds(COMPANY_ID, SUPPLIER_SKU_IDS))
 				.thenReturn(1);
 
 		int succeeded = service.processDuePresales();
 
 		assertThat(succeeded).isEqualTo(1);
 		verify(itemsRepository).updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock");
-		verify(supplierItemsRepository).offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID);
+		verify(supplierItemsRepository).offlineForPresaleEndByCompanyAndItemIds(COMPANY_ID, SUPPLIER_SKU_IDS);
 		verify(presaleConfigRepository).markEnded(eq(CONFIG_ID), anyInt());
 	}
 
@@ -108,7 +120,7 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(failed, ok));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndItemIds(COMPANY_ID, SUPPLIER_SKU_IDS))
 				.thenReturn(0);
 
 		int succeeded = service.processDuePresales();
@@ -127,12 +139,30 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(failing));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndItemIds(COMPANY_ID, SUPPLIER_SKU_IDS))
 				.thenReturn(0);
 
 		service.processDuePresales();
 
 		verify(presaleConfigRepository).markFailed(eq(CONFIG_ID), anyInt(), eq(5), any());
+	}
+
+	/** 已是 instock/不可售时更新 0 行仍应完成结束（避免误判失败）。 */
+	@Test
+	void processDuePresalesOfflineSucceedsWhenAlreadyInStock() {
+		when(presaleConfigRepository.listDueForEndProcessing(anyInt(), anyInt()))
+				.thenReturn(List.of(config("offline")));
+		when(supplierEndTargetResolver.resolveSupplierItemIds(COMPANY_ID, GOODS_ID)).thenReturn(List.of());
+		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
+				.thenReturn(0);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of());
+
+		int succeeded = service.processDuePresales();
+
+		assertThat(succeeded).isEqualTo(1);
+		verify(presaleConfigRepository).markEnded(eq(CONFIG_ID), anyInt());
+		verify(presaleConfigRepository, never()).markFailed(anyLong(), anyInt(), anyInt(), any());
 	}
 
 	/** 仅供应商 SKU 存在时，平台下架 0 行但供应商下架成功仍算完成。 */
@@ -142,7 +172,7 @@ class GoodsPresaleEndProcessServiceTest {
 				.thenReturn(List.of(config("offline")));
 		when(itemsRepository.updateApproveStatusByCompanyAndGoods(COMPANY_ID, GOODS_ID, "instock"))
 				.thenReturn(0);
-		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndProductKey(COMPANY_ID, GOODS_ID))
+		when(supplierItemsRepository.offlineForPresaleEndByCompanyAndItemIds(COMPANY_ID, SUPPLIER_SKU_IDS))
 				.thenReturn(2);
 
 		int succeeded = service.processDuePresales();

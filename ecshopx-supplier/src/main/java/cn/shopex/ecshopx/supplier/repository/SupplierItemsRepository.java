@@ -299,45 +299,44 @@ public class SupplierItemsRepository {
 		mapper.update(null, u);
 	}
 
-	/**
-	 * 预售结束清零该商品全部供应商 SKU 预售库存（不碰普通库存 store）。
-	 *
-	 * <p>{@code productKey} 与 {@code goods_presale_config.goods_id} 一致（供应商侧常为 goods_id、
-	 * default_item_id 或单 SKU 的 item_id）。
-	 */
-	public int clearPresaleStockByCompanyAndGoods(long companyId, long productKey) {
+	/** {@code goods_presale_config.goods_id} 与 supplier_items 三列 OR 匹配。 */
+	public List<SupplierItems> listByCompanyAndPresaleProductKey(long companyId, long productKey) {
 		if (companyId <= 0L || productKey <= 0L) {
+			return List.of();
+		}
+		LambdaQueryWrapper<SupplierItems> w = new LambdaQueryWrapper<>();
+		applyCompanyAndPresaleProductKey(w, companyId, productKey);
+		return mapper.selectList(w);
+	}
+
+	public int clearPresaleStockByCompanyAndItemIds(long companyId, Collection<Long> itemIds) {
+		if (companyId <= 0L || itemIds == null || itemIds.isEmpty()) {
 			return 0;
 		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		applyCompanyAndPresaleProductKey(u, companyId, productKey);
+		u.eq(SupplierItems::getCompanyId, companyId).in(SupplierItems::getItemId, itemIds);
 		u.set(SupplierItems::getPresaleStock, 0);
 		u.set(SupplierItems::getUpdated, now);
 		return mapper.update(null, u);
 	}
 
-	/**
-	 * 预售结束下架：供应不可售 + 商品状态 instock（与手工关供应双写字段一致，不改 audit_status）。
-	 */
-	public int offlineForPresaleEndByCompanyAndProductKey(long companyId, long productKey) {
-		if (companyId <= 0L || productKey <= 0L) {
+	/** 预售结束下架：供应不可售 + 商品状态 instock（不改 audit_status）。 */
+	public int offlineForPresaleEndByCompanyAndItemIds(long companyId, Collection<Long> itemIds) {
+		if (companyId <= 0L || itemIds == null || itemIds.isEmpty()) {
 			return 0;
 		}
 		int now = (int) (System.currentTimeMillis() / 1000L);
 		LambdaUpdateWrapper<SupplierItems> u = new LambdaUpdateWrapper<>();
-		applyCompanyAndPresaleProductKey(u, companyId, productKey);
+		u.eq(SupplierItems::getCompanyId, companyId).in(SupplierItems::getItemId, itemIds);
 		u.set(SupplierItems::getIsMarket, 0);
 		u.set(SupplierItems::getApproveStatus, "instock");
 		u.set(SupplierItems::getUpdated, now);
 		return mapper.update(null, u);
 	}
 
-	/**
-	 * 供应商 SPU 在 {@code goods_presale_config} 中的主键口径：goods_id → default_item_id → item_id。
-	 */
 	private static void applyCompanyAndPresaleProductKey(
-			LambdaUpdateWrapper<SupplierItems> w, long companyId, long productKey) {
+			LambdaQueryWrapper<SupplierItems> w, long companyId, long productKey) {
 		w.eq(SupplierItems::getCompanyId, companyId);
 		w.and(q -> q.eq(SupplierItems::getGoodsId, productKey)
 				.or()

@@ -47,10 +47,15 @@ public class GoodsPresaleStockService {
 
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
+	private final GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
 
-	public GoodsPresaleStockService(ItemsRepository itemsRepository, SupplierItemsRepository supplierItemsRepository) {
+	public GoodsPresaleStockService(
+			ItemsRepository itemsRepository,
+			SupplierItemsRepository supplierItemsRepository,
+			GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver) {
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
+		this.supplierEndTargetResolver = supplierEndTargetResolver;
 	}
 
 	/**
@@ -302,7 +307,8 @@ public class GoodsPresaleStockService {
 	/** 预售结束清零该商品全部 SKU 预售库存（AC-006），平台与供应商 SKU 均清零，返回受影响行数合计。 */
 	public int clearByGoods(long companyId, long goodsId) {
 		int platform = itemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
-		int supplier = supplierItemsRepository.clearPresaleStockByCompanyAndGoods(companyId, goodsId);
+		var supplierItemIds = supplierEndTargetResolver.resolveSupplierItemIds(companyId, goodsId);
+		int supplier = supplierItemsRepository.clearPresaleStockByCompanyAndItemIds(companyId, supplierItemIds);
 		return platform + supplier;
 	}
 }

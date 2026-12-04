@@ -29,12 +29,13 @@ class GoodsPresaleStockServiceTest {
 
 	@Mock ItemsRepository itemsRepository;
 	@Mock SupplierItemsRepository supplierItemsRepository;
+	@Mock GoodsPresaleSupplierEndTargetResolver supplierEndTargetResolver;
 
 	GoodsPresaleStockService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleStockService(itemsRepository, supplierItemsRepository);
+		service = new GoodsPresaleStockService(itemsRepository, supplierItemsRepository, supplierEndTargetResolver);
 	}
 
 	/** F-205 AC-003：负数、超上限、缺失值都拒绝。 */
@@ -141,9 +142,11 @@ class GoodsPresaleStockServiceTest {
 	@Test
 	void clearByGoodsDelegatesToRepository() {
 		when(itemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(2);
-		when(supplierItemsRepository.clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(3);
+		when(supplierEndTargetResolver.resolveSupplierItemIds(COMPANY_ID, GOODS_ID)).thenReturn(List.of(11L, 12L));
+		when(supplierItemsRepository.clearPresaleStockByCompanyAndItemIds(COMPANY_ID, List.of(11L, 12L)))
+				.thenReturn(3);
 
 		assertThat(service.clearByGoods(COMPANY_ID, GOODS_ID)).isEqualTo(5);
-		verify(supplierItemsRepository).clearPresaleStockByCompanyAndGoods(COMPANY_ID, GOODS_ID);
+		verify(supplierItemsRepository).clearPresaleStockByCompanyAndItemIds(COMPANY_ID, List.of(11L, 12L));
 	}
 }
