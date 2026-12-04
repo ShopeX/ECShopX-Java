@@ -52,10 +52,14 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsSignSaveSucces
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSmsTemplateUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SmsTemplateUpdateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -344,11 +348,135 @@ public class SmsController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "短信模版详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。"
+							+ "入参 1 query：tmpl_name **必填**（缺失/空白 → 嵌入 **400**「短信模板名称必填」，方法级 DINGO_400）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data}**，data 三形态：DB 命中 → 恒 9 键（is_open **字符串**、send_time_desc 解析对象或 null）；"
+							+ "DB 查无但内置默认命中 → 恒 7 键（is_open **Boolean**，无 company_id/created）；均查无 → **仅 {sign}**（不报错）。"
+							+ "sign=sms_idiograph.idiograph（可 null）。非 OEM：Prism primeSession（失败 → 嵌入 **403**）；OEM 跳过。本地只读；GET 不触发 @ShopLog。"
+							+ "@Activated(**Promotions.sms.template.detail** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.sms.template.detail")
+	@Parameter(
+			name = "tmpl_name",
+			in = ParameterIn.QUERY,
+			required = true,
+			description = "模板名（**必填非空**；缺失/空白 → 嵌入 400「短信模板名称必填」；DB 查无回退内置默认注册表，均查无 → data 仅 {sign}）",
+			schema = @Schema(type = "string"),
+			example = "trade_pay_success")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 三形态（DB 9 键 / 默认 7 键 / 仅 sign）。"
+								+ "参数失败：data.status_code=400（短信模板名称必填）；Prism 会话失败（仅非 OEM）：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSmsTemplateDetailSuccessEnvelopeDoc.class,
+													PromotionsSmsTemplateDetailBizFailEnvelopeDoc.class,
+													PromotionsSmsTemplateDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-db",
+											summary = "DB 命中（9 键；is_open 字符串）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":1,\"sms_type\":\"notice\",\"t"
+															+ "mpl_type\":\"trade\",\"content\":\"您于{{支付时间}}成功支付{{支付金额}}元。\",\"is_open\":\"true\",\"tmp"
+															+ "l_name\":\"trade_pay_success\",\"send_time_desc\":{\"tmpl_title\":\"支付成功通知\",\"title\":"
+															+ "\"支付完成后触发\"},\"created\":1764806400,\"sign\":\"示例商城\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "内置默认命中（7 键；is_open Boolean，无 company_id/created）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"content\":\"您于{{支付时间}}成功支付{{支付金额}}元。\",\"t"
+															+ "mpl_type\":\"trade\",\"sms_type\":\"notice\",\"tmpl_name\":\"trade_pay_success\",\"send_"
+															+ "time_desc\":{\"tmpl_title\":\"支付成功通知\",\"title\":\"支付完成后触发\"},\"is_open\":false,\"sign\""
+															+ ":\"示例商城\"}}"),
+									@ExampleObject(
+											name = "sign-only",
+											summary = "均查无（data 仅 sign，不报错）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"sign\":\"示例商城\"}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "tmpl_name 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"短信模板名称必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "Prism 会话令牌缺失（嵌入 403，仅非 OEM）",
+											value = "{\"data\":{\"message\":\"登录有误,请重新登录\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.sms.template.detail】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Prism 刷新响应非法 JSON（IllegalStateException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.sms.template.detail")
 	@GetMapping(value = "/template/detail", name = "短信模版详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSmsTemplateDetail(
-			HttpServletRequest request,
-			@RequestParam(value = "tmpl_name", required = false) String tmplName) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "tmpl_name", required = false) String tmplName) {
 		if (tmplName == null || !StringUtils.hasText(tmplName.trim())) {
 			throw new BadRequestException("短信模板名称必填");
 		}
