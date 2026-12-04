@@ -57,6 +57,7 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseSuccessE
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBatchSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleProvinceSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBizFailEnvelopeDoc;
@@ -514,8 +515,62 @@ public class ArticleController {
 		return companyId;
 	}
 
+	@Operation(
+			summary = "文章省份",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。无业务入参。**da"
+					+ "ta 直接为省对象数组**：本租户文章 regions_id 分组 → 每行 JSON 数组首元素（动态省对象；空白/非法跳过；无 → []）。与列表 province_lis"
+					+ "t 同源。只读无业务失败分支。",
+			operationId = "h5app.wxapp.article.province",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid（匿名解析第一优先）", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id（匿名解析第三优先）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=省对象数组（无 → []）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysArticleProvinceSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无文章省份（data=[]；省对象为 regions_id 首元素动态结构）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/province", name = "文章省份")
-	public ResponseEntity<ApiResult<List<Object>>> getAllProvince(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Object>>> getAllProvince(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		List<Object> data = articleListQueryService.getAllProvince(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
