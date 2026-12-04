@@ -118,6 +118,11 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeSuccessEnvel
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeSecretFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTestQrcodeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseWxFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTryReleaseActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1252,10 +1257,139 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "尝试发布",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO/DINGO_422）。**@FlexibleBody(required"
+					+ "=false) Map**：走上架同款 merge（wxaAppId/wxa_name query 非空白优先、templateName 缺省 yykweishop、templ"
+					+ "ateOptions 仅 body），**本端点仅使用 wxaAppId**（其余键解析但不使用；templateOptions query 非空白仍 422「模板参数格式错误"
+					+ "」）；JSON body 非法 → 真实 400。wxaAppId 缺失/空白/字符串0 → 422「wxaAppId 不能为空」；未绑定本公司 → **code=400001"
+					+ "+status_code=400**。微信 getlatestauditstatus：errcode>0 → 422 errmsg 原文/「微信接口错误」；status=1 →"
+					+ " message=「小程序审核失败，请查看失败原因」（weapp audit_status=2 行回写 1+reason）；status=2 → 「小程序正在审核」；其他 → "
+					+ "release（**errcode 0/85052 均成功**；≠0 且 ≠85052 → **嵌入 400** errmsg/「微信接口错误」）→ weapp 回写（audi"
+					+ "t_status=2 → 0+release_status=1+release_ver；=0 → release_status=1+release_ver；其他/无行不写）→ "
+					+ "「小程序发布成功」。WxError：40001/40014/41001/42001 → 真实 401；-1 → 嵌入 500；其他 → errmsg+errcode 原值。成功"
+					+ "为标准 ApiResult {code:200,msg:success,data:{message}}（恒 1 键，三种文案）。POST 触发类级 @ShopLog；produ"
+					+ "ces=application/json。@Activated(wechat.wxa.tryrelease) 失败 → HTTP 200 + data.status_code="
+					+ "500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.tryrelease",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "仅 wxaAppId 被使用（query 非空白优先）；merge 其余键解析但不使用",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaTryReleaseBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "tryrelease-body",
+															summary = "尝试发布指定小程序",
+															value = "{\"wxaAppId\":\"wx1234567890abcdef\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={message}（发布成功/正在审核/审核失败三种文案）。参数/查询失败"
+						+ "：data.status_code=422（登录上下文无效 / wxaAppId 不能为空 / 模板参数格式错误 / 微信接口错误・errmsg）。release 业务失败：d"
+						+ "ata.status_code=400（errmsg；85052 视为成功）；WxError -1 → 500 / 其他 errcode 原值。未绑定：data.code=40"
+						+ "0001 + status_code=400。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaTryReleaseSuccessEnvelopeDoc.class,
+													WechatWxaTryReleaseBizFailEnvelopeDoc.class,
+													WechatWxaTryReleaseWxFailEnvelopeDoc.class,
+													WechatWxaUploadUnboundFailEnvelopeDoc.class,
+													WechatWxaTryReleaseActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-released",
+											summary = "发布成功（weapp 回写 release_status=1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"小程序发布成功\"}}"),
+									@ExampleObject(
+											name = "success-auditing",
+											summary = "审核中（status=2，无写库）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"小程序正在审核\"}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "wxaAppId 不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"wxaAppId 不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-release",
+											summary = "release 业务失败（嵌入 400）",
+											value = "{\"data\":{\"message\":\"微信接口错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（code=400001 + status_code=400）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.tryrelease】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "或微信 WxErrorException errcode 40001/40014/41001/42001 → UnauthorizedException（文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/运行时异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.tryrelease")
 	@PostMapping(value = "/wxa/tryrelease", name = "尝试发布", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> tryRelease(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
