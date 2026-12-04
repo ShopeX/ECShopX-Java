@@ -62,6 +62,10 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationAct
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationActivityDeleteActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -364,10 +368,133 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "删除报名活动",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=false → 真实 401 plain {code:401,msg:固定英文句}，无 401001 包装**；company_id 缺失/空白/非数字/"
+					+ "≤0 → 422「company_id 无效」）。**@FlexibleBody(required=false) Map，仅读取 activity_id**；JSON 且 bo"
+					+ "dy.activity_id 非 null 时优先，否则扁平参数（query/form，含 activity_id[] 与括号折叠）→ getParameter 兜底，**同名"
+					+ " query 与 body 等价（body 优先）**。**宽松假值（缺失/空串/0/false/空数组）→ 200 成功 data=[]（无操作）**；字符串按 PHP in"
+					+ "tval 前缀解析（\"12abc\"→12），≤0 → []。租户校验（ECX-10928）：当前公司无此活动 → 422「无权访问该报名活动」；外键冲突 → 422「无法删"
+					+ "除该活动」。成功删除 → 标准 ApiResult {code:200,msg:success,data:{status:true}}。副作用（@Transactional）："
+					+ "物理 DELETE registration_activity 单行；**不删除多语言表与 rel_shop 关联行**。POST 触发 @ShopLog。@Activated"
+					+ "(selfhelp.registrationActivity.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（"
+					+ "400500/400002/42014）。",
+			operationId = "selfhelp.registrationActivity.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceRegistrationActivityDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "delete-body",
+															summary = "按活动ID删除（body 可整体省略，activity_id 亦可走 query）",
+													value =
+													"{\"activity_id\":101}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data={status:true}（已删除）"
+								+ "或 []（activity_id 缺失/宽松假值/解析后≤0，无操作）。"
+								+ "业务失败：data.status_code=422（无权访问该报名活动 / 无法删除该活动 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationActivityDeleteSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationActivityDeleteBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationActivityDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "activity_id 缺失/假值（无操作，data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "当前公司无此活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该报名活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-fk",
+											summary = "外键约束冲突（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无法删除该活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationActivity.delete】\",\"status_code\""
+													+ ":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → **unauthorized=false → plain ApiResult {code:401,msg:固定英文句}**"
+								+ "（原文案透出，无 401001 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													SelfserviceAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"Failed to authenticate because of bad credentials or an invalid "
+											+ "authorization header.\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.registrationActivity.delete")
 	@PostMapping(value = "/selfhelp/registrationActivity/del", name = "删除报名活动")
 	public ResponseEntity<ApiResult<Object>> deleteData(
-			HttpServletRequest httpRequest, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		// ECX-10928：删除报名活动须限定当前租户
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
