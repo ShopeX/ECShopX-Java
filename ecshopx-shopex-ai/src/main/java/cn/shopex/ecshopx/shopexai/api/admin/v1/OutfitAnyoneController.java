@@ -216,8 +216,68 @@ public class OutfitAnyoneController {
 		return ResponseEntity.ok(direct);
 	}
 
+	@Operation(
+			summary = "穿搭任务状态",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。"
+							+ "**占位实现：路径参数 task_id 仅绑定不读取（不查结果缓存），方法直接返回 HTTP 200 空响应体（ResponseEntity<Void>），无 data/信封、无副作用**；"
+							+ "无 @DingoResponse/@Activated/@ShopLog。生成结果实际经 Redis 缓存键（request_id）由任务侧写入，本端点当前不返回该数据。",
+			operationId = "shopexai.outfit.status",
+			parameters = {
+				@Parameter(name = "task_id", in = ParameterIn.PATH, required = true,
+						description = "任务ID（生成接口返回的 request_id；**占位实现不读取、不校验**，任意值均返回 200 空体）",
+						example = "3f2b8c1e-9d4a-4b7e-8c2f-1a5d6e7f8a9b", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200，**空响应体**（占位实现，无 JSON 内容）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（AdminAuth 拦截器 writeUnauthorized）：缺失/非法 Bearer → 固定英文句；"
+								+ "token 过期/校验失败 → 「登录验证错误」；Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiAuthFailDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-expired",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 抛 ResourceException →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案（占位方法本身无异常路径）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ShopexAiServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/status/{task_id}", name = "穿搭任务状态")
-	public ResponseEntity<Void> checkStatus(@PathVariable("task_id") String taskId) {
+	public ResponseEntity<Void> checkStatus(@Parameter(hidden = true) @PathVariable("task_id") String taskId) {
 		return ResponseEntity.ok().build();
 	}
 }
