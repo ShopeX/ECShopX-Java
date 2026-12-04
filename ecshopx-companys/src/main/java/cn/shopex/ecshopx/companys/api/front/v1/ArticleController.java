@@ -56,6 +56,7 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontDisabled403Envel
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBatchSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseNumParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBizFailEnvelopeDoc;
@@ -740,10 +741,83 @@ public class ArticleController {
 	}
 
 	@FrontAuth
+	@Operation(
+			summary = "批量点赞状态",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（JWT 必需，沿用分组默认 FrontToken；拦截器 401 Dingo 401001 / 403 disabled 40"
+					+ "3001）；H5_COMPANY_ID 缺陷 → 401。article_ids 多值（trim/Long.parseLong 归一，非法元素跳过；**全空/全非法 → dat"
+					+ "a=[]** 不报错）。JWT user_id>0 → 单元附加 status；匿名 → 仅 count。**data 为动态 id 键 map**：{归一化 id 串: {c"
+					+ "ount[,status]}}（count=HGET articlePraise；status=HGET articlePraiseUser）。只读；service 内 com"
+					+ "panyId≤0/参数不一致守卫在本路径不可达（controller 已前置）。",
+			operationId = "h5app.wxapp.article.praises.getcountresult",
+			parameters = {
+				@Parameter(name = "article_ids", in = ParameterIn.QUERY,
+						description = "文章 id 多值（article_ids=1&article_ids=2 或逗号；非法元素跳过；全空 → data=[]）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=动态 id 键 map（{count[,status]}）或 []。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysArticlePraiseBatchSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "登录用户（单元含 status；键为归一化 id 串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"1\":{\"count\":2,\"status\":false},\"2\":{\"count\":0,\"status\":true}}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名（单元仅 count）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"1\":{\"count\":2}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无有效 id（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器（JWT 缺失/无效）或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/praises/getcountresult", name = "批量点赞状态")
 	public ResponseEntity<ApiResult<Object>> getArticlePraiseData(
-			HttpServletRequest request,
-			@RequestParam(value = "article_ids", required = false) String[] articleIdsParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "article_ids", required = false) String[] articleIdsParam) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long parsedUserId = parseH5UserIdForArticleList(request);
 		boolean includeUserStatus = parsedUserId > 0L;
