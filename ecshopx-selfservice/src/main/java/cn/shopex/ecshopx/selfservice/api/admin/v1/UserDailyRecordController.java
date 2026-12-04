@@ -59,6 +59,9 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDat
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalUserDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalSettingGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListBizFailEnvelopeDoc;
@@ -100,12 +103,128 @@ public class UserDailyRecordController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "配置体测表单",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "入参为 **@RequestParam（query 或 form）**：temp_id/status 缺省 \\\"0\\\"；空/\\\"0\\\" 视为 0；非数字 → 各"
+					+ "自 422「temp_id 格式不正确」/「status 格式不正确」。**status 真值（非空且非\\\"0\\\"）但 temp_id 空/\\\"0\\\" → 42"
+					+ "2「请选择表单模板」**（Locale 消息）。副作用：**Redis SET settingPhysical:{company_id}={temp_id,status} JS"
+					+ "ON（无过期，覆盖写）**；**先写缓存后校验模板**：status 真值且 temp_id≠0 时当前公司查无模板 → 422「模板不存在」，**缓存已写入不回滚（实现如此）"
+					+ "**。成功为标准 ApiResult {code:200,msg:success,data:{temp_id,status}}（+条件键 temp_name：status 真值"
+					+ "且 temp_id≠0 时模板名，多语言覆盖）。POST 触发 @ShopLog。@Activated(selfhelp.setting.physical.set) 失败 → "
+					+ "HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.setting.physical.set",
+			parameters = {
+				@Parameter(name = "temp_id", in = ParameterIn.QUERY,
+						description = "表单模板ID（query 或 form；严格 Long 解析；空/\"0\" → 0；非数字 → 422「temp_id 格式不正确」；status 真值时须非 0 且模板存在）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "启用状态（query 或 form；空/\"0\" → 0；否则严格 Long 解析（非数字 → 422「status 格式不正确」；负数接受）；真值=原始参数非空且非\"0\"）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={temp_id,status}（+条件键 temp_name）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SelfservicePhysicalSettingSetBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfservicePhysicalSettingSetSuccessEnvelopeDoc.class,
+													SelfservicePhysicalSettingSetBizFailEnvelopeDoc.class,
+													SelfservicePhysicalSettingSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "启用并绑定模板（含 temp_name）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"temp_id\":1,\"status\":1,\"temp_name\":\"通"
+													+ "用体测表\"}}"),
+									@ExampleObject(
+											name = "success-off",
+											summary = "关闭/清空配置（temp_id=0,status=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"temp_id\":0,\"status\":0}}"),
+									@ExampleObject(
+											name = "fail-select",
+											summary = "status 真值但未选模板（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择表单模板\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "模板不存在（嵌入 422；缓存已写入）",
+											value = "{\"data\":{\"message\":\"模板不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.setting.physical.set】\",\"status_code\":500,\""
+													+ "code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.setting.physical.set")
 	@PostMapping(value = "/selfhelp/setting/physical", name = "配置体测表单")
 	public ResponseEntity<ApiResult<Map<String, Object>>> settingPhysical(
-			HttpServletRequest httpRequest,
-			@RequestParam(value = "temp_id", required = false, defaultValue = "0") String tempId,
-			@RequestParam(value = "status", required = false, defaultValue = "0") String status) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(value = "temp_id", required = false, defaultValue = "0") String tempId,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false, defaultValue = "0") String status) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
