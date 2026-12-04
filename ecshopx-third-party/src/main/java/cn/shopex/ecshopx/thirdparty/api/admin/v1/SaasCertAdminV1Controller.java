@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertAcceptBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertApplyBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertCertificateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyForbiddenPlainEnvelopeDoc;
@@ -72,8 +73,91 @@ public class SaasCertAdminV1Controller {
 		this.saasCertBindRelationReadService = saasCertBindRelationReadService;
 	}
 
+	@Operation(
+			summary = "证书节点",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **真实 401 固定文案 code=401001**；≤0 不拦截）。**无 @Activated**。无 query/path/body 入参。sho"
+					+ "pex_uid=CompanyPassportUidByCompanyIdPort（缺失→空串，trim）→ Redis prism:{sha1(uid_companyId_S"
+					+ "aasCert)} 读 cert_id/node_id/token（缺失/非法 JSON → 空串默认）。data：cert_id/node_id/shopex_uid 恒有；"
+					+ "**company_id 条件键（node_id 非空白才输出，String 型）**；**绝不输出 token**。**副作用（best-effort）**：node_id "
+					+ "非空时回写 Redis prism:{sha1(node_id_SaasCert)}（cert_id/node_id/token/company_id 字符串 JSON，失败忽"
+					+ "略）。成功为**裸 {data:...} 信封（无 code/msg）**。本端点无业务 422 分支。类级 @ShopLog。",
+			operationId = "third.saascert.certificate")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸 {data}（cert_id/node_id/shopex_uid 恒有；node_id 非空白另有 String company_id；未配置全空"
+						+ "串且无 company_id）。本端点无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartySaasCertCertificateSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+										name = "success",
+										summary = "已配置（4 键，company_id 为 String）",
+										value = "{\"data\":{\"cert_id\":\"cert-001\",\"node_id\":\"node-001\",\"company_id\":\"1\",\"shopex_uid\":\"10001\"}}"),
+									@ExampleObject(
+										name = "success-unconfigured",
+										summary = "未配置（3 空串键，无 company_id）",
+										value = "{\"data\":{\"cert_id\":\"\",\"node_id\":\"\",\"shopex_uid\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map / company_id 缺失或非数字 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyAuthFailDingoEnvelopeDoc.class,
+													ThirdPartyAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；主证书 Redis 读取异常未捕获走此形态（节点回写异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/third/saascert/certificate", name = "证书节点")
-	public ResponseEntity<Map<String, Object>> certificate(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> certificate(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
