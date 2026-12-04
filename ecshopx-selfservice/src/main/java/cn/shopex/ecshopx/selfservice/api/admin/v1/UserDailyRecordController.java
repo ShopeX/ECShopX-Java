@@ -38,6 +38,22 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfservicePhysicalAllUserListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -51,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-体测数据", description = "体测表单配置/会员体测记录（selfservice physical）")
 @RestController("selfserviceUserDailyRecordAdminV1")
 @RequestMapping("/api/v1")
 public class UserDailyRecordController {
@@ -142,16 +159,134 @@ public class UserDailyRecordController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取体测数据所有会员（最近一次的记录）",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → 固定英文句"
+							+ "→ unauthorized=true 真实 401 包装 code=401001；company_id 缺失/非数字 → 422「company_id 无效」）。"
+							+ "入参 5 query：form_type（**须 physical，否则空结果**；缺省 physical）、mobile/username（**加密精确 eq 查会员转 ID 筛选**；"
+							+ "username 覆盖 mobile；无命中 → 空）、page/pageSize（**接受但被忽略——固定第 1 页 20 条**）。"
+							+ "体测配置 Redis settingPhysical:{company} 无 temp_id → 空结果。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,total_count,colstitle}}**："
+							+ "行 12 固定键 + 动态字段键（form_data key_index 宽松 true 的 field_name → 值字符串；colstitle 提供 prop/label 列定义）；"
+							+ "**mobile/username 加密原样未解密**。只读（含 Redis）。"
+							+ "@Activated(selfhelp.physical.alluserlist) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.physical.alluserlist")
+	@Parameter(name = "form_type", in = ParameterIn.QUERY, required = false,
+			description = "表单类型（**须 physical**；其他值 → 空结果；缺省 physical）",
+			schema = @Schema(type = "string", defaultValue = "physical"), example = "physical")
+	@Parameter(name = "mobile", in = ParameterIn.QUERY, required = false,
+			description = "手机号（加密精确 eq 查会员转 user_id IN；无命中 → 空；被 username 覆盖）",
+			schema = @Schema(type = "string"), example = "13800138000")
+	@Parameter(name = "username", in = ParameterIn.QUERY, required = false,
+			description = "会员名（加密精确 eq 查 members_info；覆盖 mobile 筛选）",
+			schema = @Schema(type = "string"), example = "张三")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（**接受但被忽略，固定第 1 页**）",
+			schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+	@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（**接受但被忽略，固定 20 条**）",
+			schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 list/total_count/colstitle。"
+								+ "参数失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfservicePhysicalAllUserListSuccessEnvelopeDoc.class,
+													SelfservicePhysicalAllUserListBizFailEnvelopeDoc.class,
+													SelfservicePhysicalAllUserListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 会员（动态键 height/weight + colstitle）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":10,\"company_id\":1,\"user"
+															+ "_id\":1001,\"record_date\":1764892800,\"shop_id\":5,\"created\":1764892800,\"updated\":n"
+															+ "ull,\"operator_id\":0,\"operator\":null,\"temp_id\":2,\"height\":\"175\",\"weight\":\"70"
+															+ "\",\"mobile\":\"\",\"username\":\"\"}],\"total_count\":1,\"colstitle\":[{\"prop\":\"heig"
+															+ "ht\",\"label\":\"身高\"},{\"prop\":\"weight\",\"label\":\"体重\"}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "无配置/无记录/筛选无命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,\"colstitle\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.physical.alluserlist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "selfhelp.physical.alluserlist")
 	@SuppressWarnings("unused")
 	@GetMapping(value = "/selfhelp/physical/alluserlist", name = "获取体测数据所有会员（最近一次的记录）")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getAllUserList(
-			HttpServletRequest httpRequest,
-			@RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "username", required = false) String username,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageIgnored,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeIgnored) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "username", required = false) String username,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageIgnored,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeIgnored) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
