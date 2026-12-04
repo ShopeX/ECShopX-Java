@@ -46,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontRateStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsEnableListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysPrivacySettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -362,8 +363,66 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "隐私设置",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。无业务入参；语言=R"
+					+ "equestLangTag（Accept-Language）。Redis 按 companyId+lang：data 恒 2 键 pc_privacy_content/h5_p"
+					+ "rivacy_content（既有 DTO；无值/非法 JSON/null → 双空串；String.valueOf 规范化）。只读无业务失败分支。",
+			operationId = "h5app.wxapp.company.privacy_setting_ck",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={pc_privacy_content,h5_privacy_content}（无配置双空串）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPrivacySettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"pc_privacy_content\":\"PC 隐私政策\",\"h5_privacy_content\":\"H5 隐私政策\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（双空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"pc_privacy_content\":\"\",\"h5_privacy_content\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/company/privacy_setting_ck", name = "隐私设置")
-	public ResponseEntity<ApiResult<PrivacySettingData>> getPrivacySetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<PrivacySettingData>> getPrivacySetting(@Parameter(hidden = true) HttpServletRequest request) {
 		String lang = RequestLangTag.current(langueProperties);
 		long companyId = requirePositiveH5CompanyId(request);
 		PrivacySettingData out = companysPrivacySettingService.getPrivacySetting(companyId, lang);
