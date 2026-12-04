@@ -27,6 +27,10 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefSuc
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityAggrementSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitParam400EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -188,9 +192,113 @@ public class CommunityChiefController {
 		return ResponseEntity.ok(ApiResult.ok(list));
 	}
 
+	@Operation(
+			summary = "团长申请提交",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims/us"
+					+ "er_id 缺陷 → 401 Dingo 401001；手机号解析（claims.mobile 优先 → members 回查）均无 → **嵌入 400 手机号不能为空**（"
+					+ "本方法 BadRequest 未捕获转 Unauthorized，与 checkChief 不同）。@FlexibleBody(required=false)：JSON CT "
+					+ "query 非空白先入 + body putAll。distributor_id 宽松解析 → 0；chief_name 可选 trim；chief_mobile 恒 JWT。"
+					+ "守卫（422）：同租户+会员+店铺存在 approve_status≠2 申请 → 不能重复申请；已是团长 → 已经是团长，不能再申请。**动态自定义字段**：apply_fi"
+					+ "elds 配置 key_name 为请求键；lazy 校验（仅出现且开启字段；必填 → alert_required_message 缺省 请填写该字段；格式 → alert_"
+					+ "validate_message 缺省 格式不正确；radio 先归一）。副作用：INSERT 申请行（approve_status=0）；extra_data 序列化失败 →"
+					+ " 422 附加信息序列化失败；无 id → 422 申请提交失败。成功 data 恒 9 键（**extra_data 嵌套对象** key_name → {label,val"
+					+ "ue,type}，与 GET 的字符串形态不同；无时间键）。",
+			operationId = "h5app.wxapp.community.chief.apply.submit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "distributor_id/chief_name + 动态自定义字段（apply_fields 配置）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityApplySubmitBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "apply-body",
+															summary = "平台团长申请（wechat_no 为动态字段示意）",
+															value = "{\"distributor_id\":0,\"chief_name\":\"张三\",\"wechat_no\":\"wx_zhangsan\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=申请行恒 9 键（extra_data 嵌套对象）。失败：data.status_code=422（重复申请/已是团长/字段校验动态文案/序列化・提交失败）或 400（手机号不能为空/参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityApplySubmitSuccessEnvelopeDoc.class,
+													CommunityApplySubmitBizFailEnvelopeDoc.class,
+													CommunityApplySubmitParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提交成功（9 键；extra_data 嵌套对象）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"apply_id\":1,\"company_id\":1,\"distributo"
+					+ "r_id\":0,\"user_id\":1001,\"chief_name\":\"张三\",\"chief_mobile\":\"13800138000\",\"extra"
+					+ "_data\":{\"wechat_no\":{\"label\":\"微信号\",\"value\":\"wx_zhangsan\",\"type\":1}},\"appro"
+					+ "ve_status\":0,\"refuse_reason\":null}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "重复申请（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能重复申请\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-already",
+											summary = "已是团长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已经是团长，不能再申请\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-field",
+											summary = "字段必填缺失（嵌入 422；缺省文案或配置 alert）",
+											value = "{\"data\":{\"message\":\"请填写该字段\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号解析失败（嵌入 400）",
+											value = "{\"data\":{\"message\":\"手机号不能为空\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims/user_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/apply", name = "团长申请提交")
 	public ResponseEntity<ApiResult<Map<String, Object>>> apply(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
