@@ -44,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontRateStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLogisticsEnableListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -211,11 +212,74 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "启用物流列表",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001；**company_"
+					+ "id 超 int → 嵌入 400 参数错误**。page 缺省 1（<1 钳 1）；pageSize 缺省 -1（**≤0 → 全量返回**；>0 分页）。**data 直接"
+					+ "为行数组**（本租户 company_rel_logistics 仅 corp_code/corp_name 两列；**末尾恒追加 {OTHER,其他}，空租户也有 1 行**"
+					+ "）。只读无其他业务失败分支。",
+			operationId = "h5app.wxapp.company.logistics.enableList",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 钳 1；pageSize≤0 时忽略）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 -1=全量；>0 分页）", example = "20", schema = @Schema(type = "integer")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid（匿名解析第一优先）", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id（匿名解析第三优先）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=行数组（恒 2 键；末行 OTHER/其他）。失败：data.status_code=400（参数错误，company_id 超 int）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysLogisticsEnableListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（末行恒 OTHER）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"corp_code\":\"SF\",\"corp_name\":\"顺丰\"},{\"corp_code\":\"OTHER\",\"corp_name\":\"其他\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空租户（仅 OTHER 行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"corp_code\":\"OTHER\",\"corp_name\":\"其他\"}]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/company/logistics/enableList", name = "启用物流列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getLogisticsEnableList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) Integer page,
-			@RequestParam(value = "pageSize", required = false) Integer pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) Integer page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) Integer pageSize) {
 		long companyId = requirePositiveH5CompanyId(request);
 		int p = page != null ? page : 1;
 		p = Math.max(1, p);
