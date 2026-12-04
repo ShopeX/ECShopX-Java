@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDeleteSuccessEnvelop
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcCommentListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -176,17 +179,144 @@ public class CommentController {
 		}
 	}
 
+	@Operation(
+			summary = "评论列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 取 JWT 缺省 1；语言=country_code 缺省 zh-CN）。"
+					+ "过滤：status 整数（**非数字忽略不加条件**）、post_id/post_id[]（可解析 long 去重 IN，非法 token 丢弃）、**mobile 优先于 nickname**、c"
+					+ "ontent（语言表命中 → comment_id IN 否则 LIKE 转义）。sort=\"field asc|desc\"（白名单 12 字段，大小写不敏感；非法 → 422「sort"
+					+ " 参数格式无效」；无追加次序）；缺省 p_order asc + created desc。"
+					+ "data 恒 3 键 list/pager/total_count（**空结果仍返回结构非 []**；pager={count,page_no,page_size}）。行键 ksort：全量 23 行键 + cre"
+					+ "ated 相对时间覆盖 + created_text/nickname/headimgurl/status_text/userInfo（同评论详情，含 nickanme 拼写原样）+ content_lang/re"
+					+ "ply_nickname 条件键。只读；GET 不触发类级 @ShopLog。@Activated(ugc.comment.list) 失败 → HTTP 200 + data.statu"
+					+ "s_code=500 + data.code（400500/400002/42014）。",
+			operationId = "ugc.comment.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 30）", example = "30", schema = @Schema(type = "integer", defaultValue = "30")),
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "状态过滤（整数；非数字忽略）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "post_id", in = ParameterIn.QUERY,
+						description = "帖子 id 过滤（可重复或 post_id[]；可解析 long 去重 IN）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "nickname", in = ParameterIn.QUERY,
+						description = "昵称过滤（解析 user_id IN；mobile 提供时被忽略）", example = "用户A", schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "手机号过滤（优先于 nickname）", example = "13800138000", schema = @Schema(type = "string")),
+				@Parameter(name = "content", in = ParameterIn.QUERY,
+						description = "内容过滤（语言表命中走 comment_id IN；否则 LIKE）", example = "好物", schema = @Schema(type = "string")),
+				@Parameter(name = "sort", in = ParameterIn.QUERY,
+						description = "排序（field asc|desc；白名单 12 字段；非法 → 422）", example = "created desc", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={list,pager,total_count}（空结果仍返回结构）。参数失败：data.status_code=422（sort 参数格式无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcCommentListSuccessEnvelopeDoc.class,
+													WsugcCommentListBizFailEnvelopeDoc.class,
+													WsugcCommentListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 28 键；userInfo 无会员行 4 键形态）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"list\": [{\"ai_refuse_reason\": null,"
+													+ " \"ai_verify_time\": null, \"city\": null, \"comment_id\": 101, \"company_id\": 1, \"con"
+													+ "tent\": \"好物推荐\", \"created\": \"刚刚\", \"created_text\": \"2026-01-01 00:00:00\", \"disa"
+													+ "bled\": null, \"district\": null, \"enable\": null, \"headimgurl\": \"\", \"ip\": null, "
+													+ "\"likes\": \"0\", \"manual_refuse_reason\": null, \"manual_verify_time\": null, \"nickna"
+													+ "me\": \"用户A\", \"p_order\": null, \"parent_comment_id\": null, \"post_id\": 10, \"provin"
+													+ "ce\": null, \"reply_comment_id\": null, \"reply_user_id\": null, \"status\": 1, \"status"
+													+ "_text\": \"审核通过\", \"updated\": null, \"user_id\": 1001, \"userInfo\": {\"nickanme\": \""
+													+ "用户A\", \"headimgurl\": \"\", \"requestFields\": [], \"datapassRequestFields\": []}}], \""
+													+ "pager\": {\"count\": 1, \"page_no\": 1, \"page_size\": 30}, \"total_count\": 1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（仍返回 list=[]/pager/total_count=0）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"list\": [], \"pager\": {\"count\": 0,"
+													+ " \"page_no\": 1, \"page_size\": 30}, \"total_count\": 0}}"),
+									@ExampleObject(
+											name = "fail-sort",
+											summary = "sort 参数格式无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"sort 参数格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【ugc.comment.list】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.comment.list")
 	@GetMapping(value = "/list", name = "评论列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCommentList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "30") int pageSize,
-			@RequestParam(value = "status", required = false) String status,
-			@RequestParam(value = "nickname", required = false) String nickname,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "content", required = false) String content,
-			@RequestParam(value = "sort", required = false) String sort) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "30") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String status,
+			@Parameter(hidden = true) @RequestParam(value = "nickname", required = false) String nickname,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "content", required = false) String content,
+			@Parameter(hidden = true) @RequestParam(value = "sort", required = false) String sort) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
