@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.community.service.CommunityChiefService;
 import cn.shopex.ecshopx.community.service.CommunityItemsListService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied403EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivityBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivitySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -273,9 +276,117 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("total_count", pr.getTotal(), "list", pr.getList())));
 	}
 
+	@Operation(
+			summary = "团长创建活动",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / 403 disabled 403001）；compan"
+					+ "y_id 缺陷 → 401 Dingo 401001；非团长 → HTTP 200 嵌入 403「只有团长才能操作」。@FlexibleBody(required=false)"
+					+ "：JSON CT query 非空白先入 + body putAll；非法 JSON 不报错。**本类 DINGO_422：BadRequest 与 Resource 均嵌入 "
+					+ "422**。activity_name 必填 ≤200；start_time/end_time 必填（DateExpressionParser：epoch/@epoch/关键词"
+					+ "/日期格式）；items 必填（id 数组/对象数组{item_id}/逗号串，去重 ≤2000，按 **default_item_id** 匹配本租户 items 数量须相等"
+					+ "）；ziti 必填（标量 id 或 [{ziti_id,condition_num,remark}]）；activity_pics/desc/intro 可选（空白落库 []/"
+					+ "空串）；activity_status 缺省 public。守卫：团长无绑定店铺 → 当前团长没有配置店铺；商品 distributor_id ≠ 团长店铺 → 只能选择一个店"
+					+ "铺的商品开团。副作用（事务）：INSERT 活动 + 逐商品快照行（价格/库存/规格描述）+ 逐自提点关联行；失败回滚 → 活动创建失败。成功 data=新活动主表行恒 17 "
+					+ "键（start/end_time epoch 原值，无列表文本转换）。",
+			operationId = "h5app.wxapp.community.chief.activity.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "activity_name/start_time/end_time/items/ziti 必填",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityCreateActivityBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-activity-body",
+															summary = "创建公开活动",
+															value = "{\"activity_name\":\"周末水果团\",\"start_time\":1767225600,\"end_time\":1767830400,\"items\""
+					+ ":[1,2],\"ziti\":[{\"ziti_id\":1,\"condition_num\":0,\"remark\":\"\"}],\"activity_status"
+					+ "\":\"public\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=新活动主表行恒 17 键。失败：data.status_code=422（十种文案，DINGO_422）或 403（只有团长才能操作）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityCreateActivitySuccessEnvelopeDoc.class,
+													CommunityCreateActivityBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（17 键主表行；epoch 原值）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"company_id\":1,\"distrib"
+					+ "utor_id\":10,\"chief_id\":10,\"activity_name\":\"周末水果团\",\"activity_pics\":\"[]\",\"acti"
+					+ "vity_desc\":\"\",\"activity_intro\":null,\"start_time\":1767225600,\"end_time\":17678304"
+					+ "00,\"activity_status\":\"public\",\"delivery_status\":\"PENDING\",\"delivery_time\":null"
+					+ ",\"aftersales_setting\":\"ban\",\"created_at\":1767225600,\"updated_at\":1767225600,\"sh"
+					+ "are_image_url\":null}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "活动名缺失/超长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动名称不能为空且长度不能超过200\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-items",
+											summary = "商品匹配数不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "跨店铺商品（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能选择一个店铺的商品开团\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只有团长才能操作\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；事务外异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/activity", name = "团长创建活动")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createActivity(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		Map<String, Object> merged = CommunityAdminRequestMerge.mergeInputLikeFlexibleResolver(request, body);
