@@ -33,6 +33,22 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonNoticeDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonNoticeDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonNoticeDetailActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-导购员通知", description = "导购员通知增删改查/发送（salesperson notice；路径拼写原样 salespersonotice）")
 @RestController("salespersonAdminV1SalespersonNotice")
 @RequestMapping("/api/v1/salespersonotice")
 public class SalespersonNoticeController {
@@ -359,9 +376,125 @@ public class SalespersonNoticeController {
 		}
 	}
 
+	@Operation(
+			summary = "导购员通知详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 2 query（getParameter 直读）：notice_id **必填非 0 整数**（缺失/空白/0/非数字 → 422「请选择通知」）；"
+							+ "with_log（非数字/缺省 → 0；≠0 追加 distributors）。"
+							+ "**成功为 HTTP 200 {\"data\":inner}（直接 Map，无 code/msg 信封键）**，四形态：命中 with_log=0 → 14 键；"
+							+ "≠0 → 15 键（distributors：all_distributor=1 → 字符串 all；显式 IDs → [{name}]（非法 JSON → 422「店铺数据无效」）；否则 []）；"
+							+ "查无 with_log=0 → []；≠0 → {distributors:[]}。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(salesperson.notice.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "salesperson.notice.info")
+	@Parameter(name = "notice_id", in = ParameterIn.QUERY, required = true,
+			description = "通知 ID（**必填非 0 整数**；缺失/空白/0/非数字 → 422「请选择通知」）",
+			schema = @Schema(type = "string"), example = "3")
+	@Parameter(name = "with_log", in = ParameterIn.QUERY, required = false,
+			description = "附带店铺信息（非数字/缺省 → 0；≠0 → 追加 distributors 键）",
+			schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":inner}（14/15 键或空形态；**无 code/msg 信封键**）。"
+								+ "业务/参数失败：data.status_code=422（请选择通知 / 店铺数据无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonNoticeDetailSuccessEnvelopeDoc.class,
+													SalespersonNoticeDetailBizFailEnvelopeDoc.class,
+													SalespersonNoticeDetailActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "with_log=1 命中（15 键含 distributors [{name}]）",
+													value =
+													"{\"data\":{\"notice_id\":3,\"company_id\":1,\"title\":\"上新通知\",\"content\":\"新品已上架\",\"n"
+															+ "otice_type\":1,\"sent_times\":0,\"is_delete\":0,\"withdraw\":0,\"status\":1,\"distributo"
+															+ "r_id\":\"[5,6]\",\"all_distributor\":\"0\",\"last_sent_time\":0,\"created\":1764892800,"
+															+ "\"updated\":null,\"distributors\":[{\"name\":\"示例门店\"},{\"name\":\"二号门店\"}]}}"),
+									@ExampleObject(
+											name = "not-found",
+											summary = "查无 with_log=0（data=[]）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "not-found-with-log",
+											summary = "查无 with_log≠0（仅 distributors 空数组）",
+											value = "{\"data\":{\"distributors\":[]}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "notice_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择通知\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【salesperson.notice.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "salesperson.notice.info")
 	@GetMapping(value = "/detail", name = "导购员通知详情")
-	public ResponseEntity<Map<String, Object>> getNoticeDetail(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getNoticeDetail(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawUser = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(rawUser instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
