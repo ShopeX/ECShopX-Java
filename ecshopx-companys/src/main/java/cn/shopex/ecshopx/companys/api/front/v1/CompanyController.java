@@ -53,6 +53,7 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNostoresStatusSuccess
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNostoresStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysItemPriceSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysItemPriceSettingBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysLanguageSwitchSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -563,8 +564,63 @@ public class CompanyController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "已启用语言列表",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：company_id 双源（H5_COMPANY_ID 优先 → **Operator JW"
+					+ "T 属性兜底**；均无效 → 401 Dingo 401001）。无业务入参。data：defaultLanguage + enabledLanguages（仅 enabled"
+					+ " 且部署支持的语言，FIXED_ORDER zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU；行恒 3 键 code/name/sort）+ update"
+					+ "dAt 条件键。只读无业务失败分支。",
+			operationId = "h5app.wxapp.setting.language",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id（H5 优先，Operator JWT 兜底）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={defaultLanguage,enabledLanguages[,updatedAt]}。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysLanguageSwitchSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "默认中文（行 3 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"defaultLanguage\":\"zh-CN\",\"enabledLanguages\":[{\"code\":\"zh-CN\",\"name\":\"简体中文\",\"sort\":0}]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或 company_id 双源均无效 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/setting/language", name = "已启用语言列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getLanguageSwitchSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getLanguageSwitchSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveCompanyIdForLanguageSwitch(request);
 		Map<String, Object> data = languageSettingRedisService.getSwitchSetting(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
