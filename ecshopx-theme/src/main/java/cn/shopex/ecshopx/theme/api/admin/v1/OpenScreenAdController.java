@@ -36,6 +36,21 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeOpenScreenAdGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeOpenScreenAdGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeOpenScreenAdGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -45,15 +60,120 @@ import org.springframework.web.bind.annotation.RestController;
 @AdminAuth
 @ShopLog
 @RequiredArgsConstructor
+@Tag(name = "管理端-开屏广告", description = "开屏广告设置查询/保存（theme openscreenad）")
 @RestController("themeAdminV1OpenScreenAd")
 @RequestMapping("/api/v1/openscreenad")
 public class OpenScreenAdController {
 
 	private final OpenScreenAdSaveService openScreenAdSaveService;
 
+	@Operation(
+			summary = "开屏广告设置查询",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "无业务入参；只读，无写副作用。查询 open_screen_ad WHERE company_id（每公司至多一行）。成功为标准 ApiResult {code:200,msg"
+					+ ":success,data}：命中 → 行恒 15 键（**ad_url 二次处理：非空 JSON 文本解析为任意 JSON 值；解析失败 → null；空白保留原文**；st"
+					+ "art_time/end_time 缺省 0/2147483647）；**未设置 → data=[]（仍成功）**。@Activated(openscreenad.set.in"
+					+ "fo) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "openscreenad.set.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=行（15 键，ad_url 已解析）或 []（未设置）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeOpenScreenAdGetSuccessEnvelopeDoc.class,
+													ThemeOpenScreenAdGetBizFailEnvelopeDoc.class,
+													ThemeOpenScreenAdGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已设置（15 键，ad_url 为对象）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"ad_material\":\""
+													+ "https://cdn.example.com/ad/splash.jpg\",\"is_enable\":1,\"show_time\":\"first\",\"positi"
+													+ "on\":\"0\",\"is_jump\":1,\"material_type\":1,\"waiting_time\":3,\"ad_url\":{\"type\":\"g"
+													+ "oods\",\"id\":3001},\"app\":\"0\",\"start_time\":0,\"end_time\":2147483647,\"created\":1"
+													+ "764892800,\"updated\":1764892800}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【openscreenad.set.info】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "openscreenad.set.info")
 	@GetMapping(value = "/set", name = "开屏广告设置查询")
-	public ApiResult<Object> getInfo(HttpServletRequest request) {
+	public ApiResult<Object> getInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyIdFromOperatorJwt(request);
 		return ApiResult.ok(openScreenAdSaveService.getInfo(companyId));
 	}
