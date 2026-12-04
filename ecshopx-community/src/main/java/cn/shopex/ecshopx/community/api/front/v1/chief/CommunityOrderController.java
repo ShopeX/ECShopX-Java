@@ -34,6 +34,10 @@ import cn.shopex.ecshopx.community.service.front.CommunityFrontOrderListService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWriteoffSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWriteoffBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityOrderListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityBatchWriteoffBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityBatchWriteoffSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityBatchWriteoffBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityBatchWriteoffDenied403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -201,9 +205,104 @@ public class CommunityOrderController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "一键核销",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id/claims 缺陷"
+					+ " → 401；非团长 → ForbiddenException 被捕获重抛 → **嵌入 403 只有团长可以核销订单**（与通用「只有团长才能操作」文案不同）。@Flexib"
+					+ "leBody(required=false)：JSON CT query 非空白先入 + body putAll；activity_id 宽松解析（null/非数字 → 0 →"
+					+ " 422 活动ID必填）。守卫（422）：活动无行/他租户/**chief 不匹配** → 活动不存在（同文案）；delivery_status≠SUCCESS → 未确认收货"
+					+ "不能核销；逐单核销守卫：此订单不存在！/核销操作无效/订单类型不允许核销/订单未支付，无法核销/订单取消状态不允许核销/订单状态已变更，无法核销（CAS PENDING）。副作"
+					+ "用：待核销社区单逐单独立事务核销（三状态 DONE + 售后窗口 + 过程日志 + 提交后 dispatch）；**中途失败已核销单不回滚**；无待核销单仍返回 true。成功"
+					+ " data 恒 {status:true}。",
+			operationId = "h5app.wxapp.community.orders.batch_writeoff",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "activity_id 必填（宽松解析 >0）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityBatchWriteoffBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "batch-writeoff-body",
+															summary = "按活动一键核销",
+															value = "{\"activity_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true}。失败：data.status_code=422（九种文案）或 403（只有团长可以核销订单）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityBatchWriteoffSuccessEnvelopeDoc.class,
+													CommunityBatchWriteoffBizFailEnvelopeDoc.class,
+													CommunityBatchWriteoffDenied403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "核销完成（status=true；无待核销单也 true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-activity-id",
+											summary = "activity_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-received",
+											summary = "未确认收货（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未确认收货不能核销\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-chief",
+											summary = "非团长（嵌入 403，专属文案）",
+											value = "{\"data\":{\"message\":\"只有团长可以核销订单\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；已核销单不回滚。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/orders/batch_writeoff", name = "一键核销")
 	public ResponseEntity<ApiResult<Map<String, Object>>> batchWriteoff(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
