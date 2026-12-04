@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaUploadActivatedFailEnv
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -350,6 +353,101 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "获取授权小程序列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。无 query/path/body 入参。来源本公司 bind+未删"
+					+ "除小程序行（无绑定 → list=[]）；weapp 行按 appid 匹配（查询异常静默按无行）。行恒 12 键（与详情差异：多 is_direct，无 service_ty"
+					+ "pe_info/business_info/operator_id/bind_status/company_id）；weapp 12 键子对象或空串；weappTemplate"
+					+ " 模板元数据对象或空串（template_name 回退解析）。只读，无写副作用。成功为标准 ApiResult {code:200,msg:success,data:{lis"
+					+ "t}}。类级 @ShopLog；produces=application/json。@Activated(wechat.wxa.authorizer) 失败 → HTTP 20"
+					+ "0 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.authorizer")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={list}（行恒 12 键；无绑定 []）。参数失败：data.stat"
+						+ "us_code=422（登录上下文无效）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaAuthorizerSuccessEnvelopeDoc.class,
+													WechatWxaAuthorizerBizFailEnvelopeDoc.class,
+													WechatWxaAuthorizerActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一小程序（12 键，weapp 12 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"authorizer_appid\":\"wx12345678"
+													+ "90abcdef\",\"authorizer_appsecret\":null,\"auto_publish\":0,\"is_direct\":0,\"nick_name"
+													+ "\":\"示例小程序\",\"head_img\":null,\"verify_type_info\":0,\"qrcode_url\":null,\"principal_na"
+													+ "me\":\"示例科技有限公司\",\"signature\":null,\"weapp\":{\"authorizer_appid\":\"wx1234567890abcde"
+													+ "f\",\"operator_id\":10,\"company_id\":1,\"reason\":\"\",\"audit_status\":0,\"release_sta"
+													+ "tus\":0,\"audit_time\":\"1764892800\",\"template_id\":0,\"template_name\":\"yykweishop\""
+													+ ",\"template_ver\":\"1\",\"release_ver\":\"1.0.0\",\"visitstatus\":1},\"weappTemplate\":{"
+													+ "\"domain\":{\"requestdomain\":[\"https://api.example.com\"]}}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无绑定（list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-context",
+											summary = "登录上下文无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.authorizer】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（weapp 查询异常已捕获静默）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.authorizer")
 	@GetMapping(
 			value = "/wxa/authorizer",
