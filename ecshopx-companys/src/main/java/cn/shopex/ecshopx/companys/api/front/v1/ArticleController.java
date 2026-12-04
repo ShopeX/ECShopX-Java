@@ -50,6 +50,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusNumSucces
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusNumParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -783,9 +785,78 @@ public class ArticleController {
 		}
 	}
 
+	@Operation(
+			summary = "获取文章详情",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。JWT user_i"
+					+ "d/woa_appid 宽松解析（匿名 0/空串）。path article_id 空白/0/非数字/<1 → **422 种草不存在**（文案原样，非「文章」）；**查无行不"
+					+ "报错 → data=[]**。**详情不过滤 release_status**（未发布可查，与列表不同）；content 解码正文（列表恒空串）；author/head_por"
+					+ "trait 空白回填运营账号（username 语言译文；头像无 → Integer 0）；8 个 *_lang 条件键；bring 类型：content 商品内容处理（woa"
+					+ "_appid/userId 参与）+ articleFocusNum/articlePraiseNum/isPraise 3 条件键（35 键上限）。只读。同方法别名 /use"
+					+ "rmanagement/{article_id}（@FrontAuth）共享内部实现，本条仅覆盖 /management/{article_id}。",
+			operationId = "h5app.wxapp.article.management.detail",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 id（≥1 整数；否则 422 种草不存在；查无行 → data=[]）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=详情行 35 键上限或 []（查无行）。失败：data.status_code=422（种草不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticleDetailSuccessEnvelopeDoc.class,
+													CompanysArticleDetailBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（关键字段截选；完整 35 键上限见 CompanysArticleDetailRow）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"article_id\":1,\"company_id\":1,\"title\":\"示例文章\",\"content\":\"<p>正文</p>\",\"article_type\":\"general\",\"release_status\":true,\"is_ai\":false}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无行（data=[] 不报错）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "path 非法（嵌入 422，文案原样）",
+											value = "{\"data\":{\"message\":\"种草不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/management/{article_id}", name = "获取文章详情")
 	public ResponseEntity<ApiResult<Object>> infoDataArticle(
-			HttpServletRequest request, @PathVariable("article_id") String articleId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleId) {
 		return infoDataArticleInternal(request, articleId);
 	}
 
