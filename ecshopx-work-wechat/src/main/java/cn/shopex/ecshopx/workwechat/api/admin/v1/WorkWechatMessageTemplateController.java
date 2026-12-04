@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveBo
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateSaveActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateCloseSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateCloseBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatMsgTemplateCloseActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.workwechat.api.admin.v1.doc.WorkWechatForbiddenPlainEnvelopeDoc;
@@ -350,10 +353,103 @@ public class WorkWechatMessageTemplateController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "通知模板关闭",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/company_id 缺"
+					+ "失/非数字 → 真实 401「未登录」包装；类级 DINGO/DINGO_422/unauthorized=true）。无 body/query 入参。"
+					+ "路径 templateId 枚举：waitingDeliveryNotice/salespersonTaskNotice/completeTaskNotice（外 → 42"
+					+ "2「没有该通知模版类型」）。内部走保存端点部分更新分支（params 仅 disabled=true 字符串）：**须已有行**（无行/更新 0 行 → 422「未查询到更新数据」，须先全量保存"
+					+ "过该模板）。副作用：UPDATE work_wechat_message_template.disabled=true（事务）。"
+					+ "成功 data={disabled:\"true\"}（**参数回显非 DB 行**，恒 1 键）。PUT 触发类级 @ShopLog。"
+					+ "@Activated(workwechat.message.template.close) 失败 → HTTP 200 + data.status_code=500 +"
+					+ " data.code（400500/400002/42014）。",
+			operationId = "workwechat.message.template.close",
+			parameters = {
+				@Parameter(name = "templateId", in = ParameterIn.PATH, required = true,
+						description = "模板类型 key（枚举 waitingDeliveryNotice/salespersonTaskNotice/completeTaskNotice；须已有行）",
+						example = "waitingDeliveryNotice", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={disabled:true 字符串}（参数回显）。失败：data.status_code=422（没有该通知模版类型 / 未查询到更新数据）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WorkWechatMsgTemplateCloseSuccessEnvelopeDoc.class,
+													WorkWechatMsgTemplateCloseBizFailEnvelopeDoc.class,
+													WorkWechatMsgTemplateCloseActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "关闭成功（disabled 字符串回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"disabled\":\"true\"}}"),
+									@ExampleObject(
+											name = "fail-no-row",
+											summary = "未查询到更新数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型枚举外（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有该通知模版类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【workwechat.message.template.close】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器或 JWT 缺失/company_id 缺失・非数字（UnauthorizedException「未登录」，文案不透传）→ Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（事务回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WorkWechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "workwechat.message.template.close")
 	@PutMapping(value = "/close/{templateId}", name = "通知模板关闭")
-	public ApiResult<Map<String, Object>> closeTemplate(HttpServletRequest request,
-			@PathVariable("templateId") String templateId) {
+	public ApiResult<Map<String, Object>> closeTemplate(@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("templateId") String templateId) {
 		long companyId = readCompanyId(request);
 		Map<String, Object> params = new HashMap<>();
 		params.put("disabled", "true");
