@@ -35,7 +35,7 @@ class LoginBridgeServiceTest {
 		McpProperties props = new McpProperties();
 		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
 		ApiLoopbackClient client = new ApiLoopbackClient(props, RestClient.builder());
-		loginBridge = new LoginBridgeService(client, objectMapper);
+		loginBridge = new LoginBridgeService(client, objectMapper, props);
 	}
 
 	@AfterEach
@@ -84,14 +84,64 @@ class LoginBridgeServiceTest {
 	}
 
 	@Test
-	void memberLoginPostsToH5LoginAndReadsDataToken() throws Exception {
+	void memberLoginPostsToH5NewLoginWithCompanyIdAndReadsDataToken() throws Exception {
 		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
 		LoginBridgeService.LoginResult result = loginBridge.login(
 				TokenKind.MEMBER, Map.of("mobile", "13800000000", "password", "secret"));
 		assertTrue(result.success());
 		assertEquals("mem.jwt", result.jwt());
 		RecordedRequest req = server.takeRequest();
-		assertEquals("/api/v1/h5app/wxapp/login", req.getPath());
+		assertEquals("/api/v1/h5app/wxapp/new_login?company_id=38", req.getPath());
+		JsonNode body = objectMapper.readTree(req.getBody().readUtf8());
+		assertEquals("13800000000", body.path("username").asText());
+		assertEquals("secret", body.path("password").asText());
+		assertEquals("password", body.path("check_type").asText());
+		assertEquals("local", body.path("auth_type").asText());
+		assertEquals(1, body.path("silent").asInt());
+		assertEquals(0, body.path("auto_register").asInt());
+	}
+
+	@Test
+	void memberLoginAcceptsDataOnlyEnvelopeWithoutTopLevelCode() throws Exception {
+		String jwt = unsignedJwt(Map.of("sub", "42", "is_new", 0, "company_id", 1));
+		server.enqueue(new MockResponse()
+				.setHeader("Content-Type", "application/json")
+				.setBody("{\"data\":{\"token\":\"" + jwt + "\",\"status\":1,\"error_message\":null}}"));
+		LoginBridgeService.LoginResult result = loginBridge.login(
+				TokenKind.MEMBER, Map.of("mobile", "13800138000", "password", "123456"));
+		assertTrue(result.success());
+		assertEquals(jwt, result.jwt());
+	}
+
+	@Test
+	void memberLoginRejectsIsNewPlaceholderToken() throws Exception {
+		String jwt = unsignedJwt(Map.of("sub", "null_espier_companyid_espier_1", "is_new", 1, "company_id", 1));
+		server.enqueue(new MockResponse()
+				.setHeader("Content-Type", "application/json")
+				.setBody("{\"data\":{\"token\":\"" + jwt + "\",\"status\":1,\"error_message\":null}}"));
+		LoginBridgeService.LoginResult result = loginBridge.login(
+				TokenKind.MEMBER, Map.of("mobile", "13800138000", "password", "123456"));
+		assertFalse(result.success());
+		assertEquals("手机号或密码错误", result.errorMessage());
+	}
+
+	private static String unsignedJwt(Map<String, Object> claims) throws Exception {
+		String header = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString("{\"alg\":\"none\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		String payload = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(new ObjectMapper().writeValueAsBytes(claims));
+		return header + "." + payload + ".";
+	}
+
+	@Test
+	void memberLoginUsesConfiguredCompanyId() throws Exception {
+		McpProperties props = new McpProperties();
+		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
+		props.getUser().setCompanyId(99L);
+		loginBridge = new LoginBridgeService(new ApiLoopbackClient(props, RestClient.builder()), objectMapper, props);
+		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
+		assertTrue(loginBridge.login(TokenKind.MEMBER, Map.of("mobile", "13800000000", "password", "x")).success());
+		assertEquals("/api/v1/h5app/wxapp/new_login?company_id=99", server.takeRequest().getPath());
 	}
 
 	@Test

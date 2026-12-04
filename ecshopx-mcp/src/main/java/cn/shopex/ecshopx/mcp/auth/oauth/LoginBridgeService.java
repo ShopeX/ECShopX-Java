@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.oauth;
 
 import cn.shopex.ecshopx.mcp.auth.TokenKind;
+import cn.shopex.ecshopx.mcp.config.McpProperties;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.loopback.LoopbackRequest;
 import cn.shopex.ecshopx.mcp.loopback.LoopbackResponse;
@@ -24,7 +25,8 @@ public class LoginBridgeService {
 
 	private static final String OPERATOR_REFRESH_PATH = "/api/v1/token/refresh";
 
-	private static final String MEMBER_LOGIN_PATH = "/api/v1/h5app/wxapp/login";
+	/** Same path H5 {@code api.wx.newloginh5} uses. */
+	private static final String MEMBER_LOGIN_PATH = "/api/v1/h5app/wxapp/new_login";
 
 	private static final String MEMBER_REFRESH_PATH = "/api/v1/h5app/wxapp/token/refresh";
 
@@ -32,9 +34,15 @@ public class LoginBridgeService {
 
 	private final ObjectMapper objectMapper;
 
-	public LoginBridgeService(ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+	private final McpProperties mcpProperties;
+
+	public LoginBridgeService(
+			ApiLoopbackClient loopbackClient,
+			ObjectMapper objectMapper,
+			McpProperties mcpProperties) {
 		this.loopbackClient = loopbackClient;
 		this.objectMapper = objectMapper;
+		this.mcpProperties = mcpProperties;
 	}
 
 	public LoginResult login(TokenKind tokenKind, Map<String, String> credentials) {
@@ -47,7 +55,7 @@ public class LoginBridgeService {
 		if (tokenKind == TokenKind.MEMBER) {
 			String body = buildMemberLoginBody(credentials);
 			LoopbackResponse response = loopbackClient.execute(
-					new LoopbackRequest("POST", MEMBER_LOGIN_PATH, null, null, body));
+					new LoopbackRequest("POST", MEMBER_LOGIN_PATH, memberCompanyQuery(), null, body));
 			return parseLoginResponse(response);
 		}
 		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
@@ -106,12 +114,15 @@ public class LoginBridgeService {
 	}
 
 	private String buildMemberLoginBody(Map<String, String> credentials) {
+		// Match H5 password login payload in ecshopx-vshop/src/subpages/auth/login.js.
 		Map<String, Object> body = new LinkedHashMap<>();
-		putIfPresent(body, "mobile", credentials.get("mobile"));
-		putIfPresent(body, "username", credentials.get("username"));
+		String username = firstNonBlank(credentials.get("username"), credentials.get("mobile"));
+		putIfPresent(body, "username", username);
 		putIfPresent(body, "password", credentials.get("password"));
-		putIfPresent(body, "auth_type", credentials.get("auth_type"));
-		putIfPresent(body, "user_type", credentials.get("user_type"));
+		body.put("check_type", firstNonBlank(credentials.get("check_type"), "password"));
+		body.put("auth_type", firstNonBlank(credentials.get("auth_type"), "local"));
+		body.put("silent", 1);
+		body.put("auto_register", 0);
 		try {
 			return objectMapper.writeValueAsString(body);
 		}
@@ -120,10 +131,54 @@ public class LoginBridgeService {
 		}
 	}
 
+	private Map<String, Object> memberCompanyQuery() {
+		long companyId = mcpProperties.getUser().getCompanyId();
+		if (companyId <= 0L) {
+			companyId = 1L;
+		}
+		return Map.of("company_id", companyId);
+	}
+
+	private static String firstNonBlank(String primary, String fallback) {
+		if (StringUtils.hasText(primary)) {
+			return primary.trim();
+		}
+		if (StringUtils.hasText(fallback)) {
+			return fallback.trim();
+		}
+		return null;
+	}
+
 	private static void putIfPresent(Map<String, Object> body, String key, String value) {
 		if (StringUtils.hasText(value)) {
 			body.put(key, value);
 		}
+	}
+
+	static boolean isNewMemberPlaceholder(String jwt, ObjectMapper mapper) {
+		if (!StringUtils.hasText(jwt)) {
+			return false;
+		}
+		String[] parts = jwt.split("\\.");
+		if (parts.length < 2) {
+			return false;
+		}
+		try {
+			byte[] decoded = java.util.Base64.getUrlDecoder().decode(padBase64(parts[1]));
+			JsonNode payload = mapper.readTree(decoded);
+			return payload.path("is_new").asInt(0) == 1;
+		}
+		catch (Exception ex) {
+			return false;
+		}
+	}
+
+	private static String padBase64(String value) {
+		int mod = value.length() % 4;
+		if (mod == 0) {
+			return value;
+		}
+		return value + "====".substring(mod);
 	}
 
 	RefreshResult parseRefreshResponse(LoopbackResponse response) {
@@ -146,17 +201,30 @@ public class LoginBridgeService {
 		}
 		try {
 			JsonNode root = objectMapper.readTree(response.body());
-			int code = root.path("code").asInt(-1);
-			if (code != 200) {
+			// Dingo/legacy wrappers may omit top-level code; only fail when present and non-200.
+			if (root.hasNonNull("code") && root.path("code").asInt(-1) != 200) {
 				String msg = root.path("msg").asText("Login failed");
 				return LoginResult.failure(msg);
 			}
-			JsonNode tokenNode = root.path("data").path("token");
+			JsonNode data = root.has("data") ? root.path("data") : root;
+			JsonNode tokenNode = data.path("token");
 			if (tokenNode.isTextual() && StringUtils.hasText(tokenNode.asText())) {
-				return LoginResult.success(tokenNode.asText());
+				String jwt = tokenNode.asText();
+				// H5 password login rejects is_new=1 placeholders (see tokenParseH5 + login.js).
+				if (isNewMemberPlaceholder(jwt, objectMapper)) {
+					return LoginResult.failure("手机号或密码错误");
+				}
+				return LoginResult.success(jwt);
+			}
+			String silentError = data.path("error_message").asText(null);
+			if (StringUtils.hasText(silentError)) {
+				return LoginResult.failure(silentError);
 			}
 			if (tokenNode.isBoolean() && !tokenNode.booleanValue()) {
-				return LoginResult.failure("Invalid username or password");
+				return LoginResult.failure("手机号或密码错误");
+			}
+			if (data.path("status").asInt(1) == 0) {
+				return LoginResult.failure("手机号或密码错误");
 			}
 			return LoginResult.failure("Login response did not contain a token");
 		}

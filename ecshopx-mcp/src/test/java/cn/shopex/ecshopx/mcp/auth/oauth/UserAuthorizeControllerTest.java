@@ -44,7 +44,7 @@ class UserAuthorizeControllerTest {
 
 	@BeforeEach
 	void setUp() {
-		registry = new InMemoryOAuthClientRegistry();
+		registry = InMemoryOAuthClientRegistry.ephemeral();
 		OAuthClientRegistration client = registry.register(
 				List.of("http://localhost:5173/callback"), "user-mcp", "none");
 		clientId = client.clientId();
@@ -96,10 +96,24 @@ class UserAuthorizeControllerTest {
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("data-testid=\"user-mcp-login-form\"")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString(
 						"action=\"/api/mcp-user/oauth/authorize/login\"")))
-				.andExpect(content().string(org.hamcrest.Matchers.containsString("会员登录并授权")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("page-auth-login")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString(">登录<")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"mobile\"")))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"password\"")))
 				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("name=\"logintype\""))));
+	}
+
+	@Test
+	void authorizePageRecoversUnknownClientId() throws Exception {
+		mockMvc.perform(get("/api/mcp-user/oauth/authorize")
+						.param("response_type", "code")
+						.param("client_id", "88a1c758-8db8-42e2-8cf9-9522680dc291")
+						.param("redirect_uri", "http://localhost:8787/callback")
+						.param("code_challenge", "challenge"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("data-testid=\"user-mcp-login-form\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("page-auth-login")));
+		assertTrue(registry.findByClientId("88a1c758-8db8-42e2-8cf9-9522680dc291").isPresent());
 	}
 
 	@Test

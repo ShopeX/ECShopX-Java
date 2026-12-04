@@ -50,7 +50,7 @@ class AuthorizeControllerTest {
 
 	@BeforeEach
 	void setUp() {
-		registry = new InMemoryOAuthClientRegistry();
+		registry = InMemoryOAuthClientRegistry.ephemeral();
 		OAuthClientRegistration client = registry.register(
 				List.of("http://localhost:5173/callback"), "test", "none");
 		clientId = client.clientId();
@@ -70,13 +70,15 @@ class AuthorizeControllerTest {
 	}
 
 	@Test
-	void getAuthorizeRejectsUnknownClient() throws Exception {
+	void getAuthorizeRecoversUnknownClientForLocalRedirect() throws Exception {
 		mockMvc.perform(get("/api/mcp/oauth/authorize")
 						.param("response_type", "code")
-						.param("client_id", "missing")
+						.param("client_id", "missing-after-restart")
 						.param("redirect_uri", "http://localhost:5173/callback")
 						.param("code_challenge", "challenge"))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML));
+		assertTrue(registry.findByClientId("missing-after-restart").isPresent());
 	}
 
 	@Test

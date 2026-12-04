@@ -27,7 +27,7 @@ class DynamicClientRegistrationControllerTest {
 	@BeforeEach
 	void setUp() {
 		mcpProperties = new McpProperties();
-		OAuthClientRegistry registry = new InMemoryOAuthClientRegistry();
+		OAuthClientRegistry registry = InMemoryOAuthClientRegistry.ephemeral();
 		DcrRateLimiter rateLimiter = new DcrRateLimiter(mcpProperties);
 		mockMvc = MockMvcBuilders
 				.standaloneSetup(new DynamicClientRegistrationController(registry, rateLimiter, mcpProperties))

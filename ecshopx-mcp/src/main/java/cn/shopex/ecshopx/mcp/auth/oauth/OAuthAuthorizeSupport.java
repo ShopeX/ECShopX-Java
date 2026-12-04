@@ -21,6 +21,22 @@ final class OAuthAuthorizeSupport {
 				.orElseThrow(() -> new IllegalArgumentException("Unknown client_id"));
 	}
 
+	/**
+	 * Resolve a registered client, or re-bind a cached public {@code client_id} to the
+	 * current redirect URI when the in-memory DCR table was wiped by a restart.
+	 */
+	static OAuthClientRegistration requireClientOrRecover(
+			OAuthClientRegistry registry,
+			String clientId,
+			String redirectUri) {
+		return registry.findByClientId(clientId)
+				.orElseGet(() -> registry.registerWithClientId(
+						clientId,
+						java.util.List.of(redirectUri),
+						"mcp-client",
+						"none"));
+	}
+
 	static void assertRedirectUriRegistered(OAuthClientRegistration registration, String redirectUri) {
 		String normalized = RedirectUriPolicy.validateOne(redirectUri);
 		if (!registration.redirectUris().contains(normalized)) {

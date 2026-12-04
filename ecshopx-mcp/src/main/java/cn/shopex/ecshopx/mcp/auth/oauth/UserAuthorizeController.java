@@ -48,7 +48,8 @@ public class UserAuthorizeController {
 		try {
 			assertAuthorizeParams(response_type, client_id, redirect_uri, code_challenge);
 			OAuthAuthorizeSupport.assertS256ChallengeMethod(code_challenge_method);
-			OAuthClientRegistration registration = OAuthAuthorizeSupport.requireClient(clientRegistry, client_id);
+			OAuthClientRegistration registration = OAuthAuthorizeSupport.requireClientOrRecover(
+					clientRegistry, client_id, redirect_uri);
 			OAuthAuthorizeSupport.assertRedirectUriRegistered(registration, redirect_uri);
 		}
 		catch (IllegalArgumentException ex) {
@@ -74,7 +75,8 @@ public class UserAuthorizeController {
 		try {
 			assertAuthorizeParams(response_type, client_id, redirect_uri, code_challenge);
 			OAuthAuthorizeSupport.assertS256ChallengeMethod(code_challenge_method);
-			OAuthClientRegistration registration = OAuthAuthorizeSupport.requireClient(clientRegistry, client_id);
+			OAuthClientRegistration registration = OAuthAuthorizeSupport.requireClientOrRecover(
+					clientRegistry, client_id, redirect_uri);
 			OAuthAuthorizeSupport.assertRedirectUriRegistered(registration, redirect_uri);
 		}
 		catch (IllegalArgumentException ex) {

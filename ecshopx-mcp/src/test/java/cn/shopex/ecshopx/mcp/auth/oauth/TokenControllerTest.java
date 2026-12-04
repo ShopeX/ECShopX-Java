@@ -50,7 +50,7 @@ class TokenControllerTest {
 
 	@BeforeEach
 	void setUp() throws Exception {
-		registry = new InMemoryOAuthClientRegistry();
+		registry = InMemoryOAuthClientRegistry.ephemeral();
 		OAuthClientRegistration client = registry.register(
 				List.of("http://localhost:5173/callback"), "test", "none");
 		clientId = client.clientId();
