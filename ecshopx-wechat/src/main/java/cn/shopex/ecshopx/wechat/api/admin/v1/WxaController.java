@@ -59,6 +59,10 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitSuccessEnve
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCodeunlimitActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaConfigDetailPlainFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSaveConfigBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSaveConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSaveConfigBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaSaveConfigActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -1490,12 +1494,127 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "小程序配置保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**方法不读取 JWT**（无 company 归属校验：se"
+					+ "lectById(appid) 存在即更新，跨公司可写，代码原样）；方法级 DINGO。路径 wxaAppId：trim 后 selectById（无行 → 422「未查询到更"
+					+ "新数据」）。**@FlexibleBody(required=false) Map**：body 非 null 值优先，否则 query/表单参数；JSON body 非法 →"
+					+ " 真实 400「请求体格式错误」。auto_publish 必填：Boolean → 1/0；数字仅 0/1；字符串 trim 仅「0」「1」（null/其他 → 422「自动"
+					+ "发布参数错误」）；authorizer_appsecret 可选 String.valueOf trim（null → 空串**覆盖清空**）。副作用：UPDATE wecha"
+					+ "t_auth（auto_publish/authorizer_appsecret/updated_at=now）。成功为标准 ApiResult {code:200,msg:s"
+					+ "uccess,data:{status:true}}（恒 1 键）。PUT 触发类级 @ShopLog；produces=application/json。@Activated"
+					+ "(wechat.wxa.config) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014"
+					+ "）。",
+			operationId = "wechat.wxa.config",
+			parameters = {
+				@Parameter(name = "wxaAppId", in = ParameterIn.PATH, required = true,
+						description = "小程序 appid（trim selectById；无行 → 422「未查询到更新数据」；无公司归属校验）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "body 非 null 值优先，否则 query/表单参数",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatWxaSaveConfigBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "config-body",
+															summary = "开启自动发布并设置 secret",
+															value = "{\"auto_publish\":1,\"authorizer_appsecret\":\"demo-appsecret\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。参数/业务失败：data.status_cod"
+						+ "e=422（自动发布参数错误 / 未查询到更新数据）。@Activated 失败：data.status_code=500 + code（400500/400002/42014"
+						+ "）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaSaveConfigSuccessEnvelopeDoc.class,
+													WechatWxaSaveConfigBizFailEnvelopeDoc.class,
+													WechatWxaSaveConfigActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-auto-publish",
+											summary = "auto_publish 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"自动发布参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.config】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内无 JWT 校验。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.config")
 	@PutMapping(value = "/wxa/config/{wxaAppId}", name = "小程序配置保存", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> saveConfig(
-			HttpServletRequest request,
-			@PathVariable("wxaAppId") String wxaAppId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("wxaAppId") String wxaAppId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAutoPublish = mergedObject(request, body, "auto_publish");
 		int autoPublish = parseSaveConfigAutoPublish(rawAutoPublish);
 		String authorizerAppsecret = mergedString(request, body, "authorizer_appsecret");
