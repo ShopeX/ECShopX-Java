@@ -73,6 +73,10 @@ import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRec
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordInfoBizFailEnvelopeDoc;
@@ -575,11 +579,138 @@ public class RegistrationRecordController {
 		return true;
 	}
 
+	@Operation(
+			summary = "更新报名记录",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody(required=false) JsonNode，仅读取 record_id 与 remark**；record_id：body 含该键时优先（"
+					+ "null/空对象/空数组/空白串 → 422「报名记录id不能为空」；布尔→1/0、数字截断、字符串 intval 前缀），body 无该键时读 query/form（缺失/空"
+					+ "串 → 同 422），**同名 query 与 body 等价（body 优先）**。remark 为**唯一可更新业务字段**（JSON：非 null 才写，对象/数组序列化"
+					+ " JSON 文本；非 JSON：参数存在即写，空串也写）；未提供保留原值。当前公司无此记录/影响 0 行 → 422「未查询到更新数据」（Locale 消息）。成功为标准 Ap"
+					+ "iResult {code:200,msg:success,data:{status:true,result}}（result=toApiRow 恒 24 键；**conten"
+					+ "t 原始字符串、record_no 原始数值**，与列表/详情加工形态不同）。副作用：UPDATE 记录（updated=now）+ remark 提供时写多语言表（请求语言分"
+					+ "表 UPSERT）；**方法无 @Transactional**。POST 触发 @ShopLog；@DataPass 审计。@Activated(selfhelp.regis"
+					+ "trationRecord.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/420"
+					+ "14）。",
+			operationId = "selfhelp.registrationRecord.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceRegistrationRecordUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "更新备注（record_id 亦可走 query）",
+													value =
+													"{\"record_id\":501,\"remark\":\"电话确认参加\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true,result（24 键）}。"
+								+ "业务/参数失败：data.status_code=422（报名记录id不能为空 / 未查询到更新数据 / company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationRecordUpdateSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationRecordUpdateBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationRecordUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（result 24 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"result\":{\"record_id\":50"
+													+ "1,\"activity_id\":101,\"user_id\":2001,\"mobile\":\"13800138000\",\"wxapp_appid\":\"wx12"
+													+ "34567890abcdef\",\"open_id\":\"oX-abc123\",\"status\":\"passed\",\"content\":\"[{\\\"for"
+													+ "mdata\\\":[{\\\"id\\\":1,\\\"field_title\\\":\\\"姓名\\\",\\\"field_name\\\":\\\"username"
+													+ "\\\",\\\"answer\\\":\\\"张三\\\"}]}]\",\"reason\":null,\"created\":1764892800,\"updated\":"
+													+ "1764979200,\"company_id\":1,\"verify_time\":0,\"verify_operator\":\"\",\"true_name\":\"张"
+													+ "三\",\"form_mobile\":\"13800138000\",\"group_no\":\"G001\",\"distributor_id\":0,\"record_"
+													+ "no\":501,\"form_id\":1,\"get_points\":100,\"verify_code\":888666,\"is_white_list\":0,\"r"
+													+ "emark\":\"电话确认参加\"}}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "record_id 缺失/空值（嵌入 422）",
+											value = "{\"data\":{\"message\":\"报名记录id不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "当前公司无此记录（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationRecord.update】\",\"status_code\":5"
+													+ "00,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（方法无 @Transactional）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "selfhelp.registrationRecord.update")
 	@PostMapping(value = "/selfhelp/registrationRecord/update", name = "更新报名记录")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateDataInfo(
-			HttpServletRequest httpRequest, @FlexibleBody(required = false) JsonNode body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody(required = false) JsonNode body) {
 		Locale locale = LocaleContextHolder.getLocale();
 		RegistrationRecordUpdateDataInfoCommand cmd =
 				registrationRecordUpdateDataInfoInputMerger.merge(httpRequest, body, locale);
