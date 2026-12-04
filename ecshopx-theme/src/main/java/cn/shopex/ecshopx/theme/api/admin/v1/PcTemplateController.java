@@ -91,6 +91,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterGetAc
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateContentListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateContentListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateContentListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateListActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -119,12 +122,139 @@ public class PcTemplateController {
 	private final LangueProperties langueProperties;
 	private final ObjectMapper objectMapper;
 
+	@Operation(
+			summary = "pc模板列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "page_no/page_size：String 接收，trim 后 parseInt，缺省 1/20；非整数或 <1 → 422「page_no 无效」/「page_size"
+					+ " 无效」。page_type/status/distributor_id 不在签名中（PcTemplateListQuery.fromHttpServletRequest 经 "
+					+ "request.getParameter 读取）：page_type trim 非空白才过滤；status trim 非空白且非「0」才过滤（**原始字符串经 apply(\""
+					+ "status = {0}\") 参数绑定拼入 WHERE status**）；distributor_id parseInt 后 Math.max(0,·)，非法/空白 → 0"
+					+ "（恒参与 WHERE）。查询 WHERE company_id+distributor_id+deleted_at IS NULL（可选 page_type/status）OR"
+					+ "DER BY created DESC；total_count=selectCount；total=0 时 list=[]；分页 Page(page_no,page_size,"
+					+ "false) 不重复计数。行=ThemePcTemplateRowMapper.toRowMap 恒 11 键（deleted_at 恒 null；distributor_id"
+					+ " null→0）+ 语言覆盖（CommonLangModReadService.applyThemePcTemplateListLangOverlay，字段仅 template"
+					+ "_title/template_description：请求语种译文非空才覆盖主字段并追加条件键 {字段}_lang={语言:译文}，无译文不追加）。只读，无写副作用。成功为标"
+					+ "准 ApiResult {code:200,msg:success,data:{total_count,list}}。@Activated(pctemplate.lists) "
+					+ "失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pctemplate.lists",
+			parameters = {
+				@Parameter(name = "page_no", in = ParameterIn.QUERY,
+						description = "页码（String 接收 trim parseInt；缺省/空白 → 1；非整数或 <1 → 422「page_no 无效」）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY,
+						description = "每页条数（String 接收 trim parseInt；缺省/空白 → 20；非整数或 <1 → 422「page_size 无效」）",
+						example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "page_type", in = ParameterIn.QUERY,
+						description = "页面类型过滤（getParameter 读取，非签名参数；trim 非空白才过滤，如 index/custom/product_list；空白/缺省 → 不过滤）",
+						example = "index", schema = @Schema(type = "string")),
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "启用状态过滤（getParameter 读取；trim 非空白且非「0」才过滤，原始字符串绑定进 WHERE status；「0」/空白/缺省 → 不过滤）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID过滤（getParameter 读取；parseInt 后 Math.max(0,·)，非法/空白/缺省 → 0；恒参与 WHERE）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 11 键+条件 {字段}_la"
+						+ "ng；total=0 时 list=[]）。业务/参数失败：data.status_code=422（page_no 无效 / page_size 无效 / company_i"
+						+ "d 无效）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcTemplateListSuccessEnvelopeDoc.class,
+													ThemePcTemplateListBizFailEnvelopeDoc.class,
+													ThemePcTemplateListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一条模板行（无译文命中，行恒 11 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"theme_pc_temp"
+													+ "late_id\":201,\"company_id\":1,\"distributor_id\":0,\"template_title\":\"PC 首页模板\",\"tem"
+													+ "plate_description\":\"默认 PC 首页\",\"page_type\":\"index\",\"status\":1,\"version\":\"v1.0"
+													+ ".1\",\"created\":1764892800,\"updated\":1764892800,\"deleted_at\":null}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page-no",
+											summary = "page_no 非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"page_no 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.lists】\",\"status_code\":500,\"code\":400500"
+													+ "}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.lists")
 	@GetMapping(value = "/lists", name = "pc模板列表")
 	public ApiResult<Map<String, Object>> lists(
-			HttpServletRequest request,
-			@RequestParam(value = "page_no", required = false) String pageNoStr,
-			@RequestParam(value = "page_size", required = false) String pageSizeStr) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page_no", required = false) String pageNoStr,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false) String pageSizeStr) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
