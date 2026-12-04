@@ -32,6 +32,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertAcceptBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertApplyBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertCertificateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartySaasCertIsBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyForbiddenPlainEnvelopeDoc;
@@ -445,8 +446,89 @@ public class SaasCertAdminV1Controller {
 		return ResponseEntity.ok(body);
 	}
 
+	@Operation(
+			summary = "查看是否绑定了erp",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **真实 401 固定文案 code=401001**；≤0 → 判定恒 false）。**无 @Activated**。无 query/path/bod"
+					+ "y 入参。判定（SaasCertErpBindReadService）：Redis SaasErpBind:{sha1(companyId)} 非空白 → true；缺失 → "
+					+ "DB thirdparty_shop_bind（company_id+status=1+node_id 非空，ORDER BY updated DESC,id DESC LIM"
+					+ "IT 1）命中 → true 并**回填 Redis（GET 写副作用）**；否则 false。成功为**裸 {data:{result}} 信封（无 code/msg，恒 1"
+					+ " 键 Boolean）**。本端点无业务 422 分支。类级 @ShopLog。",
+			operationId = "third.saascert.isbind")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+"HTTP 200。成功：裸 {data:{result}}（Boolean 恒 1 键）。本端点无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartySaasCertIsBindSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+										name = "success-bound",
+										summary = "已绑定",
+										value = "{\"data\":{\"result\":true}}"),
+									@ExampleObject(
+										name = "success-unbound",
+										summary = "未绑定",
+										value = "{\"data\":{\"result\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map / company_id 缺失或非数字 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyAuthFailDingoEnvelopeDoc.class,
+													ThirdPartyAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/third/saascert/isbind", name = "查看是否绑定了erp")
-	public ResponseEntity<Map<String, Object>> isBind(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> isBind(@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
