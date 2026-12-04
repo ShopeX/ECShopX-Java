@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitBo
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplySubmitParam400EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyFieldsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyFieldsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -182,8 +184,92 @@ public class CommunityChiefController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "申请字段",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401。"
+					+ "**不要求团长身份**。query distributor_id 宽松解析 → 0；语言=RequestLangTag（Accept-Language）。**data 直接为字"
+					+ "段数组**（仅 is_open=true 配置行，key_name 去重，id DESC；恒 13 键 setting 形态：name/key/is_open/is_requi"
+					+ "red/is_edit/is_default〔is_preset〕/element_type/field_type/required_message/validate_mess"
+					+ "age/range/select/checkbox）。element_type 映射 1 input/2 numeric/3 date/4 select/5 checkbox/"
+					+ "6 mobile/7 image；select 为 {value:label} 动态键 map（radio）；checkbox [{name,ischecked}]。preve"
+					+ "ntion Redis 缓存（TTL；未持锁轮询 30×50ms 仍无 → []）；handleData JSON 异常 → 422 配置字段数据解析失败。只读（缓存写入副作用"
+					+ "）。",
+			operationId = "h5app.wxapp.community.chief.apply_fields",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松解析：null/非数字 → 0=平台）", example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=字段数组（恒 13 键元素；无配置 → []）。失败：data.status_code=422（配置字段数据解析失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityApplyFieldsSuccessEnvelopeDoc.class,
+													CommunityApplyFieldsBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中配置（13 键字段；wechat_no 为示意 key）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"name\":\"微信号\",\"key\":\"wechat_no\",\"is"
+					+ "_open\":true,\"is_required\":false,\"is_edit\":true,\"is_default\":false,\"element_type"
+					+ "\":\"input\",\"field_type\":1,\"required_message\":\"\",\"validate_message\":\"\",\"rang"
+					+ "e\":[],\"select\":[],\"checkbox\":[]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无配置/缓存未命中（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-parse",
+											summary = "配置 JSON 解析失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"配置字段数据解析失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/apply_fields", name = "申请字段")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getApplyFields(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getApplyFields(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		int distributorId = parseDistributorId(request.getParameter("distributor_id"));
 		List<Map<String, Object>> list =
