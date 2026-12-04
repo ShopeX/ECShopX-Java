@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatMaterialListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -341,13 +344,133 @@ public class MaterialController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "永久素材列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **真实 40"
+					+ "1 固定文案 code=401001**）。appid 链：JWT authorizer_appid → 回退本公司 bind+服务号；均空 → 422「当前账号未绑定公众号，"
+					+ "请先绑定公众号」。page/pageSize **必填**（缺失/非整数/<1、pageSize>50 → 422「获取微信图片列表出错.」原文含句号；fieldErrors "
+					+ "携带 validation.* 但 DINGO 不渲染）。type 原样传微信（null → 空串，无枚举校验）；offset=(page-1)*pageSize。**page"
+					+ "Size>20（21..50）→ 200 data=[]**；微信 batchget_material 返回空/errcode!=0/任何异常 → data=[]（静默）。正常"
+					+ " → data={item,item_count}（total_count 微信返回才输出，条件键）；item 元素微信透传（已证键 media_id）；**type=vide"
+					+ "o 每元素追加 url/desc**（逐素材 get_material 取 down_url/description，缺失空串）。成功为标准 ApiResult {code:2"
+					+ "00,msg:success,data}。副作用：微信只读调用。类级 @ShopLog。@Activated(wechat.material.list) 失败 → HTTP 2"
+					+ "00 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.material.list",
+			parameters = {
+				@Parameter(name = "type", in = ParameterIn.QUERY, required = false,
+						description = "素材类型（原样传微信：image/video/voice/news；null → 空串，无枚举校验；video 触发详情回填）",
+						example = "image", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填；缺失 → validation.required；非整数 → validation.integer；<1 → validation.min.numeric；均 422「获取微信图片列表出错.」）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 1..50；**>20 时返回 data=[]**；>50 → validation.max.numeric 422）",
+						example = "20", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={item,item_count,+条件 total_count}（vid"
+						+ "eo 元素另含 url/desc）或 []（pageSize>20/微信失败静默）。参数失败：data.status_code=422（获取微信图片列表出错. / 未绑定公众号"
+						+ "）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatMaterialListSuccessEnvelopeDoc.class,
+													WechatMaterialListBizFailEnvelopeDoc.class,
+													WechatMaterialListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "图片素材列表（已证键样例）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item\":[{\"media_id\":\"MEDIA_ID_DEMO\"}],"
+													+ "\"total_count\":1,\"item_count\":1}}"),
+									@ExampleObject(
+											name = "success-video",
+											summary = "视频列表（元素追加 url/desc）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"item\":[{\"media_id\":\"MEDIA_ID_DEMO\",\""
+													+ "url\":\"https://api.weixin.qq.com/cgi-bin/material/get?demo\",\"desc\":\"示例视频\"}],\"tota"
+													+ "l_count\":1,\"item_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "pageSize>20 或微信失败（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "分页校验失败（嵌入 422，fieldErrors 不渲染）",
+											value = "{\"data\":{\"message\":\"获取微信图片列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.material.list】\",\"status_code\":500,\"code\":40"
+													+ "0500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装（固定文案 code=401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（列表服务内异常已捕获转 data=[]）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.material.list")
 	@GetMapping(value = "/material", name = "永久素材列表")
 	public ApiResult<Object> getMaterialLists(
-			HttpServletRequest request,
-			@RequestParam(value = "type", required = false) String type,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String type,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
 		boolean pageMissing = pageRaw == null || pageRaw.trim().isEmpty();
 		boolean pageSizeMissing = pageSizeRaw == null || pageSizeRaw.trim().isEmpty();
 		if (pageMissing || pageSizeMissing) {
