@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteSuccessEnvelopeDo
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostEditBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostEditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPostEditBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -278,10 +281,125 @@ public class PostController {
 		return m;
 	}
 
+	@Operation(
+			summary = "笔记编辑",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）；方法内 JWT 缺失取空 Map（company_id 缺省 1）。"
+					+ "**无 @Activated、无类级 @ShopLog**。@FlexibleBody(required=false) Map：JSON CT 时 query 非空白先入、body 覆盖；否则仅 body；JS"
+					+ "ON body 非法 → 真实 400。**仅编辑 topics/badges/is_top/p_order/operator_id（title/content 等其余键被忽略，与发布端点不同）**。"
+					+ "post_id 必填正整数（缺席/null/空白/≤0 → 422「post_id不能为空」；非整数 → 422「post_id 格式无效」；无行 → 422「未查询到更新数据」；他租户 → 422「无权访问该笔记」）。"
+					+ "topics/badges 有效值才更新并重建关联（逗号拼接；非法 badge 段跳过）；**p_order/is_top 恒写入（缺省 0 会重置既有值，代码原样）**；is_top=1 → 落库 0/p_orde"
+					+ "r=0 并触发置顶上限 2 篇淘汰。operator_id 取 JWT（local profile 可用 body.user_id 兜底）。无事务注解。"
+					+ "成功 data=重查行 42 键 + message=更新笔记成功（恒 43 键，ksort）。",
+			operationId = "ugc.post.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "post_id 必填；仅 topics/badges/is_top/p_order 生效",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcPostEditBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-edit-body",
+															summary = "编辑话题与角标",
+															value = "{\"post_id\": 10, \"topics\": [1, 2], \"badges\": [1]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=笔记行 42 键+message=更新笔记成功。业务失败：data.status_code=422（post_id不能为空 / post_id 格式无效 / 未查询到更新数据 / 无权访问该笔记）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPostEditSuccessEnvelopeDoc.class,
+													WsugcPostEditBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（43 键）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"address\": null, \"ai_refuse_reason\""
+													+ ": null, \"ai_verify_time\": null, \"badges\": \"1\", \"company_id\": 1, \"content\": \"今"
+													+ "天分享一套秋季穿搭\", \"content_status\": null, \"cover\": \"https://cdn.example.com/cover.jpg\","
+													+ " \"created\": 1767225600, \"disabled\": null, \"enabled\": 1, \"goods\": null, \"image_p"
+													+ "ath\": \"ugc/2026/1.jpg\", \"image_status\": null, \"image_tag\": null, \"images\": null"
+													+ ", \"ip\": \"203.0.113.1\", \"is_draft\": null, \"is_top\": 0, \"likes\": null, \"manual_"
+													+ "refuse_reason\": null, \"manual_verify_time\": null, \"mediacheck_traceid\": null, \"mes"
+													+ "sage\": \"更新笔记成功\", \"mobile\": \"0\", \"operator_id\": 1001, \"p_order\": 0, \"position"
+													+ "\": null, \"post_id\": 10, \"share_nums\": null, \"source\": 2, \"status\": 1, \"title\""
+													+ ": \"秋季穿搭分享\", \"title_status\": null, \"topics\": \"1,2\", \"trace_ids\": null, \"update"
+													+ "d\": 1767225600, \"user_id\": 0, \"video\": null, \"video_place\": null, \"video_ratio\""
+													+ ": null, \"video_thumb\": null, \"view_auth\": null}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"post_id不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "无权访问该笔记（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该笔记\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺失取空 Map 不抛 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/edit", name = "笔记编辑")
 	public ResponseEntity<ApiResult<Map<String, Object>>> editPost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		Map<String, Object> operatorJwt;
