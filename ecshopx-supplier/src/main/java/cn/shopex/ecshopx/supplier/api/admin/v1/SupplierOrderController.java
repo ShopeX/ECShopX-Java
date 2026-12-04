@@ -52,6 +52,10 @@ import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierServerErrorEnvelopeDo
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderPaidConfirmBodyDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderPaidConfirmSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderPaidConfirmBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierOrderPaidConfirmActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -274,10 +278,127 @@ public class SupplierOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "确认付款",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id/operator_id 缺失/空白/非数字/≤0/超 int → 各自"
+					+ " 422）。**类型化 @FlexibleBody DTO（仅 order_id）**；body/order_id null → 按 0 → 422「订单不存在」。订单须属当前"
+					+ "公司+本供应商且 **WAIT_PAID_CONFIRM** 状态（否则 422「订单不是待确认状态」；条件更新防并发）。成功为标准 ApiResult {code:200,m"
+					+ "sg:success,data:{}}（**恒空对象**）。副作用（@Transactional）：本供应商行 → PAYED；同订单全部供应商行聚合（全 PAYED→PAYE"
+					+ "D / 混合→PART_PAYMENT / 其他状态优先）UPDATE 主订单；创建线下交易单并标记成功（wxpay/alipay 汇率折算；店铺单需 dealer 信息；各失"
+					+ "败 422 文案见 BizFailData）；AFTER_COMMIT 发布订单进程日志（确认收款）+ PaySuccessSpringEvent 支付成功链路。类级无 @Sh"
+					+ "opLog。@Activated(order.supplier.order_paid_confirm) 失败 → HTTP 200 + data.status_code=500"
+					+ " + data.code（400500/400002/42014）。",
+			operationId = "order.supplier.order_paid_confirm",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SupplierOrderPaidConfirmBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "confirm-body",
+															summary = "确认线下付款",
+													value =
+													"{\"order_id\":7001}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，**data={} 空对象**。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SupplierOrderPaidConfirmBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierOrderPaidConfirmSuccessEnvelopeDoc.class,
+													SupplierOrderPaidConfirmBizFailEnvelopeDoc.class,
+													SupplierOrderPaidConfirmActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "确认成功（data 空对象）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{}}"),
+									@ExampleObject(
+											name = "fail-state",
+											summary = "非待确认状态（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单不是待确认状态\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "订单不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【order.supplier.order_paid_confirm】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "order.supplier.order_paid_confirm")
 	@PostMapping(value = "/order_paid_confirm", name = "确认付款")
 	public ResponseEntity<ApiResult<Map<String, Object>>> orderPaidConfirm(
-			HttpServletRequest httpRequest, @FlexibleBody SupplierOrderPaidConfirmRequest body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody SupplierOrderPaidConfirmRequest body) {
 		Object raw = httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
