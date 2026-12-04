@@ -47,6 +47,17 @@ class MemberAudienceTagValidatorTest {
 	}
 
 	@Test
+	void assertUsable_allowsCompanyWideManualTagRegardlessDistributor() {
+		MemberTags manual = new MemberTags();
+		manual.setTagId(9L);
+		manual.setCompanyId(1L);
+		manual.setDistributorId(0L);
+		manual.setTagKind(MemberSystemTagCodes.KIND_MANUAL);
+		when(memberTagsMapper.selectList(any())).thenReturn(List.of(manual));
+		assertDoesNotThrow(() -> validator.assertUsable(1L, 8L, List.of(9L)));
+	}
+
+	@Test
 	void assertUsable_rejectsManualTagOfOtherDistributor() {
 		MemberTags manual = new MemberTags();
 		manual.setTagId(9L);

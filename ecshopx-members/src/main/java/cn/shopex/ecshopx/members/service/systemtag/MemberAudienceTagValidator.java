@@ -64,6 +64,10 @@ public class MemberAudienceTagValidator {
 				continue;
 			}
 			Long did = tag.getDistributorId() == null ? 0L : tag.getDistributorId();
+			// 总部标签（distributor_id=0）与系统标签一样，全租户可见；人群选择器 tag-group 仅此范围
+			if (did == 0L) {
+				continue;
+			}
 			if (did != distributorId) {
 				throw new ResourceException(MSG_TAG_NOT_USABLE);
 			}

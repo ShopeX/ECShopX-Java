@@ -120,7 +120,7 @@ public class PagesTemplateEditService {
 	private void editBranch(long companyId, Long pagesTemplateId, JsonNode body) {
 		String templateName = resolveTemplateName(body);
 		JsonNode templateContentRoot = parseTemplateContentRoot(body);
-		assertMeberTagsUsable(companyId, pagesTemplateId, templateContentRoot);
+		assertMeberTagsUsable(companyId, templateContentRoot);
 		Integer elementEditStatus = parseElementEditStatus(body);
 		boolean weappSyncNeeded = isWeappSyncNeeded(templateContentRoot);
 		if (weappSyncNeeded) {
@@ -444,20 +444,14 @@ public class PagesTemplateEditService {
 		return Objects.equals(existingPid, expectedPid);
 	}
 
-	private void assertMeberTagsUsable(long companyId, Long pagesTemplateId, JsonNode templateContentRoot) {
+	private void assertMeberTagsUsable(long companyId, JsonNode templateContentRoot) {
 		Set<Long> tagIds = new HashSet<>();
 		collectMeberTagIds(templateContentRoot, tagIds);
 		if (tagIds.isEmpty()) {
 			return;
 		}
-		long distributorId = 0L;
-		if (pagesTemplateId != null) {
-			PagesTemplate row = pagesTemplateMapper.selectById(pagesTemplateId);
-			if (row != null && row.getDistributorId() != null) {
-				distributorId = row.getDistributorId().longValue();
-			}
-		}
-		memberAudienceTagValidator.assertUsable(companyId, distributorId, tagIds);
+		// 与 GET /member/tag-group 一致：人群选择器仅展示 distributor_id=0 的标签
+		memberAudienceTagValidator.assertUsable(companyId, 0L, tagIds);
 	}
 
 	private static void collectMeberTagIds(JsonNode node, Set<Long> out) {
