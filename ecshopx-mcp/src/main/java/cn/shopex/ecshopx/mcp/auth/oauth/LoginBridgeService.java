@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.mcp.auth.oauth;
 
 import cn.shopex.ecshopx.mcp.auth.TokenKind;
+import cn.shopex.ecshopx.mcp.auth.user.UserMcpCompanyContext;
 import cn.shopex.ecshopx.mcp.config.McpProperties;
 import cn.shopex.ecshopx.mcp.loopback.ApiLoopbackClient;
 import cn.shopex.ecshopx.mcp.loopback.LoopbackRequest;
@@ -40,15 +41,12 @@ public class LoginBridgeService {
 
 	private final ObjectMapper objectMapper;
 
-	private final McpProperties mcpProperties;
-
 	public LoginBridgeService(
 			ApiLoopbackClient loopbackClient,
 			ObjectMapper objectMapper,
 			McpProperties mcpProperties) {
 		this.loopbackClient = loopbackClient;
 		this.objectMapper = objectMapper;
-		this.mcpProperties = mcpProperties;
 	}
 
 	public LoginResult login(TokenKind tokenKind, Map<String, String> credentials) {
@@ -61,15 +59,24 @@ public class LoginBridgeService {
 		if (tokenKind == TokenKind.MEMBER) {
 			String body = buildMemberLoginBody(credentials);
 			LoopbackResponse response = loopbackClient.execute(
-					new LoopbackRequest("POST", MEMBER_LOGIN_PATH, memberCompanyQuery(), null, body));
+					new LoopbackRequest(
+							"POST",
+							MEMBER_LOGIN_PATH,
+							memberCompanyQuery(credentials),
+							null,
+							body));
 			return parseLoginResponse(response);
 		}
 		throw new IllegalArgumentException("unsupported token kind: " + tokenKind);
 	}
 
 	public ImageCodeResult fetchMemberImageCode(String type) {
+		return fetchMemberImageCode(type, null);
+	}
+
+	public ImageCodeResult fetchMemberImageCode(String type, Long companyId) {
 		String imageType = StringUtils.hasText(type) ? type.trim() : "login";
-		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery());
+		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery(companyId));
 		query.put("type", imageType);
 		LoopbackResponse response = loopbackClient.execute(
 				new LoopbackRequest("GET", MEMBER_IMAGE_CODE_PATH, query, null, null));
@@ -77,10 +84,15 @@ public class LoginBridgeService {
 	}
 
 	public CodeSendResult sendMemberSmsLoginCode(String mobile, String imageToken, String yzm) {
+		return sendMemberSmsLoginCode(mobile, imageToken, yzm, null);
+	}
+
+	public CodeSendResult sendMemberSmsLoginCode(
+			String mobile, String imageToken, String yzm, Long companyId) {
 		if (!StringUtils.hasText(mobile) || !StringUtils.hasText(imageToken) || !StringUtils.hasText(yzm)) {
 			return CodeSendResult.failure("手机号与图形验证码不能为空");
 		}
-		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery());
+		Map<String, Object> query = new LinkedHashMap<>(memberCompanyQuery(companyId));
 		query.put("mobile", mobile.trim());
 		query.put("type", "login");
 		query.put("token", imageToken.trim());
@@ -91,6 +103,11 @@ public class LoginBridgeService {
 	}
 
 	public CodeSendResult sendMemberEmailLoginCode(String email, String imageToken, String yzm) {
+		return sendMemberEmailLoginCode(email, imageToken, yzm, null);
+	}
+
+	public CodeSendResult sendMemberEmailLoginCode(
+			String email, String imageToken, String yzm, Long companyId) {
 		if (!StringUtils.hasText(email) || !StringUtils.hasText(imageToken) || !StringUtils.hasText(yzm)) {
 			return CodeSendResult.failure("邮箱与图形验证码不能为空");
 		}
@@ -99,7 +116,7 @@ public class LoginBridgeService {
 		body.put("purpose", "login");
 		body.put("token", imageToken.trim());
 		body.put("yzm", yzm.trim());
-		body.put("company_id", memberCompanyId());
+		body.put("company_id", resolveCompanyId(companyId));
 		String json;
 		try {
 			json = objectMapper.writeValueAsString(body);
@@ -108,7 +125,7 @@ public class LoginBridgeService {
 			throw new IllegalArgumentException("unable to serialize email code body", ex);
 		}
 		LoopbackResponse response = loopbackClient.execute(
-				new LoopbackRequest("POST", MEMBER_EMAIL_CODE_PATH, memberCompanyQuery(), null, json));
+				new LoopbackRequest("POST", MEMBER_EMAIL_CODE_PATH, memberCompanyQuery(companyId), null, json));
 		return parseCodeSendResponse(response, "邮箱验证码发送失败");
 	}
 
@@ -193,13 +210,17 @@ public class LoginBridgeService {
 		}
 	}
 
-	private Map<String, Object> memberCompanyQuery() {
-		return Map.of("company_id", memberCompanyId());
+	private Map<String, Object> memberCompanyQuery(Map<String, String> credentials) {
+		String raw = credentials != null ? credentials.get("company_id") : null;
+		return memberCompanyQuery(UserMcpCompanyContext.parse(raw));
 	}
 
-	private long memberCompanyId() {
-		long companyId = mcpProperties.getUser().getCompanyId();
-		return companyId <= 0L ? 1L : companyId;
+	private Map<String, Object> memberCompanyQuery(Long companyId) {
+		return Map.of("company_id", resolveCompanyId(companyId));
+	}
+
+	private static long resolveCompanyId(Long companyId) {
+		return UserMcpCompanyContext.normalize(companyId);
 	}
 
 	private static String firstNonBlank(String... values) {

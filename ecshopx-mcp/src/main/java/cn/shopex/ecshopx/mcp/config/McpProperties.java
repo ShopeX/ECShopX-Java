@@ -33,12 +33,6 @@ public class McpProperties {
 		private String extPath = "/api/mcp-user-ext";
 
 		private String authorizeUrl = "";
-
-		/**
-		 * Tenant id passed to H5 member login ({@code company_id} query).
-		 * Local demo H5 ({@code h5-ecshopx-java.shopex123.com}) uses {@code 38}.
-		 */
-		private long companyId = 38L;
 	}
 
 	@Data

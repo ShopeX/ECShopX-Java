@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class UserAuthUrlBuilder {
 
-	public static final String DEFAULT_H5_REDIRECT = "/pages/member/index";
+	public static final String DEFAULT_H5_REDIRECT = "/subpages/member/index";
 
 	private final McpProperties properties;
 

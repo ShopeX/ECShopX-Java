@@ -102,10 +102,9 @@ public final class UserCartTools {
 			if (shopId != null) {
 				query.put("shop_id", shopId);
 			}
+			// Align with H5 cart page / CartController default when shop_type omitted.
 			String shopType = stringArg(args, "shop_type");
-			if (StringUtils.hasText(shopType)) {
-				query.put("shop_type", shopType);
-			}
+			query.put("shop_type", StringUtils.hasText(shopType) ? shopType : "distributor");
 			LoopbackResponse resp = loopbackClient.execute(new LoopbackRequest(
 					"GET",
 					CART_PATH,

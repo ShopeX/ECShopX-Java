@@ -76,14 +76,15 @@ public class UserAuthorizeController {
 	public ResponseEntity<Map<String, Object>> imageCode(
 			@RequestParam String client_id,
 			@RequestParam String redirect_uri,
-			@RequestParam(required = false, defaultValue = "login") String type) {
+			@RequestParam(required = false, defaultValue = "login") String type,
+			@RequestParam(required = false) Long company_id) {
 		try {
 			assertClientRedirect(client_id, redirect_uri);
 		}
 		catch (IllegalArgumentException ex) {
 			return jsonError(400, ex.getMessage());
 		}
-		LoginBridgeService.ImageCodeResult result = loginBridgeService.fetchMemberImageCode(type);
+		LoginBridgeService.ImageCodeResult result = loginBridgeService.fetchMemberImageCode(type, company_id);
 		if (!result.success()) {
 			return jsonError(400, result.errorMessage());
 		}
@@ -120,14 +121,16 @@ public class UserAuthorizeController {
 			@RequestParam String redirect_uri,
 			@RequestParam String mobile,
 			@RequestParam String token,
-			@RequestParam String yzm) {
+			@RequestParam String yzm,
+			@RequestParam(required = false) Long company_id) {
 		try {
 			assertClientRedirect(client_id, redirect_uri);
 		}
 		catch (IllegalArgumentException ex) {
 			return jsonError(400, ex.getMessage());
 		}
-		LoginBridgeService.CodeSendResult result = loginBridgeService.sendMemberSmsLoginCode(mobile, token, yzm);
+		LoginBridgeService.CodeSendResult result =
+				loginBridgeService.sendMemberSmsLoginCode(mobile, token, yzm, company_id);
 		if (!result.success()) {
 			return jsonError(400, result.errorMessage());
 		}
@@ -143,14 +146,16 @@ public class UserAuthorizeController {
 			@RequestParam String redirect_uri,
 			@RequestParam String email,
 			@RequestParam String token,
-			@RequestParam String yzm) {
+			@RequestParam String yzm,
+			@RequestParam(required = false) Long company_id) {
 		try {
 			assertClientRedirect(client_id, redirect_uri);
 		}
 		catch (IllegalArgumentException ex) {
 			return jsonError(400, ex.getMessage());
 		}
-		LoginBridgeService.CodeSendResult result = loginBridgeService.sendMemberEmailLoginCode(email, token, yzm);
+		LoginBridgeService.CodeSendResult result =
+				loginBridgeService.sendMemberEmailLoginCode(email, token, yzm, company_id);
 		if (!result.success()) {
 			return jsonError(400, result.errorMessage());
 		}
@@ -170,7 +175,8 @@ public class UserAuthorizeController {
 			@RequestParam(required = false) String mobile,
 			@RequestParam(required = false) String email,
 			@RequestParam(required = false) String password,
-			@RequestParam(required = false) String vcode) {
+			@RequestParam(required = false) String vcode,
+			@RequestParam(required = false) Long company_id) {
 		UserAuthorizePageRenderer.AuthorizeViewModel baseView = new UserAuthorizePageRenderer.AuthorizeViewModel(
 				client_id, redirect_uri, state, code_challenge, code_challenge_method, null);
 		try {
@@ -187,6 +193,9 @@ public class UserAuthorizeController {
 		Map<String, String> credentials;
 		try {
 			credentials = buildMemberCredentials(account_mode, check_type, mobile, email, password, vcode);
+			if (company_id != null && company_id > 0L) {
+				credentials.put("company_id", String.valueOf(company_id));
+			}
 		}
 		catch (IllegalArgumentException ex) {
 			return badRequestHtml(baseView, ex.getMessage());

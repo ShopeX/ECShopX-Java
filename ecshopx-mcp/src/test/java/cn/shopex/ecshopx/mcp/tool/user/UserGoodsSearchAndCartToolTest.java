@@ -45,9 +45,10 @@ class UserGoodsSearchAndCartToolTest {
 		ApiLoopbackClient client = new ApiLoopbackClient(props, RestClient.builder());
 		UserWhoamiAuthGate gate =
 				new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), client, MAPPER);
-		search = UserGoodsTools.goodsSearchCallback(gate, client, MAPPER, 38L);
-		get = UserGoodsTools.goodsGetCallback(gate, client, MAPPER, 38L);
+		search = UserGoodsTools.goodsSearchCallback(gate, client, MAPPER);
+		get = UserGoodsTools.goodsGetCallback(gate, client, MAPPER);
 		cart = UserCartTools.cartGetCallback(gate, client, MAPPER);
+		ToolAuthContext.setCompanyId(38L);
 	}
 
 	@AfterEach
@@ -73,6 +74,7 @@ class UserGoodsSearchAndCartToolTest {
 		RecordedRequest req = server.takeRequest();
 		assertTrue(req.getPath().startsWith("/api/v1/h5app/wxapp/goods/items?"));
 		assertTrue(req.getPath().contains("keywords=%E8%8C%B6") || req.getPath().contains("keywords=茶"));
+		assertTrue(req.getPath().contains("item_type=normal"));
 		assertNull(req.getHeader(HttpHeaders.AUTHORIZATION));
 	}
 
@@ -117,7 +119,8 @@ class UserGoodsSearchAndCartToolTest {
 		assertEquals(1, body.path("items").size());
 		assertEquals(101, body.path("items").get(0).path("item_id").asInt());
 		RecordedRequest req = server.takeRequest();
-		assertEquals("/api/v1/h5app/wxapp/cart", req.getPath());
+		assertTrue(req.getPath().startsWith("/api/v1/h5app/wxapp/cart"));
+		assertTrue(req.getPath().contains("shop_type=distributor"));
 		assertEquals("Bearer mem.jwt", req.getHeader(HttpHeaders.AUTHORIZATION));
 	}
 }

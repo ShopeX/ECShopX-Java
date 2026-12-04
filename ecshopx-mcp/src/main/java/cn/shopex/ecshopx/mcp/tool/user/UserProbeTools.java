@@ -34,20 +34,12 @@ public final class UserProbeTools {
 
 	public static List<ToolCallback> callbacks(
 			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
-		return callbacks(gate, loopbackClient, objectMapper, 38L);
-	}
-
-	public static List<ToolCallback> callbacks(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
 		List<ToolCallback> tools = new ArrayList<>(callbacks(gate, objectMapper));
 		tools.addAll(UserOrderTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserMemberTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserPromotionTools.callbacks(gate, loopbackClient, objectMapper));
-		tools.addAll(UserStoreTools.callbacks(gate, loopbackClient, objectMapper, companyId));
-		tools.addAll(UserGoodsTools.callbacks(gate, loopbackClient, objectMapper, companyId));
+		tools.addAll(UserStoreTools.callbacks(gate, loopbackClient, objectMapper));
+		tools.addAll(UserGoodsTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserAssetTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserAftersalesTools.callbacks(gate, loopbackClient, objectMapper));
 		tools.addAll(UserCartTools.callbacks(gate, loopbackClient, objectMapper));

@@ -121,7 +121,13 @@ public final class UserPromotionTools {
 			}
 			appendSeckill(promotions, seckill.items(), limit);
 
-			SourceResult groups = fetchList(GROUPS_LIST_PATH, Map.of("page", 1, "pageSize", limit, "view", 1), redirect);
+			// Omit view: H5 list omits it so viewForTimeFilter=null (wider set). Sending view=1
+			// enables a stricter time filter. group_goods_type defaults to services server-side.
+			Map<String, Object> groupsQuery = new LinkedHashMap<>();
+			groupsQuery.put("page", 1);
+			groupsQuery.put("pageSize", limit);
+			groupsQuery.put("group_goods_type", "normal");
+			SourceResult groups = fetchList(GROUPS_LIST_PATH, groupsQuery, redirect);
 			anySourceOk = anySourceOk || groups.success();
 			anySourceFailed = anySourceFailed || groups.failure();
 			if (groups.unauthorized()) {

@@ -108,9 +108,13 @@ class UserPromotionsListToolTest {
 		assertTrue(types.contains("groups"));
 		assertTrue(types.contains("bargain") || types.contains("package"));
 
-		RecordedRequest first = server.takeRequest();
-		assertTrue(first.getPath().contains("/api/v1/h5app/wxapp/promotion/seckillactivity/getlist"));
-		assertEquals("Bearer mem.jwt", first.getHeader(HttpHeaders.AUTHORIZATION));
+		RecordedRequest seckill = server.takeRequest();
+		assertTrue(seckill.getPath().contains("/api/v1/h5app/wxapp/promotion/seckillactivity/getlist"));
+		assertEquals("Bearer mem.jwt", seckill.getHeader(HttpHeaders.AUTHORIZATION));
+		RecordedRequest groups = server.takeRequest();
+		assertTrue(groups.getPath().contains("/api/v1/h5app/wxapp/promotions/groups"));
+		assertTrue(groups.getPath().contains("group_goods_type=normal"));
+		assertTrue(!groups.getPath().contains("view="));
 	}
 
 	@Test

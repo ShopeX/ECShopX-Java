@@ -62,8 +62,7 @@ public class UserMcpServerConfiguration {
 				loopbackClient,
 				UserMcpPathSupport.oauthPath(props),
 				"ecshopx-user",
-				gateB,
-				props.getUser().getCompanyId());
+				gateB);
 	}
 
 	@Bean(value = "userMcpExtRuntime", destroyMethod = "close")
@@ -77,8 +76,7 @@ public class UserMcpServerConfiguration {
 				loopbackClient,
 				UserMcpPathSupport.extPath(props),
 				"ecshopx-user-ext",
-				gateA,
-				props.getUser().getCompanyId());
+				gateA);
 	}
 
 	static UserMcpRuntime createRuntime(
@@ -86,8 +84,7 @@ public class UserMcpServerConfiguration {
 			ApiLoopbackClient loopbackClient,
 			String endpoint,
 			String serverName,
-			UserWhoamiAuthGate gate,
-			long companyId) {
+			UserWhoamiAuthGate gate) {
 		// Cursor sends newer client capability fields (e.g. elicitation.form) that MCP SDK
 		// 0.16 schema classes do not declare; ignore unknowns so initialize can succeed.
 		ObjectMapper mcpJsonMapper = objectMapper.copy()
@@ -97,7 +94,7 @@ public class UserMcpServerConfiguration {
 				.mcpEndpoint(endpoint)
 				.contextExtractor(UserMcpTransportAuth.contextExtractor())
 				.build();
-		List<ToolCallback> tools = UserProbeTools.callbacks(gate, loopbackClient, objectMapper, companyId);
+		List<ToolCallback> tools = UserProbeTools.callbacks(gate, loopbackClient, objectMapper);
 		var specs = McpToolUtils.toSyncToolSpecification(tools);
 		McpSyncServer server = McpServer.sync(transport)
 				.serverInfo(serverName, "0.1.0")

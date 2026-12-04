@@ -36,11 +36,11 @@ class UserStoresNearbyToolTest {
 		server.start();
 		McpProperties props = new McpProperties();
 		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
-		props.getUser().setCompanyId(38L);
 		ApiLoopbackClient client = new ApiLoopbackClient(props, RestClient.builder());
 		UserWhoamiAuthGate gate =
 				new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), client, MAPPER);
-		stores = UserStoreTools.storesNearbyCallback(gate, client, MAPPER, 38L);
+		stores = UserStoreTools.storesNearbyCallback(gate, client, MAPPER);
+		ToolAuthContext.setCompanyId(38L);
 	}
 
 	@AfterEach

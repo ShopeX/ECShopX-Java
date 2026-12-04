@@ -27,6 +27,8 @@ public final class UserMcpTransportAuth {
 
 	public static final String SESSION_ID_KEY = "sessionId";
 
+	public static final String COMPANY_ID_KEY = "companyId";
+
 	private UserMcpTransportAuth() {
 	}
 
@@ -47,11 +49,14 @@ public final class UserMcpTransportAuth {
 			metadata.put(SESSION_ID_KEY, sessionId.trim());
 			UserMcpOAuthChallenge.attach(sessionId.trim(), challenge);
 		}
+		String queryCompanyId = request.param("company_id").orElse(null);
+		long companyId = UserMcpCompanyContext.resolve(queryCompanyId, sessionId);
+		metadata.put(COMPANY_ID_KEY, companyId);
 		return McpTransportContext.create(metadata);
 	}
 
 	/**
-	 * Copy transport Authorization (+ challenge slot) onto ThreadLocal for the tool call.
+	 * Copy transport Authorization / company_id (+ challenge slot) onto ThreadLocal for the tool call.
 	 */
 	public static void bindFromToolContext(ToolContext toolContext) {
 		Optional<McpSyncServerExchange> exchange = McpToolUtils.getMcpExchange(toolContext);
@@ -74,9 +79,17 @@ public final class UserMcpTransportAuth {
 		if (sessionId instanceof String sid && StringUtils.hasText(sid)) {
 			UserMcpOAuthChallenge.bindSession(sid);
 		}
+		Object companyId = transport.get(COMPANY_ID_KEY);
+		if (companyId instanceof Number number) {
+			ToolAuthContext.setCompanyId(number.longValue());
+		}
+		else {
+			ToolAuthContext.setCompanyId(UserMcpCompanyContext.DEFAULT_COMPANY_ID);
+		}
 	}
 
 	public static void unbindToolThread() {
 		UserMcpOAuthChallenge.unbindSlot();
+		ToolAuthContext.clearCompanyId();
 	}
 }

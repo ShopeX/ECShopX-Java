@@ -18,4 +18,4 @@ spring:
 # ecx.mcp.user.path=/api/mcp-user          # B forced OAuth
 # ecx.mcp.user.ext-path=/api/mcp-user-ext  # A optional Bearer + auth_url
 # ecx.mcp.user.authorize-url=              # A only
-# ecx.mcp.user.company-id=38               # B login bridge
+# company_id via MCP URL query (?company_id=38); default 1 — not a server property

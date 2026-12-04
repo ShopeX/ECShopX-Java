@@ -43,19 +43,13 @@ public final class UserStoreTools {
 	}
 
 	public static List<ToolCallback> callbacks(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
-		return List.of(storesNearbyCallback(gate, loopbackClient, objectMapper, companyId));
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return List.of(storesNearbyCallback(gate, loopbackClient, objectMapper));
 	}
 
 	public static ToolCallback storesNearbyCallback(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
-		return new StoresNearbyToolCallback(gate, loopbackClient, objectMapper, companyId);
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return new StoresNearbyToolCallback(gate, loopbackClient, objectMapper);
 	}
 
 	private static final class StoresNearbyToolCallback implements ToolCallback {
@@ -63,18 +57,13 @@ public final class UserStoreTools {
 		private final UserWhoamiAuthGate gate;
 		private final ApiLoopbackClient loopbackClient;
 		private final ObjectMapper objectMapper;
-		private final long companyId;
 		private final ToolDefinition definition;
 
 		private StoresNearbyToolCallback(
-				UserWhoamiAuthGate gate,
-				ApiLoopbackClient loopbackClient,
-				ObjectMapper objectMapper,
-				long companyId) {
+				UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
 			this.gate = gate;
 			this.loopbackClient = loopbackClient;
 			this.objectMapper = objectMapper;
-			this.companyId = companyId;
 			this.definition = DefaultToolDefinition.builder()
 					.name(STORES_NEARBY_TOOL_NAME)
 					.description(
@@ -122,7 +111,7 @@ public final class UserStoreTools {
 			}
 
 			Map<String, Object> query = new LinkedHashMap<>();
-			query.put("company_id", companyId);
+			query.put("company_id", ToolAuthContext.getCompanyId());
 			query.put("page", 1);
 			query.put("pageSize", limit);
 			if (hasCoords) {

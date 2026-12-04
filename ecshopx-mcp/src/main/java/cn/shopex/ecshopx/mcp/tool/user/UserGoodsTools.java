@@ -40,11 +40,15 @@ public final class UserGoodsTools {
 
 	private static final String ITEM_DETAIL_PAGE = "pages/item/espier-detail?id=";
 
+	/** H5 mall search/list default; API falls back to {@code services} when omitted. */
+	private static final String DEFAULT_ITEM_TYPE = "normal";
+
 	private static final String SCHEMA = """
 			{"type":"object","properties":{\
 			"query":{"type":"string","description":"User need / keyword"},\
 			"budget_max":{"type":"number","description":"Budget upper bound in fen"},\
 			"limit":{"type":"integer","description":"Max recommendations; default 3, max 3"},\
+			"item_type":{"type":"string","description":"Goods item_type; default normal (physical mall)"},\
 			"record_impression":{"type":"boolean","description":"Whether to mark recommendation impression; default true"},\
 			"redirect":{"type":"string","description":"H5 redirect after external login"}},\
 			"required":["query"],"additionalProperties":false}""";
@@ -54,6 +58,7 @@ public final class UserGoodsTools {
 			"keywords":{"type":"string","description":"Search keywords"},\
 			"page":{"type":"integer","description":"Page number; default 1"},\
 			"limit":{"type":"integer","description":"Page size; default 10, max 50"},\
+			"item_type":{"type":"string","description":"Goods item_type; default normal (physical mall)"},\
 			"redirect":{"type":"string","description":"H5 redirect after external login"}},\
 			"required":["keywords"],"additionalProperties":false}""";
 
@@ -67,38 +72,26 @@ public final class UserGoodsTools {
 	}
 
 	public static List<ToolCallback> callbacks(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
 		return List.of(
-				goodsRecommendCallback(gate, loopbackClient, objectMapper, companyId),
-				goodsSearchCallback(gate, loopbackClient, objectMapper, companyId),
-				goodsGetCallback(gate, loopbackClient, objectMapper, companyId));
+				goodsRecommendCallback(gate, loopbackClient, objectMapper),
+				goodsSearchCallback(gate, loopbackClient, objectMapper),
+				goodsGetCallback(gate, loopbackClient, objectMapper));
 	}
 
 	public static ToolCallback goodsRecommendCallback(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
-		return new GoodsRecommendToolCallback(gate, loopbackClient, objectMapper, companyId);
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return new GoodsRecommendToolCallback(gate, loopbackClient, objectMapper);
 	}
 
 	public static ToolCallback goodsSearchCallback(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
-		return new GoodsSearchToolCallback(gate, loopbackClient, objectMapper, companyId);
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return new GoodsSearchToolCallback(gate, loopbackClient, objectMapper);
 	}
 
 	public static ToolCallback goodsGetCallback(
-			UserWhoamiAuthGate gate,
-			ApiLoopbackClient loopbackClient,
-			ObjectMapper objectMapper,
-			long companyId) {
-		return new GoodsGetToolCallback(gate, loopbackClient, objectMapper, companyId);
+			UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
+		return new GoodsGetToolCallback(gate, loopbackClient, objectMapper);
 	}
 
 	private static final class GoodsRecommendToolCallback implements ToolCallback {
@@ -106,18 +99,13 @@ public final class UserGoodsTools {
 		private final UserWhoamiAuthGate gate;
 		private final ApiLoopbackClient loopbackClient;
 		private final ObjectMapper objectMapper;
-		private final long companyId;
 		private final ToolDefinition definition;
 
 		private GoodsRecommendToolCallback(
-				UserWhoamiAuthGate gate,
-				ApiLoopbackClient loopbackClient,
-				ObjectMapper objectMapper,
-				long companyId) {
+				UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
 			this.gate = gate;
 			this.loopbackClient = loopbackClient;
 			this.objectMapper = objectMapper;
-			this.companyId = companyId;
 			this.definition = DefaultToolDefinition.builder()
 					.name(GOODS_RECOMMEND_TOOL_NAME)
 					.description(
@@ -166,8 +154,9 @@ public final class UserGoodsTools {
 			boolean recordImpression = booleanArg(args, "record_impression", true);
 
 			Map<String, Object> listQuery = new LinkedHashMap<>();
-			listQuery.put("company_id", companyId);
+			listQuery.put("company_id", ToolAuthContext.getCompanyId());
 			listQuery.put("keywords", query.trim());
+			listQuery.put("item_type", resolveItemType(args));
 			listQuery.put("page", 1);
 			listQuery.put("pageSize", Math.max(limit * 4, 12));
 			LoopbackResponse listResp = get(ITEMS_LIST_PATH, listQuery);
@@ -469,6 +458,11 @@ public final class UserGoodsTools {
 				return raw.trim();
 			}
 		}
+
+		private static String resolveItemType(Map<String, Object> args) {
+			String itemType = stringArg(args, "item_type");
+			return StringUtils.hasText(itemType) ? itemType : DEFAULT_ITEM_TYPE;
+		}
 	}
 
 	/**
@@ -479,18 +473,13 @@ public final class UserGoodsTools {
 		private final UserWhoamiAuthGate gate;
 		private final ApiLoopbackClient loopbackClient;
 		private final ObjectMapper objectMapper;
-		private final long companyId;
 		private final ToolDefinition definition;
 
 		private GoodsSearchToolCallback(
-				UserWhoamiAuthGate gate,
-				ApiLoopbackClient loopbackClient,
-				ObjectMapper objectMapper,
-				long companyId) {
+				UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
 			this.gate = gate;
 			this.loopbackClient = loopbackClient;
 			this.objectMapper = objectMapper;
-			this.companyId = companyId;
 			this.definition = DefaultToolDefinition.builder()
 					.name(GOODS_SEARCH_TOOL_NAME)
 					.description("Search sellable goods by keywords (login optional for member price).")
@@ -532,8 +521,9 @@ public final class UserGoodsTools {
 			int page = intArg(args, "page", 1, 1, 100);
 			int limit = intArg(args, "limit", 10, 1, 50);
 			Map<String, Object> query = new LinkedHashMap<>();
-			query.put("company_id", companyId);
+			query.put("company_id", ToolAuthContext.getCompanyId());
 			query.put("keywords", keywords.trim());
+			query.put("item_type", resolveItemType(args));
 			query.put("page", page);
 			query.put("pageSize", limit);
 			LoopbackResponse resp = get(ITEMS_LIST_PATH, query);
@@ -747,6 +737,11 @@ public final class UserGoodsTools {
 				return raw.trim();
 			}
 		}
+
+		private static String resolveItemType(Map<String, Object> args) {
+			String itemType = stringArg(args, "item_type");
+			return StringUtils.hasText(itemType) ? itemType : DEFAULT_ITEM_TYPE;
+		}
 	}
 
 	/**
@@ -757,18 +752,13 @@ public final class UserGoodsTools {
 		private final UserWhoamiAuthGate gate;
 		private final ApiLoopbackClient loopbackClient;
 		private final ObjectMapper objectMapper;
-		private final long companyId;
 		private final ToolDefinition definition;
 
 		private GoodsGetToolCallback(
-				UserWhoamiAuthGate gate,
-				ApiLoopbackClient loopbackClient,
-				ObjectMapper objectMapper,
-				long companyId) {
+				UserWhoamiAuthGate gate, ApiLoopbackClient loopbackClient, ObjectMapper objectMapper) {
 			this.gate = gate;
 			this.loopbackClient = loopbackClient;
 			this.objectMapper = objectMapper;
-			this.companyId = companyId;
 			this.definition = DefaultToolDefinition.builder()
 					.name(GOODS_GET_TOOL_NAME)
 					.description("Get goods item detail with live price and store (login optional).")
@@ -809,7 +799,7 @@ public final class UserGoodsTools {
 			}
 			String trimmedId = itemId.trim();
 			Map<String, Object> detailQuery = new LinkedHashMap<>();
-			detailQuery.put("company_id", companyId);
+			detailQuery.put("company_id", ToolAuthContext.getCompanyId());
 			LoopbackResponse detailResp = get(ITEM_DETAIL_PATH + trimmedId, detailQuery);
 			if (detailResp.status() == 401 || detailResp.status() == 403) {
 				if (StringUtils.hasText(ToolAuthContext.getBearer())) {

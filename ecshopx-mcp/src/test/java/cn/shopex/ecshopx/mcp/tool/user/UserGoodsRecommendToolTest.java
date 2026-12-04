@@ -37,11 +37,11 @@ class UserGoodsRecommendToolTest {
 		server.start();
 		McpProperties props = new McpProperties();
 		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
-		props.getUser().setCompanyId(38L);
 		ApiLoopbackClient client = new ApiLoopbackClient(props, RestClient.builder());
 		UserWhoamiAuthGate gate =
 				new UserWhoamiAuthGate(UserAuthMode.EXTERNAL_A, new UserAuthUrlBuilder(props), client, MAPPER);
-		recommend = UserGoodsTools.goodsRecommendCallback(gate, client, MAPPER, 38L);
+		recommend = UserGoodsTools.goodsRecommendCallback(gate, client, MAPPER);
+		ToolAuthContext.setCompanyId(38L);
 	}
 
 	@AfterEach
@@ -105,6 +105,7 @@ class UserGoodsRecommendToolTest {
 		RecordedRequest listReq = server.takeRequest();
 		assertTrue(listReq.getPath().startsWith("/api/v1/h5app/wxapp/goods/items?"));
 		assertTrue(listReq.getPath().contains("keywords="));
+		assertTrue(listReq.getPath().contains("item_type=normal"));
 		assertEquals("Bearer mem.jwt", listReq.getHeader(HttpHeaders.AUTHORIZATION));
 	}
 

@@ -91,7 +91,7 @@ class LoginBridgeServiceTest {
 		assertTrue(result.success());
 		assertEquals("mem.jwt", result.jwt());
 		RecordedRequest req = server.takeRequest();
-		assertEquals("/api/v1/h5app/wxapp/new_login?company_id=38", req.getPath());
+		assertEquals("/api/v1/h5app/wxapp/new_login?company_id=1", req.getPath());
 		JsonNode body = objectMapper.readTree(req.getBody().readUtf8());
 		assertEquals("13800000000", body.path("username").asText());
 		assertEquals("secret", body.path("password").asText());
@@ -149,7 +149,7 @@ class LoginBridgeServiceTest {
 		assertTrue(result.imageData().startsWith("data:image/png"));
 		RecordedRequest req = server.takeRequest();
 		assertEquals("GET", req.getMethod());
-		assertEquals("/api/v1/h5app/wxapp/member/image/code?company_id=38&type=login", req.getPath());
+		assertEquals("/api/v1/h5app/wxapp/member/image/code?company_id=1&type=login", req.getPath());
 	}
 
 	@Test
@@ -165,7 +165,7 @@ class LoginBridgeServiceTest {
 		assertTrue(req.getPath().contains("type=login"));
 		assertTrue(req.getPath().contains("token=tok"));
 		assertTrue(req.getPath().contains("yzm=AB12"));
-		assertTrue(req.getPath().contains("company_id=38"));
+		assertTrue(req.getPath().contains("company_id=1"));
 	}
 
 	@Test
@@ -176,13 +176,13 @@ class LoginBridgeServiceTest {
 		assertTrue(result.success());
 		RecordedRequest req = server.takeRequest();
 		assertEquals("POST", req.getMethod());
-		assertEquals("/api/v1/h5app/wxapp/member/email/code?company_id=38", req.getPath());
+		assertEquals("/api/v1/h5app/wxapp/member/email/code?company_id=1", req.getPath());
 		JsonNode body = objectMapper.readTree(req.getBody().readUtf8());
 		assertEquals("a@example.com", body.path("email").asText());
 		assertEquals("login", body.path("purpose").asText());
+		assertEquals(1, body.path("company_id").asLong());
 		assertEquals("tok", body.path("token").asText());
 		assertEquals("CD34", body.path("yzm").asText());
-		assertEquals(38, body.path("company_id").asLong());
 	}
 
 	@Test
@@ -218,13 +218,13 @@ class LoginBridgeServiceTest {
 	}
 
 	@Test
-	void memberLoginUsesConfiguredCompanyId() throws Exception {
-		McpProperties props = new McpProperties();
-		props.setApiBaseUrl(server.url("/").toString().replaceAll("/$", ""));
-		props.getUser().setCompanyId(99L);
-		loginBridge = new LoginBridgeService(new ApiLoopbackClient(props, RestClient.builder()), objectMapper, props);
+	void memberLoginUsesCompanyIdFromCredentials() throws Exception {
 		server.enqueue(jsonOk("{\"token\":\"mem.jwt\"}"));
-		assertTrue(loginBridge.login(TokenKind.MEMBER, Map.of("mobile", "13800000000", "password", "x")).success());
+		assertTrue(loginBridge
+				.login(
+						TokenKind.MEMBER,
+						Map.of("mobile", "13800000000", "password", "x", "company_id", "99"))
+				.success());
 		assertEquals("/api/v1/h5app/wxapp/new_login?company_id=99", server.takeRequest().getPath());
 	}
 

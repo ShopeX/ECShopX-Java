@@ -22,6 +22,8 @@ class UserMcpTransportAuthTest {
 		ToolAuthContext.clear();
 		UserMcpOAuthChallenge.clear();
 		UserMcpOAuthChallenge.clearSession("sess-1");
+		UserMcpCompanyContext.clearSession("sess-1");
+		UserMcpCompanyContext.clear();
 	}
 
 	@Test
@@ -34,6 +36,7 @@ class UserMcpTransportAuthTest {
 		McpTransportContext ctx = UserMcpTransportAuth.extract(request);
 		assertEquals("Bearer mem.jwt", ctx.get(UserMcpTransportAuth.AUTHORIZATION_KEY));
 		assertEquals("sess-1", ctx.get(UserMcpTransportAuth.SESSION_ID_KEY));
+		assertEquals(1L, ctx.get(UserMcpTransportAuth.COMPANY_ID_KEY));
 		AtomicBoolean slot = assertInstanceOf(AtomicBoolean.class, ctx.get(UserMcpTransportAuth.OAUTH_CHALLENGE_KEY));
 		assertFalse(slot.get());
 
@@ -42,5 +45,21 @@ class UserMcpTransportAuthTest {
 		UserMcpOAuthChallenge.request();
 		assertTrue(slot.get());
 		assertTrue(UserMcpOAuthChallenge.isRequested("sess-1"));
+	}
+
+	@Test
+	void extractReadsCompanyIdFromQueryAndStickyToSession() {
+		MockHttpServletRequest withQuery = new MockHttpServletRequest("POST", "/api/mcp-user");
+		withQuery.setParameter("company_id", "38");
+		withQuery.addHeader("Mcp-Session-Id", "sess-1");
+		McpTransportContext first =
+				UserMcpTransportAuth.extract(ServerRequest.create(withQuery, java.util.List.of()));
+		assertEquals(38L, first.get(UserMcpTransportAuth.COMPANY_ID_KEY));
+
+		MockHttpServletRequest later = new MockHttpServletRequest("POST", "/api/mcp-user");
+		later.addHeader("Mcp-Session-Id", "sess-1");
+		McpTransportContext second =
+				UserMcpTransportAuth.extract(ServerRequest.create(later, java.util.List.of()));
+		assertEquals(38L, second.get(UserMcpTransportAuth.COMPANY_ID_KEY));
 	}
 }
