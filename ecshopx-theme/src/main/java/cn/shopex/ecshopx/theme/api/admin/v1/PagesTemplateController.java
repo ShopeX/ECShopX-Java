@@ -86,6 +86,10 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDeleteActivate
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -333,10 +337,131 @@ public class PagesTemplateController {
 		return ApiResult.ok(pagesTemplateAddService.add(companyId, body));
 	}
 
+	@Operation(
+			summary = "编辑模板",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody(required=false) JsonNode，双分支**：① **元信息分支**（含 template_title/template_pic"
+					+ "/regionauth_id 任一键且值非布尔 false）→ UPDATE 三字段（**未提供键置空串/0，非保留原值**；regionauth_id 非法 → 422）；②"
+					+ " **装修分支**：pages_template_id 宽松解析（非法 → null 匹配 IS NULL 行）；template_name 文本必填（缺省 yykweisho"
+					+ "p）；template_content 非空对象须含 content 数组（结构错误各 422）；挂件 id>0 更新（不匹配 → 422「挂件 id 与模板不匹配」）/否则新"
+					+ "建回写 params.id；**未出现旧挂件删除**；meber_tags 递归校验（422「标签不存在或不可用」）；element_edit_status 须整数。副作用（@"
+					+ "Transactional）：weapp_setting 差量同步（PHP 序列化+默认语言译文）+ UPDATE template_content/element_edit_"
+					+ "status；0 行 → 422「未查询到更新数据」。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}。PUT"
+					+ " 触发 @ShopLog。@Activated(pagestemplate.edit) 失败 → HTTP 200 + data.status_code=500 + data."
+					+ "code（400500/400002/42014）。",
+			operationId = "pagestemplate.edit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePagesTemplateEditBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "edit-body",
+															summary = "装修分支：更新挂件并设编辑状态",
+													value =
+													"{\"pages_template_id\":101,\"template_name\":\"default\",\"template_content\":{\"content"
+													+ "\":[{\"id\":5001,\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐商品\"},\"meber_tags\":["
+													+ "3]}]},\"element_edit_status\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（双分支相同）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 ThemePagesTemplateEditBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateEditSuccessEnvelopeDoc.class,
+													ThemePagesTemplateEditBizFailEnvelopeDoc.class,
+													ThemePagesTemplateEditActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑成功",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-match",
+											summary = "挂件与模板不匹配（嵌入 422）",
+											value = "{\"data\":{\"message\":\"挂件 id 与模板不匹配\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-struct",
+											summary = "content 结构错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"template_content 结构错误：缺少 content 数组\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.edit】\",\"status_code\":500,\"code\":4005"
+													+ "00}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）/ID 超 int 未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.edit")
 	@PutMapping(value = "/edit", name = "编辑模板")
 	public ApiResult<Map<String, Object>> edit(
-			HttpServletRequest request, @FlexibleBody(required = false) JsonNode body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) JsonNode body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
