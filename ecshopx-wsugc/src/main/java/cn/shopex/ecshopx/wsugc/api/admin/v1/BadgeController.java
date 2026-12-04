@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteSuccessEnvelopeD
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDetailActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -305,18 +308,138 @@ public class BadgeController {
 		return m;
 	}
 
+	@Operation(
+			summary = "角标列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 取 JWT 缺省 1；语言=country_code 缺省 zh-CN）。"
+					+ "过滤：badge_name（**语言表命中 → 仅 data_id IN 不走主表 LIKE**；否则 LIKE 转义）、badge_memo LIKE、is_top 整数（非法→0）、**mobi"
+					+ "le 优先于 nickname**（各自解析 user_id IN）。sort=\"field asc|desc\"（白名单 p_order/created/updated/badge_id/us"
+					+ "er_id/is_top/status；非法 → 422「sort 参数格式无效」；非 p_order 追加 p_order asc）；缺省 p_order asc + created desc。"
+					+ "**data 多态：无数据 → data=[]（非 {list,total_count}）**；命中 → {list,total_count}（行键 ksort：基础 11 键 + created_text"
+					+ "/status_text + 4 个 *_lang/userInfo 条件键 + **rank 条件键（badge_name 搜索时：名称全等 -1 否则 badge_id，行按 rank,badge_id 升序）**"
+					+ "）。只读；GET 不触发类级 @ShopLog。@Activated(ugc.badge.list) 失败 → HTTP 200 + data.status_code=500 + "
+					+ "data.code（400500/400002/42014）。",
+			operationId = "ugc.badge.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 30）", example = "30", schema = @Schema(type = "integer", defaultValue = "30")),
+				@Parameter(name = "badge_name", in = ParameterIn.QUERY,
+						description = "名称过滤（语言表命中走 data_id IN；否则 LIKE；触发 rank 排序键）", example = "新品", schema = @Schema(type = "string")),
+				@Parameter(name = "badge_memo", in = ParameterIn.QUERY,
+						description = "备注 LIKE 过滤", example = "上架", schema = @Schema(type = "string")),
+				@Parameter(name = "is_top", in = ParameterIn.QUERY,
+						description = "置顶过滤（整数；非法 → 0）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "nickname", in = ParameterIn.QUERY,
+						description = "昵称过滤（解析 user_id IN；mobile 提供时被忽略）", example = "用户A", schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "手机号过滤（优先于 nickname；解析 user_id IN）", example = "13800138000", schema = @Schema(type = "string")),
+				@Parameter(name = "sort", in = ParameterIn.QUERY,
+						description = "排序（field asc|desc；白名单 p_order/created/updated/badge_id/user_id/is_top/status；非法 → 422）", example = "created desc", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={list,total_count} 或 []（无数据）。参数失败：data.status_code=422（sort 参数格式无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcBadgeListSuccessEnvelopeDoc.class,
+													WsugcBadgeListBizFailEnvelopeDoc.class,
+													WsugcBadgeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（13 键基础形态；条件键本例无）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"list\": [{\"badge_id\": 1, \"badge_me"
+													+ "mo\": \"新品上架角标\", \"badge_name\": \"新品\", \"company_id\": 1, \"created\": 1767225600, \""
+													+ "created_text\": \"2026-01-01 00:00:00\", \"is_top\": 0, \"p_order\": 0, \"source\": 2, "
+													+ "\"status\": 1, \"status_text\": \"审核通过\", \"updated\": 1767225600, \"user_id\": 0}], \"t"
+													+ "otal_count\": 1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无数据（data 直接为 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-sort",
+											summary = "sort 参数格式无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"sort 参数格式无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【ugc.badge.list】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.badge.list")
 	@GetMapping(value = "/list", name = "角标列表")
 	public ResponseEntity<ApiResult<Object>> getBadgeList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "30") int pageSize,
-			@RequestParam(value = "badge_name", required = false) String badgeName,
-			@RequestParam(value = "badge_memo", required = false) String badgeMemo,
-			@RequestParam(value = "is_top", required = false) String isTop,
-			@RequestParam(value = "nickname", required = false) String nickname,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "sort", required = false) String sort) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "30") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "badge_name", required = false) String badgeName,
+			@Parameter(hidden = true) @RequestParam(value = "badge_memo", required = false) String badgeMemo,
+			@Parameter(hidden = true) @RequestParam(value = "is_top", required = false) String isTop,
+			@Parameter(hidden = true) @RequestParam(value = "nickname", required = false) String nickname,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "sort", required = false) String sort) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
