@@ -35,8 +35,11 @@ public class OrderPresaleCheckoutPreviewEnrichmentService {
 			return;
 		}
 		long companyId = longVal(state.getParams().get("company_id"));
-		Long goodsId = firstGoodsId(od);
-		if (goodsId == null) {
+		if (companyId <= 0L) {
+			companyId = longVal(od.get("company_id"));
+		}
+		Long goodsId = presaleCartPort.firstPresaleGoodsId(state);
+		if (goodsId == null || goodsId <= 0L) {
 			return;
 		}
 		Optional<PresaleCheckoutPayableRule> ruleOpt = payableRulePort.findRule(companyId, goodsId);
@@ -87,25 +90,6 @@ public class OrderPresaleCheckoutPreviewEnrichmentService {
 			int balance = PresaleNodeMath.clampBalance(fullAmount, points[1], depositBalanceUse);
 			od.put("presale_payable_fee", Math.max(0, fullAmount - points[1] - balance));
 		}
-	}
-
-	private static Long firstGoodsId(Map<String, Object> od) {
-		Object items = od.get("items");
-		if (!(items instanceof List<?> list)) {
-			return null;
-		}
-		for (Object el : list) {
-			if (!(el instanceof Map<?, ?> raw)) {
-				continue;
-			}
-			@SuppressWarnings("unchecked")
-			Map<String, Object> line = (Map<String, Object>) raw;
-			long gid = longVal(line.get("goods_id"));
-			if (gid > 0) {
-				return gid;
-			}
-		}
-		return null;
 	}
 
 	private static String str(Object v) {

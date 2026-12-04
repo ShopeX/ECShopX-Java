@@ -17,6 +17,13 @@ public interface OrderCreatePresaleCartPort {
 	/** 购物车是否为预售单（含进行中预售商品的购物车）。 */
 	boolean isPresaleCart(NormalOrderCreateParams p);
 
+	/**
+	 * 首个「进行中」预售商品的 {@code goods_id}；混购/非预售返回 null。
+	 *
+	 * <p>与 {@link #isPresaleCart} 同口径，供结算 enrich 与储值校验共用。
+	 */
+	Long firstPresaleGoodsId(NormalOrderCreateParams p);
+
 	/** 事务前快速校验（窗口/会员/限购/单商品），失败抛 ResourceException。 */
 	void checkPresaleCart(NormalOrderCreateParams p);
 

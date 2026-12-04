@@ -58,6 +58,8 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 
 	@Mock
 	private cn.shopex.ecshopx.goods.service.items.ItemSpecImageLookupService itemSpecImageLookupService;
+	@Mock
+	private cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 
 	private OrderCreateFormatDataPortImpl port;
 
@@ -72,7 +74,8 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 						orderCheckoutFullGiftService,
 						orderCheckoutPlusBuyService,
 						itemSpecImageLookupService,
-						messageSource);
+						messageSource,
+						itemsCategoryDistributorIdResolver);
 		doNothing().when(normalOrderCheckoutCouponFacade).applyOptimalCouponAndSilentDeduction(any());
 		doNothing().when(orderDirectedCrowdDiscountPort).applySetUserTotalDiscountIfNeeded(any());
 	}
@@ -143,6 +146,15 @@ class OrderCreateFormatDataPortImplDepositBalanceTest {
 
 		assertThatCode(() -> port.assertDepositBalance(p)).doesNotThrowAnyException();
 		verifyNoInteractions(userDepositBalanceReadService);
+	}
+
+	@Test
+	void resolveDepositNeedPayFen_usesPresalePayableFeeWithoutIsPresaleFlag() {
+		Map<String, Object> od = new LinkedHashMap<>();
+		od.put("total_fee", 1000);
+		od.put("presale_payable_fee", 50);
+
+		assertThat(OrderCreateFormatDataPortImpl.resolveDepositNeedPayFen(od)).isEqualTo(50L);
 	}
 
 	@Test

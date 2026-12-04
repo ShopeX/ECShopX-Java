@@ -5,7 +5,9 @@ import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
 import cn.shopex.ecshopx.common.order.normal.OrderCreatePresaleCartPort;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
+import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
+import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,15 +27,25 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 
 	private final OrderCreatePresalePortImpl presalePort;
 
+	private final ItemsRepository itemsRepository;
+
 	public OrderCreatePresaleCartPortImpl(
-			GoodsPresaleConfigRepository presaleConfigRepository, OrderCreatePresalePortImpl presalePort) {
+			GoodsPresaleConfigRepository presaleConfigRepository,
+			OrderCreatePresalePortImpl presalePort,
+			ItemsRepository itemsRepository) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.presalePort = presalePort;
+		this.itemsRepository = itemsRepository;
 	}
 
 	@Override
 	public boolean isPresaleCart(NormalOrderCreateParams p) {
 		return firstPresaleGoods(p) != null;
+	}
+
+	@Override
+	public Long firstPresaleGoodsId(NormalOrderCreateParams p) {
+		return firstPresaleGoods(p);
 	}
 
 	@Override
@@ -77,31 +89,47 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 	}
 
 	private Long firstPresaleGoods(NormalOrderCreateParams p) {
+		long companyId = companyIdOf(p);
+		if (companyId <= 0L) {
+			return null;
+		}
 		Long presaleGoodsId = null;
 		boolean hasPresale = false;
-		boolean hasNormal = false;
 		for (Map<?, ?> line : cartLineMaps(p)) {
-			long goodsId = longVal(line.get("goods_id"));
+			long goodsId = resolveGoodsIdForPresale(companyId, line);
 			if (goodsId <= 0) {
 				continue;
 			}
-			if (isActivePresale(companyIdOf(p), goodsId)) {
+			if (isActivePresale(companyId, goodsId)) {
 				hasPresale = true;
 				presaleGoodsId = goodsId;
-			} else {
-				hasNormal = true;
 			}
 		}
 		return hasPresale ? presaleGoodsId : null;
 	}
 
 	private void assertSinglePresaleGoods(NormalOrderCreateParams p) {
+		long companyId = companyIdOf(p);
 		for (Map<?, ?> line : cartLineMaps(p)) {
-			long goodsId = longVal(line.get("goods_id"));
-			if (goodsId > 0 && !isActivePresale(companyIdOf(p), goodsId)) {
+			long goodsId = resolveGoodsIdForPresale(companyId, line);
+			if (goodsId > 0 && !isActivePresale(companyId, goodsId)) {
 				throw new ResourceException("预售商品请单独下单");
 			}
 		}
+	}
+
+	/**
+	 * 优先用行上 {@code goods_id}；缺失或与 item 不一致时回表 items，避免 format 仅以 item_id 占位导致预售未识别。
+	 */
+	long resolveGoodsIdForPresale(long companyId, Map<?, ?> line) {
+		long itemId = longVal(line.get("item_id"));
+		if (itemId > 0L) {
+			Items row = itemsRepository.getByItemIdAndCompany(itemId, companyId);
+			if (row != null && row.getGoodsId() != null && row.getGoodsId() > 0L) {
+				return row.getGoodsId();
+			}
+		}
+		return longVal(line.get("goods_id"));
 	}
 
 	private boolean isActivePresale(long companyId, long goodsId) {
@@ -132,13 +160,26 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 	}
 
 	private long companyIdOf(NormalOrderCreateParams p) {
-		Object v = p.getOrderData() == null ? null : p.getOrderData().get("company_id");
-		return v instanceof Number n ? n.longValue() : 0L;
+		long fromOd =
+				longVal(p.getOrderData() == null ? null : p.getOrderData().get("company_id"));
+		if (fromOd > 0L) {
+			return fromOd;
+		}
+		if (p.getParams() != null) {
+			return longVal(p.getParams().get("company_id"));
+		}
+		return 0L;
 	}
 
 	private long userIdOf(NormalOrderCreateParams p) {
-		Object v = p.getOrderData() == null ? null : p.getOrderData().get("user_id");
-		return v instanceof Number n ? n.longValue() : 0L;
+		long fromOd = longVal(p.getOrderData() == null ? null : p.getOrderData().get("user_id"));
+		if (fromOd > 0L) {
+			return fromOd;
+		}
+		if (p.getParams() != null) {
+			return longVal(p.getParams().get("user_id"));
+		}
+		return 0L;
 	}
 
 	private String idempotentKeyOf(NormalOrderCreateParams p) {
@@ -147,10 +188,30 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 	}
 
 	private static long longVal(Object v) {
-		return v instanceof Number n ? n.longValue() : 0L;
+		if (v == null) {
+			return 0L;
+		}
+		if (v instanceof Number n) {
+			return n.longValue();
+		}
+		try {
+			return Long.parseLong(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
 	}
 
 	private static int intVal(Object v) {
-		return v instanceof Number n ? n.intValue() : 0;
+		if (v instanceof Number n) {
+			return n.intValue();
+		}
+		if (v == null) {
+			return 0;
+		}
+		try {
+			return Integer.parseInt(v.toString().trim());
+		} catch (NumberFormatException e) {
+			return 0;
+		}
 	}
 }

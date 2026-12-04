@@ -45,6 +45,7 @@ class OrderPresaleCheckoutPreviewEnrichmentServiceTest {
 		od.put("member_discount", 0);
 
 		when(presaleCartPort.isPresaleCart(state)).thenReturn(true);
+		when(presaleCartPort.firstPresaleGoodsId(state)).thenReturn(GOODS_ID);
 		when(payableRulePort.findRule(COMPANY_ID, GOODS_ID))
 				.thenReturn(Optional.of(new PresaleCheckoutPayableRule("deposit", "ratio", 30, null)));
 
@@ -69,6 +70,7 @@ class OrderPresaleCheckoutPreviewEnrichmentServiceTest {
 		od.put("member_discount", 0);
 
 		when(presaleCartPort.isPresaleCart(state)).thenReturn(true);
+		when(presaleCartPort.firstPresaleGoodsId(state)).thenReturn(GOODS_ID);
 		when(payableRulePort.findRule(COMPANY_ID, GOODS_ID))
 				.thenReturn(Optional.of(new PresaleCheckoutPayableRule("deposit", "ratio", 20, null)));
 
@@ -92,6 +94,7 @@ class OrderPresaleCheckoutPreviewEnrichmentServiceTest {
 		od.put("member_discount", 0);
 
 		when(presaleCartPort.isPresaleCart(state)).thenReturn(true);
+		when(presaleCartPort.firstPresaleGoodsId(state)).thenReturn(GOODS_ID);
 		when(payableRulePort.findRule(COMPANY_ID, GOODS_ID))
 				.thenReturn(Optional.of(new PresaleCheckoutPayableRule("deposit", "amount", null, 10)));
 
