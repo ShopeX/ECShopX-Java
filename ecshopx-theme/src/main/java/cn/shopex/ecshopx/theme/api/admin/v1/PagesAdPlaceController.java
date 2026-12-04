@@ -116,7 +116,7 @@ public class PagesAdPlaceController {
 			description =
 					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
 					+ "authorized=true → 真实 401 包装 code=401001**；company_id 无效 → 422）。**同方法服务 /adplace/popup/li"
-					+ "st 与 /adplace/carousel/list**。**page/pageSize 必填**（英文文案校验：缺失/非整数/<1 → 422；pageSize>100 →"
+					+ "st 与 /adplace/carousel/list（springdoc 生成两个 operation，契约一致）**。**page/pageSize 必填**（英文文案校验：缺失/非整数/<1 → 422；pageSize>100 →"
 					+ " 422）。ad_type 仅 popup/carousel、audit_status 仅 submitting/processing/approved/rejected（非法"
 					+ " → 英文 422）。**operator_type=distributor 时 source_id 过滤=distributor_id 参数（非整数 → 422「店铺 id "
 					+ "无效」；缺省 0）**；其他操作员 source_id=0。regionauth_id/id 整数且非 0 才过滤（非法忽略）；name LIKE 模糊；pages **精确匹"
