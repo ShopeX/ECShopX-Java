@@ -21,6 +21,24 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfDeleteBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfDeleteUnboundFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatKfDeleteActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -58,6 +76,7 @@ import org.springframework.web.multipart.MultipartFile;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-微信客服", description = "微信公众号客服帐号管理（wechat kfs）")
 @RestController("wechatAdminV1Kf")
 @RequestMapping("/api/v1/wechat")
 public class KfController {
@@ -180,14 +199,143 @@ public class KfController {
 		return ApiResult.ok(Map.of("list", list));
 	}
 
+	@Operation(
+			summary = "删除客服",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **Unaut"
+					+ "horizedException「未登录」→ unauthorized=true 包装 → 真实 401 固定文案 code=401001**）。appid 链：JWT aut"
+					+ "horizer_appid trim 非空白 → 用之；否则 company_id → DB 本公司 bind+服务号 appid（均无 → 空串）。绑定校验（requireW"
+					+ "echatAuthWithAliasForKf）：appid 空白 → **嵌入 400**「当前账号未绑定公众号或小程序，请先授权绑定」；wechat_auth 无行 → *"
+					+ "*嵌入 400 + code 400001**「当前公众号或小程序未绑定或已解绑，请重新授权」。**@FlexibleBody(required=false) Map**：qu"
+					+ "ery/表单与 body 恒合并（body 覆盖）；仅读取 account（PHP 真值必填：null/false/0/空串/「0」/空集合 → 422「更改的账号必填」原文如"
+					+ "此；trim 后作 kf_account）。副作用：取 authorizer access token 后调微信 kfaccount/del（**errcode!=0 仅记日志"
+					+ "仍成功**；WxErrorException → 422「调用微信客服接口失败: {微信errmsg}」；其他异常 → 422「微信删除客服账号失败」；无本地 DB/Redis"
+					+ " 写入）。成功为标准 ApiResult {code:200,msg:success,data:{status:true}}（恒 1 键）。DELETE 触发类级 @ShopL"
+					+ "og；produces=application/json。@Activated(wechat.delete.kfs) 失败 → HTTP 200 + data.status_c"
+					+ "ode=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.delete.kfs",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "query/表单参数与 body 恒合并（body 覆盖）；仅读取 account",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatKfDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "delete-body",
+															summary = "按完整客服账号删除",
+															value = "{\"account\":\"test1@gh_demo12345678\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}（微信 errcode!=0 也成功）。参数/业"
+						+ "务失败：data.status_code=422（更改的账号必填 / 微信调用失败文案）；绑定校验失败：data.status_code=400（未绑定文案，解绑分支另含 co"
+						+ "de=400001）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatKfDeleteSuccessEnvelopeDoc.class,
+													WechatKfDeleteBizFailEnvelopeDoc.class,
+													WechatKfDeleteUnboundFailEnvelopeDoc.class,
+													WechatKfDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-account",
+											summary = "account 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"更改的账号必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "已解绑（嵌入 400 + code 400001）",
+											value =
+"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.delete.kfs】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "resolveAuthorizerAppid JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatAuthFailDingoEnvelopeDoc.class,
+													WechatAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；token 获取异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.delete.kfs")
 	@DeleteMapping(
 			value = "/kfs",
 			name = "删除客服",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteWechatKf(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		merged.putAll(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
