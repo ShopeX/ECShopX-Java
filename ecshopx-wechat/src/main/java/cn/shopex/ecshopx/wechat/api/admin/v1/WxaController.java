@@ -76,6 +76,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaTemplateListActivatedF
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaOnlycodeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaPageParamsGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailWeappDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -1520,19 +1523,144 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "获取页面配置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。template_name：pc/h5/app 直通，否则须模板行存"
+					+ "在（无 → 422「小程序模板不存在」）。page_name 空白 → index；distributor_id 真值 → version=shop_{distributor_"
+					+ "id}，否则 version trim 缺省 v1.0.0；country_code 空白 → zh-CN（语言译文优先覆盖 params）。**name 假值（null/空白"
+					+ "/「0」）→ 聚合模式 data={list,config}**（config=params 同时含 name+base 键的行浅拷贝）；name 真值 → data=行数组（"
+					+ "name trim 过滤）。行恒 6 键（page_name 空白→index）；params 解码 Map（非 Map → 422「装修配置格式无效」）+ user_id/d"
+					+ "istributor_id 恒 0 + e_activity_id 缺失补 0 + 首行 is_open 缺失补 true；goodsScroll/goodsGrid（data"
+					+ " 非空 List）/goodsGridTab（list 容器）触发商品价格回填。**空结果 → 合成单行 {params:{is_open:true}}**。只读，无写副作用。"
+					+ "成功为标准 ApiResult {code:200,msg:success,data}。类级 @ShopLog；produces=application/json。@Activ"
+					+ "ated(wechat.wxa.pageparams.setting.get) 失败 → HTTP 200 + data.status_code=500 + data.code"
+					+ "（400500/400002/42014）。",
+			operationId = "wechat.wxa.pageparams.setting.get",
+			parameters = {
+				@Parameter(name = "template_name", in = ParameterIn.QUERY,
+						description = "模板 key（pc/h5/app 直通；否则须模板存在）",
+						example = "yykweishop", schema = @Schema(type = "string")),
+				@Parameter(name = "name", in = ParameterIn.QUERY,
+						description = "组件名过滤（**假值 null/空白/「0」→ 聚合模式 {list,config}**；真值 trim 过滤 → 行数组）",
+						example = "goodsScroll", schema = @Schema(type = "string")),
+				@Parameter(name = "page_name", in = ParameterIn.QUERY,
+						description = "页面名（空白 → index）",
+						example = "index", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（真值 → version=shop_{id}）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(name = "version", in = ParameterIn.QUERY,
+						description = "版本（distributor_id 假值时生效；缺省 v1.0.0）",
+						example = "v1.0.0", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（空白 → zh-CN；译文命中覆盖 params）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=行数组（name 真值）或 {list,config}（name 假值）；"
+						+ "空结果合成 {params:{is_open:true}} 单行。参数/业务失败：data.status_code=422（模板不存在 / 装修配置格式无效 / 登录上下文无效"
+						+ "）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaPageParamsGetSuccessEnvelopeDoc.class,
+													WechatWxaPageParamsGetBizFailEnvelopeDoc.class,
+													WechatWxaPageParamsGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-array",
+											summary = "name 真值 → 行数组（6 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":501,\"template_name\":\"yykweishop\""
+													+ ",\"company_id\":1,\"name\":\"goodsScroll\",\"page_name\":\"index\",\"params\":{\"user_id"
+													+ "\":0,\"distributor_id\":0,\"e_activity_id\":0,\"is_open\":true}}]}"),
+									@ExampleObject(
+											name = "success-aggregate",
+											summary = "name 假值 → {list,config}",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":501,\"template_name\":\"yy"
+													+ "kweishop\",\"company_id\":1,\"name\":\"goodsScroll\",\"page_name\":\"index\",\"params\":"
+													+ "{\"user_id\":0,\"distributor_id\":0,\"e_activity_id\":0,\"is_open\":true}}],\"config\":["
+													+ "]}}"),
+									@ExampleObject(
+											name = "success-synthetic",
+											summary = "空结果（合成 1 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"params\":{\"is_open\":true}}],"
+													+ "\"config\":[]}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "模板不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.pageparams.setting.get】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/语言分表异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.pageparams.setting.get")
 	@GetMapping(
 			value = "/wxa/pageparams/setting",
 			name = "获取页面配置",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getParamByTempName(
-			HttpServletRequest request,
-			@RequestParam(value = "template_name", required = false) String templateName,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "page_name", required = false) String pageName,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "version", required = false) String version,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "template_name", required = false) String templateName,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "page_name", required = false) String pageName,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "version", required = false) String version,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		long companyId = requireCompanyIdFromOperatorJwt(request);
 		String localeTagForI18n =
 				(countryCode == null || countryCode.isBlank()) ? "zh-CN" : countryCode.trim();
