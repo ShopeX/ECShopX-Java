@@ -71,6 +71,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordExportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.admin.v1.doc.SelfserviceRegistrationRecordInfoActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -199,12 +202,149 @@ public class RegistrationRecordController {
 		return StringUtils.hasText(t) ? t : null;
 	}
 
+	@Operation(
+			summary = "获取表单模板详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "只读，无写库/异步/第三方副作用。**mapping.name「获取表单模板详情」为历史命名，实际返回报名记录详情**。record_id 严格 Long.parseLong（"
+					+ "trim；空/\"0\"/非法/≤0 → **200 成功 data=[]，此分支不校验 company_id**）；记录不存在/跨租户 → **200 成功 data={co"
+					+ "ntent:null}**。详情恒 34 键：mobile/form_mobile **解密明文**、true_name 不脱敏；record_no 字符串至少 4 位左补零；"
+					+ "reason/remark 多语言覆盖（请求语言→zhCN 兜底，**查询不带公司过滤**）；活动信息（activity_name/start_time/end_time/jo"
+					+ "in_limit/两通知开关/start_date/end_date/activity_info）活动缺失时给零值/空串/null/{}；日期格式化**固定 Asia/Shan"
+					+ "ghai**。content 为报名表卡片数组（formdata 元素 id/field_title/field_name/answer，其余键运行时透传；空/非法 → []）"
+					+ "；**x-datapass-block 真值**（attribute/query/header 三通道；非空且非 0/false）时对 formdata.answer 字符串化"
+					+ "并按 field_name 脱敏（username/mobile/birthday/bankcard/idcard/address）。status_name：待审核/已通过/已"
+					+ "拒绝/已核销/已取消（Locale）。@DataPass 审计。@Activated(selfhelp.registrationRecord.info) 失败 → HTTP 2"
+					+ "00 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "selfhelp.registrationRecord.info",
+			parameters = {
+				@Parameter(name = "record_id", in = ParameterIn.QUERY,
+						description = "报名记录ID（严格整数解析；缺失/\"0\"/非法/≤0 → 200 data=[]（不校验 company_id）；不存在/跨租户 → 200 data={content:null}）",
+						example = "501", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.QUERY,
+						description = "数据通行证屏蔽标记（真值=非空且非 0/false；亦可经同名 header 或拦截器 attribute 提供；真值时 content.formdata.answer 脱敏）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "x-datapass-block", in = ParameterIn.HEADER,
+						description = "同上（query/attribute 之外的另一通道）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=详情对象（恒 34 键）"
+								+ "或 []（record_id 无效）或 {content:null}（不存在/跨租户）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SelfserviceRegistrationRecordInfoSuccessEnvelopeDoc.class,
+													SelfserviceRegistrationRecordInfoBizFailEnvelopeDoc.class,
+													SelfserviceRegistrationRecordInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（34 键，含 activity_info 13 键与 content 卡片）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_id\":501,\"activity_id\":101,\"user"
+													+ "_id\":2001,\"mobile\":\"13800138000\",\"status\":\"passed\",\"reason\":null,\"remark\":n"
+													+ "ull,\"created\":1764892800,\"updated\":1764892800,\"company_id\":1,\"verify_time\":0,\"v"
+													+ "erify_operator\":\"\",\"true_name\":\"张三\",\"form_mobile\":\"13800138000\",\"group_no\":"
+													+ "\"G001\",\"wxapp_appid\":\"wx1234567890abcdef\",\"open_id\":\"oX-abc123\",\"distributor_"
+													+ "id\":0,\"record_no\":\"0501\",\"form_id\":1,\"get_points\":100,\"verify_code\":888666,\""
+													+ "is_white_list\":0,\"activity_name\":\"新品试吃报名\",\"start_time\":1765000000,\"end_time\":17"
+													+ "65600000,\"join_limit\":50,\"is_sms_notice\":true,\"is_wxapp_notice\":false,\"start_date"
+													+ "\":\"2025-12-06 12:26:40\",\"end_date\":\"2025-12-13 10:13:20\",\"activity_info\":{\"is_"
+													+ "offline_verify\":1,\"is_allow_duplicate\":0,\"address\":\"科苑路 15 号\",\"place\":\"科技园活动中心"
+													+ "\",\"intro\":\"新品试吃线下活动\",\"pics\":\"[\\\"https://cdn.example.com/reg/1.jpg\\\"]\",\"are"
+													+ "a\":\"110000,110100\",\"activity_name\":\"新品试吃报名\",\"join_tips\":\"每人限报一次\",\"submit_for"
+													+ "m_tips\":\"提交后请等待审核\",\"content\":\"<p>活动详情</p>\",\"status_name\":\"进行中\",\"area_name\":"
+													+ "\"北京市市辖区\"},\"status_name\":\"已通过\",\"content\":[{\"formdata\":[{\"id\":1,\"field_title"
+													+ "\":\"姓名\",\"field_name\":\"username\",\"answer\":\"张三\"},{\"id\":2,\"field_title\":\"手机号"
+													+ "\",\"field_name\":\"mobile\",\"answer\":\"13800138000\"}]}]}}"),
+									@ExampleObject(
+											name = "success-missing",
+											summary = "记录不存在/跨租户（data={content:null}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"content\":null}}"),
+									@ExampleObject(
+											name = "success-noid",
+											summary = "record_id 缺失/非法（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【selfhelp.registrationRecord.info】\",\"status_code\":500"
+													+ ",\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（多语言覆盖读失败仅 debug 日志，不影响响应）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@Activated(routeAlias = "selfhelp.registrationRecord.info")
 	@GetMapping(value = "/selfhelp/registrationRecord/get", name = "获取表单模板详情")
 	public ResponseEntity<ApiResult<Object>> getDataInfo(
-			HttpServletRequest httpRequest,
-			@RequestParam(name = "record_id", required = false) String recordIdParam) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(name = "record_id", required = false) String recordIdParam) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> jwt =
 				(Map<String, Object>) httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
