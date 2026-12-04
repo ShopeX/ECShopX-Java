@@ -51,6 +51,10 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelSucce
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -322,11 +326,137 @@ public class SalespersonTaskController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "修改导购任务",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "path：taskId（非数字 → 422「无效的任务ID」，先于 JWT 校验）。JSON body（query 同名键合并，body 覆盖）："
+							+ "start_time/end_time（**Unix 秒整数**，无毫秒/日期支持）、task_name、task_quota(≥1)、task_type(1..4) 必填；"
+							+ "start>end → 422；同类型时段重叠 guard（排除自身）→ 422「此时间段存在该类型任务」；"
+							+ "**任务进行中（start<now<end）→ 422「任务开始之后不允许编辑」**；use_all_distributor 宽松 bool（true 清空关联）；"
+							+ "distributor_id 宽松数组；pics null → []。**selectById 不带 company 条件（跨公司可改，实现怪癖）**。"
+							+ "**成功为 HTTP 200 {\"data\":{\"status\":true}}（直接 Map，无 code/msg 信封键）**。"
+							+ "副作用（@Transactional）：UPDATE（**disabled 重置 ACTIVE**、updated=now）+ 关联全删重建。PUT 触发 @ShopLog。"
+							+ "@Activated(salesperson.task.update) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "salesperson.task.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonTaskUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改时段与指标（未开始任务）",
+													value =
+													"{\"start_time\":1765332000,\"end_time\":1765418400,\"task_name\":\"双12推广任务\",\"task_quot"
+															+ "a\":10,\"task_type\":1,\"use_all_distributor\":false,\"distributor_id\":[5,6],\"pics\":["
+															+ "],\"task_content\":\"推广商品\"}"))))
+	@Parameter(
+			name = "taskId",
+			in = ParameterIn.PATH,
+			required = true,
+			description = "任务 ID（非数字 → 422「无效的任务ID」；查无 → 422「未查询到更新数据」）",
+			schema = @Schema(type = "string"),
+			example = "6")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{\"status\":true}}（**无 code/msg 信封键**）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SalespersonTaskUpdateBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonTaskUpdateSuccessEnvelopeDoc.class,
+													SalespersonTaskUpdateBizFailEnvelopeDoc.class,
+													SalespersonTaskUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-in-progress",
+											summary = "任务进行中（嵌入 422）",
+											value = "{\"data\":{\"message\":\"任务开始之后不允许编辑\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-overlap",
+											summary = "同类型时段重叠（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此时间段存在该类型任务\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【salesperson.task.update】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "salesperson.task.update")
 	@PutMapping(value = "/{taskId}", name = "修改导购任务")
-	public ResponseEntity<Map<String, Object>> update(HttpServletRequest request,
-			@PathVariable("taskId") String taskId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> update(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("taskId") String taskId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long parsedTaskId;
 		try {
 			parsedTaskId = Long.parseLong(taskId.trim());
