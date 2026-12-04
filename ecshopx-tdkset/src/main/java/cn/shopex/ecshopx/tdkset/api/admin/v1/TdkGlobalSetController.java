@@ -42,6 +42,23 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdksetForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGivenInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGlobalInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.tdkset.api.admin.v1.doc.TdkGlobalInfoActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -50,6 +67,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-TDK全局", description = "TDK 全局配置获取/保存（tdkset）")
 @RestController("tdkGlobalSetAdminV1")
 @RequestMapping("/api/v1")
 public class TdkGlobalSetController {
@@ -73,11 +91,125 @@ public class TdkGlobalSetController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "获取TDK全局配置信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **unaut"
+					+ "horized=true → 真实 401 包装 code=401001**）。company_id 缺失/≤0 / 公司不存在或禁用 / 菜单权限不足 → **HTTP 20"
+					+ "0 嵌入 403**（同 given 端点）。数据源 Redis 键 TdkGlobal_{company_id}，按 country_code（缺省 zh-CN，不 clam"
+					+ "p）取语言切片。**data 三形态**：命中切片（恒 4 键 title/mate_description/mate_keywords/update_time）；**键缺失/"
+					+ "空/\"null\"/非法 JSON → 默认三键空串对象**；**键存在但语言切片缺失/空 → []（空数组）**。成功为标准 ApiResult {code:200,msg"
+					+ ":success,data}。只读，无写副作用。@Activated(pcdecoration.tdkglobalset.info) 失败 → HTTP 200 + data."
+					+ "status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pcdecoration.tdkglobalset.info",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（Redis 外层键；缺省/空白 → zh-CN；不做支持语言 clamp）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=切片（4 键）/ 默认三键空串对象 / []（语言切片缺失）。"
+								+ "激活/权限失败：data.status_code=403；多语言配置缺失：data.status_code=422；"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													TdkGlobalInfoSuccessEnvelopeDoc.class,
+													TdksetForbiddenDingoEnvelopeDoc.class,
+													TdkGivenInfoBizFailEnvelopeDoc.class,
+													TdkGlobalInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已保存切片（4 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"title\":\"商城首页\",\"mate_description\":\"品质"
+													+ "商城\",\"mate_keywords\":\"商城,品质\",\"update_time\":1764892800}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "Redis 键缺失（默认三键空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"title\":\"\",\"mate_description\":\"\",\"m"
+											+ "ate_keywords\":\"\"}}"),
+									@ExampleObject(
+											name = "success-langmiss",
+											summary = "语言切片缺失（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限不足（嵌入 403）",
+											value = "{\"data\":{\"message\":\"您没有此操作的权限\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pcdecoration.tdkglobalset.info】\",\"status_code\":500,"
+													+ "\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略）。"
+								+ "**服务内激活/权限失败走 200 嵌入 403，非本形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pcdecoration.tdkglobalset.info")
 	@GetMapping(value = "/pcdecoration/tdkglobalset", name = "获取TDK全局配置信息")
 	public ResponseEntity<?> getInfo(
-			HttpServletRequest request,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
