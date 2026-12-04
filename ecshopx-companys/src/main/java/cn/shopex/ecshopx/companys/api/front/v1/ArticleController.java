@@ -54,6 +54,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleDetailSuccessE
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseCheckParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticlePraiseParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
@@ -561,12 +563,93 @@ public class ArticleController {
 	}
 
 	@FrontAuth
+	@Operation(
+			summary = "文章点赞校验",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（JWT 必需，沿用分组默认 FrontToken；拦截器 401 Dingo 401001 / 403 disabled 40"
+					+ "3001）。company_id/user_id 双源（JWT 优先 → query；均无效/≤0 → 嵌入 400 参数错误）。path article_id 空白/0 → "
+					+ "400；**非数字不拦截**（trim 原串作 Redis hash key）。只读 HGET articlePraiseUser:{companyId}:{article_i"
+					+ "d} field=user_id；**不校验文章存在**（无 422）。成功 data 恒 1 键 {status}。",
+			operationId = "h5app.wxapp.article.praise.check",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 id（空白/0 → 400；非数字按原串查询）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "公司 id（JWT 优先；均无效 → 400）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "user_id", in = ParameterIn.QUERY,
+						description = "用户 id（JWT 优先；均无效 → 400）", example = "1001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status}。失败：data.status_code=400（参数错误）。无 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticlePraiseCheckSuccessEnvelopeDoc.class,
+													CompanysArticlePraiseCheckParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "未赞（status=false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "success-praised",
+											summary = "已赞（status=true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path/id 双源非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器）：JWT 缺失/无效 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/praise/check/{article_id}", name = "文章点赞校验")
 	public ResponseEntity<ApiResult<Map<String, Object>>> articlePraiseCheck(
-			HttpServletRequest request,
-			@PathVariable("article_id") String articleIdRaw,
-			@RequestParam(value = "company_id", required = false) String companyIdParam,
-			@RequestParam(value = "user_id", required = false) String userIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "user_id", required = false) String userIdParam) {
 		if (articleIdRaw == null) {
 			throw new BadRequestException("参数错误");
 		}
