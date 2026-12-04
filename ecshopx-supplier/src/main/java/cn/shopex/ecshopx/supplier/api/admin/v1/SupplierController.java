@@ -65,6 +65,10 @@ import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoActivatedFailEnve
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierRegisterBodyDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierRegisterSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierRegisterBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierRegisterActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -97,10 +101,137 @@ public class SupplierController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "供应商入驻",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id/operator_id 缺失/空白/非数字/≤0 → 各自 422）。"
+					+ "**类型化 @FlexibleBody DTO（8 键全必填，未知键忽略；body null → 422「请求体不能为空」）**；**校验为服务内手动 Validator → "
+					+ "违规 HTTP 200 嵌入 422**（多违规按固定字段顺序取第一条文案：供应商名称必填/联系人必填/请输入手机号（11 位纯数字）/营业执照有误(图片地址过长)（≤512）"
+					+ "/请上传企微二维码（≤512）/请输入客服电话（≤50）/请输入银行名称（≤100）/请输入银行账号（≤100））。**upsert**：同公司同名记录属本人 operator"
+					+ " → 覆盖更新；否则同名属他人 → 422「供应商名称不能重复」；本 operator 已有记录（不同名）→ 覆盖更新；均无 → 新建。**新建与覆盖均重置 is_check="
+					+ "0（待审核）**。成功为标准 ApiResult {code:200,msg:success,data}（行恒 15 键，Carbon 时间对象）。副作用：INSERT sup"
+					+ "plier + 多语言写表（supplier_name/contact/business_license/bank_name，请求语言分表）或 UPDATE（modify_ti"
+					+ "me=now）；**方法无 @Transactional**。POST 触发 @ShopLog。@Activated(supplier.register) 失败 → HTTP "
+					+ "200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "supplier.register",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SupplierRegisterBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "register-body",
+															summary = "首次入驻（8 键全必填）",
+													value =
+													"{\"supplier_name\":\"示例供应商\",\"contact\":\"李四\",\"mobile\":\"13700137000\",\"business_li"
+													+ "cense\":\"https://cdn.example.com/lic/5.jpg\",\"wechat_qrcode\":\"https://cdn.example.co"
+													+ "m/qr/5.png\",\"service_tel\":\"400-000-0000\",\"bank_name\":\"示例银行\",\"bank_account\":\""
+													+ "6222000000000000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 15 键（is_check=0）。"
+								+ "业务/校验失败：data.status_code=422（文案清单见 SupplierRegisterBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierRegisterSuccessEnvelopeDoc.class,
+													SupplierRegisterBizFailEnvelopeDoc.class,
+													SupplierRegisterActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "入驻成功（15 键，待审核）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":5,\"company_id\":1,\"supplier_name\":"
+													+ "\"示例供应商\",\"contact\":\"李四\",\"mobile\":\"13700137000\",\"business_license\":\"https://c"
+													+ "dn.example.com/lic/5.jpg\",\"wechat_qrcode\":\"https://cdn.example.com/qr/5.png\",\"serv"
+													+ "ice_tel\":\"400-000-0000\",\"bank_name\":\"示例银行\",\"bank_account\":\"6222000000000000\","
+													+ "\"is_check\":0,\"audit_remark\":null,\"operator_id\":5,\"add_time\":{\"date\":\"2026-12-"
+													+ "04 10:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"},\"modify_time\":{\"date\""
+													+ ":\"2026-12-04 10:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"}}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "supplier_name 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"供应商名称必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "同名属他人（嵌入 422）",
+											value = "{\"data\":{\"message\":\"供应商名称不能重复\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.register】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（方法无 @Transactional）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.register")
 	@PostMapping(value = "/register", name = "供应商入驻")
 	public ResponseEntity<ApiResult<Map<String, Object>>> register(
-			HttpServletRequest httpRequest, @FlexibleBody SupplierRegisterRequest body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody SupplierRegisterRequest body) {
 		if (body == null) {
 			throw new BadRequestException("请求体不能为空");
 		}
