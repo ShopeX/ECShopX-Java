@@ -54,6 +54,10 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableListActi
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopyBodyDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableCopySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogExportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsTurntableLogListBizFailEnvelopeDoc;
@@ -851,10 +855,131 @@ public class TurntableController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "复制大转盘活动",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：activity_id 必填正整数（**缺失时回退 id 键**；String.valueOf 后 trim 解析；"
+							+ "缺失/空白/0/≤0 → 422「错误，活动id必传」；非数字 → 422「活动ID格式错误」）；country_code 可选多语言。id+company 查无 → 422「未查询到更新数据」。"
+							+ "副本规则：名称=源名+\" 副本\"（源 null → 空串不加后缀）、area_id=0、cost_type=2 积分、activity_type=wheel、begin_time 沿用、"
+							+ "**end_time 源已过期 → now+86400**、cost_value/limit_total/limit_day/模板配置/intro 沿用、**prize_data 逐项 prize_id 重生成（UUID 32 位）**"
+							+ "（源 JSON 非法 → 422「奖项数据格式错误」）。**成功为标准 ApiResult {code:200,msg:success,data:{result:true,id,config_version:1}}**。"
+							+ "副作用（@Transactional）：INSERT lucky_draw_activity + 多语言 applyAfterInsert；无异步任务。POST 触发 @ShopLog。"
+							+ "@Activated(promotions.turntable.copy) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "promotions.turntable.copy",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsTurntableCopyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "copy-body",
+															summary = "复制活动 1",
+															value = "{\"activity_id\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 3 键 result=true/id/config_version=1。"
+								+ "业务/参数失败：data.status_code=422（错误，活动id必传 / 活动ID格式错误 / 未查询到更新数据 / 奖项数据格式错误）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsTurntableCopySuccessEnvelopeDoc.class,
+													PromotionsTurntableCopyBizFailEnvelopeDoc.class,
+													PromotionsTurntableCopyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "复制成功（新 ID 2、版本 1）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true,\"id\":2,\"config_version\":1}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "activity_id/id 缺失或 0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"错误，活动id必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "id+company 查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-prize",
+											summary = "源奖项 JSON 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"奖项数据格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【promotions.turntable.copy】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "promotions.turntable.copy")
 	@PostMapping(value = "/turntable/copy", name = "复制大转盘活动")
 	public ResponseEntity<ApiResult<Map<String, Object>>> copyTurntable(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = mergeInput(request, body);
 		long companyId = readCompanyIdFromOperatorJwtMap(readOperatorJwtMap(request));
 		String langTag = resolveLangTag(request, merged);
