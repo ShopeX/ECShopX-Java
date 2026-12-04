@@ -57,6 +57,22 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationGetWeekdayForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationGetWeekdayActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationGetWeekdaySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.common.annotation.Activated;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 
@@ -65,6 +81,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-排班", description = "门店排班增删改查/年周日历（reservation work shift）")
 @RestController("reservationWorkShiftAdminV1")
 @RequestMapping("/api/v1")
 public class WorkShiftController {
@@ -493,11 +510,123 @@ public class WorkShiftController {
 		}
 	}
 
+	@Operation(
+			summary = "获取每年的周日期",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map →「未登录」→ 真实 401 固定文案包装 code=401001；company_id null/≤0 → ForbiddenException「未激活」"
+							+ "→ HTTP 200 + data.status_code=403）。另有路由权限校验（source=salesperson_workwechat 或 operator_type 空/admin 放行；"
+							+ "否则菜单须含 work.shift.getweekday，失败 → 嵌入 403）+ 公司激活校验（查无/禁用 → 嵌入 403「未激活或者被禁止登入」）。"
+							+ "入参 1 query：year（**空/0 → 今年**；非法字符串不报错 → 回退今年 1 月 1 日）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{list,week}}**：list 恒 52 周（1 月 1 日向前对齐周一；周一至周日 0 点纪元秒，系统时区；"
+							+ "value=1..52、label=起-止秒、name=MM月dd日-MM月dd日）；week=今天所在周（**value=索引 0..51**；不在范围/组合日期非法 → null）。"
+							+ "只读；GET 不触发 @ShopLog。@Activated(work.shift.getweekday) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "work.shift.getweekday")
+	@Parameter(
+			name = "year",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "公历年（空/0 → 今年；非法字符串不报错 → 回退今年；如 2026）",
+			schema = @Schema(type = "string"),
+			example = "2026")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 list（52 周）/week（可 null）。"
+								+ "业务失败：data.status_code=403（未激活 / 未激活或者被禁止登入 / 无角色 / 您没有操作权限【work.shift.getweekday】）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationGetWeekdaySuccessEnvelopeDoc.class,
+													ReservationGetWeekdayForbiddenDingoEnvelopeDoc.class,
+													ReservationGetWeekdayActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "2026 年第 1 周为当前周（list 实际 52 行，此处示意 1 行）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"value\":1,\"label\":\"176693760"
+															+ "0-1767456000\",\"name\":\"12月29日-01月04日\"}],\"week\":{\"label\":\"1766937600-1767456000"
+															+ "\",\"value\":0,\"name\":\"12月29日-01月04日\"}}}"),
+									@ExampleObject(
+											name = "fail-inactive",
+											summary = "company_id 缺失/≤0（嵌入 403）",
+											value = "{\"data\":{\"message\":\"未激活\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-permission",
+											summary = "菜单权限失败（嵌入 403）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【work.shift.getweekday】\",\"status_code\":403}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【work.shift.getweekday】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → dingoStyleUnauthorized401 固定文案 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（unauthorized 缺省 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT company_id 非数字（NumberFormatException）也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "work.shift.getweekday")
 	@GetMapping(value = "/getweekday", name = "获取每年的周日期")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getEveryYearWeeks(
-			HttpServletRequest request,
-			@RequestParam(name = "year", required = false) String year) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "year", required = false) String year) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
