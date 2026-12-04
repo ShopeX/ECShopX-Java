@@ -86,6 +86,8 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditBizFailEnvelo
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateEditActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateDecorationContentSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateDecorationContentActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePcTemplateHeaderFooterGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -530,11 +532,122 @@ public class PcTemplateController {
 		return ApiResult.ok(pcTemplateDeleteService.delete(companyId, id));
 	}
 
+	@Operation(
+			summary = "头部尾部",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "page_name（如 header/footer）定位内容行：**语言分表 name LIKE 命中 ID 集优先**；否则 name 精确匹配（page_name 未提供 "
+					+ "→ name IS NULL）；ID 升序 LIMIT 1；无匹配 → **200 成功 data=[]**。命中 → 内容行恒 10 键（8 基础 + name_lang/p"
+					+ "arams_lang 恒单键；name/params 请求语言分表覆盖）。只读，无写副作用。成功为标准 ApiResult {code:200,msg:success,data"
+					+ "}。@Activated(pctemplate.getHeaderOrFooter) 失败 → HTTP 200 + data.status_code=500 + data.c"
+					+ "ode（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "pctemplate.getHeaderOrFooter",
+			parameters = {
+				@Parameter(name = "page_name", in = ParameterIn.QUERY,
+						description = "内容名称（header/footer；语言分表 LIKE 优先，主表精确兜底；未提供 → name IS NULL）",
+						example = "header", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success；data=内容行（恒 10 键）或 []（无匹配）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePcTemplateHeaderFooterGetSuccessEnvelopeDoc.class,
+													ThemePcTemplateAddBizFailEnvelopeDoc.class,
+													ThemePcTemplateHeaderFooterGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "header 内容行（10 键）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"theme_pc_template_content_id\":3001,\"comp"
+													+ "any_id\":1,\"theme_pc_template_id\":0,\"name\":\"header\",\"params\":\"{\\\"marker\\\":"
+													+ "\\\"ECX_SP_WEB_DECORATION_DSL_V1\\\",\\\"components\\\":[]}\",\"created\":1764892800,\"u"
+													+ "pdated\":1764892800,\"sort_by\":0,\"name_lang\":{\"zh-CN\":\"header\"},\"params_lang\":{"
+													+ "\"zh-CN\":\"{\\\"marker\\\":\\\"ECX_SP_WEB_DECORATION_DSL_V1\\\",\\\"components\\\":[]}"
+													+ "\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pctemplate.getHeaderOrFooter】\",\"status_code\":500,\"c"
+													+ "ode\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pctemplate.getHeaderOrFooter")
 	@GetMapping(value = "/getHeaderOrFooter", name = "头部尾部")
 	public ApiResult<Object> getHeaderOrFooter(
-			HttpServletRequest request,
-			@RequestParam(value = "page_name", required = false) String pageName) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page_name", required = false) String pageName) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
