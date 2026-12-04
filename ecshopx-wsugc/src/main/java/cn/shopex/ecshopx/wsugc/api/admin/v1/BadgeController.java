@@ -34,6 +34,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcBadgeDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
@@ -352,9 +355,126 @@ public class BadgeController {
 		return "zh-CN";
 	}
 
+	@Operation(
+			summary = "删除角标",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}，类级 Dingo 未开 unauthorized）。**无 @Activated**。@FlexibleBody(required=fals"
+					+ "e) Map：JSON CT 时 query 非空白值先入、body 全键覆盖；否则仅 body；JSON body 非法 → 真实 400。"
+					+ "badge_id 必填（null/空数组 → 422「badge_id参数不能为空」）；标量或数组；**可解析 long 的元素去重参与删除，不可解析元素仅回显不删除**；待删 id 无行/行数不匹配/他租户行 →"
+					+ " 422「无权访问该角标」；全部不可解析 → 不删除仍成功。副作用：DELETE badge 批量 + 操作日志（失败忽略）。"
+					+ "成功 data 恒 2 键：badge_id=**请求 token 原样回显数组**（Long 或 trim 字符串；标量也回显单元素数组）+ message=删除成功。POST 触发类级 @ShopLog。",
+			operationId = "ugc.badge.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "badge_id 标量或数组（可解析整数参与删除，其余仅回显）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcBadgeDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "badge-delete-body",
+															summary = "批量删除角标",
+															value = "{\"badge_id\":[1,2]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={badge_id 回显数组,message:删除成功}。业务失败：data.status_code=422（badge_id参数不能为空 / 无权访问该角标）。无 @Activated 形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcBadgeDeleteSuccessEnvelopeDoc.class,
+													WsugcBadgeDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（token 回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"badge_id\":[1,2],\"message\":\"删除成功\"}}"),
+									@ExampleObject(
+											name = "success-mixed",
+											summary = "混合 token（abc 仅回显不删除，仍成功）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"badge_id\":[1,\"abc\"],\"message\":\"删除成功\"}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "无权访问该角标（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该角标\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "badge_id参数不能为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"badge_id参数不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（操作日志异常已忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/delete", name = "删除角标")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteBadge(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
