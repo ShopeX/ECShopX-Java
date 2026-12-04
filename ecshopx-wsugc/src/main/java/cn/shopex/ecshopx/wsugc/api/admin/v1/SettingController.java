@@ -23,6 +23,21 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcPointSettingGetActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcAuthFailPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.admin.v1.doc.WsugcServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.OperatorLogsWriteService;
 import cn.shopex.ecshopx.espier.security.OperatorJwtAuthenticationFilter;
 import cn.shopex.ecshopx.wsugc.service.setting.UgcSettingListReadService;
@@ -45,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-UGC积分设置", description = "UGC 积分设置管理（ugc setting point）")
 @RestController("wsugcAdminV1Setting")
 @RequestMapping("/api/v1/ugc/setting/point")
 public class SettingController {
@@ -167,11 +183,113 @@ public class SettingController {
 		return m;
 	}
 
+	@Operation(
+			summary = "获取积分设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → 真实 401 标准"
+					+ " ApiResult {code:401,msg:未登录}；company_id 宽松解析缺省 0）。query type：缺省空串参与查询（**保存端缺省 point，本端不补默认**，代码原样）。"
+					+ "查询 setting 表 company_id+type（id 倒序，同 keyname 后者覆盖）；**data 多态：无行 → []**；命中 → 键值 Map<String,String>（value "
+					+ "null → 空串）。固定可证键（UgcPostPointService/保存端证据）：point_enable/point_max_day/point_post_{create|like|comment|fav"
+					+ "orite|share}_get_once・_get_max_times_day/**point.{post|like|comment}.refuse.get_once・.get_max_times_day（点号键名原样）**/co"
+					+ "ntentCheck_url；其余键随保存端写入原样返回。只读；GET 不触发类级 @ShopLog。"
+					+ "@Activated(ugc.setting.point.getSetting) 失败 → HTTP 200 + data.status_code=500 + data.code"
+					+ "（400500/400002/42014）。",
+			operationId = "ugc.setting.point.getSetting",
+			parameters = {
+				@Parameter(name = "type", in = ParameterIn.QUERY,
+						description = "设置类型（缺省空串参与查询；保存端缺省 point）",
+						example = "point", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=键值 Map（固定可证键见描述）或 []（无行）。无业务失败形态。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WsugcPointSettingGetSuccessEnvelopeDoc.class,
+													WsugcPointSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（示例截选固定键；点号键名原样）",
+											value =
+													"{\"code\": 200, \"msg\": \"success\", \"data\": {\"point_enable\": \"1\", \"point_max_da"
+													+ "y\": \"100\", \"point_post_create_get_once\": \"20\", \"point_post_create_get_max_times_"
+													+ "day\": \"1\", \"point.post.refuse.get_once\": \"9920\", \"point.post.refuse.get_max_time"
+													+ "s_day\": \"1\", \"contentCheck_url\": \"\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无行（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【ugc.setting.point.getSetting】\",\"status_code\":500,\"c"
+													+ "ode\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}；方法内 JWT 属性非 Map → 标准 ApiResult {code:401,msg:未登录}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												summary = "AdminAuth 拦截器（Dingo 形态）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-plain",
+												summary = "方法内 JWT 缺陷（标准 ApiResult 形态）",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "ugc.setting.point.getSetting")
 	@GetMapping(value = "/getSetting", name = "获取积分设置")
 	public ResponseEntity<ApiResult<Object>> getPointSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "type", required = false) String type) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String type) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
