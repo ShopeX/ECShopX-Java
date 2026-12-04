@@ -26,6 +26,7 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCheckChiefBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityAggrementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityApplyInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -216,8 +217,76 @@ public class CommunityChiefController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "团长申请信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷/claims"
+					+ " 非 Map/user_id 与 sub 均 0 → 401 Dingo 401001。query distributor_id 宽松解析（null/非数字 → 0）。查询本租"
+					+ "户+会员+店铺最新申请行（created_at DESC LIMIT 1）。**data 多态：无申请行 → 仅 {approve_status:-1}**；命中 → 恒 11"
+					+ " 键（approve_status 0 未审批/1 同意/2 驳回；extra_data JSON 字符串原样）。只读无业务失败分支。",
+			operationId = "h5app.wxapp.community.chief.apply.info",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松解析：null/非数字 → 0=平台）", example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=最新申请行 11 键或 {approve_status:-1}（无申请）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityApplyInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有申请行（11 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"apply_id\":1,\"company_id\":1,\"distributor_id\":0,\"user_id\":1001,\"chief_name\":\"张三\",\"chief_mobile\":\"13800138000\",\"extra_data\":null,\"approve_status\":0,\"refuse_reason\":null,\"created_at\":1767225600,\"updated_at\":1767225600}}"),
+									@ExampleObject(
+											name = "success-none",
+											summary = "无申请（仅 approve_status=-1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"approve_status\":-1}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims/user_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/chief/apply", name = "团长申请信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getApplyInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getApplyInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
