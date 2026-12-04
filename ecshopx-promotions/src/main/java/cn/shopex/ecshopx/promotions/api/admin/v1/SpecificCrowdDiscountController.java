@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDisc
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountListActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountLogActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountLogBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSpecificCrowdDiscountUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.SpecificCrowdDiscountCreateService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -715,10 +718,182 @@ public class SpecificCrowdDiscountController {
 	}
 
 	@DataPass
+	@Operation(
+			summary = "定向促销日志",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。"
+							+ "入参 7 query：activity_id（**缺省 null → WHERE activity_id IS NULL**；空串 → =''；数字 → eq；非数字 → 原样字符串 eq）、"
+							+ "mobile（会员手机号精确查会员转 user_id 筛选，**查无 → {total_count:0,list:[]}**）、order_id（空/0 忽略；trim eq）、"
+							+ "time_start_begin/end（空/0 忽略；须整数秒否则 422「时间筛选格式不正确」；created ≥begin / <end）、"
+							+ "page（缺省 1，＜1 回退 1）、pageSize（**缺省 -1 → ≤0 全量返回不分页**；>0 分页；非整数 422）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}**，行恒 12 键（discount_fee 分；无 updated；"
+							+ "user_mobile 解密明文，普通分支查无 → \"-\"）。**@DataPass：X-Datapass-Block 头/属性/query truthy → user_mobile 掩码"
+							+ "（前3+******+第10位起；- 不掩码）**。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(specific.crowd.discount.loglist) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "specific.crowd.discount.loglist")
+	@Parameter(
+			name = "activity_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "活动 ID 筛选（**缺省 → activity_id IS NULL**；空串 → =''；数字 → 精确 eq；非数字 → 原样字符串 eq）",
+			schema = @Schema(type = "string"),
+			example = "1")
+	@Parameter(
+			name = "mobile",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "会员手机号（精确查会员转 user_id；查无会员 → 空结果；命中时行 user_mobile 取该会员解密手机号）",
+			schema = @Schema(type = "string"),
+			example = "13800138000")
+	@Parameter(
+			name = "order_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "订单号（空/0 → 忽略；否则 trim 精确 eq）",
+			schema = @Schema(type = "string"),
+			example = "202612040001")
+	@Parameter(
+			name = "time_start_begin",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "创建时间下界（Unix 秒，含；空/0 忽略；非整数 → 嵌入 422「时间筛选格式不正确」）",
+			schema = @Schema(type = "string"),
+			example = "1764806400")
+	@Parameter(
+			name = "time_start_end",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "创建时间上界（Unix 秒，不含；空/0 忽略；非整数 → 嵌入 422）",
+			schema = @Schema(type = "string"),
+			example = "1765418400")
+	@Parameter(
+			name = "page",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "页码（缺省 1；＜1 回退 1；仅 pageSize>0 生效；非整数 → 嵌入 422「页码格式不正确」）",
+			schema = @Schema(type = "string", defaultValue = "1"),
+			example = "1")
+	@Parameter(
+			name = "pageSize",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "每页条数（**缺省 -1；≤0 → 全量返回不分页**；>0 分页；非整数 → 嵌入 422「每页条数格式不正确」）",
+			schema = @Schema(type = "string", defaultValue = "-1"),
+			example = "-1")
+	@Parameter(
+			name = "X-Datapass-Block",
+			in = ParameterIn.HEADER,
+			required = false,
+			description = "数据脱敏开关（truthy（非空/0/false）→ user_mobile 掩码；亦可经 x-datapass-block 属性/query 传入）",
+			schema = @Schema(type = "string"),
+			example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 2 键 total_count/list（行 12 键）。"
+								+ "参数失败：data.status_code=422（时间筛选/页码/每页条数 格式不正确）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSpecificCrowdDiscountLogSuccessEnvelopeDoc.class,
+													PromotionsSpecificCrowdDiscountLogBizFailEnvelopeDoc.class,
+													PromotionsSpecificCrowdDiscountLogActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 行（明文手机号）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+															+ "any_id\":1,\"user_id\":1001,\"order_id\":\"202612040001\",\"discount_fee\":1000,\"activi"
+															+ "ty_id\":1,\"specific_id\":5,\"specific_name\":\"高价值会员\",\"activity_month\":\"2026-12\","
+															+ "\"action_type\":\"plus\",\"created\":1764892800,\"user_mobile\":\"13800138000\"}]}}"),
+									@ExampleObject(
+											name = "masked",
+											summary = "X-Datapass-Block=1（手机号掩码）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+															+ "any_id\":1,\"user_id\":1001,\"order_id\":\"202612040001\",\"discount_fee\":1000,\"activi"
+															+ "ty_id\":1,\"specific_id\":5,\"specific_name\":\"高价值会员\",\"activity_month\":\"2026-12\","
+															+ "\"action_type\":\"plus\",\"created\":1764892800,\"user_mobile\":\"138******00\"}]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "无日志 / mobile 查无会员",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-time",
+											summary = "时间筛选非整数（嵌入 422）",
+											value = "{\"data\":{\"message\":\"时间筛选格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【specific.crowd.discount.loglist】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "specific.crowd.discount.loglist")
 	@GetMapping(value = "/discountLogList", name = "定向促销日志")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSpecificcrowddiscountLogList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "activity_id", required = false) String activityId,
 			@RequestParam(value = "mobile", required = false) String mobile,
 			@RequestParam(value = "order_id", required = false) String orderId,
