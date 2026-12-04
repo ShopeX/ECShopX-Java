@@ -58,6 +58,9 @@ import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckBodyDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -148,9 +151,122 @@ public class SupplierController {
 		return result;
 	}
 
+	@Operation(
+			summary = "查询供应商信息",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id/operator_id 缺失/空白/非数字/≤0 → 各自 422）。"
+					+ "无业务入参；只读，无写副作用。查询 supplier WHERE company_id+operator_id（JWT）LIMIT 1。成功为标准 ApiResult {cod"
+					+ "e:200,msg:success,data:{supplier_info,filter}}：命中 → supplier_info 恒 15 键（add_time/modify"
+					+ "_time Carbon 对象 {date 微秒串,timezone_type:3,timezone:PRC}，Asia/Shanghai）；**未命中 → supplier_"
+					+ "info 恒 9 键全部空串（id 为空串非数值），仍成功**；filter 恒 2 键回显 JWT。@Activated(supplier.get_supplier_info"
+					+ ") 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "supplier.get_supplier_info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={supplier_info,filter}"
+								+ "（命中 15 键 / 未命中 9 键全空串）。"
+								+ "业务失败：data.status_code=422（company_id 无效 / operator_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierInfoSuccessEnvelopeDoc.class,
+													SupplierInfoBizFailEnvelopeDoc.class,
+													SupplierInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（15 键，Carbon 时间对象）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"supplier_info\":{\"id\":5,\"company_id\":1"
+													+ ",\"supplier_name\":\"示例供应商\",\"contact\":\"李四\",\"mobile\":\"13700137000\",\"business_li"
+													+ "cense\":\"https://cdn.example.com/lic/5.jpg\",\"wechat_qrcode\":\"\",\"service_tel\":\"4"
+													+ "00-000-0000\",\"bank_name\":\"示例银行\",\"bank_account\":\"6222000000000000\",\"is_check\":"
+													+ "1,\"audit_remark\":\"资质齐全\",\"operator_id\":5,\"add_time\":{\"date\":\"2026-12-01 09:00:"
+													+ "00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"},\"modify_time\":{\"date\":\"2026-1"
+													+ "2-04 10:00:00.000000\",\"timezone_type\":3,\"timezone\":\"PRC\"}},\"filter\":{\"company_"
+													+ "id\":1,\"operator_id\":5}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未入驻（9 键全空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"supplier_info\":{\"id\":\"\",\"supplier_na"
+											+ "me\":\"\",\"contact\":\"\",\"mobile\":\"\",\"business_license\":\"\",\"wechat_qrcode\":"
+											+ "\"\",\"service_tel\":\"\",\"bank_name\":\"\",\"bank_account\":\"\"},\"filter\":{\"compan"
+											+ "y_id\":1,\"operator_id\":5}}}"),
+									@ExampleObject(
+											name = "fail-operator",
+											summary = "JWT operator_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"operator_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.get_supplier_info】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.get_supplier_info")
 	@GetMapping(value = "/get_supplier_info", name = "查询供应商信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSupplierInfo(HttpServletRequest httpRequest) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSupplierInfo(
+			@Parameter(hidden = true) HttpServletRequest httpRequest) {
 		Object raw = httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
