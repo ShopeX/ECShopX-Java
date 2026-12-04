@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.community.service.chief.CommunityChiefQrWriteoffService
 import cn.shopex.ecshopx.community.service.front.CommunityFrontOrderListService;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWriteoffSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityWriteoffBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityOrderListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -85,8 +86,100 @@ public class CommunityOrderController {
 		this.communityFrontOrderListService = communityFrontOrderListService;
 	}
 
+	@Operation(
+			summary = "团长订单列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷/claims"
+					+ " 非 Map/user_id 与 sub 均 0 → 401。**双分支**：is_seller=1（宽松 int）且 JWT chief_id>0 → 团长分支（本团长关联单"
+					+ " order_id IN，activity_id>0 附加过滤；statistics 实算：totalFee 分/appliedTotalNum=CANCEL 数/applie"
+					+ "dTotalRefundFee，统计去除状态类过滤）；否则会员分支（user_id 过滤 + act_id；statistics 恒 0）。query：page/pageSiz"
+					+ "e（缺省 1/20；≤0/非数字 → 缺省）；time_start_begin/time_start_end（create_time 区间）；mobile；order_type"
+					+ " 缺省 normal；order_class 缺省 community；status 枚举 switch（1 待发货 PAYED/WAIT_BUYER_CONFIRM+NOTZ"
+					+ "ITI；3 已完成 DONE×3；4 待自提 PAYED+PENDING；5 待付款 NOTPAY+auto_cancel>now；6 PAYED+NOTZITI；7 DONE"
+					+ "+is_rate 缺省 0；其他无附加）；is_rate（status=7 时）。data 恒 3 键 {list,pager,statistics}；行=orders nor"
+					+ "mal 族订单行（**schema 复用 OrdersListNormalRow**）+ 社区 enrich（community_info 19 键/member 47 键/s"
+					+ "ource_name/distributor_info/self_delivery_*/orders_purchase_info/total_num/auto_cancel_s"
+					+ "econds/items[].sale_price）+ 售后块（can_apply_aftersales/appliedTotalRefundFee/items[].left_"
+					+ "aftersales_num/show_aftersales；ziti+DONE 覆盖 delivery_item_num）。只读。",
+			operationId = "h5app.wxapp.community.orders.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；≤0/非数字 → 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；≤0/非数字 → 20）", example = "20", schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(name = "is_seller", in = ParameterIn.QUERY,
+						description = "团长视角（=1 且 JWT chief_id>0 → 团长分支；否则会员分支）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY,
+						description = "活动 id（>0 才生效；团长分支过滤关联/会员分支 act_id）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "time_start_begin", in = ParameterIn.QUERY,
+						description = "创建时间起（非空白才生效；与 time_start_end 成对）", schema = @Schema(type = "string")),
+				@Parameter(name = "time_start_end", in = ParameterIn.QUERY,
+						description = "创建时间止", schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "手机号过滤（trim 非空才生效）", schema = @Schema(type = "string")),
+				@Parameter(name = "order_type", in = ParameterIn.QUERY,
+						description = "订单类型（缺省 normal）", example = "normal", schema = @Schema(type = "string", defaultValue = "normal")),
+				@Parameter(name = "order_class", in = ParameterIn.QUERY,
+						description = "订单族（缺省 community）", example = "community", schema = @Schema(type = "string", defaultValue = "community")),
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "状态标签（1/3/4/5/6/7 映射见描述；其他无附加条件）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "is_rate", in = ParameterIn.QUERY,
+						description = "评价过滤（status=7 时生效；缺省 0）", example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,pager,statistics}（行=orders normal 行 + 社区 enrich + 售后块，键集见 schema）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityOrderListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（list=[]；statistics 会员分支恒 0；行键集见 OrdersListNormalRow + CommunityOrderListData 描述）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"pager\":{\"count\":0,\"page_no\":1,\"page_size\":20},\"statistics\":{\"totalFee\":0,\"appliedTotalNum\":0,\"appliedTotalRefundFee\":0}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id/claims/user_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/orders", name = "团长订单列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getOrderList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getOrderList(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims = requireClaims(request);
