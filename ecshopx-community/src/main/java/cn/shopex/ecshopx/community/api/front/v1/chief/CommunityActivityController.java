@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityStatu
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityOwner403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivityBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivitySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityUpdateActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -534,11 +537,116 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "团长修改活动",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401；"
+					+ "非团长 → 嵌入 403 只有团长才能操作；path activity_id 严格正整数 → 否则 422 活动ID无效；活动不存在/他租户 → 422 无效的活动；chief"
+					+ "_id 不匹配 → 嵌入 403 只能修改自己的拼团活动（**先于参数校验**）。必填同创建（activity_name ≤200/start_time/end_time/it"
+					+ "ems/ziti）；**全量替换**：商品/自提点差集增删（未列出旧行删除；自提点已有行 condition_num/remark 不更新）。activity_intro 键存"
+					+ "在才更新（可 null）；activity_status 非空白才更新（**无枚举校验**）；distributor_id 提供须等于现值（否则 422 不能修改活动绑定的店铺"
+					+ "；格式错 → 422 店铺ID格式错误）。副作用（事务）：UPDATE 主表（0 行 → 422 未查询到更新数据）+ 商品快照差集刷新 + 自提点差集；失败回滚 → 422 "
+					+ "活动更新失败。成功 data=更新后重查主表行恒 17 键。",
+			operationId = "h5app.wxapp.community.chief.activity.update",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.PATH, required = true,
+						description = "活动 id（严格正整数）", example = "1", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "必填同创建；全量替换语义",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityUpdateActivityBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-activity-body",
+															summary = "修改活动（带店铺一致性校验）",
+															value = "{\"activity_name\":\"周末水果团\",\"start_time\":1767225600,\"end_time\":1767830400,\"items\""
+					+ ":[1,2],\"ziti\":[{\"ziti_id\":1}],\"distributor_id\":10}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=更新后主表行恒 17 键。失败：data.status_code=422（十四种文案）或 403（只有团长才能操作 / 只能修改自己的拼团活动）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityUpdateActivitySuccessEnvelopeDoc.class,
+													CommunityUpdateActivityBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class,
+													CommunityActivityOwner403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（17 键重查行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"company_id\":1,\"distrib"
+					+ "utor_id\":10,\"chief_id\":10,\"activity_name\":\"周末水果团\",\"activity_pics\":\"[]\",\"acti"
+					+ "vity_desc\":\"\",\"activity_intro\":null,\"start_time\":1767225600,\"end_time\":17678304"
+					+ "00,\"activity_status\":\"public\",\"delivery_status\":\"PENDING\",\"delivery_time\":null"
+					+ ",\"aftersales_setting\":\"ban\",\"created_at\":1767225600,\"updated_at\":1767229200,\"sh"
+					+ "are_image_url\":null}}"),
+									@ExampleObject(
+											name = "fail-dist",
+											summary = "店铺不一致（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能修改活动绑定的店铺\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-items",
+											summary = "商品匹配数不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "非本人活动（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只能修改自己的拼团活动\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/activity/{activity_id}", name = "团长修改活动")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateActivity(
-			HttpServletRequest request,
-			@PathVariable("activity_id") String activityId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("activity_id") String activityId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		long actId = parseActivityPathId(activityId);
