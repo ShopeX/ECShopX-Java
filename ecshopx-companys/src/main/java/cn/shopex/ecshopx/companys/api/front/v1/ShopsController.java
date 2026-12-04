@@ -42,6 +42,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsBaseInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -271,11 +272,72 @@ public class ShopsController {
 		return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(root);
 	}
 
+	@Operation(
+			summary = "获取站点基本信息",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。country_co"
+					+ "de query 缺省 zh-CN（trim 空白同）。**成功响应非标准 ApiResult：仅 {data:...}**。data=wxShopsSetting 语言切片条"
+					+ "件键（logo/intro/brand_name/background）+ protocol 恒写入（member_register/privacy 标题字符串；Redis h"
+					+ "ash 缺失时 DB 回填缓存〔副作用〕；无 → 空串）。只读为主。",
+			operationId = "h5app.wxapp.shops.info",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（缺省 zh-CN；trim 空白同）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:...}**（切片条件键 + protocol）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysWxShopsBaseInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有切片（logo/intro/brand_name/background + protocol）",
+											value = "{\"data\":{\"logo\":\"https://img.example.com/logo.png\",\"intro\":\"示例店铺\",\"brand_name\":\"示例品牌\",\"background\":null,\"protocol\":{\"member_register\":\"会员注册协议\",\"privacy\":\"隐私政策\"}}}"),
+									@ExampleObject(
+											name = "success-minimal",
+											summary = "无切片（仅 protocol；无协议 → 空串）",
+											value = "{\"data\":{\"protocol\":{\"member_register\":\"\",\"privacy\":\"\"}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/info",
 			produces = MediaType.APPLICATION_JSON_VALUE,
 			name = "获取站点基本信息")
-	public ResponseEntity<?> getBaseInfo(HttpServletRequest request) {
+	public ResponseEntity<?> getBaseInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		String countryCode = WxShopsBaseInfoService.resolveCountryCodeForWxSetting(request);
 		Map<String, Object> payload = wxShopsBaseInfoService.getBaseInfo(companyId, countryCode);
