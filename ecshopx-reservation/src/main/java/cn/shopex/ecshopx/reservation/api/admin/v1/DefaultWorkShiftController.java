@@ -57,6 +57,11 @@ import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftDeleteForb
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftGetForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftCreateBodyDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftCreateForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftDeleteActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -106,10 +111,129 @@ public class DefaultWorkShiftController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "新增门店默认排班",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（shift.default.create）+ 公司激活校验。company_id 以 JWT 覆盖。"
+							+ "JSON body（query 同名键等价合并，body 覆盖 query）：shop_id（shopId 回退）必填 long；defaultData 必填非空数组"
+							+ "（元素 name 非空星期键、value 标量 -1 或整数；Map/List 拒绝）。门店查无/过期 422；"
+							+ "**每个非休息班次须在门店 hour 营业窗内**（超出 → 422「{周N}的排班时间超出门店开店时间:{hour}」）；类型查无按休息时段保留原值。"
+							+ "**upsert 整包覆盖**（PHP 序列化 work_shift_data；无 @Transactional）。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{status}}**，status=回显 Map（name → {typeId 字符串}）。另写操作员日志（失败忽略）。"
+							+ "@Activated(shift.default.create) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shift.default.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DefaultWorkShiftCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "周一早班/周二休息",
+													value =
+													"{\"shop_id\":5,\"defaultData\":[{\"name\":\"monday\",\"value\":\"2\"},{\"name\":\"tuesda"
+															+ "y\",\"value\":\"-1\"}]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 status（回显 Map）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 DefaultWorkShiftCreateBizFailData）；权限/激活失败：data.status_code=403。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DefaultWorkShiftCreateSuccessEnvelopeDoc.class,
+													DefaultWorkShiftCreateBizFailEnvelopeDoc.class,
+													DefaultWorkShiftCreateForbiddenDingoEnvelopeDoc.class,
+													DefaultWorkShiftCreateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功（status 回显）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"monday\":{\"typeId\":\"2\"},\""
+															+ "tuesday\":{\"typeId\":\"-1\"}}}}"),
+									@ExampleObject(
+											name = "fail-data",
+											summary = "defaultData 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"排班数据不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-window",
+											summary = "周一班次超出营业窗（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":\"周一的排班时间超出门店开店时间:09:00-18:00\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shift.default.create】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shift.default.create")
 	@PostMapping(value = "/workshift/default", name = "新增门店默认排班")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createDefaultWorkShift(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
