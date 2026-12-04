@@ -32,6 +32,10 @@ import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuAuthFailDingoEnvelopeDoc;
 import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuSettingSaveBodyDoc;
+import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuSettingSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuSettingSaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.youshu.api.admin.v1.doc.YoushuSettingSaveActivatedFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -70,10 +74,129 @@ public class SettingController {
 		this.youshuSettingService = youshuSettingService;
 	}
 
+	@Operation(
+			summary = "腾讯有数参数设置",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map/空 Map，或 c"
+					+ "ompany_id 非 Number/≤0 → 真实 401 Dingo {data:{message:Unable to authenticate user.,code:40"
+					+ "1001,status_code:401}}；unauthorized=true，原文不透传）。@FlexibleBody(required=false) Map：**任何 C"
+					+ "T** query/form 每键第一个值先入（不 trim），body 非 null 值逐 key 覆盖；非法 JSON body 不产生真实 400（→ null）。id "
+					+ "blank（null/false/数值 0/空串・空白/\"0\"）→ **新增 insert（重复调用插多行）**；否则更新本租户 LIMIT 1 行（**id 值不参与定位"
+					+ "**；无行 → 422「未查询到更新数据」）。9 个业务字段可选：非 null → toString+trim；缺失/null → **空串覆盖原值**。api_url/san"
+					+ "dbox_api_url 非空白过 SSRF 守卫：仅 https://zhls.qq.com / https://test.zhls.qq.com（尾斜杠容忍；path/qu"
+					+ "ery/fragment/userinfo/其他主机 → 422 固定文案；**原始输入落库**）。副作用：insert（created_at/updated_at=now）或"
+					+ " updateById（updated_at=now）；POST 触发类级 @ShopLog。成功 data=落库后配置行恒 11 键（同查询端点，secret 明文回显）。@"
+					+ "Activated(dataAnalysis.youshu.setting) 失败 → HTTP 200 + data.status_code=500 + data.code（"
+					+ "400500/400002/42014）。",
+			operationId = "dataAnalysis.youshu.setting",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "id + 9 个业务字段（全部可选；缺失/null 落库空串覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = YoushuSettingSaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "youshu-setting-body",
+															summary = "更新配置（id 非 blank）",
+															value = "{\"id\":1,\"merchant_id\":\"10001\",\"app_id\":\"youshu_app_id\",\"app_secret\":\"youshu"
+					+ "_app_secret\",\"api_url\":\"https://zhls.qq.com\",\"sandbox_app_id\":\"sandbox_app_id\","
+					+ "\"sandbox_app_secret\":\"sandbox_app_secret\",\"sandbox_api_url\":\"https://test.zhls.qq"
+					+ ".com\",\"weapp_name\":\"示例小程序\",\"weapp_app_id\":\"wx1234567890abcdef\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=落库后配置行恒 11 键。业务失败：data.status_code=422（未查询到更新数据 / 有数 API 地址仅允许 https://zhls.qq.com 或 https://test.zhls.qq.com）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													YoushuSettingSaveSuccessEnvelopeDoc.class,
+													YoushuSettingSaveBizFailEnvelopeDoc.class,
+													YoushuSettingSaveActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（11 键回显；secret 明文）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"merchant_id\":\""
+					+ "10001\",\"app_id\":\"youshu_app_id\",\"app_secret\":\"youshu_app_secret\",\"api_url\":\""
+					+ "https://zhls.qq.com\",\"sandbox_app_id\":\"sandbox_app_id\",\"sandbox_app_secret\":\"san"
+					+ "dbox_app_secret\",\"sandbox_api_url\":\"https://test.zhls.qq.com\",\"weapp_name\":\"示例小程"
+					+ "序\",\"weapp_app_id\":\"wx1234567890abcdef\"}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "id 非 blank 且本租户无行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-url",
+											summary = "api_url/sandbox_api_url 守卫拒绝（嵌入 422）",
+											value = "{\"data\":{\"message\":\"有数 API 地址仅允许 https://zhls.qq.com 或 https://test.zhls.qq.com\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value = "{\"data\":{\"message\":\"您没有操作权限【dataAnalysis.youshu.setting】\",\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code）；方法内 JWT 非 Map/空 Map 或 company_id 非 Number/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = YoushuAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-interceptor",
+												summary = "AdminAuth 拦截器（无 code 键）",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = YoushuUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-method",
+												summary = "方法内 JWT/company_id 缺陷（code 401001）",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = YoushuForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = YoushuServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "dataAnalysis.youshu.setting")
 	@PostMapping(value = "/setting", name = "腾讯有数参数设置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> save(HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> save(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> jwtMap) || jwtMap.isEmpty()) {
 			throw new UnauthorizedException("未登录");
