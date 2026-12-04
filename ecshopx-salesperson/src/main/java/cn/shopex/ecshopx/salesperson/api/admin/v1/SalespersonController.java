@@ -86,6 +86,8 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateActiv
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonRoleUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonSalesmansSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -149,15 +151,144 @@ public class SalespersonController {
 		this.salespersonListService = salespersonListService;
 	}
 
+	@Operation(
+			summary = "获取店铺导购员列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id/merchant_id/operator_type 取 JWT。"
+							+ "入参 6 query 全可选：distributor_id（覆盖店铺范围，字符串精确）、salesman_name/mobile（**对加密列 like——明文关键词通常不命中**）、"
+							+ "is_valid（传值精确；缺省排除 delete）、page（非数字 → 1）、pageSize（**≤0/非数字 → 全量**）。"
+							+ "operator_type=merchant → 限定其有效店铺（≤10000）；无店铺且未传 distributor_id → 恒空。"
+							+ "**成功为 HTTP 200 {\"data\":{total_count,list,filter,shopIds}}（直接 Map，无 code/msg 信封键）**，"
+							+ "行恒 32 键（22 下划线基础 + 10 扩展含驼峰镜像；name/mobile 解密明文；storeInfo 13 键/查无 {name:空串}；"
+							+ "child_count=企微关联数、children_count=推广员下级数、role_name 查无「无角色」）。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(distribution.salesman.list.get) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.salesman.list.get")
+	@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+			description = "店铺 ID（非空白覆盖 merchant 店铺范围；字符串精确匹配 shop_id）",
+			schema = @Schema(type = "string"), example = "5")
+	@Parameter(name = "salesman_name", in = ParameterIn.QUERY, required = false,
+			description = "姓名模糊筛选（**对加密列 like，明文关键词通常不命中**）",
+			schema = @Schema(type = "string"), example = "李四")
+	@Parameter(name = "mobile", in = ParameterIn.QUERY, required = false,
+			description = "手机号模糊筛选（同上，对加密列 like）",
+			schema = @Schema(type = "string"), example = "139")
+	@Parameter(name = "is_valid", in = ParameterIn.QUERY, required = false,
+			description = "有效标记（传值精确 eq；缺省 → is_valid != delete）",
+			schema = @Schema(type = "string"), example = "true")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（非数字/缺省 → 1；仅 pageSize>0 生效）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（**≤0/非数字/缺省 → 全量返回**；>0 分页）",
+			schema = @Schema(type = "string"), example = "20")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list,filter,shopIds}}（**无 code/msg 信封键**；行 32 键）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonSalesmansSuccessEnvelopeDoc.class,
+													SalespersonSalesmansActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 行（32 键含 storeInfo 13 键；filter 回显）",
+													value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"salesperson_id\":12,\"company_id\":1,\"shop_id"
+															+ "\":\"5\",\"shop_name\":\"示例门店\",\"name\":\"李四\",\"mobile\":\"13900139000\",\"salesperson"
+															+ "_type\":\"shopping_guide\",\"created_time\":\"1764892800\",\"user_id\":1001,\"is_valid\""
+															+ ":\"true\",\"role\":\"1\",\"number\":\"\",\"friend_count\":0,\"avatar\":null,\"work_useri"
+															+ "d\":null,\"work_clear_userid\":null,\"work_configid\":null,\"work_qrcode_configid\":null"
+															+ ",\"salesperson_job\":\"\",\"employee_status\":1,\"created\":1764892800,\"updated\":null,"
+															+ "\"salesman_name\":\"李四\",\"child_count\":3,\"children_count\":0,\"promoter_id\":0,\"sale"
+															+ "spersonId\":12,\"companyId\":1,\"storeInfo\":{\"address\":\"示例路 1 号\",\"name\":\"示例门店\","
+															+ "\"shop_code\":\"S001\",\"mobile\":\"02100000000\",\"contact\":\"王店长\",\"distributor_id\""
+															+ ":5,\"logo\":null,\"hour\":\"09:00-18:00\",\"parent_distributor_id\":0,\"lng\":\"\",\"lat"
+															+ "\":\"\",\"is_distributor\":1,\"is_default\":0},\"createdTime\":\"1764892800\",\"role_nam"
+															+ "e\":\"发货管理\",\"salespersonType\":\"shopping_guide\"}],\"filter\":{\"company_id\":1,\"sal"
+															+ "esperson_type\":\"shopping_guide\",\"is_valid|neq\":\"delete\"},\"shopIds\":[]}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "无导购员",
+											value =
+													"{\"data\":{\"total_count\":0,\"list\":[],\"filter\":{\"company_id\":1,\"salesperson_type\":\"shopping_guide\",\"is_valid|neq\":\"delete\"},\"shopIds\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesman.list.get】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesman.list.get")
 	@GetMapping(value = "/distributor/salesmans", name = "获取店铺导购员列表")
-	public ResponseEntity<Map<String, Object>> getSalesmanList(HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "salesman_name", required = false) String salesmanName,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "is_valid", required = false) String isValid,
-			@RequestParam(value = "page", required = false) String page,
-			@RequestParam(value = "pageSize", required = false) String pageSize) {
+	public ResponseEntity<Map<String, Object>> getSalesmanList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "salesman_name", required = false) String salesmanName,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "is_valid", required = false) String isValid,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSize) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
