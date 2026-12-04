@@ -21,6 +21,21 @@ import cn.shopex.ecshopx.common.annotation.AdminAuth;
 import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.ShopLog;
 import cn.shopex.ecshopx.common.auth.OperatorJwtRequestAttributes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
@@ -51,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = false)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-小程序自定义页面", description = "微信小程序自定义页面管理（wxa customizepage）")
 @RestController("wechatAdminV1CustomizePage")
 @RequestMapping("/api/v1/wxa")
 public class CustomizePageController {
@@ -87,9 +103,125 @@ public class CustomizePageController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "增加自定义页面",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**）。**无 @Activated**。**@FlexibleBody(required=fa"
+					+ "lse) Map，白名单 9 键**（body containsKey 优先含 null，否则 query/表单参数；未知键忽略）：template_name/page_nam"
+					+ "e/page_description trim 必填；page_type null/0/空/「0」→ normal，仅 normal/salesperson/category/"
+					+ "my/task_share/enterprise_store_home；is_open 缺省 true（false/0/「false」「0」→ false）；page_shar"
+					+ "e_* 非 null 才存；regionauth_id 非 null 须整数。**my+开启且同模板已有启用 → HTTP 200 成功信封内 data={status:fal"
+					+ "se,message:已经有启用的模版,status_code:422}**（非异常路径）。副作用：INSERT weapp_customize_page。成功为标准 ApiR"
+					+ "esult {code:200,msg:success,data}（11 键行）。类级 @ShopLog；produces=application/json。",
+			operationId = "wxa.customizepage.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "白名单 9 键；body containsKey 优先，否则 query/表单参数",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatCustomizePageCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-body",
+															summary = "新建 normal 活动页",
+															value =
+															"{\"template_name\":\"yykweishop\",\"page_name\":\"活动页\",\"page_description\":\"双十一活动页\","
+															+ "\"page_type\":\"normal\",\"is_open\":1,\"page_share_title\":\"分享标题\",\"page_share_desc\""
+															+ ":\"分享描述\",\"page_share_imageUrl\":\"https://example.com/share.png\",\"regionauth_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=11 键行；**my 重复启用 → data={status:false,"
+						+ "message,status_code:422}（外层仍 200）**。参数失败：data.status_code=422（文案清单见 WechatCustomizePageC"
+						+ "reateBizFailData）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageCreateSuccessEnvelopeDoc.class,
+													WechatCustomizePageCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新建成功（11 键行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":31,\"template_name\":\"yykweishop\","
+													+ "\"company_id\":1,\"regionauth_id\":0,\"page_name\":\"活动页\",\"page_description\":\"双十一活动页"
+													+ "\",\"page_share_title\":\"分享标题\",\"page_share_desc\":\"分享描述\",\"page_share_imageUrl\":\""
+													+ "https://example.com/share.png\",\"is_open\":1,\"page_type\":\"normal\"}}"),
+									@ExampleObject(
+											name = "success-duplicate-my",
+											summary = "my 重复启用（外层 200，data 内嵌 422）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"message\":\"已经有启用的模版\",\""
+													+ "status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page-name",
+											summary = "页面名称缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"自定义页面名称不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/customizepage", name = "增加自定义页面", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createCustomizePage(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
 		for (String k : MERGE_KEYS) {
 			if (body != null && body.containsKey(k)) {
