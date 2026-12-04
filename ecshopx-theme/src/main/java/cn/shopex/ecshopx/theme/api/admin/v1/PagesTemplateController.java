@@ -93,6 +93,10 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateEditActivatedF
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateListActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemePagesTemplateModifyStatusActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -1074,10 +1078,128 @@ public class PagesTemplateController {
 		return ApiResult.ok(Map.of("status", Boolean.TRUE));
 	}
 
+	@Operation(
+			summary = "模板状态变更",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**类型化 @FlexibleBody DTO（4 键）**：status/timer_status 至少一个非 0（否则 422「无效的状态变更操作」；**值 0 的键不更新"
+					+ "**）；pages_template_id 必填>0 且属当前公司未删除（422「无效的模板」）。**status=1 启用互斥**：同组（regionauth+distrib"
+					+ "utor+weapp_pages）其他启用模板批量置 2，记启用时间；**status=2 停用**：平台模板（distributor=0）且组内启用数≤1 → 422「至少开"
+					+ "启一套模版」；**timer_status=1 定时**：timer_time 必填（422「定时启用缺少必要参数」）；当前已启用 → 422；组内已有定时 → 422「已有启"
+					+ "用的定时模版」。timer_time 多格式日期时间（Asia/Shanghai；**解析失败静默置 0**；恒写该列）。成功为标准 ApiResult {code:200,m"
+					+ "sg:success,data:{status:true}}；UPDATE 0 行 → 422「未查询到更新数据」。副作用 @Transactional。PUT 触发 @Sho"
+					+ "pLog。@Activated(pagestemplate.modifyStatus) 失败 → HTTP 200 + data.status_code=500 + data."
+					+ "code（400500/400002/42014）。",
+			operationId = "pagestemplate.modifyStatus",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemePagesTemplateModifyStatusBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "status-body",
+															summary = "启用模板（同组互斥切换）",
+													value =
+													"{\"pages_template_id\":101,\"status\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={status:true}。"
+								+ "业务失败：data.status_code=422（文案清单见 ThemePagesTemplateModifyStatusBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemePagesTemplateModifyStatusSuccessEnvelopeDoc.class,
+													ThemePagesTemplateModifyStatusBizFailEnvelopeDoc.class,
+													ThemePagesTemplateModifyStatusActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "变更成功",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-last",
+											summary = "停用最后一套平台模板（嵌入 422）",
+											value = "{\"data\":{\"message\":\"至少开启一套模版\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-timer",
+											summary = "定时缺时间（嵌入 422）",
+											value = "{\"data\":{\"message\":\"定时启用缺少必要参数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pagestemplate.modifyStatus】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pagestemplate.modifyStatus")
 	@PutMapping(value = "/modifyStatus", name = "模板状态变更")
 	public ApiResult<Map<String, Object>> modifyStatus(
-			HttpServletRequest request, @FlexibleBody PagesTemplateModifyStatusRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody PagesTemplateModifyStatusRequest body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
