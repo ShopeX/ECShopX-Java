@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseBizFail
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseCompany400EnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontPriceSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontPriceBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -790,11 +792,102 @@ public class AftersalesController {
 		}
 	}
 
+	@Operation(
+			summary = "获取售后商品价格",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（401 Dingo 401001 / 403 disabled 403001）；身份 WxappMe"
+					+ "mberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 401）；company_id/user_id 恒 JWT（缺失/非数字 → 4"
+					+ "22 企业ID必填/用户ID必填）。query：order_id/item_id/number 必填（矩阵全角逗号拼接 422：订单号必传/商品ID必传/商品数量必传/企业ID"
+					+ "必填/用户ID必填）；number 非整数 → 422 商品数量必传；order_id 非 long → 422 订单号必传。aftersales_bn 可选（提供且非空白 →"
+					+ " 排除该售后单已申请数量〔编辑场景〕；非 long → 422 售后单号无效）。守卫：订单不存在 → 422 订单号为{id}的订单不存在；item_id（字符串 trim 匹"
+					+ "配）无订单行 → 422 商品不存在；number>购买数 → 422 超过购买数量；number>剩余可申请数 → 422 超过申请数量。算法（分）：total_fee=0 "
+					+ "回退 item_fee；number=购买数 → 全额；整除 → 单价×number；否则 floor 单价×number，number=剩余数 → total_fee−已退合"
+					+ "计（尾差兜底）。成功 data 恒 1 键 {price}。只读无副作用。",
+			operationId = "h5app.wxapp.aftersales.item.price",
+			parameters = {
+				@Parameter(name = "order_id", in = ParameterIn.QUERY, required = true,
+						description = "订单号（必填 long；不存在 → 422 订单号为{id}的订单不存在）", example = "202601010001", schema = @Schema(type = "string")),
+				@Parameter(name = "item_id", in = ParameterIn.QUERY, required = true,
+						description = "货品 id（必填；字符串 trim 匹配订单行；无 → 422 商品不存在）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "number", in = ParameterIn.QUERY, required = true,
+						description = "售后数量（必填整数；>购买数 → 超过购买数量；>剩余可申请数 → 超过申请数量）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "aftersales_bn", in = ParameterIn.QUERY,
+						description = "售后单号（可选；编辑场景排除本单已申请数量；非 long → 422 售后单号无效）", example = "202601010001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={price}（分）。业务失败：data.status_code=422（矩阵拼接 / 订单・商品・数量守卫 / 售后单号无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AftersalesFrontPriceSuccessEnvelopeDoc.class,
+													AftersalesFrontPriceBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "可退金额（分）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"price\":100}}"),
+									@ExampleObject(
+											name = "fail-matrix",
+											summary = "必填矩阵缺失（嵌入 422，全角逗号拼接）",
+											value = "{\"data\":{\"message\":\"订单号必传，商品ID必传，商品数量必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-notfound",
+											summary = "订单不存在（嵌入 422，动态 id）",
+											value = "{\"data\":{\"message\":\"订单号为202601010001的订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-quantity",
+											summary = "超剩余可申请数量（嵌入 422）",
+											value = "{\"data\":{\"message\":\"超过申请数量\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器；controller mergeAuth 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/aftersales/item/price",
 			name = "获取售后商品价格",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRefundAmount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRefundAmount(@Parameter(hidden = true) HttpServletRequest request) {
 		ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
 		if (attrs == null) {
 			throw new ResourceException("请求上下文不可用");
