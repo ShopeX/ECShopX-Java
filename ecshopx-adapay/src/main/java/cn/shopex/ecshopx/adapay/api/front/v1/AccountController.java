@@ -26,6 +26,10 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayBankListGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontNoAuthUnauthorizedEnvelopeDoc;
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayBankListPostBodyDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayBankListPostSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthUnauthorizedEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthDisabledEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -144,11 +148,92 @@ public class AccountController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取银行列表",
+			description =
+					"鉴权面 front：@FrontAuth H5 Bearer JWT（分组默认 FrontToken）：缺失/无效 → 真实 401 Dingo {code:401001}；c"
+					+ "laims.disabled=true/\"1\"/\"true\" → 真实 403 Dingo {code:403001,message:该账号已被禁用.}（拦截器直写）。"
+					+ "**业务不消费 JWT company_id（银行码表全表，无租户过滤）**。@FlexibleBody(required=false) Map：任何 CT query/for"
+					+ "m 参数折叠先入、body putAll 覆盖（null 值也覆盖）；非法 JSON body 不产生真实 400（→ null）。page/page_size 可选（非数字/"
+					+ "空白/null → 1/20；Number intValue 截断；**page_size≤0 → 全量返回**）；bank_name trim 非空 → contains L"
+					+ "IKE %name%（不转义）。与 GET 版共用查询服务：data 恒 2 键 {total_count,list}，行 3 键 {id,bank_name,bank_cod"
+					+ "e}；无排序；无业务失败分支。只读无副作用；无 @ShopLog。",
+			operationId = "h5app.wxapp.adapay.bank.list.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "page/page_size/bank_name 全部可选（query/form 等价，body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AdapayBankListPostBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "bank-list-body",
+															summary = "按银行名过滤",
+															value = "{\"page\":1,\"page_size\":20,\"bank_name\":\"工商\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行 3 键）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayBankListPostSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（total_count + list 3 键行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"bank"
+					+ "_name\":\"中国工商银行\",\"bank_code\":\"01020000\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（total_count=0，list=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：H5 Bearer JWT 缺失/无效/过期 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled=true/\"1\"/\"true\" → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthDisabledEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/bank/list", name = "获取银行列表")
 	@FrontAuth
 	public ResponseEntity<ApiResult<Map<String, Object>>> getBanksListsPost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = AdapayPromoterFrontRequestMerge.mergeRequestAll(request, body);
 		ParsedBankListInputs in = parseMergedBankListInputs(merged);
 		Map<String, Object> data =
