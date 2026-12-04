@@ -31,6 +31,11 @@ import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCompanyFailEnvelo
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthUnauthorizedEnvelopeDoc;
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontAuthDisabledEnvelopeDoc;
 import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCreateCertBodyDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCreateCertSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterCreateCertBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayPromoterBodyEmptyFailEnvelopeDoc;
+import cn.shopex.ecshopx.adapay.api.front.v1.doc.AdapayFrontParseFail500EnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -186,9 +191,133 @@ public class AdapayPromoterController {
 		return ResponseEntity.ok(Map.of("data", body));
 	}
 
+	@Operation(
+			summary = "新建分销员认证信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT：缺失/无效 → 真实 401 Dingo {code:401001}；disabled → 真实 4"
+					+ "03 {code:403001}。方法内：company_id 无效 → 真实 401 Dingo 401001；claims.user_id 无效 → HTTP 200 嵌入"
+					+ " 400「用户身份无效」（DINGO_400）。**@FlexibleBody required=true**：非 JSON CT 且参数全空 → HTTP 200 嵌入 40"
+					+ "0「请求体不能为空」；**JSON CT 非法 JSON → 真实 500**（JsonProcessingException → handleException 兜底，非 4"
+					+ "00）；合并 query/form 折叠 + body putAll。四字段 toString+trim。校验顺序：tel_no 11 位纯数字 → card_id 非空 → "
+					+ "cert_id 恰 18 位 → card_name 非空 ≤15 字符 → cert_id 格式正则（422 五种文案）。Redis 无 app_id → 422「adapa"
+					+ "y 支付信息未配置」。**无 promoter 前置校验（与 GET 不同）**。副作用：事务插入 adapay_member（audit_state=0）+ adapay_s"
+					+ "ettle_account；出站 AdaPay savePersonMember/createSettleAccount（settle-outbound-base-url 未配"
+					+ "置 → 本地模拟成功，settle_account_id=local_settle_account）；按结果落 audit_state E/D/C + audit_desc。成"
+					+ "功响应**仅 {data:{status:true}}**（**远端失败也返回成功**，真实结果查 GET cert）。无 @ShopLog。",
+			operationId = "h5app.wxapp.adapay.popularize.create_cert",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "tel_no/card_id/cert_id/card_name 四字段必填（校验顺序见描述）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AdapayPromoterCreateCertBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "create-cert-body",
+															summary = "个人实名认证",
+															value = "{\"tel_no\":\"13800138000\",\"card_id\":\"6222020200112233445\",\"cert_id\":\"1101011990"
+					+ "03077758\",\"card_name\":\"张三\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:{status:true}}**（远端开户失败也返回成功，结果落 audit_state）。业务失败：data.status_code=422（手机号码必须是11位 / 银行账号必填 / 身份证号必须是18位 / 开户人姓名必填且不能超过15个字符 / 身份证号码格式错误 / adapay 支付信息未配置 / 用户创建失败 / 结算账户创建失败）或 400（用户身份无效 / 请求体不能为空，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AdapayPromoterCreateCertSuccessEnvelopeDoc.class,
+													AdapayPromoterCreateCertBizFailEnvelopeDoc.class,
+													AdapayPromoterIdentityFailEnvelopeDoc.class,
+													AdapayPromoterBodyEmptyFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "流程完成（status=true；真实审核结果查 GET cert）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号非 11 位纯数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"手机号码必须是11位\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-cert-format",
+											summary = "身份证格式正则不匹配（嵌入 422）",
+											value = "{\"data\":{\"message\":\"身份证号码格式错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-appid",
+											summary = "adapay 支付信息未配置（嵌入 422）",
+											value = "{\"data\":{\"message\":\"adapay 支付信息未配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "JWT user_id 无效（嵌入 400，DINGO_400）",
+											value = "{\"data\":{\"message\":\"用户身份无效\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-body-empty",
+											summary = "非 JSON CT 且参数全空（嵌入 400，required=true）",
+											value = "{\"data\":{\"message\":\"请求体不能为空\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器（JWT 缺失/无效）；方法内 company_id 无效。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content = {
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-interceptor",
+												summary = "FrontAuth 拦截器",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")),
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayPromoterCompanyFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-company",
+												summary = "方法内 company_id 无效（同形态）",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))
+						}),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontAuthDisabledEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"真实 HTTP 500 两来源：JSON CT 非法 JSON（required=true → JsonProcessingException → handleException 兜底，**非 400**）；DB/出站未捕获异常。固定 {code:500,msg:服务器内部错误}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AdapayFrontParseFail500EnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "fail-parse",
+												summary = "非法 JSON（真实 500，非 400）",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}"),
+										@ExampleObject(
+												name = "server-error",
+												summary = "未处理异常",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")
+								}))
+	})
 	@PostMapping(value = "/popularize/create_cert", name = "新建分销员认证信息")
 	public ResponseEntity<Map<String, Object>> createCert(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> merged = AdapayPromoterFrontRequestMerge.mergeRequestAll(request, body);
 		long companyId = parseCompanyIdFromRequest(request);
 		long promoterUserId = parsePromoterUserIdFromRequest(request);
