@@ -39,6 +39,22 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantAuthForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.admin.v1.doc.MerchantServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.ReservationAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftDeleteForbiddenDingoEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.admin.v1.doc.DefaultWorkShiftDeleteActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -53,6 +69,7 @@ import cn.shopex.ecshopx.common.annotation.ShopLog;
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422)
+@Tag(name = "管理端-门店默认排班", description = "门店默认排班模板新增/删除/读取（reservation default work shift）")
 @RestController("reservationDefaultWorkShiftAdminV1")
 @RequestMapping("/api/v1")
 public class DefaultWorkShiftController {
@@ -258,12 +275,119 @@ public class DefaultWorkShiftController {
 		return request.getRemoteAddr();
 	}
 
+	@Operation(
+			summary = "删除门店默认排班",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失 →「未登录」→ 真实 401 固定文案包装；"
+							+ "company_id null/≤0 →「未激活」→ 嵌入 403）+ 路由权限（shift.default.delete）+ 公司激活校验。"
+							+ "入参双命名 query：shop_id 优先、shopId 回退（均空白 → 422「门店id必填」；非数字 → 422「shop_id 格式无效」）。"
+							+ "**成功为 HTTP 200 空响应体（ResponseEntity<Void>，无 ApiResult 信封）**。"
+							+ "查无/DELETE 0 行 → 422「修改默认排班不存在」。副作用（@Transactional）：DELETE default_work_shift（company+shop）+ 操作员日志（失败忽略）。"
+							+ "@Activated(shift.default.delete) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "shift.default.delete")
+	@Parameter(
+			name = "shop_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "门店 ID（下划线命名优先；均空白 → 422「门店id必填」；非数字 → 422「shop_id 格式无效」）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@Parameter(
+			name = "shopId",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "门店 ID（驼峰命名回退，shop_id 空白时读取）",
+			schema = @Schema(type = "string"),
+			example = "5")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"成功：**HTTP 200 空响应体（无信封）**。业务/参数失败：Dingo {data:{message,status_code:422}}；"
+								+ "权限/激活失败：status_code=403；@Activated 失败：status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DefaultWorkShiftDeleteBizFailEnvelopeDoc.class,
+													DefaultWorkShiftDeleteForbiddenDingoEnvelopeDoc.class,
+													DefaultWorkShiftDeleteActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "默认排班查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"修改默认排班不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "门店 id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"门店id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【shift.default.delete】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/非 Map → 固定文案 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ReservationAuthFailDingoEnvelopeDoc.class,
+													ReservationAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantAuthForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "shift.default.delete")
 	@DeleteMapping(value = "/workshift/default", name = "删除门店默认排班")
 	public ResponseEntity<Void> deleteDefaultWorkShift(
-			HttpServletRequest request,
-			@RequestParam(value = "shop_id", required = false) String shopIdUnderscore,
-			@RequestParam(value = "shopId", required = false) String shopIdCamel) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "shop_id", required = false) String shopIdUnderscore,
+			@Parameter(hidden = true) @RequestParam(value = "shopId", required = false) String shopIdCamel) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
