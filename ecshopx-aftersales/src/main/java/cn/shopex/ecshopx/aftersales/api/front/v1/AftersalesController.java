@@ -41,6 +41,10 @@ import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontServerErrorE
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplyBodyDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseBodyDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontCloseCompany400EnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -444,9 +448,120 @@ public class AftersalesController {
 		return ResponseEntity.ok(ApiResult.ok(aftersalesFrontWxappSendbackService.sendback(request, merged)));
 	}
 
+	@Operation(
+			summary = "售后关闭",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（401 Dingo 401001 / 403 disabled 403001）；身份 WxappMe"
+					+ "mberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 401）。**company_id 恒取 JWT**（缺失/非数字 → BadR"
+					+ "equestException → **嵌入 400 企业id必填**，DINGO_400；service 内同文案为 422）。@FlexibleBody(required="
+					+ "false)：query/form 折叠 + body putAll；**仅 aftersales_bn/user_id 两键被取用**；非法 JSON 不报错 → null。"
+					+ "aftersales_bn 必填严格 long（422 售后单号必填）；user_id 缺省 JWT（提供时覆盖；0 → 服务不按用户过滤）。矩阵校验（全角逗号拼接 422）："
+					+ "售后单号必填/企业id必填/会员id必填。守卫：本租户+user_id 过滤无行 → 422 没有售后信息；status=4 → 422 售后已撤销， 不需要重复操作！；sta"
+					+ "tus=3 → 422 售后已驳回， 不需要撤销！；status 5/1/2 → 422 售后单已被受理,不能撤销,请联系商家处理！。副作用（事务）：主表/明细 → after"
+					+ "sales_status=4、progress=7、update_time=now + 退款单 refund_status=CANCEL（不存在 → 422 售后退款单不存在；"
+					+ "任一更新 0 行 → 422 未查询到更新数据回滚）+ 订单剩余售后数量回补 + 订单过程日志（operator_type 取 claims 缺省 user）；提交后发布取消 "
+					+ "Spring 事件/dispatch/Saas ERP/聚水潭同步 + 取消通知 job。成功 data=关闭后主表重查行恒 35 键（status=4、progress=7）"
+					+ "。memo「消费者主动关闭售后」仅日志参数。",
+			operationId = "h5app.wxapp.aftersales.close",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "aftersales_bn 必填；user_id 可选（缺省 JWT）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AftersalesFrontCloseBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "close-body",
+															summary = "消费者主动关闭",
+															value = "{\"aftersales_bn\":202601010001}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=关闭后主表行恒 35 键（status=4、progress=7）。业务失败：data.status_code=422（矩阵拼接 / 没有售后信息 / 状态守卫三文案 / 售后退款单不存在 / 未查询到更新数据）或 400（企业id必填，controller BadRequestException/DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AftersalesFrontCloseSuccessEnvelopeDoc.class,
+													AftersalesFrontCloseBizFailEnvelopeDoc.class,
+													AftersalesFrontCloseCompany400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "关闭成功（35 键主表行；status=4、progress=7）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"aftersales_bn\":202601010001,\"order_id\":"
+					+ "202601010001,\"company_id\":1,\"user_id\":1001,\"salesman_id\":0,\"item_bn\":null,\"shop"
+					+ "_id\":0,\"distributor_id\":0,\"supplier_id\":0,\"aftersales_type\":\"ONLY_REFUND\",\"aft"
+					+ "ersales_status\":4,\"progress\":7,\"refund_fee\":100,\"refund_point\":0,\"reason\":\"不想要"
+					+ "了\",\"description\":null,\"evidence_pic\":null,\"refuse_reason\":null,\"memo\":null,\"se"
+					+ "ndback_data\":null,\"sendconfirm_data\":null,\"third_data\":null,\"aftersales_address\":"
+					+ "null,\"distributor_remark\":\"\",\"create_time\":1767225600,\"update_time\":1767229200,"
+					+ "\"contact\":null,\"mobile\":null,\"merchant_id\":0,\"is_partial_cancel\":false,\"return_"
+					+ "type\":\"logistics\",\"return_distributor_id\":0,\"self_delivery_operator_id\":0,\"freig"
+					+ "ht\":0,\"freight_type\":\"cash\"}}"),
+									@ExampleObject(
+											name = "fail-notfound",
+											summary = "本租户+用户过滤无行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有售后信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-already-closed",
+											summary = "已撤销（嵌入 422；原文含空格）",
+											value = "{\"data\":{\"message\":\"售后已撤销， 不需要重复操作！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-accepted",
+											summary = "已受理不能撤销（嵌入 422）",
+											value = "{\"data\":{\"message\":\"售后单已被受理,不能撤销,请联系商家处理！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 缺失/非数字（**嵌入 400**，DINGO_400）",
+											value = "{\"data\":{\"message\":\"企业id必填\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器；controller mergeAuth 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常事务回滚后走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/aftersales/close", name = "售后关闭")
 	public ResponseEntity<ApiResult<Map<String, Object>>> closeConfirm(
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
 		if (attrs == null) {
 			throw new ResourceException("请求上下文不可用");
