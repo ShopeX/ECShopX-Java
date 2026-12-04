@@ -76,6 +76,9 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateBodyDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceCreateActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeAdPlaceListActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -108,20 +111,167 @@ public class PagesAdPlaceController {
 
 	private final MessageSource messageSource;
 
+	@Operation(
+			summary = "广告位列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 无效 → 422）。**同方法服务 /adplace/popup/li"
+					+ "st 与 /adplace/carousel/list**。**page/pageSize 必填**（英文文案校验：缺失/非整数/<1 → 422；pageSize>100 →"
+					+ " 422）。ad_type 仅 popup/carousel、audit_status 仅 submitting/processing/approved/rejected（非法"
+					+ " → 英文 422）。**operator_type=distributor 时 source_id 过滤=distributor_id 参数（非整数 → 422「店铺 id "
+					+ "无效」；缺省 0）**；其他操作员 source_id=0。regionauth_id/id 整数且非 0 才过滤（非法忽略）；name LIKE 模糊；pages **精确匹"
+					+ "配**；distributor_id>0 另触发 rel_distributors JOIN 过滤（**多店铺关联可重复行**）；audit_status=submitting"
+					+ "/processing 附加 end_time>now；**status 键存在时**：0=未开始（start>now）/1=进行中/2=已结束（end<now，且**抑制 a"
+					+ "udit_status 等值过滤**）；其他值忽略。成功为标准 ApiResult {code:200,msg:success,data:{total_count,list}}"
+					+ "；行恒 24 键（21 实体键+派生 status+rel_tags+rel_distributors）。ORDER BY sort DESC,id DESC。@Activat"
+					+ "ed(pages.adplace.popup.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400"
+					+ "002/42014）。类级 @ShopLog。",
+			operationId = "pages.adplace.carousel.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（**必填整数≥1**；违规 → 422 英文文案）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（**必填整数 1..100**；违规 → 422 英文文案）", example = "20",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域授权ID（整数且非 0 才过滤；非法忽略）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺ID（distributor 操作员：source_id 过滤（非整数 → 422「店铺 id 无效」）；任何操作员 >0 时另 JOIN rel_distributors 过滤）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(name = "id", in = ParameterIn.QUERY,
+						description = "广告位ID（整数且非 0 才过滤；非法忽略）", example = "101",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "name", in = ParameterIn.QUERY,
+						description = "广告名称（trim 后 LIKE 模糊）", example = "轮播",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "ad_type", in = ParameterIn.QUERY,
+						description = "广告类型（仅 popup/carousel；非法 → 422「The selected ad type is invalid.」）",
+						example = "carousel", schema = @Schema(type = "string", allowableValues = {"popup", "carousel"})),
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "投放状态（**键存在即生效**：0=未开始/1=进行中/2=已结束（并抑制 audit_status 等值过滤）；其他值忽略）",
+						example = "1", schema = @Schema(type = "string", allowableValues = {"0", "1", "2"})),
+				@Parameter(name = "pages", in = ParameterIn.QUERY,
+						description = "应用页面（**精确匹配**，非模糊）", example = "index,goods",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "audit_status", in = ParameterIn.QUERY,
+						description = "审核状态（仅 submitting/processing/approved/rejected；submitting/processing 附加 end_time>now；status=2 时等值过滤被抑制）",
+						example = "approved", schema = @Schema(type = "string",
+						allowableValues = {"submitting", "processing", "approved", "rejected"}))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 24 键）。"
+								+ "参数/业务失败：data.status_code=422（英文分页/枚举文案清单见 ThemeAdPlaceListBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeAdPlaceListSuccessEnvelopeDoc.class,
+													ThemeAdPlaceListBizFailEnvelopeDoc.class,
+													ThemeAdPlaceListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（24 键含关联数组）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":101,\"co"
+													+ "mpany_id\":1,\"regionauth_id\":0,\"use_bound\":1,\"ad_type\":\"carousel\",\"name\":\"首页轮"
+													+ "播\",\"pages\":\"index,goods\",\"start_time\":1765000000,\"end_time\":1765600000,\"create"
+													+ "d\":1764892800,\"updated\":1764892800,\"setting\":\"[{\\\"image\\\":\\\"https://cdn.exam"
+													+ "ple.com/ad/1.jpg\\\",\\\"link\\\":\\\"/goods/3001\\\"}]\",\"auto_play\":1,\"play_interva"
+													+ "l\":3,\"auto_close\":0,\"close_delay\":10,\"source_id\":0,\"audit_status\":\"approved\","
+													+ "\"audit_remark\":null,\"sort\":0,\"tracking_code\":null,\"status\":1,\"rel_tags\":[{\"ta"
+													+ "g_id\":3,\"tag_name\":\"高价值会员\"}],\"rel_distributors\":[{\"distributor_id\":12,\"distrib"
+													+ "utor_name\":\"城东门店\"}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失（嵌入 422 英文文案）",
+											value = "{\"data\":{\"message\":\"The page field is required.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pages.adplace.popup.list】\",\"status_code\":500,\"code"
+													+ "\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pages.adplace.popup.list")
 	@GetMapping(value = { "/adplace/popup/list", "/adplace/carousel/list" }, name = "广告位列表")
 	public ApiResult<Map<String, Object>> getList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam,
-			@RequestParam(value = "regionauth_id", required = false) String regionauthIdParam,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdParam,
-			@RequestParam(value = "id", required = false) String idParam,
-			@RequestParam(value = "name", required = false) String nameParam,
-			@RequestParam(value = "ad_type", required = false) String adTypeParam,
-			@RequestParam(value = "status", required = false) String statusParam,
-			@RequestParam(value = "pages", required = false) String pagesParam,
-			@RequestParam(value = "audit_status", required = false) String auditStatusParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeParam,
+			@Parameter(hidden = true) @RequestParam(value = "regionauth_id", required = false) String regionauthIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String idParam,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String nameParam,
+			@Parameter(hidden = true) @RequestParam(value = "ad_type", required = false) String adTypeParam,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false) String statusParam,
+			@Parameter(hidden = true) @RequestParam(value = "pages", required = false) String pagesParam,
+			@Parameter(hidden = true) @RequestParam(value = "audit_status", required = false) String auditStatusParam) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
