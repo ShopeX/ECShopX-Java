@@ -42,6 +42,10 @@ import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityChiefDenied40
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivityBodyDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityCreateActivityBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityStatusBodyDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityActivityOwner403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -505,11 +509,110 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "团长修改活动状态",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401；"
+					+ "非团长 → 嵌入 403 只有团长才能操作。path activity_id 严格正整数（否则嵌入 422 活动ID无效）。activity_status 必填 5 枚举（pr"
+					+ "ivate/public/protected/success/fail；空白或非枚举 → 422 活动状态错误）。守卫：活动不存在/他租户 → 422 无效的活动；chief_"
+					+ "id 不匹配 → **嵌入 403 只能修改自己的拼团活动**。success 成团条件：无购买 → 422 没有商品被购买，不能成团；condition_type=money"
+					+ " → 总额低于 condition_money → 422 未达最低成团金额，不能成团；缺省 num → 任一商品 buy<min_delivery → 422 未达起送量，不"
+					+ "能成团。副作用（事务）：UPDATE activity_status+updated_at；fail/success 组装取消订单批次 → 提交后 dispatch slow "
+					+ "队列异步取消。成功 data 恒 2 键 {activity_id,activity_status} 回显。",
+			operationId = "h5app.wxapp.community.chief.activity_status",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.PATH, required = true,
+						description = "活动 id（严格正整数；否则 422 活动ID无效）", example = "1", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "activity_status 必填 5 枚举",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = CommunityActivityStatusBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "status-body",
+															summary = "确认成团",
+															value = "{\"activity_status\":\"success\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={activity_id,activity_status}。失败：data.status_code=422（六种文案）或 403（只有团长才能操作 / 只能修改自己的拼团活动）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityActivityStatusSuccessEnvelopeDoc.class,
+													CommunityActivityStatusBizFailEnvelopeDoc.class,
+													CommunityChiefDenied403EnvelopeDoc.class,
+													CommunityActivityOwner403EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "状态更新成功（2 键回显）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":1,\"activity_status\":\"success\"}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "状态空白/非枚举（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动状态错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-min-num",
+											summary = "未达起送量（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未达起送量，不能成团\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "非本人活动（嵌入 403）",
+											value = "{\"data\":{\"message\":\"只能修改自己的拼团活动\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/community/chief/activity_status/{activity_id}", name = "团长修改活动状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateActivityStatus(
-			HttpServletRequest request,
-			@PathVariable("activity_id") String activityId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("activity_id") String activityId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long chiefId = resolveChiefId(request, companyId);
 		long actId = parseActivityPathId(activityId);
