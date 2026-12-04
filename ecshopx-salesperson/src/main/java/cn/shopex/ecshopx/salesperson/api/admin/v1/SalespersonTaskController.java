@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelo
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -142,9 +145,122 @@ public class SalespersonTaskController {
 		}
 	}
 
+	@Operation(
+			summary = "获取导购任务详情",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 1 path：taskId（非数字 → 422「无效的任务ID」，先于 JWT 校验）。"
+							+ "**成功为 HTTP 200 {\"data\":payload}（直接 Map，无 code/msg 信封键）**：任务命中 → 15 键"
+							+ "（13 基础 + distributor_info（关联店铺 formatStoreRow=DistributionAdminListRow 81 键+selfDeliveryRule，前 1000 关联 created DESC）"
+							+ "/distributor_id 平行数组；pics JSON 解析，非法 → 原样字符串）；**查无 → 仅 {distributor_info:[],distributor_id:[]}（不报错）**。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(salesperson.task.info) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "salesperson.task.info")
+	@Parameter(
+			name = "taskId",
+			in = ParameterIn.PATH,
+			required = true,
+			description = "任务 ID（非数字 → 422「无效的任务ID」；查无 → 空键形态不报错）",
+			schema = @Schema(type = "string"),
+			example = "6")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":payload}（命中 15 键 / 查无 2 空数组键；**无 code/msg 信封键**）。"
+								+ "参数失败：data.status_code=422（无效的任务ID）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonTaskInfoSuccessEnvelopeDoc.class,
+													SalespersonTaskInfoBizFailEnvelopeDoc.class,
+													SalespersonTaskInfoActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（15 键；无关联店铺 → 两空数组）",
+													value =
+													"{\"data\":{\"task_id\":6,\"company_id\":1,\"start_time\":1765332000,\"end_time\":1765418"
+															+ "400,\"task_name\":\"双12推广任务\",\"task_type\":1,\"task_quota\":10,\"pics\":[],\"task_conte"
+															+ "nt\":\"推广商品\",\"use_all_distributor\":false,\"disabled\":null,\"created\":1764892800,\"u"
+															+ "pdated\":null,\"distributor_info\":[],\"distributor_id\":[]}}"),
+									@ExampleObject(
+											name = "not-found",
+											summary = "任务查无（仅 2 空数组键）",
+											value = "{\"data\":{\"distributor_info\":[],\"distributor_id\":[]}}"),
+									@ExampleObject(
+											name = "fail-id",
+											summary = "taskId 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无效的任务ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【salesperson.task.info】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "salesperson.task.info")
 	@GetMapping(value = "/{taskId}", name = "获取导购任务详情")
-	public ResponseEntity<Map<String, Object>> info(HttpServletRequest request, @PathVariable("taskId") String taskId) {
+	public ResponseEntity<Map<String, Object>> info(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("taskId") String taskId) {
 		long parsedTaskId;
 		try {
 			parsedTaskId = Long.parseLong(taskId.trim());
