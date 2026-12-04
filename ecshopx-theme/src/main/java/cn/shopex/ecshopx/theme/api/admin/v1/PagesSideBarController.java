@@ -40,6 +40,11 @@ import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarDeleteActivatedFailE
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarGetInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarGetInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarGetInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateBodyDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.admin.v1.doc.ThemeSideBarUpdateActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
@@ -323,12 +328,148 @@ public class PagesSideBarController {
 		return ApiResult.ok(pagesSideBarCreateService.create(companyId, body));
 	}
 
+	@Operation(
+			summary = "更新侧边栏",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "路径 id：trim 空白 → 422「id 不能为空」；整数 → WHERE id=数值；**非整数 → 原样字符串参数绑定 WHERE id={0}**（通常无行 → 42"
+					+ "2「未查询到更新数据」）。**@FlexibleBody(required=false) Map**：JSON 与表单/query 双通道合并，body 可缺省（空更新仅刷 u"
+					+ "pdated）。白名单列（键存在且非 null 才生效）：regionauth_id/name/pages/disabled/setting；**company_id 恒强制为"
+					+ " JWT 值**；未知键忽略。name trim 空白 → 422「名称不能为空」（i18n）。pages：数组（元素仅字符串/整数；全空 → 422「关联页面不能为空」；非法"
+					+ "元素 → 422「关联页面数组元素须为字符串或整数」）或逗号串（全空白同「不能为空」）；其他类型 → 422「关联页面须为数组或字符串」；数组归一化存「,a,b,」。非空 pa"
+					+ "ges 冲突校验：regionauth_id>0 用之否则回读既有行区域；同公司+区域+启用行（排除自身）pages token 命中 → 422「{token列表}不可以重复"
+					+ "配置」。disabled：true/\"true\"/非0数字 → true 其余 parseBoolean；regionauth_id >0 取值否则 0；setting S"
+					+ "tring.valueOf 原样。副作用（@Transactional）：UPDATE pages_side_bar（行不存在 → 422「未查询到更新数据」）+ update"
+					+ "d=now，selectById 回读。成功为标准 ApiResult {code:200,msg:success,data}（恒 7 键，**pages 存储原样逗号串不拆数"
+					+ "组**）。PUT 触发类级 @ShopLog。@Activated(pages.sidebar.update) 失败 → HTTP 200 + data.status_code"
+					+ "=500 + data.code（400500/400002/42014）。",
+			operationId = "pages.sidebar.update",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+						description = "侧边栏ID（trim 空白 → 422「id 不能为空」；非整数原样绑定查询，通常 422「未查询到更新数据」）",
+						example = "12", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "可缺省（空更新仅刷 updated）；JSON 与表单/query 双通道合并",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThemeSideBarUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "update-body",
+															summary = "改名+页面数组+设置",
+															value =
+															"{\"name\":\"首页侧边栏（改）\",\"pages\":[\"index\",\"goods_detail\"],\"disabled\":false,\"setti"
+															+ "ng\":\"{\\\"items\\\":[{\\\"text\\\":\\\"客服\\\",\\\"type\\\":\\\"contact\\\"}]}\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=更新后行恒 7 键（pages 原样逗号串）。参数/业务失败：data.s"
+						+ "tatus_code=422（文案清单见 ThemeSideBarUpdateBizFailData）。@Activated 失败：data.status_code=500 +"
+						+ " code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThemeSideBarUpdateSuccessEnvelopeDoc.class,
+													ThemeSideBarUpdateBizFailEnvelopeDoc.class,
+													ThemeSideBarUpdateActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（7 键，pages 原样）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":12,\"company_id\":1,\"regionauth_id\""
+													+ ":0,\"name\":\"首页侧边栏（改）\",\"pages\":\",index,goods_detail,\",\"disabled\":false,\"setting"
+													+ "\":\"{\\\"items\\\":[{\\\"text\\\":\\\"客服\\\",\\\"type\\\":\\\"contact\\\"}]}\"}}"),
+									@ExampleObject(
+											name = "fail-pages-conflict",
+											summary = "页面冲突（嵌入 422）",
+											value = "{\"data\":{\"message\":\"index不可以重复配置\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【pages.sidebar.update】\",\"status_code\":500,\"code\":40"
+													+ "0500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "pages.sidebar.update")
 	@PutMapping(value = "/{id}", name = "更新侧边栏")
 	public ApiResult<Map<String, Object>> update(
-			HttpServletRequest request,
-			@PathVariable("id") String id,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawJwt = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(rawJwt instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
