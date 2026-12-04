@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageUpdateBizFai
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategoryBodyDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageBindCategoryBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCopySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCopyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateRowDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatCustomizePageCreateDupDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
@@ -783,8 +785,94 @@ public class CustomizePageController {
 	}
 
 	@Activated(routeAlias = "wechat.wxa.customizepage.category.copy")
+	@Operation(
+			summary = "复制页面",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**）。**无 @Activated**。路径 id：空白/非整数 → 422「页面不存在」；源"
+					+ "页面 findByIdAndCompanyId 无行 → 422「模版不存在」。副作用：INSERT weapp_customize_page 副本（**is_open 恒 0"
+					+ "**，page_type null→normal，regionauth_id null→0，其余字段原样复制）；逐条复制 weapp_setting（company+templ"
+					+ "ate+page_name=custom_{源id} → custom_{新id}；params 旧序列化格式解码为 Map/List（非 → 422「params deser"
+					+ "ialize failed[: 类型]」）重编码并改写内部 id）。运行时异常统一转 ResourceException（422 {message}）。成功为标准 ApiRes"
+					+ "ult {code:200,msg:success,data}（新页面 11 键行）。POST 触发类级 @ShopLog；produces=application/json。",
+			operationId = "wxa.customizepage.copy",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.PATH, required = true,
+						description = "源页面ID（空白/非整数 → 422「页面不存在」；id+company 无行 →「模版不存在」）",
+						example = "31", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data=新页面 11 键行（is_open 恒 0）。参数/业务失败：data.s"
+						+ "tatus_code=422（文案清单见 WechatCustomizePageCopyBizFailData）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatCustomizePageCopySuccessEnvelopeDoc.class,
+													WechatCustomizePageCopyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "复制成功（新 id，is_open=0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":32,\"template_name\":\"yykweishop\","
+													+ "\"company_id\":1,\"regionauth_id\":0,\"page_name\":\"活动页\",\"page_description\":\"双十一活动页"
+													+ "\",\"page_share_title\":\"分享标题\",\"page_share_desc\":\"分享描述\",\"page_share_imageUrl\":\""
+													+ "https://example.com/share.png\",\"is_open\":0,\"page_type\":\"normal\"}}"),
+									@ExampleObject(
+											name = "fail-missing",
+											summary = "源页面不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模版不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（服务内运行时异常已转 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/customizepage/copy/{id}", name = "复制页面", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> copy(HttpServletRequest request, @PathVariable("id") String id) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> copy(@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id) {
 		long sourcePageId = parseCustomizePageIdFromPath(id);
 		long companyId = readCompanyIdFromOperatorJwt(request);
 		return ResponseEntity.ok(ApiResult.ok(customizePageService.copy(companyId, sourcePageId)));
