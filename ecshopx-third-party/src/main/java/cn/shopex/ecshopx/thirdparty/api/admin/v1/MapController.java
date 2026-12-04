@@ -37,6 +37,11 @@ import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailDingoEnve
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyBodyParseFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyMapSettingSetBodyDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyMapSettingSetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyMapSettingSetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.thirdparty.api.admin.v1.doc.ThirdPartyMapSettingSetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.thirdparty.service.map.MapConfigAdminService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -73,11 +78,141 @@ public class MapController {
 		this.mapConfigAdminService = mapConfigAdminService;
 	}
 
+	@Operation(
+			summary = "更新第三方地图定位的类型",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **真实 401 固定文案 code=401001**；≤0 不拦截；校验通过后才读取）。**@FlexibleBody(required=false) "
+					+ "Map + mergeInputLikeFlexibleResolver**：jsonLike → query/表单与 body 合并（body 覆盖）；否则 body 优先；"
+					+ "JSON body 非法 → 真实 400「请求体格式错误」。map_type trim 必填（「地图配置类型必填！」；**无枚举校验**，惯例 amap/tencent）；a"
+					+ "pp_key trim 必填（「key必填！」）；is_default 必填且仅 Boolean/整数0/1（含 0.0/1.0）/字符串「0」「1」（「参数有误」）；app_"
+					+ "secret 可选 toString 不 trim（null→空串）。副作用（事务）：is_default=1 → 本公司全部行置非默认；=0 → **对侧类型行置默认**（t"
+					+ "encent↔amap 互换）；同 company+type 计数>0 → UPDATE（回读无行 → 422「未查询到更新数据」）否则 INSERT；回读行返回。**事务内非"
+					+ " Resource 异常 → 回滚且返回 200 {data:[]}**。成功为**裸 {data:行} 信封（无 code/msg，恒 8 键）**。POST 触发类级 @S"
+					+ "hopLog。@Activated(third.map.setting.set) 失败 → HTTP 200 + data.status_code=500 + data.cod"
+					+ "e（400500/400002/42014）。",
+			operationId = "third.map.setting.set",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "jsonLike 时 query/表单参数与 body 合并（body 覆盖）；非 jsonLike body 优先",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ThirdPartyMapSettingSetBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "set-body",
+															summary = "设 amap 为默认",
+															value = "{\"map_type\":\"amap\",\"app_key\":\"amap-demo-key\",\"app_secret\":\"amap-demo-secret\",\"is_default\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：裸 {data:行}（恒 8 键）；内部异常回滚 → {data:[]}。参数/业务失败：data.status_code=422（地图配置类型必填！/"
+						+ " key必填！/ 参数有误 / 未查询到更新数据）。@Activated 失败：data.status_code=500 + code（400500/400002/42014）"
+						+ "。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyMapSettingSetSuccessEnvelopeDoc.class,
+													ThirdPartyMapSettingSetBizFailEnvelopeDoc.class,
+													ThirdPartyMapSettingSetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（8 键行）",
+											value =
+													"{\"data\":{\"id\":9,\"company_id\":1,\"type\":\"amap\",\"app_key\":\"amap-demo-key\",\"a"
+													+ "pp_secret\":\"amap-demo-secret\",\"is_default\":1,\"created\":1764892800,\"updated\":176"
+													+ "4979200}}"),
+									@ExampleObject(
+											name = "success-rollback-empty",
+											summary = "内部异常回滚（data=[]，仍 200）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-is-default",
+											summary = "is_default 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【third.map.setting.set】\",\"status_code\":500,\"code\":4"
+													+ "00500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400：JSON body 非法 JSON（readValue 失败）→ {code:400,msg:\"请求体格式错误\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyBodyParseFailEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-parse",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map / company_id 缺失或非数字 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}（「未登录」原文案不透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													ThirdPartyAuthFailDingoEnvelopeDoc.class,
+													ThirdPartyAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案（服务内非 Resource 异常已被捕获转 data=[]）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThirdPartyServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "third.map.setting.set")
 	@PostMapping(value = "/third/map/setting", name = "更新第三方地图定位的类型")
 	public ResponseEntity<Map<String, Object>> set(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
