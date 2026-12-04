@@ -42,6 +42,19 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -49,6 +62,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-文章", description = "H5 文章栏目与内容（companys article front）")
 @RestController("companysFrontV1ArticleWxapp")
 @RequestMapping("/api/v1/h5app/wxapp/article")
 public class ArticleController {
@@ -117,10 +131,74 @@ public class ArticleController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "文章栏目",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：匿名 company_id 解析链全失败或 H5_COMPANY_ID 缺失/非数字/≤0 "
+					+ "→ 真实 401 Dingo 401001（unauthorized=true）。category_type 缺省 bring（trim 空白同）；语言=RequestLang"
+					+ "Tag（Accept-Language）。**data 直接为树节点数组**：本租户+类型过滤（上限 1000 行；sort DESC → created ASC → cate"
+					+ "gory_id ASC）；节点基础 8 键 + level 恒写入 + category_name_lang 条件键 + children 条件键（顶层恒有可 []；非顶层仅有"
+					+ "子级才出现；自引用 ref）。category_name 请求语言译文覆盖。只读无业务失败分支。",
+			operationId = "h5app.wxapp.article.category",
+			parameters = {
+				@Parameter(name = "category_type", in = ParameterIn.QUERY,
+						description = "栏目类型（缺省 bring；trim 空白同）", example = "bring", schema = @Schema(type = "string", defaultValue = "bring")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid（匿名解析第一优先）", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id（匿名解析第三优先）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=栏目树数组（节点 11 键上限）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysArticleCategorySuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（顶层节点 children=[]；category_name_lang 条件键本例无）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"category_id\":1,\"company_id\":1,\"catego"
+					+ "ry_name\":\"帮助中心\",\"parent_id\":0,\"category_level\":1,\"path\":\"0-1\",\"sort\":0,\"ca"
+					+ "tegory_type\":\"bring\",\"level\":0,\"children\":[]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无栏目（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/category", name = "文章栏目")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getCategory(
-			HttpServletRequest request,
-			@RequestParam(value = "category_type", required = false) String categoryType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "category_type", required = false) String categoryType) {
 		long companyId = requirePositiveH5CompanyId(request);
 		String trimmedCategoryType = categoryType == null ? "" : categoryType.trim();
 		String normalizedType = StringUtils.hasText(trimmedCategoryType) ? trimmedCategoryType : "bring";
