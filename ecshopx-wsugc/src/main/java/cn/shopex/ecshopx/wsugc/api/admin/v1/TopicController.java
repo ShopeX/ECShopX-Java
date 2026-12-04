@@ -371,6 +371,58 @@ public class TopicController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "置顶话题",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）。**桩端点**：方法体仅返回 HTTP 200 空响应体（Re"
+					+ "sponseEntity<Void>），无入参、不读取 JWT、无任何业务逻辑/副作用（真实置顶走 POST /settop，ugc.topic.settop）。**无 @"
+					+ "Activated**；类级 DINGO/DINGO_422（unauthorized 未开）；POST 触发类级 @ShopLog。",
+			operationId = "ugc.topic.top"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 **空响应体**（桩端点，无 JSON）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案「服务器内部错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/top", name = "置顶话题")
 	public ResponseEntity<Void> topTopic() {
 		return ResponseEntity.ok().build();
