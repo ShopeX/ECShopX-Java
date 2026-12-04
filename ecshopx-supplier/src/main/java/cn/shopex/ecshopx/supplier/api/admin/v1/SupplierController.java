@@ -44,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -61,6 +62,9 @@ import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierCheckActivatedFailEnv
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierInfoActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierListActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -279,15 +283,145 @@ public class SupplierController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "查询供应商列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "只读，无写副作用。查询限当前公司，id 倒序分页；query 全容错：page/pageSize 缺省 1/20（非法 → 0 再钳位 1）；supplier_name/mob"
+					+ "ile trim 后 **LIKE 模糊**（按库内原值）；is_check BigDecimal 解析后**向下截断取整**过滤（非法忽略）。成功为标准 ApiResult "
+					+ "{code:200,msg:success,data:{total_count,list,filter}}；行恒 18 键 + **条件键 check_state**（is_c"
+					+ "heck 0/1/2 时按请求语言 i18n：待审核/审核通过/审核拒绝，根 bundle 英文）；**时间键为纯字符串 yyyy-MM-dd HH:mm:ss（Asia/Sh"
+					+ "anghai）——与详情/审核的 Carbon 对象不同**；login_name 取当前公司 operators.login_name（缺失恒 \"?\"）；filter 回"
+					+ "显 company_id+命中键（supplier_name|like/mobile|like/is_check）。@Activated(supplier.get_suppli"
+					+ "er_list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopL"
+					+ "og。",
+			operationId = "supplier.get_supplier_list",
+			parameters = {
+				@Parameter(name = "is_check", in = ParameterIn.QUERY,
+						description = "审核状态过滤（数字解析后向下截断取整（如 1.9→1）；非法/空白忽略；0=待审核 1=通过 2=拒绝）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "supplier_name", in = ParameterIn.QUERY,
+						description = "供应商名称（trim 后 LIKE 模糊）", example = "示例",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "mobile", in = ParameterIn.QUERY,
+						description = "联系电话（trim 后 LIKE 模糊，按库内原值）", example = "137",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（整数；缺省 → 1；非法/≤0 → 1）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（整数；缺省 → 20；非法/≤0 → 1）", example = "20",
+						schema = @Schema(type = "string", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list,filter}"
+								+ "（行恒 18 键+条件键 check_state）。"
+								+ "业务失败：data.status_code=422（company_id 无效）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierListSuccessEnvelopeDoc.class,
+													SupplierListBizFailEnvelopeDoc.class,
+													SupplierListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行（19 键含 check_state；filter 命中回显）",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":5,\"comp"
+													+ "any_id\":1,\"supplier_name\":\"示例供应商\",\"contact\":\"李四\",\"mobile\":\"13700137000\",\"b"
+													+ "usiness_license\":\"https://cdn.example.com/lic/5.jpg\",\"wechat_qrcode\":\"\",\"service"
+													+ "_tel\":\"400-000-0000\",\"bank_name\":\"示例银行\",\"bank_account\":\"6222000000000000\",\"i"
+													+ "s_check\":1,\"audit_remark\":\"资质齐全\",\"adapay_mch_id\":null,\"wx_openid\":null,\"operat"
+													+ "or_id\":5,\"add_time\":\"2026-12-01 09:00:00\",\"modify_time\":\"2026-12-04 10:00:00\","
+													+ "\"check_state\":\"审核通过\",\"login_name\":\"supplier001\"}],\"filter\":{\"company_id\":1,"
+													+ "\"supplier_name|like\":\"示例\",\"is_check\":1}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无供应商",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"filter\":{\""
+											+ "company_id\":1}}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "JWT company_id 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"company_id 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.get_supplier_list】\",\"status_code\":500,\"cod"
+													+ "e\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.get_supplier_list")
 	@GetMapping(value = "/get_supplier_list", name = "查询供应商列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSupplierList(
-			HttpServletRequest httpRequest,
-			@RequestParam(name = "is_check", required = false) String isCheck,
-			@RequestParam(name = "supplier_name", required = false) String supplierName,
-			@RequestParam(name = "mobile", required = false) String mobile,
-			@RequestParam(name = "page", required = false) String pageRaw,
-			@RequestParam(name = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @RequestParam(name = "is_check", required = false) String isCheck,
+			@Parameter(hidden = true) @RequestParam(name = "supplier_name", required = false) String supplierName,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeRaw) {
 		Object raw = httpRequest.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> m) || m.isEmpty()) {
 			throw new UnauthorizedException(
