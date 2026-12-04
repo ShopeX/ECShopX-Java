@@ -33,6 +33,20 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.systemlink.api.admin.v1.doc.SystemLinkShopexErpSettingGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.systemlink.api.admin.v1.doc.SystemLinkShopexErpSettingGetActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -42,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 )
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-ShopexERP对接", description = "shopexerp 配置获取/保存（system-link third）")
 @RestController("systemLinkThirdAdminV1")
 @RequestMapping("/api/v1")
 public class ThirdController {
@@ -67,9 +82,110 @@ public class ThirdController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "获取shopexerp配置信息保存",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map / company"
+					+ "_id 缺失或非数字 → **unauthorized=true → 真实 401 包装 code=401001**；0/负数被接受）。无业务入参；只读 Redis，无写副作用"
+					+ "。**mapping.name「获取shopexerp配置信息保存」为历史命名，实际为获取**。数据源 Redis（ShopexErpSettingRedisAccessor；"
+					+ "保存端写入恒 5 键 node_id/is_open/openapi_flag/openapi_token/is_openapi_open）。**成功直接返回 {\"data"
+					+ "\":{...}}（无 code/msg 包装）**：键缺失 → 默认 {is_open:false,node_id:\"\"}；**缓存 JSON 解析失败 → data=n"
+					+ "ull（仍 200）**；openapi_token 明文返回（无掩码）。@Activated(third.shopexerp.setting.get) 失败 → HTTP 2"
+					+ "00 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLog。",
+			operationId = "third.shopexerp.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{\"data\":{...}}（无 code/msg 包装）**；无缓存默认 2 键；解析失败 data=null。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SystemLinkShopexErpSettingGetSuccessEnvelopeDoc.class,
+													SystemLinkShopexErpSettingGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置（5 键，token 明文）",
+													value =
+													"{\"data\":{\"node_id\":\"erp-node-01\",\"is_open\":true,\"openapi_flag\":\"1\",\"openapi"
+													+ "_token\":\"token-abc123\",\"is_openapi_open\":true}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（默认 2 键）",
+											value = "{\"data\":{\"is_open\":false,\"node_id\":\"\"}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "缓存解析失败（data=null）",
+											value = "{\"data\":null}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【third.shopexerp.setting.get】\",\"status_code\":500,\"co"
+													+ "de\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map/company_id 无效 → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "third.shopexerp.setting.get")
 	@GetMapping(value = "/third/shopexerp/setting", name = "获取shopexerp配置信息保存")
-	public ResponseEntity<Map<String, Object>> getShopexErpSetting(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getShopexErpSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
