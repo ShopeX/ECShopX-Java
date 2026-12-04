@@ -61,6 +61,9 @@ import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStat
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusBodyDoc;
 import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillUpdateStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillWxcodeActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillWxcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.admin.v1.doc.PromotionsSeckillWxcodeSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -1251,10 +1254,138 @@ public class SeckillActivityController {
 		return true;
 	}
 
+	@Operation(
+			summary = "秒杀小程序码",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（缺失/非法 Authorization、token 过期/解析失败 → 真实 401 Dingo 信封；checkUserAuth 失败 → 真实 403 标准 ApiResult）"
+							+ "+ Operator JWT（属性缺失/非 Map/空 Map →「未登录」；company_id 缺失/非数字/≤0 →「无权访问该API,非法访问！」；"
+							+ "类级 unauthorized=true → 真实 401 包装信封 code=401001）。company_id 取 JWT。"
+							+ "入参 3 query：seckill_id（**不校验存在性/数字**，原样 trim 进 scene sid）、seckill_type（trim 后 normal→stype=1，**其他一律 2**）、"
+							+ "distributor_id（trim 非空且非 0 → scene dtid，否则省略）。scene=sid=...&stype=...[&dtid=...] URL 编码，**>32 字符 → 422「参数非法」**。"
+							+ "appid 取 weapp（company_id+template_name=yykweishop+未删除）authorizer_appid，查无/空 → 嵌入 **400**「当前账号未绑定公众号或小程序，请先授权绑定」。"
+							+ "**成功为标准 ApiResult {code:200,msg:success,data:{code}}**，data.code 为 JPEG data URI（430px，page=pages/index，env=release）。"
+							+ "第三方副作用：微信 getwxacodeunlimit（errcode 41030 → 422「小程序页面尚未发布或未通过审核」；其他 errmsg 透传 422）；本地只读。GET 不触发 @ShopLog。"
+							+ "@Activated(**Promotions.seckill.wxcode** 大写原样) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "Promotions.seckill.wxcode")
+	@Parameter(
+			name = "seckill_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "秒杀活动 ID（可选字符串；不校验存在性/数字，trim 后原样进 scene sid；缺失 → sid= 空）",
+			example = "1")
+	@Parameter(
+			name = "seckill_type",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "秒杀类型（缺省 normal；trim 后 normal → scene stype=1，**其他任意值 → stype=2**）",
+			schema = @Schema(type = "string", defaultValue = "normal", allowableValues = {"normal", "limited_time_sale"}),
+			example = "normal")
+	@Parameter(
+			name = "distributor_id",
+			in = ParameterIn.QUERY,
+			required = false,
+			description = "店铺 ID（缺省 0；trim 非空且非 0 → scene dtid=该值（不做数字校验）；0/空 → 省略 dtid）",
+			schema = @Schema(type = "string", defaultValue = "0"),
+			example = "5")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data 恒 1 键 code（JPEG data URI）。"
+								+ "业务失败：data.status_code=422（参数非法 / 微信失败族）或 **400（未绑定授权）**，文案清单见 PromotionsSeckillWxcodeBizFailData。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													PromotionsSeckillWxcodeSuccessEnvelopeDoc.class,
+													PromotionsSeckillWxcodeBizFailEnvelopeDoc.class,
+													PromotionsSeckillWxcodeActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "生成成功（Base64 截断示意）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"code\":\"data:image/jpg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD...\"}}"),
+									@ExampleObject(
+											name = "fail-scene",
+											summary = "scene 超 32 字符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数非法\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定小程序授权（嵌入 400）",
+											value =
+													"{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "微信 41030 页面未发布（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【Promotions.seckill.wxcode】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器缺失/非法 Authorization、token 过期/解析失败 → Dingo 信封 "
+								+ "{data:{message,status_code:401}}（无 code 键）；方法内 JWT 属性缺失/company_id 非法抛 UnauthorizedException，"
+								+ "unauthorized=true → 包装信封 {data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；微信运行时异常（非 WxErrorException）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "Promotions.seckill.wxcode")
 	@GetMapping(value = "/wxcode", name = "秒杀小程序码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSeckillWxaCode(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "seckill_id", required = false) String seckillIdRaw,
 			@RequestParam(value = "seckill_type", required = false, defaultValue = "normal")
 					String seckillTypeRaw,
