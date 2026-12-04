@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleCategorySucces
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusParam400EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysArticleFocusNumParam400EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -187,11 +189,79 @@ public class ArticleController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "文章关注数",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：company_id 双源（H5_COMPANY_ID → query；均无效 → 嵌入 4"
+					+ "00 参数错误）。path article_id：空白/0 → 400 参数错误；**非数字不拦截**（trim 原串作 Redis hash field 查询 → 通常 0）"
+					+ "；**不校验文章存在**（与 focus 递增端点不同）。只读：HGET articleFocus:{companyId}，无值/非法数字 → 0。成功 data 恒 1 键 "
+					+ "{count}。无 422 分支。",
+			operationId = "h5app.wxapp.article.focus.num",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 id（空白/0 → 400；非数字按原串查询 → 0）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "公司 id（双源兜底；均无效 → 400 参数错误）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={count}（无计数 0）。失败：data.status_code=400（参数错误）。无 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysArticleFocusNumSuccessEnvelopeDoc.class,
+													CompanysArticleFocusNumParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有计数",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":5}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "无计数/文章不存在（count=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":0}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 空白/0 或 company 双源无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器匿名解析全失败）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/focus/num/{article_id}", name = "文章关注数")
 	public ResponseEntity<ApiResult<Map<String, Object>>> articleFocusNum(
-			HttpServletRequest request,
-			@PathVariable("article_id") String articleId,
-			@RequestParam(value = "company_id", required = false) String companyIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleId,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdParam) {
 		long companyId = resolveMergedCompanyId(request, companyIdParam);
 		Map<String, Object> data = articleListQueryService.articleFocusNum(companyId, articleId);
 		return ResponseEntity.ok(ApiResult.ok(data));
