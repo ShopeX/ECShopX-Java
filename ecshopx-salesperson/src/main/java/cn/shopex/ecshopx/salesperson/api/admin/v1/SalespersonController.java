@@ -70,6 +70,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailDingoEnvelope
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysAuthFailWrappedEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysForbiddenPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplyActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -418,11 +421,129 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", body));
 	}
 
+	@Operation(
+			summary = "回复导购员客诉",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 2 query（form query 同名等价）：reply_id（空白 → 422「未知的回复对象」；非整数/超 int → 422「未查询到更新数据」）、"
+							+ "reply_content（空白 → 422「请输入回复内容」；**>255 字（codePoint）→ 422**；校验顺序：长度 → id → 内容）。"
+							+ "id+company 查无/UPDATE 0 行/重查消失 → 422「未查询到更新数据」；旧回复 JSON 非法 → 422「客诉历史回复格式异常」。"
+							+ "**成功为 HTTP 200 {\"data\":row}（直接 Map，无 code/msg 信封键）**，row=重查 21 键行"
+							+ "（**reply_content 为历史回复 JSON 数组字符串**（元素 5 键），reply_status=1）。"
+							+ "副作用（@Transactional）：UPDATE 客诉行（历史追加，操作员信息取 JWT username/mobile/operator_id）。POST 触发 @ShopLog。"
+							+ "@Activated(distribution.salesmancustomercomplaints.reply) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.salesmancustomercomplaints.reply")
+	@Parameter(name = "reply_id", in = ParameterIn.QUERY, required = true,
+			description = "客诉 ID（**必填**；空白 → 422「未知的回复对象」；非整数/超 int 范围 → 422「未查询到更新数据」）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(name = "reply_content", in = ParameterIn.QUERY, required = true,
+			description = "回复内容（**必填非空且 ≤255 字**（trim 后 codePoint）；超长 → 422「回复内容不能超过255个字符」；空白 → 422「请输入回复内容」）",
+			schema = @Schema(type = "string"), example = "已联系门店处理")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":row}（21 键重查行，**无 code/msg 信封键**）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SalespersonComplaintReplyBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonComplaintReplySuccessEnvelopeDoc.class,
+													SalespersonComplaintReplyBizFailEnvelopeDoc.class,
+													SalespersonComplaintReplyActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "回复成功（reply_content 历史 JSON 数组字符串）",
+													value =
+													"{\"data\":{\"id\":1,\"user_id\":1001,\"company_id\":1,\"user_name\":\"张三\",\"user_mobile"
+															+ "\":\"13800138000\",\"saleman_id\":5,\"saleman_name\":\"李四\",\"saleman_avatar\":\"https:/"
+															+ "/cdn.example.com/avatar.jpg\",\"saleman_mobile\":\"13900139000\",\"distributor_id\":5,\""
+															+ "saleman_distribution_name\":\"示例门店\",\"complaints_content\":\"服务态度差\",\"complaints_image"
+															+ "s\":\"\",\"reply_status\":1,\"reply_content\":\"[{\\\"reply_operator_id\\\":9,\\\"reply_"
+															+ "operator_name\\\":\\\"客服小王\\\",\\\"reply_operator_mobile\\\":\\\"13700137000\\\",\\\"rep"
+															+ "ly_time\\\":1764896400,\\\"reply_content\\\":\\\"已联系门店处理\\\"}]\",\"reply_time\":17648964"
+															+ "00,\"reply_operator_id\":9,\"reply_operator_name\":\"客服小王\",\"reply_operator_mobile\":\""
+															+ "13700137000\",\"created\":1764892800,\"updated\":1764896400}}"),
+									@ExampleObject(
+											name = "fail-content",
+											summary = "回复内容空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请输入回复内容\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "客诉查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesmancustomercomplaints.reply】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（事务回滚后）未捕获也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesmancustomercomplaints.reply")
 	@PostMapping(value = "/distributor/salemanCustomerComplaints", name = "回复导购员客诉")
-	public ResponseEntity<Map<String, Object>> replySalemanCustomerComplaints(HttpServletRequest request,
-			@RequestParam(value = "reply_id", required = false) String replyId,
-			@RequestParam(value = "reply_content", required = false) String replyContent) {
+	public ResponseEntity<Map<String, Object>> replySalemanCustomerComplaints(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "reply_id", required = false) String replyId,
+			@Parameter(hidden = true) @RequestParam(value = "reply_content", required = false) String replyContent) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
