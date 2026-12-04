@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivi
 import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberActivityId400EnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberItemsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberItemsBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.community.api.front.v1.member.doc.CommunityMemberItemsParam400EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.community.api.front.v1.chief.doc.CommunityFrontServerErrorEnvelopeDoc;
@@ -285,13 +288,99 @@ public class CommunityActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "会员端团长商品列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / 403 disabled 403001）；company_id 缺陷 → 401。"
+					+ "**不要求团长身份**。chief_id query 必填正整数（缺失/空白/非数字/≤0 → 422 必须选择活动的团长信息）。店铺集合=该团长**全部绑定店铺 IN**（去"
+					+ "重；空 → 422 当前团长没有配置店铺；id 超 int → 嵌入 400 参数错误）；distributor_id>0 覆盖为单店。page/page_size int（缺"
+					+ "省 1/20；page<1 → 1；pageSize≤0 → 10；>2000 裁剪）。固定 approve_status=onsale + audit_status=appr"
+					+ "oved。与 admin/团长端共用 getItemsList：data={total_count,list}，行 90 键（schema 复用 CommunityItemsL"
+					+ "istRow），item_id DESC。只读。",
+			operationId = "h5app.wxapp.community.member.items",
+			parameters = {
+				@Parameter(name = "chief_id", in = ParameterIn.QUERY, required = true,
+						description = "团长 id（必填正整数；否则 422 必须选择活动的团长信息）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 → 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；≤0 → 10；>2000 裁剪 2000）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（>0 时覆盖为单店过滤）", example = "10", schema = @Schema(type = "integer"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 90 键，schema 复用）。失败：data.status_code=422（必须选择活动的团长信息 / 当前团长没有配置店铺）或 400（参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CommunityMemberItemsSuccessEnvelopeDoc.class,
+													CommunityMemberItemsBizFailEnvelopeDoc.class,
+													CommunityMemberItemsParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无在售商品（list=[]；行 90 键见 CommunityItemsListRow）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-chief",
+											summary = "chief_id 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"必须选择活动的团长信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-shop",
+											summary = "无绑定店铺（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前团长没有配置店铺\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 缺陷。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CommunityFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/community/member/items", name = "会员端团长商品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDisitrbutorItemList(
-			HttpServletRequest request,
-			@RequestParam(name = "chief_id", required = false) String chiefIdRaw,
-			@RequestParam(name = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
-			@RequestParam(name = "distributor_id", required = false) Integer distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "chief_id", required = false) String chiefIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(name = "page_size", required = false, defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) Integer distributorIdParam) {
 		long companyId = parseCompanyIdFromRequest(request);
 		if (chiefIdRaw == null || !StringUtils.hasText(chiefIdRaw.trim())) {
 			throw new ResourceException("必须选择活动的团长信息");
