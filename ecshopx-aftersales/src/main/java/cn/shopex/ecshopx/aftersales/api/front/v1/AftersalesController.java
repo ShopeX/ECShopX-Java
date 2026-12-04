@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontAuthIdsFailE
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontDisabledDingoEnvelopeDoc;
 import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplyBodyDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.aftersales.api.front.v1.doc.AftersalesFrontApplyBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -137,12 +140,118 @@ public class AftersalesController {
 	 * from this controller directly. Other aftersales types use the trade-refund fan-out instead of that
 	 * pair.
 	 */
+	@Operation(
+			summary = "订单售后申请",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（401 Dingo 401001 / 403 disabled 403001）；身份 WxappMe"
+					+ "mberAuthAttributes 优先、H5_AUTH_CLAIMS 兜底（非 Map → 401）；JWT company_id/user_id 缺失/非数字 → 嵌入 "
+					+ "422（企业id必填/会员id必填）。@FlexibleBody(required=false)：query/form 折叠 + body putAll；**15 键白名单**"
+					+ "（order_id/self_delivery_operator_id/user_id/detail/aftersales_type/reason/evidence_pic/d"
+					+ "escription/return_type/aftersales_address_id/contact/mobile/refund_fee/refund_point/frei"
+					+ "ght），白名单外键忽略；非法 JSON 不报错 → null。**self_delivery_operator_id truthy → 自配送员=JWT user_id，us"
+					+ "er_id 改取 body（必填严格 long）**；否则 user_id 恒 JWT。必填矩阵全角逗号拼接 422：order_id/detail/aftersales_ty"
+					+ "pe/reason；offline（忽略大小写）加 aftersales_address_id/contact/mobile 三必填 + 非 platform 须开启到店退货。"
+					+ "detail 数组或 JSON 字符串（元素仅 id/num 读取；非法 → 422 请提交审核售后的商品）。校验链：订单关联存在 + order_type=normal → "
+					+ "checkApply（订单状态 NOTPAY/CANCEL 拒绝、DONE 超时效拒绝、ziti 须核销、退换货须已发货、剩余数量、运费整单末次+已付+不超剩余）→ handl"
+					+ "e 金额/积分不超剩余（消息 i18n aftersales.apply.*，缺省中文见 BizFailData 类注释全集）。副作用：**按 num 拆单逐件事务落库**（售"
+					+ "后单/明细/订单联动/佣金；**中途失败已提交件不回滚**），提交后有序发布 EVENT_TRADE_AFTERSALES + Saas ERP（退换货）或 trade-ref"
+					+ "und fan-out（其他）等异步集成。成功 data 恒 2 键 {status:true,result:true}。REFUND_GOODS 强制 goods_retur"
+					+ "ned=false。",
+			operationId = "h5app.wxapp.aftersales.apply",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "15 键白名单；order_id/detail/aftersales_type/reason 必填",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = AftersalesFrontApplyBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "apply-body",
+															summary = "仅退款申请",
+															value = "{\"order_id\":202601010001,\"aftersales_type\":\"ONLY_REFUND\",\"detail\":[{\"id\":1,\"n"
+					+ "um\":1}],\"reason\":\"不想要了\",\"refund_fee\":100,\"refund_point\":0,\"freight\":0,\"retur"
+					+ "n_type\":\"logistics\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true,result:true}。业务失败：data.status_code=422（必填矩阵全角逗号拼接 / 订单・数量・金额・运费・门店等校验文案，全集见 AftersalesFrontApplyBizFailData 类注释）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													AftersalesFrontApplySuccessEnvelopeDoc.class,
+													AftersalesFrontApplyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "申请成功（status/result 恒 true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"result\":true}}"),
+									@ExampleObject(
+											name = "fail-matrix",
+											summary = "必填矩阵缺失（嵌入 422，全角逗号拼接）",
+											value = "{\"data\":{\"message\":\"订单号必填,必须为整数，售后商品明细必填，售后类型必选，售后原因必选\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-notfound",
+											summary = "订单关联不存在（嵌入 422，动态 id）",
+											value = "{\"data\":{\"message\":\"订单号为202601010001的订单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-quantity",
+											summary = "超剩余数量（嵌入 422，动态商品名/数量）",
+											value = "{\"data\":{\"message\":\"示例商品 剩余可申请售后的数量为0\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-fee-exceeded",
+											summary = "退款金额超剩余（嵌入 422，动态金额）",
+											value = "{\"data\":{\"message\":\"售后申请金额不能超过剩余金额! 200 > 100\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两来源：FrontAuth 拦截器（JWT 缺失/无效）；方法内 mergeAuth 属性非 Map。均为 Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontDisabledDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/集成异常未捕获走此形态（已提交件不回滚）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = AftersalesFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/aftersales",
 			name = "订单售后申请",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> apply(
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
 		if (attrs == null) {
 			throw new ResourceException("请求上下文不可用");

@@ -1,0 +1,33 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+
+package cn.shopex.ecshopx.aftersales.api.front.v1.doc;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * 仅 OpenAPI 文档；申请明细元素（detail 数组或 JSON 字符串解析；id=子订单行 id、num=数量）。num ≤0 → 422「{item_name} 售后的商品数量必须大于0」；超剩余 → 422「{item_name} 剩余可申请售后的数量为{n}」。按 num 拆单逐件申请。
+ */
+@Schema(name = "AftersalesFrontApplyDetailLine")
+public class AftersalesFrontApplyDetailLineDoc {
+
+	@Schema(description = "子订单行 id（order items id）", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
+	public Object id;
+
+	@Schema(description = "申请数量（正整数；按件拆分）", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
+	public Object num;
+}
