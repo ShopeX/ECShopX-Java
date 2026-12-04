@@ -53,6 +53,8 @@ import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminForbiddenPlainEnv
 import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminBizFailPlainEnvelopeDoc;
 import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminNoticeInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminNoticeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.superadmin.api.admin.v1.doc.SuperAdminNoticeListActivatedFailEnvelopeDoc;
 
 @AdminAuth
 @ShopLog
@@ -74,13 +76,129 @@ public class ShopNoticeController {
 		this.shopNoticeListService = shopNoticeListService;
 	}
 
+	@Operation(
+			summary = "公告列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map → **无类级注解"
+					+ " → 真实 401 plain {code:401,msg:未登录}**）。只读，无写副作用。**page/pageSize 严格校验（方法级 @DingoResponse(P"
+					+ "LAIN) → 违规真实 HTTP 422 {code:422,msg:获取公告列表出错.}）**：page 必填、纯数字（可负号）、≥1（超 int 钳位 Integer.M"
+					+ "AX_VALUE）；pageSize 必填、纯数字（**≤0 也通过正则校验**，交由分页插件处理）。查询**无公司过滤（平台级公告）**，notice_id 倒序。成功为标准"
+					+ " ApiResult {code:200,msg:success,data:{total_count,list}}（行恒 7 键）。@Activated(super.notic"
+					+ "e.list) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。类级 @ShopLo"
+					+ "g。",
+			operationId = "super.notice.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（**必填**；纯数字且≥1，否则真实 422「获取公告列表出错.」；超 int 钳位）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（**必填**；纯数字即可（≤0 通过校验，交分页插件处理）；否则真实 422）",
+						example = "20", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={total_count,list}（行恒 7 键）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SuperAdminNoticeListSuccessEnvelopeDoc.class,
+													SuperAdminNoticeListActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一行公告",
+													value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"notice_id\":1"
+													+ ",\"type\":\"system\",\"title\":\"系统维护通知\",\"web_link\":\"https://example.com/notice/1\","
+													+ "\"is_publish\":true,\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无公告",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【super.notice.list】\",\"status_code\":500,\"code\":40050"
+													+ "0}}")
+								})),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（方法级 PLAIN ResourceException）：page/pageSize 缺失/非整数/page<1 →"
+								+ " {code:422,msg:\"获取公告列表出错.\"}（**固定文案，不含具体字段错误明细**）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminBizFailPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-validation",
+												value = "{\"code\":422,\"msg\":\"获取公告列表出错.\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性非 Map → plain {code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SuperAdminAuthFailDingoEnvelopeDoc.class,
+													SuperAdminAuthFailPlainEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"未登录\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SuperAdminServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(resource = DingoResponse.ResourceStyle.PLAIN)
 	@Activated(routeAlias = "super.notice.list")
 	@GetMapping(value = "/list", name = "公告列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getShopNoticeList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String pageParam,
-			@RequestParam(name = "pageSize", required = false) String pageSizeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeParam) {
 		Object raw = request.getAttribute(OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
