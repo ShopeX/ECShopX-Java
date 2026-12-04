@@ -73,6 +73,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplyActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintReplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorAddActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonDistributorAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonComplaintListActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -229,9 +232,134 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "新增店铺导购员",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 5 query/form（getParameterValues 首非空值）：mobile/salesman_name 必填（422 各文案）；"
+							+ "distributor_id **必填可多值**（全空白 → 422；单值精确/多值 IN 取第一行；非法/查无 → 422「店铺未开启业务员配置！」）；"
+							+ "role/employee_status 可选（LeadingNumberParser 宽松解析，缺省 0/1）。"
+							+ "手机号须为会员（422「当前手机号还不是会员」）；同店同会员/同手机号重复 → 422。"
+							+ "**成功为 HTTP 200 {\"data\":row}（直接 Map，无 code/msg 信封键）**，row 恒 22 键（name/mobile 解密明文；id 类字符串；role int）。"
+							+ "副作用（TransactionTemplate）：INSERT shop_salesperson（加密存储）+ shop_id>0 时 INSERT shops_rel_salesperson；"
+							+ "事务外 upsert promoter。POST 触发 @ShopLog。"
+							+ "@Activated(distribution.salesman.add) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "distribution.salesman.add")
+	@Parameter(name = "mobile", in = ParameterIn.QUERY, required = true,
+			description = "手机号（**必填非空**；须为公司会员否则 422「当前手机号还不是会员」；同店已绑定 → 422「当前手机号已绑定」）",
+			schema = @Schema(type = "string"), example = "13900139000")
+	@Parameter(name = "salesman_name", in = ParameterIn.QUERY, required = true,
+			description = "导购员姓名（**必填非空**；否则 422「请填写导购员姓名」；加密存储）",
+			schema = @Schema(type = "string"), example = "李四")
+	@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = true,
+			description = "所属店铺 ID（**必填可多值**（重复参数）；全空白 → 422「请选择导购员所属店铺」；单值精确/多值 IN 取第一行；非法/查无 → 422「店铺未开启业务员配置！」）",
+			schema = @Schema(type = "string"), example = "5")
+	@Parameter(name = "role", in = ParameterIn.QUERY, required = false,
+			description = "角色（可选；宽松取前导数字，缺省 0；越界钳制 int）",
+			schema = @Schema(type = "string"), example = "1")
+	@Parameter(name = "employee_status", in = ParameterIn.QUERY, required = false,
+			description = "在职状态（可选；宽松取前导数字，缺省 1）",
+			schema = @Schema(type = "string"), example = "1")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":row}（22 键，**无 code/msg 信封键**）。"
+								+ "业务/参数失败：data.status_code=422（文案清单见 SalespersonDistributorAddBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonDistributorAddSuccessEnvelopeDoc.class,
+													SalespersonDistributorAddBizFailEnvelopeDoc.class,
+													SalespersonDistributorAddActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新增成功（22 键行）",
+													value =
+													"{\"data\":{\"salesperson_id\":\"12\",\"name\":\"李四\",\"mobile\":\"13900139000\",\"create"
+															+ "d_time\":1764892800,\"salesperson_type\":\"shopping_guide\",\"company_id\":\"1\",\"user_"
+															+ "id\":\"1001\",\"child_count\":0,\"is_valid\":\"true\",\"shop_id\":\"5\",\"shop_name\":nu"
+															+ "ll,\"number\":\"\",\"friend_count\":0,\"avatar\":null,\"work_userid\":null,\"work_config"
+															+ "id\":null,\"work_qrcode_configid\":null,\"role\":1,\"salesperson_job\":\"\",\"employee_s"
+															+ "tatus\":1,\"created\":1764892800,\"updated\":1764892800}}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "手机号非会员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前手机号还不是会员\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-dup",
+											summary = "同店重复添加（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前会员已添加！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【distribution.salesman.add】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "distribution.salesman.add")
 	@PostMapping(value = "/distributor/salesman", name = "新增店铺导购员")
-	public ResponseEntity<Map<String, Object>> addSalesman(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> addSalesman(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException("未登录");
