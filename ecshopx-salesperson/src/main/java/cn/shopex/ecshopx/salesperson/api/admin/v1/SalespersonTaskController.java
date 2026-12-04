@@ -55,6 +55,8 @@ import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateActiv
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskStatisticsActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskStatisticsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.admin.v1.doc.SalespersonTaskCancelActivatedFailEnvelopeDoc;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -112,12 +114,134 @@ public class SalespersonTaskController {
 		return ResponseEntity.ok(Map.of("data", payload));
 	}
 
+	@Operation(
+			summary = "获取导购任务统计列表",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/company_id null →「未登录」"
+							+ "→ unauthorized=true 真实 401 包装 code=401001）。company_id 取 JWT。"
+							+ "入参 3 query：task_id（**缺失/空白/非数字 → {total_count:0,list:[],task:[]} 不报错**）、"
+							+ "page/page_size（**下划线命名，类型化 int 缺省 1/10：非数字 → 真实 400「参数类型错误」**）。"
+							+ "**成功为 HTTP 200 {\"data\":{total_count,list,task}}（直接 Map，无 code/msg 信封键）**："
+							+ "list 行恒 9 键（times DESC；salesperson_name **加密原样未解密**；percentage=ceil(times/quota*100)%）；"
+							+ "task=任务 13 键对象（查无 → []）。只读；GET 不触发 @ShopLog。"
+							+ "@Activated(salesperson.task.statistics) 失败 → HTTP 200 + data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "salesperson.task.statistics")
+	@Parameter(name = "task_id", in = ParameterIn.QUERY, required = false,
+			description = "任务 ID（缺失/空白/非数字 → 空结果不报错）",
+			schema = @Schema(type = "string"), example = "6")
+	@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+			description = "页码（类型化 int 缺省 1；非数字 → 真实 400「参数类型错误: page」）",
+			schema = @Schema(type = "integer", defaultValue = "1"), example = "1")
+	@Parameter(name = "page_size", in = ParameterIn.QUERY, required = false,
+			description = "每页条数（**下划线命名**；类型化 int 缺省 10；非数字 → 真实 400）",
+			schema = @Schema(type = "integer", defaultValue = "10"), example = "10")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：{\"data\":{total_count,list,task}}（**无 code/msg 信封键**；行 9 键，task 13 键或 []）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。无业务 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SalespersonTaskStatisticsSuccessEnvelopeDoc.class,
+													SalespersonTaskStatisticsActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 行 50%（task 13 键）",
+													value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,\"task_id\":6,\"distri"
+															+ "butor_id\":5,\"salesperson_id\":12,\"times\":5,\"task_quota\":10,\"salesperson_name\":\""
+															+ "\",\"percentage\":\"50%\"}],\"task\":{\"task_id\":6,\"company_id\":1,\"start_time\":1765"
+															+ "332000,\"end_time\":1765418400,\"task_name\":\"双12推广任务\",\"task_type\":1,\"task_quota\":"
+															+ "10,\"pics\":[],\"task_content\":\"推广商品\",\"use_all_distributor\":false,\"disabled\":\"AC"
+															+ "TIVE\",\"created\":1764892800,\"updated\":null}}}"),
+									@ExampleObject(
+											name = "empty",
+											summary = "task_id 无效/无记录",
+											value = "{\"data\":{\"total_count\":0,\"list\":[],\"task\":[]}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【salesperson.task.statistics】\","
+															+ "\"status_code\":500,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（handleTypeMismatch）：page/page_size 非数字 → Dingo {data:{message:\"参数类型错误: {name}\",status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"data\":{\"message\":\"参数类型错误: page_size\",\"status_code\":400}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/company_id null → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysAuthFailDingoEnvelopeDoc.class,
+													CompanysAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid authorization header.\","
+															+ "\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value =
+													"{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败"
+								+ "「用户信息错误，checkUserAuth」/「登录验证错误」→ 标准 ApiResult（NON_NULL，data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；company_id 非数字（NFE）/DB 异常也走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "salesperson.task.statistics")
 	@GetMapping(value = "/statistics", name = "获取导购任务统计列表")
-	public ResponseEntity<Map<String, Object>> statistics(HttpServletRequest request,
-			@RequestParam(name = "task_id", required = false) String taskIdParam,
-			@RequestParam(name = "page", defaultValue = "1") int page,
-			@RequestParam(name = "page_size", defaultValue = "10") int pageSize) {
+	public ResponseEntity<Map<String, Object>> statistics(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "task_id", required = false) String taskIdParam,
+			@Parameter(hidden = true) @RequestParam(name = "page", defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(name = "page_size", defaultValue = "10") int pageSize) {
 		Object raw = request.getAttribute(OperatorJwtAuthenticationFilter.OPERATOR_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?> ud)) {
 			throw new UnauthorizedException("未登录");
