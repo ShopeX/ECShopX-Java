@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaDetailActivatedFailEnv
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaAuthorizerActivatedFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatWxaCartremindGetActivatedFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.admin.v1.doc.WechatBodyParseFailEnvelopeDoc;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -1648,12 +1651,102 @@ public class WxaController {
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
 			unauthorized = true,
 			notFound = true)
+	@Operation(
+			summary = "购物车提醒获取",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性非 Map、company_i"
+					+ "d 缺失/非数字 → **BadRequest「登录上下文无效」→ 嵌入 422**；方法级 DINGO）。无 query/path/body 入参。只读 Redis HGET"
+					+ " wxaCartremind:{companyId} 字段 {companyId}：缺失/空白/非法 JSON → {is_open:false,remind_content:"
+					+ "空串}。is_open 归一化 Boolean（非0数字/「true」「1」「yes」忽略大小写 → true）；remind_content String.valueOf（n"
+					+ "ull → 空串）；存储未知键透传。成功为标准 ApiResult {code:200,msg:success,data}（2 恒有键）。只读，无写副作用。类级 @ShopLo"
+					+ "g；produces=application/json。@Activated(wechat.wxa.cartremind.setting.get) 失败 → HTTP 200 "
+					+ "+ data.status_code=500 + data.code（400500/400002/42014）。",
+			operationId = "wechat.wxa.cartremind.setting.get")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult code=200、msg=success，data={is_open,remind_content}（未配置 false+空串"
+						+ "）。参数失败：data.status_code=422（登录上下文无效）。@Activated 失败：data.status_code=500 + code（400500/40"
+						+ "0002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													WechatWxaCartremindGetSuccessEnvelopeDoc.class,
+													WechatWxaCartremindGetBizFailEnvelopeDoc.class,
+													WechatWxaCartremindGetActivatedFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":true,\"remind_content\":\"您的购物车还"
+													+ "有商品未结算哦\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置（false+空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":false,\"remind_content\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-context",
+											summary = "登录上下文无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录上下文无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【wechat.wxa.cartremind.setting.get】\",\"status_code\":50"
+													+ "0,\"code\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）。方法内 JWT 缺陷走嵌入 422 非 401。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatAuthFailDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized-dingo",
+												value =
+															"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+															+ " authorization header.\",\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "wechat.wxa.cartremind.setting.get")
 	@GetMapping(
 			value = "/wxa/cartremind/setting",
 			name = "购物车提醒获取",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getCartremindSetting(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getCartremindSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(OperatorJwtRequestAttributes.OPERATOR_JWT_USER_DATA);
 		if (!(attr instanceof Map<?, ?> map)) {
 			throw new BadRequestException("登录上下文无效");
