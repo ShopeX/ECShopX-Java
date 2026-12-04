@@ -36,6 +36,22 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierAuthFailDingoEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierAuthFailWrappedEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierForbiddenPlainEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewBodyDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.supplier.api.admin.v1.doc.SupplierBatchReviewActivatedFailEnvelopeDoc;
 
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -44,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
 		notFound = true)
 @AdminAuth
 @ShopLog
+@Tag(name = "管理端-供应商商品", description = "供应商商品批量审核/同步商品池/同步店铺（supplier items）")
 @RestController("supplierAdminV1SupplierItem")
 @RequestMapping("/api/v1/supplier")
 public class SupplierItemController {
@@ -61,10 +78,128 @@ public class SupplierItemController {
 		this.supplierItemBatchSyncToShopService = supplierItemBatchSyncToShopService;
 	}
 
+	@Operation(
+			summary = "批量审核供应商商品",
+			description =
+					"鉴权面 admin：AdminAuth 拦截器（真实 401 Dingo / 403 标准 ApiResult）+ Operator JWT（属性缺失/空 Map → **un"
+					+ "authorized=true → 真实 401 包装 code=401001**；company_id 缺失/空白/非数字/≤0 → 422「company_id 无效」）。"
+					+ "**@FlexibleBody Map 读取 audit_status/item_ids/audit_reason**（body null → 422「请求体不能为空」）：au"
+					+ "dit_status 仅 approved/rejected（否则 422「审核结果错误」）；item_ids 逗号分隔字符串（空白 → 422「请选择审核商品」；非整数段 →"
+					+ " 422「item_ids 格式错误」）；rejected 时 audit_reason 必填（422「请输入拒绝原因」）。**成功直接返回已处理商品ID JSON 数组（无 "
+					+ "ApiResult 包装）**。副作用：逐 ID 调 goods 模块 reviewGoods（**每 ID 独立 @Transactional**：校验归属（422「商品不存"
+					+ "在或无权」）→ UPDATE supplier_items 审核字段（audit_status/audit_date=now/audit_reason）；**rejected "
+					+ "时联动重置已同步平台/店铺商品池副本审核状态为 rejected**）；**循环无整体事务——失败前已审核的 ID 不回滚（实现如此）**。POST 触发 @ShopLog。@"
+					+ "Activated(supplier.batch_review_items) 失败 → HTTP 200 + data.status_code=500 + data.code（"
+					+ "400500/400002/42014）。",
+			operationId = "supplier.batch_review_items",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SupplierBatchReviewBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "review-body",
+															summary = "批量审核通过两个商品",
+													value =
+													"{\"audit_status\":\"approved\",\"item_ids\":\"101,102\",\"audit_reason\":\"\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**已处理商品ID JSON 数组（无 ApiResult 包装）**。"
+								+ "业务/参数失败：Dingo data.status_code=422（文案清单见 SupplierBatchReviewBizFailData）。"
+								+ "@Activated 失败：data.status_code=500 + code（400500/400002/42014）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierBatchReviewBizFailEnvelopeDoc.class,
+													SupplierBatchReviewActivatedFailEnvelopeDoc.class
+												}),
+								array = @ArraySchema(schema = @Schema(type = "integer", format = "int64")),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已处理ID数组",
+													value =
+													"[101,102]"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "audit_status 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"审核结果错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scope",
+											summary = "商品不存在/跨公司（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品不存在或无权\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-activated",
+											summary = "@Activated 菜单权限失败（status_code=500 + code）",
+											value =
+													"{\"data\":{\"message\":\"您没有操作权限【supplier.batch_review_items】\",\"status_code\":500,\"co"
+													+ "de\":400500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：AdminAuth 拦截器 → Dingo {data:{message,status_code:401}}（无 code 键）；"
+								+ "方法内 JWT 属性缺失/空 Map → unauthorized=true 包装 "
+								+ "{data:{message:\"Unable to authenticate user.\",code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													SupplierAuthFailDingoEnvelopeDoc.class,
+													SupplierAuthFailWrappedEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value =
+													"{\"data\":{\"message\":\"Failed to authenticate because of bad credentials or an invalid"
+													+ " authorization header.\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-wrapped",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":"
+											+ "401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（AdminAuth 拦截器 writeForbidden）：checkUserAuth 失败 →"
+								+ " 标准 ApiResult {code:403,msg:异常文案}（NON_NULL，data 省略；空文案时「未登录」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierForbiddenPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"code\":403,\"msg\":\"用户信息错误，checkUserAuth\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（单 ID 事务回滚后）未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SupplierServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@Activated(routeAlias = "supplier.batch_review_items")
 	@PostMapping(value = "/batch_review_items", name = "批量审核供应商商品")
 	public ResponseEntity<List<Long>> batchReviewItems(
-			HttpServletRequest httpRequest, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest httpRequest,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		if (body == null) {
 			throw new BadRequestException("请求体不能为空");
 		}
