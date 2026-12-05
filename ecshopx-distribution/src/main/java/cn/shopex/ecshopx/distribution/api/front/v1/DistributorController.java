@@ -82,6 +82,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupSuccess
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSliderSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
@@ -2255,6 +2257,84 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "短信验证码",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。**distributor_id/token/yzm 业务必填**：缺失逐项追加「validation.required，」→ 嵌"
+					+ "入 422（方法级 DINGO_422）。type 白名单仅 bind（缺省 bind）否则 422 手机验证码类型错误。店铺解析（同 getDistribut"
+					+ "orInfo）无行/mobile 空或 0 → 422 店铺或店铺联系手机不存在。**图片码校验**：Redis distributor-{type}:comp"
+					+ "any{id}:{token} 不区分大小写匹配 yzm，命中即删（一次性），失败 → 422 验证码错误。**限频**：同手机号当日 ≥5 次 → 422 验"
+					+ "证码发送过多。**副作用**：发送计数 Redis INCR（TTL 24h）+ 6 位随机码写入 Redis（TTL 300 秒）+ 出站短信（Company"
+					+ "SmsSendPort）。成功 data 恒 {message:短信发送成功}。",
+			operationId = "h5app.wxapp.distributor.sms.code",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = true,
+						description = "店铺 id（必填纯 Long；缺失 → 422 validation.required，；店铺/手机无 → 422）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "yzm", in = ParameterIn.QUERY, required = true,
+						description = "图片验证码（必填；不区分大小写；错误/过期 → 422 验证码错误）", example = "A3K9", schema = @Schema(type = "string")),
+				@Parameter(name = "token", in = ParameterIn.QUERY, required = true,
+						description = "图片验证码 token（必填；image/code 返回的 imageToken）", example = "9e107d9d372bb6826bd81d3542a419d6", schema = @Schema(type = "string")),
+				@Parameter(name = "type", in = ParameterIn.QUERY,
+						description = "验证码类型（缺省 bind；白名单仅 bind）", example = "bind", schema = @Schema(type = "string", defaultValue = "bind"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={message:短信发送成功}。业务失败：data.status_code=422（validation.required， / 手机验证码类型错误 / 店铺或店铺联系手机不存在 / 验证码错误 / 验证码发送过多）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionSmsCodeSuccessEnvelopeDoc.class,
+													DistributionSmsCodeFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"短信发送成功\"}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "三项全缺（逐段追加）",
+											value = "{\"data\":{\"message\":\"validation.required，validation.required，validation.required，\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-vcode",
+											summary = "图片码错误/过期",
+											value = "{\"data\":{\"message\":\"验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "当日发送 ≥5 次",
+											value = "{\"data\":{\"message\":\"验证码发送过多\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/短信通道异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -2262,11 +2342,11 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/sms/code", name = "短信验证码")
 	public ResponseEntity<ApiResult<Map<String, String>>> getSmsCode(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "yzm", required = false) String yzmRaw,
-			@RequestParam(value = "token", required = false) String tokenRaw,
-			@RequestParam(value = "type", required = false, defaultValue = "bind") String type) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "yzm", required = false) String yzmRaw,
+			@Parameter(hidden = true) @RequestParam(value = "token", required = false) String tokenRaw,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false, defaultValue = "bind") String type) {
 		long companyId = requirePositiveH5CompanyId(request);
 		String requestLangTag = RequestLangTag.current(langueProperties);
 		Map<String, String> data =
