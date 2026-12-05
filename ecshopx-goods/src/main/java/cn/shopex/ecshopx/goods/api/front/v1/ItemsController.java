@@ -50,6 +50,9 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelope
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBatchItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsFilterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontKeywordsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsScancodeAddcartBodyDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsScancodeAddcartSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendParam400EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
@@ -1071,13 +1074,92 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "扫码加购",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选（≤0 仅解析不落购物车）。"
+					+ "@FlexibleBody Map + query/form 合并后 body 覆盖；**显式 @RequestParam barcode/distributor_id/isShopScreen 非 null 时最终覆写**。"
+					+ "barcode 必填（Number 0/空 → 嵌入 400 条码不能为空；Number 归一 long 串）；按 company+distributor_id（宽松 Long 非法→0）精确匹配 items.barcode → items_barcode 扩展表；多行/id 无效 → 422 商品数据异常；无 → 422 商品未找到。"
+					+ "加购核心固定 shop_type=distributor/item_type=normal/num=1/is_checked=true；核心失败 → 422（店铺失效/商品未上架/库存不足/药品上限/起订量等）。"
+					+ "data 三形态：未登录 {item_id}；登录成功 {status:true,msg:加入购物车成功}；核心无 cart_id {status:false,msg:加入购物车失败}。副作用：登录时 INSERT/UPDATE 分销购物车。",
+			operationId = "h5app.wxapp.goods.scancode.addcart",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "扫码加购入参（@FlexibleBody；query/form 等价；显式同名 @RequestParam 优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsScancodeAddcartBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"barcode\":\"6901234567890\",\"distributor_id\":0,\"isShopScreen\":\"0\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功三形态（未登录 {item_id} / status true / status false）。业务失败同 200：嵌入 422（条码解析/加购核心文案）或嵌入 400（条码不能为空），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsScancodeAddcartSuccessEnvelopeDoc.class,
+													GoodsFrontBizFailEnvelopeDoc.class,
+													GoodsRecommendParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-added",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"msg\":\"加入购物车成功\"}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "未登录（仅解析 SKU）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101}}"),
+									@ExampleObject(
+											name = "fail-barcode",
+											summary = "条码空（嵌入 400）",
+											value = "{\"data\":{\"message\":\"条码不能为空\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "条码无匹配（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品未找到\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/scancodeAddcart", name = "扫码加购")
 	public ResponseEntity<ApiResult<Map<String, Object>>> scanCodeSales(
-			HttpServletRequest request,
-			@RequestParam(required = false) String barcode,
-			@RequestParam(required = false) String distributor_id,
-			@RequestParam(required = false) String isShopScreen,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(required = false) String barcode,
+			@Parameter(hidden = true) @RequestParam(required = false) String distributor_id,
+			@Parameter(hidden = true) @RequestParam(required = false) String isShopScreen,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		Map<String, Object> merged = mergeScancodeParams(request, barcode, distributor_id, isShopScreen, body);
