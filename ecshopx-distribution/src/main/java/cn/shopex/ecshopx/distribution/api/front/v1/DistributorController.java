@@ -63,6 +63,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAllListSucces
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckUserInWhiteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionInRuleFrontFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoCoords400EnvelopeDoc;
@@ -1699,8 +1701,83 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "店铺进店规则",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，本方法无 @FrontAuth → 匿名链，security=[]，无 403 面）：company_"
+					+ "id 解析失败或 ≤0 → 401 Dingo 401001。无业务入参。读 Redis distribution:config:inRule:{sha1(co"
+					+ "mpanyId)}：**保存态 8 键**（distributor_code/shop_assistant/shop_white/shop_assistant_"
+					+ "pro 各 block + shop_lbs Boolean + radio_type/default_shop Integer + intro_page St"
+					+ "ring）；空/null/解析失败 → **默认态 7 键（无 shop_lbs）并回写 Redis**（副作用；缺省 sort 1/2/3/4、radio_t"
+					+ "ype=1、default_shop=0、intro_page 空串）。Redis DataAccessException → ResourceExceptio"
+					+ "n「服务暂不可用」→ **类级 PLAIN → 真实 HTTP 422 标准 ApiResult**。schema 复用管理端 DistributionConf"
+					+ "igInRuleGetSuccessEnvelope（同 service 同形态）。",
+			operationId = "h5app.wxapp.distributor.config.inRule")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=进店规则（保存态 8 键 / 默认态 7 键无 shop_lbs，默认时回写 Redis）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionConfigInRuleGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-saved",
+											summary = "保存态（8 键，含 shop_lbs）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_code\":{\"status\":true,\"sort"
+											+ "\":1},\"shop_assistant\":{\"status\":false,\"express_time\":0,\"sort\":2},\"shop_white\""
+											+ ":{\"status\":false,\"sort\":3},\"shop_assistant_pro\":{\"status\":true,\"sort\":4},\"sho"
+											+ "p_lbs\":false,\"radio_type\":1,\"default_shop\":0,\"intro_page\":\"\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "默认态（7 键，无 shop_lbs，回写 Redis）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_code\":{\"status\":true,\"sort"
+											+ "\":1},\"shop_assistant\":{\"status\":false,\"express_time\":0,\"sort\":2},\"shop_white\""
+											+ ":{\"status\":false,\"sort\":3},\"shop_assistant_pro\":{\"status\":true,\"sort\":4},\"rad"
+											+ "io_type\":1,\"default_shop\":0,\"intro_page\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（**类级 resource=PLAIN → 标准 ApiResult**）：Redis 读写异常 → {code:422,msg:服务暂不可用}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionInRuleFrontFail422EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-redis",
+												value = "{\"code\":422,\"msg\":\"服务暂不可用\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JSON 序列化 IllegalStateException 走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/config/inRule", name = "店铺进店规则")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getInRule(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getInRule(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data = distributionStoreEntryRuleRedisService.getInRule(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
