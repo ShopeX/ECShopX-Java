@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeRelativeBindBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeRelativeBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeRelativeBindFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckSuccessEnvelopeDoc;
@@ -951,10 +954,105 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "绑定成为亲友",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 ve"
+					+ "rify 失败 → 401；claims.disabled → 真实 401 401002。invite_code 必填（缺失 → 嵌入 422 邀请码必填）。"
+					+ "**副作用（Redis 锁 + INSERT）**：邀请码加锁 → ticket hashids 解码（企业/活动/邀请人；无效 → 422 分享链接已失效）→"
+					+ " 活动存在 → 邀请人启用员工 → 当前用户非该企业员工（是 → 422 已经是员工，不可以绑定）→ 非既有亲友（是 → 422 已经是亲友，不需要重复绑定）→"
+					+ " 邀请数 < invite_limit → INSERT relatives（disabled=false）→ **删除邀请码（一次性消耗）**；任何失败解锁邀"
+					+ "请码。其余异常 → 422 原文透传。成功恒 {status:true}。",
+			operationId = "h5app.wxapp.employee.relative.bind",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；唯一键 invite_code",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeRelativeBindBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "bind-body",
+															value = "{\"invite_code\":\"1234567\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true}。业务失败：data.status_code=422（邀请码必填 / 分享链接已失效 / 活动不存在 / 已经是员工，不可以绑定 / 已经是亲友，不需要重复绑定 / 已达到邀请上限 / 绑定成为亲友失败 / 异常原文）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeRelativeBindSuccessEnvelopeDoc.class,
+													EmployeeRelativeBindFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-expired",
+											summary = "邀请码失效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分享链接已失效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-is-employee",
+											summary = "已是员工（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已经是员工，不可以绑定\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "邀请数达上限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已达到邀请上限\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；service 已归一业务异常，仅框架级异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/employee/relative/bind")
 	public ResponseEntity<ApiResult<Map<String, Object>>> bindRelative(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService
 				.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
