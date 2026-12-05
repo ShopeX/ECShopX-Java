@@ -47,6 +47,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsListSuccessEnvelo
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPriceStoreSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBatchItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -542,10 +543,63 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "批量获取商品基本信息",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）。"
+					+ "item_ids CSV（PHP intval 语义：Long 失败回退 Double 截断；≤0 忽略；去重保序；空/全非法 → data=[] 不查库）。"
+					+ "**data 为行数组**（5 固定键 item_id/item_name/itemName/price/pics；多语言覆盖后 itemName 同步；price null → 0）；轻量查询**不校验上架/审核态**。只读。",
+			operationId = "h5app.wxapp.goods.items.batch",
+			parameters = {
+				@Parameter(name = "item_ids", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "SKU id CSV（intval 语义去重保序；空 → []）", example = "101,102", schema = @Schema(type = "string", defaultValue = ""))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=行数组（5 键；空/全非法 → []）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontBatchItemsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"item_id\":101,\"item_name\":\"口罩\",\"itemName\":\"口罩\",\"price\":10000,\"pics\":null}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/items/batch", name = "批量获取商品基本信息")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getBatchItems(
-			@RequestParam(value = "item_ids", required = false, defaultValue = "") String itemIdsStr,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @RequestParam(value = "item_ids", required = false, defaultValue = "") String itemIdsStr,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		String countryCode = RequestLangTag.current(langueProperties);
 		List<Map<String, Object>> data = wxappGoodsItemsBatchService.execute(companyId, itemIdsStr, countryCode);
