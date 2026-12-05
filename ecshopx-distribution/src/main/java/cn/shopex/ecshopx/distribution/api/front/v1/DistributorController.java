@@ -65,6 +65,9 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryListS
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckUserInWhiteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionInRuleFrontFail422EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoCoords400EnvelopeDoc;
@@ -1783,10 +1786,94 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "验证进店规则",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]）：company_id 解析失败或 ≤0 → 401 Dingo "
+					+ "401001（在 try 之外）。**响应非标准 ApiResult：{status,msg,data} 三键**。work_userid（body 唯一键，t"
+					+ "rim）非空 → 企微导购分支：导购不存在/失效、店铺不存在/失效 → 异常；否则命中。缺省 → 会员绑定分支：user_id≤0 → Unauthorized"
+					+ "Exception(请先登录)；无专属导购 → {status:false,msg:用户没有专属导购,data:[]}；绑定导购后按 store_bn 店铺编码"
+					+ "或导购 distributor_id 兜底解析店铺。**Port 任何异常被 controller catch(Exception) → HTTP 200 {s"
+					+ "tatus:false,msg:异常原文,data:[]}**（无 422/401 业务面，请先登录也走此形态）。命中 → {status:true,msg:成"
+					+ "功,data:{distributor_id,distributor_ids,salesperson_id}}。副作用：会员分支出站营销中心签名查询（batch"
+					+ "GetBindSalesperson）。",
+			operationId = "h5app.wxapp.distributor.config.inRule.check",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞 → null → 会员分支）；唯一键 work_userid",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionCheckInRuleBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "check-body",
+															summary = "企微导购分支",
+															value = "{\"work_userid\":\"zhangsan\"}"))))
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200（**非标准 ApiResult，恒 {status,msg,data} 三键**）。命中 {status:true,msg:成功,data:3 键}；无专属导购或 Port 任何异常（请先登录/导购员不存在/导购员失效/店铺不存在/店铺失效等）→ {status:false,msg:原因,data:[]}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCheckInRuleOkEnvelopeDoc.class,
+													DistributionCheckInRuleNegEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中导购与店铺",
+											value = "{\"status\":true,\"msg\":\"成功\",\"data\":{\"distributor_id\":1,\"distributor_ids\":[1,2]"
+											+ ",\"salesperson_id\":10}}"),
+									@ExampleObject(
+											name = "no-salesperson",
+											summary = "会员无专属导购",
+											value = "{\"status\":false,\"msg\":\"用户没有专属导购\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-login",
+											summary = "未登录（异常原文透传）",
+											value = "{\"status\":false,\"msg\":\"请先登录\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-invalid",
+											summary = "导购失效（异常原文透传）",
+											value = "{\"status\":false,\"msg\":\"导购员失效\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（requirePositiveH5CompanyId 在 try 之外）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；仅 try 之外路径（本方法业务异常均被 catch 归 200 neg）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/distributor/config/inRule/check", name = "验证进店规则", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> checkInRule(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
 		String workUserid = resolveWorkUseridFromBody(body);
