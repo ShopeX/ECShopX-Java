@@ -44,6 +44,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsSuccess
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsBaseInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5WxShopsSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsListValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -143,14 +145,90 @@ public class ShopsController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "获取微信门店列表",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。page/pageS"
+					+ "ize **必填**（缺失/空白 required；非整数 integer；<1 min；pageSize>50 max → BadRequest fieldErrors → "
+					+ "局部 handler 展开 errors：422 获取微信门店列表出错.）。distributor_id 宽松解析（非数字/空 → 0）精确过滤。**service 固定每页 "
+					+ "500（pageSize 仅校验不参与分页）**。lat+lng 键均存在且 truthy（非空非 0 有限数）→ 坐标分支：行追加 distance/distance_sho"
+					+ "w/distance_unit 并按 distance 升序重排。过滤：本租户+未过期+is_open=true；wxShopId DESC。**成功响应非标准 ApiResu"
+					+ "lt：仅 {data:{total_count,list}}**（行 32/35 键复用 CompanysNearestWxShopRow）。只读。",
+			operationId = "h5app.wxapp.shops.wxshops.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填 ≥1 整数）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 1..50；**实际分页固定 500**）", example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松解析：非数字/空 → 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（与 lng 均 truthy 触发距离排序）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:{total_count,list}}**（行 32/35 键）。校验失败：data.status_code=422 + errors（获取微信门店列表出错.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysWxShopsListSuccessEnvelopeDoc.class,
+													CompanysWxShopsListValidationFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（list=[]；行键集见 CompanysNearestWxShopRow）",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-paging",
+											summary = "pageSize>50（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"获取微信门店列表出错.\",\"status_code\":422,\"errors\":{\"pageSize\":[\"validation.max.numeric\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxshops", produces = MediaType.APPLICATION_JSON_VALUE, name = "获取微信门店列表")
 	public ResponseEntity<?> getWxShopsList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String pageRaw,
-			@RequestParam(name = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(name = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(name = "lat", required = false) String lat,
-			@RequestParam(name = "lng", required = false) String lng) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(name = "lng", required = false) String lng) {
 		validateH5WxShopsListPaging(pageRaw, pageSizeRaw);
 		long companyId = requirePositiveH5CompanyId(request);
 		boolean distanceBranch = request.getParameterMap().containsKey("lat")
