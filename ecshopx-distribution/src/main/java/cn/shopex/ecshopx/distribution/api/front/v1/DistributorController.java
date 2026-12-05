@@ -56,11 +56,15 @@ import cn.shopex.ecshopx.distribution.service.ShopScreenAdvertisementStartAdsSer
 import cn.shopex.ecshopx.distribution.service.distributorvalid.dto.DistributorIsValidQuery;
 import cn.shopex.ecshopx.distribution.service.wxappdistributorlist.dto.DistributorWxappShopListQuery;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -926,6 +930,104 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "大屏首屏广告",
+			description =
+					"鉴权面 front 公开（方法级 @FrontNoAuth，security=[]）：有效 H5 Bearer JWT 取 company_id（不校验 dis"
+					+ "abled，无 403 面）；否则匿名链 appid(query/header authorizer-appid) → 固定租户 → query company"
+					+ "_id → Origin；全失败或 company_id≤0 → 401 Dingo 401001（方法级 unauthorized=true）。**distr"
+					+ "ibutor_id 必填纯 Long**：缺失/空白 → 嵌入 422 errors.distributor_id=[validation.required]；"
+					+ "非 Long → [validation.integer]（**DistributionFrontV1BadRequestFieldErrorsAdvice 展"
+					+ "开 errors**，message 恒「参数错误.」，DINGO_422）。查询 release_status=true，sort DESC,created "
+					+ "DESC；店铺无已发布广告 → 回落总部（distributor_id=0）。**data 恒单元素数组 [payload]**：有广告 total_count"
+					+ " 恒 3（不足复制末行补齐；实际多于 3 时 list 为全部行但仍写 3）+ list 12 键行（11 列 + media{url,type}）+ thum"
+					+ "b_img/media 平铺数组；均无 → {total_count:0,list:[]}（无 thumb_img/media 键）。只读。",
+			operationId = "h5app.wxapp.distributor.advertisements",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = true,
+						description = "店铺 id（纯 Long；缺失/空白 → 422 validation.required；非 Long → 422 validation.integer；0 查总部）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid（匿名租户解析第一优先；等价 header authorizer-appid）", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：企业 id（匿名链第三优先，正整数生效）", example = "11", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=[payload]（有广告 total_count=3 + list/thumb_img/media；均无 {total_count:0,list:[]}）。业务失败：data.status_code=422（参数错误. + errors.distributor_id）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionAdvertisementSuccessEnvelopeDoc.class,
+													DistributionAdvertisementParamFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "1 条广告复制补齐至 3",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"total_count\":3,\"list\":[{\"id\":1,\"tit"
+											+ "le\":\"开业大促\",\"company_id\":11,\"thumb_img\":\"https://cdn.example.com/ad1_thumb.jpg\","
+											+ "\"media_url\":\"https://cdn.example.com/ad1.jpg\",\"release_time\":1767225600,\"release_"
+											+ "status\":true,\"created\":1767225600,\"sort\":1,\"distributor_id\":1,\"media_type\":\"im"
+											+ "age\",\"media\":{\"url\":\"https://cdn.example.com/ad1.jpg\",\"type\":\"image\"}},{\"id"
+											+ "\":1,\"title\":\"开业大促\",\"company_id\":11,\"thumb_img\":\"https://cdn.example.com/ad1_th"
+											+ "umb.jpg\",\"media_url\":\"https://cdn.example.com/ad1.jpg\",\"release_time\":1767225600,"
+											+ "\"release_status\":true,\"created\":1767225600,\"sort\":1,\"distributor_id\":1,\"media_t"
+											+ "ype\":\"image\",\"media\":{\"url\":\"https://cdn.example.com/ad1.jpg\",\"type\":\"image"
+											+ "\"}},{\"id\":1,\"title\":\"开业大促\",\"company_id\":11,\"thumb_img\":\"https://cdn.example."
+											+ "com/ad1_thumb.jpg\",\"media_url\":\"https://cdn.example.com/ad1.jpg\",\"release_time\":1"
+											+ "767225600,\"release_status\":true,\"created\":1767225600,\"sort\":1,\"distributor_id\":1"
+											+ ",\"media_type\":\"image\",\"media\":{\"url\":\"https://cdn.example.com/ad1.jpg\",\"type"
+											+ "\":\"image\"}}],\"thumb_img\":[\"https://cdn.example.com/ad1_thumb.jpg\",\"https://cdn.e"
+											+ "xample.com/ad1_thumb.jpg\",\"https://cdn.example.com/ad1_thumb.jpg\"],\"media\":[{\"url"
+											+ "\":\"https://cdn.example.com/ad1.jpg\",\"type\":\"image\"},{\"url\":\"https://cdn.exampl"
+											+ "e.com/ad1.jpg\",\"type\":\"image\"},{\"url\":\"https://cdn.example.com/ad1.jpg\",\"type"
+											+ "\":\"image\"}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "店铺与总部均无广告",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"total_count\":0,\"list\":[]}]}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "distributor_id 缺失（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"参数错误.\",\"errors\":{\"distributor_id\":[\"validation.required\""
+											+ "]},\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-integer",
+											summary = "distributor_id 非 Long（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"参数错误.\",\"errors\":{\"distributor_id\":[\"validation.integer\"]"
+											+ "},\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（方法级 unauthorized=true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.PLAIN,
@@ -934,8 +1036,8 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/advertisements", name = "大屏首屏广告")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getAdvertisements(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		if (distributorIdRaw == null || !StringUtils.hasText(distributorIdRaw.trim())) {
 			throw new BadRequestException(
 					"参数错误.", Map.of("distributor_id", List.of("validation.required")));
