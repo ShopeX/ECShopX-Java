@@ -44,6 +44,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
@@ -502,20 +503,130 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "获取内购活动商品列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id/user_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "activity_id 必填正 Long（缺失/非数字/≤0 → 嵌入 422 活动ID必填）；活动不存在不报错（total_count 0、purchase_mode null）。"
+					+ "**category/cat_id 被接收但忽略**（H5 不做销售分类过滤）；distributor_id 仅作 >0 可见性开关（JOIN distribution_distributor_items is_can_sale=1；不做分销库存覆写），否则 goods approve_status IN (onsale,only_show)；恒 shelf_status=1。"
+					+ "main_cat_id 主类目过滤（0/空忽略；三级取自身、二级取子级、一级 path LIKE 展开，无子级 → IN(-1) 空结果）；item_name LIKE / item_bn 精确 / keywords 名称或编号 LIKE（trim 后空串或 0 忽略）。"
+					+ "goodsSort：1 销量降序 / 2 活动价降序 / 3 活动价升序 / 其余含缺省 sort 降序（均次级 item_id DESC）；SPU 分页 goods_id DESC。"
+					+ "page/pageSize 为原生 int（缺省 1/20；非数字 → Spring 类型转换失败；**无 <1 归一**，page=0 产生负偏移 SQL 异常 → 500）。"
+					+ "data：total_count（COUNT DISTINCT goods_id）+ purchase_mode（活动行原样，可 null）+ list（按 goods_id 聚合主行=SQL 22 列，pics JSON 解码；nospec false/0 → 条件 spec_items〔基础 22 键拷贝〕与 total_item_spec）。只读。",
+			operationId = "h5app.wxapp.employeepurchase.activity.items",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；缺失/非数字/≤0 → 嵌入 422 活动ID必填）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（原生 int；缺省 1；无 <1 归一，0/负数 → 负偏移 SQL 异常 500）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页 SPU 数（原生 int；缺省 20；无 ≤0 归一）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "main_cat_id", in = ParameterIn.QUERY,
+						description = "主类目 id（0/空忽略；按层级展开子类目 IN 过滤）", example = "10", schema = @Schema(type = "integer")),
+				@Parameter(name = "category", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**（H5 不做销售分类过滤）", schema = @Schema(type = "integer")),
+				@Parameter(name = "cat_id", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**（H5 不做销售分类过滤）", schema = @Schema(type = "integer")),
+				@Parameter(name = "item_name", in = ParameterIn.QUERY,
+						description = "商品名 LIKE 模糊（trim 后空串或 0 忽略）", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "item_bn", in = ParameterIn.QUERY,
+						description = "商品编号精确匹配（trim 后空串或 0 忽略）", example = "BN001", schema = @Schema(type = "string")),
+				@Parameter(name = "keywords", in = ParameterIn.QUERY,
+						description = "关键词（商品名或编号 LIKE；trim 后空串或 0 忽略）", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "goodsSort", in = ParameterIn.QUERY,
+						description = "排序（1 销量降序/2 活动价降序/3 活动价升序/其余 sort 降序；次级 item_id DESC）", example = "2", schema = @Schema(type = "integer")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺可见性开关（>0 → 仅 is_can_sale=1 分销商品；不做库存覆写；非法数字 → Spring 转换失败）", example = "0", schema = @Schema(type = "integer", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,purchase_mode,list}（行 22 键 + 条件 spec_items/total_item_spec）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（活动ID必填，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeActivityItemsListSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（单规格 SPU，行 22 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"purchase_mode\":\"cash\""
+											+ ",\"list\":[{\"activity_id\":5,\"item_id\":101,\"goods_id\":11,\"company_id\":11,\"activi"
+											+ "ty_price\":9000,\"activity_store\":50,\"limit_fee\":50000,\"limit_num\":2,\"sort\":0,\"s"
+											+ "helf_status\":1,\"created\":1767139200,\"updated\":null,\"item_name\":\"口罩\",\"goods_bn\""
+											+ ":null,\"item_bn\":\"BN001\",\"nospec\":\"true\",\"store\":100,\"price\":10000,\"pics\":"
+											+ "null,\"default_item_id\":0,\"is_medicine\":0,\"is_prescription\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中/活动不存在（purchase_mode null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"purchase_mode\":null,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-activity-id",
+											summary = "activity_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常/page<1 负偏移 SQL 异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/activity/items")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityItemList(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
-			@RequestParam(value = "main_cat_id", required = false) Long mainCatId,
-			@RequestParam(value = "category", required = false) @SuppressWarnings("unused") Long category,
-			@RequestParam(value = "cat_id", required = false) @SuppressWarnings("unused") Long catId,
-			@RequestParam(value = "item_name", required = false) String itemName,
-			@RequestParam(value = "item_bn", required = false) String itemBn,
-			@RequestParam(value = "keywords", required = false) String keywords,
-			@RequestParam(value = "goodsSort", required = false) Integer goodsSort,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorIdForVisibility) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "main_cat_id", required = false) Long mainCatId,
+			@Parameter(hidden = true) @RequestParam(value = "category", required = false) @SuppressWarnings("unused") Long category,
+			@Parameter(hidden = true) @RequestParam(value = "cat_id", required = false) @SuppressWarnings("unused") Long catId,
+			@Parameter(hidden = true) @RequestParam(value = "item_name", required = false) String itemName,
+			@Parameter(hidden = true) @RequestParam(value = "item_bn", required = false) String itemBn,
+			@Parameter(hidden = true) @RequestParam(value = "keywords", required = false) String keywords,
+			@Parameter(hidden = true) @RequestParam(value = "goodsSort", required = false) Integer goodsSort,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorIdForVisibility) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
