@@ -34,6 +34,11 @@ import cn.shopex.ecshopx.employeepurchase.service.InternalSaleEligibilityService
 import cn.shopex.ecshopx.companys.service.activation.CompanysActivationService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeBehaviorReportBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeBehaviorReportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeBehaviorReportFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeBehavior429OuterEnvelopeDoc;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityListFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
@@ -106,10 +111,111 @@ public class ActivityController {
 		this.frontActivityDetailService = frontActivityDetailService;
 	}
 
+	@Operation(
+			summary = "上报口令活动行为",
+			description =
+					"鉴权面 front 公开（**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**，security=[]）：**可选登录**——有效 JWT "
+					+ "且 disabled → 真实 401 401002；有效 JWT 覆写 company_id/user_id；无 JWT 匿名（company_id 取 H5"
+					+ "_COMPANY_ID 属性 putIfAbsent，缺失 → 422 公司ID必填）。双通道 body putAll + query putIfAbsent（"
+					+ "body 优先）；client_ip 服务端兜底（XFF 首段）。behavior_type 必填 scan/passphrase_verify（其他 → 42"
+					+ "2）。**限流（ECX-10917）**：同主体（u{id}/v{visitor_key}/ip）同活动企业 60 秒 >10 次 → **真实 HTTP 42"
+					+ "9 Dingo {data:{message:操作过于频繁，请稍后再试,status_code:429}}**（计数先增）。活动不存在/企业不参与 → 422。"
+					+ "scan → 写扫码日志返回 {behavior_type,status:true,log_id}；passphrase_verify → 口令必填（passp"
+					+ "hrase_code 优先 code 兜底）、恒时比较匹配、**不匹配也 200 verified=false 照写日志**；匹配且登录 → markVerif"
+					+ "ied Redis（至员工购结束）。副作用：行为日志 INSERT + 限流计数 + 验证态 Redis。",
+			operationId = "h5app.wxapp.employeepurchase.activity.behavior_report",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false）；body 优先 query 兜底；键见 schema",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeBehaviorReportBodyDoc.class),
+											examples = {
+													@ExampleObject(
+															name = "scan-body",
+															value = "{\"behavior_type\":\"scan\",\"activity_id\":\"5\",\"enterprise_id\":\"2\",\"visitor_key\":\"v-abc123\"}"),
+													@ExampleObject(
+															name = "verify-body",
+															value = "{\"behavior_type\":\"passphrase_verify\",\"activity_id\":\"5\",\"enterprise_id\":\"2\",\"passphrase_code\":\"AB12CD34\"}")
+											})))
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（scan {behavior_type,status,log_id} / verify {behavior_type,verified,log_id}，不匹配 verified=false 仍 200）。业务失败：data.status_code=422（behavior_type 须为 scan 或 passphrase_verify / 公司ID必填 / 口令必填 / 活动不存在 / 企业不参与该活动）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeBehaviorReportSuccessEnvelopeDoc.class,
+													EmployeeBehaviorReportFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-scan",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"behavior_type\":\"scan\",\"status\":true,"
+											+ "\"log_id\":100}}"),
+									@ExampleObject(
+											name = "success-verified",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"behavior_type\":\"passphrase_verify\",\"ve"
+											+ "rified\":true,\"log_id\":101}}"),
+									@ExampleObject(
+											name = "success-not-matched",
+											summary = "口令不匹配（仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"behavior_type\":\"passphrase_verify\",\"ve"
+											+ "rified\":false,\"log_id\":102}}"),
+									@ExampleObject(
+											name = "fail-behavior",
+											summary = "behavior_type 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"behavior_type 须为 scan 或 passphrase_verify\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（仅携带 JWT 且 claims.disabled）：Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}；匿名不触发。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "429",
+				description =
+						"真实 HTTP 429（**Dingo dingoStyleErrorHttp，无 code 键**）：60 秒窗口同主体 >10 次 → {data:{message:操作过于频繁，请稍后再试,status_code:429}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeBehavior429OuterEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "rate-limited",
+												value = "{\"data\":{\"message\":\"操作过于频繁，请稍后再试\",\"status_code\":429}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@PostMapping("/wxapp/employeepurchase/activity/behavior-report")
 	public ResponseEntity<ApiResult<Map<String, Object>>> reportActivityBehavior(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeBehaviorReportInput(request, body);
 		var claimsOpt = h5BearerJwtClaimsService.verifyAndExtractClaims(request);
 		if (claimsOpt.isPresent()) {
