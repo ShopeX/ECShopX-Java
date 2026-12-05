@@ -55,6 +55,18 @@ import cn.shopex.ecshopx.distribution.service.DistributorWhiteListMemberShopList
 import cn.shopex.ecshopx.distribution.service.ShopScreenAdvertisementStartAdsService;
 import cn.shopex.ecshopx.distribution.service.distributorvalid.dto.DistributorIsValidQuery;
 import cn.shopex.ecshopx.distribution.service.wxappdistributorlist.dto.DistributorWxappShopListQuery;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -77,6 +89,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-店铺信息", description = "店铺（分销商）详情/列表/配送/验证码等（distribution front）")
 @RestController("distributionFrontV1Distributor")
 @RequestMapping("/api/v1/h5app")
 public class DistributorController {
@@ -325,9 +338,86 @@ public class DistributorController {
 		return t.isEmpty() ? null : t;
 	}
 
+	@Operation(
+			summary = "获取分销商详情",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth 覆盖类级 @FrontNoAuth**（H5 Bearer JWT 必需；拦截器 401 Dingo 40"
+					+ "1001 / disabled 403 Dingo 403001）；H5_COMPANY_ID 缺失/非数字/≤0 → 401 Dingo 401001（原文不"
+					+ "透传）。**无业务入参**。店铺解析 resolveForCompanyShop(companyId,0)：默认店（is_default=1；is_valid="
+					+ "false 或 distributor_self=0 时改取总店且 **distributor_id 覆写 0**）→ 总店 → 均无 → data 仅 {co"
+					+ "nfig}。data=店铺行 79 键（DistributorRowMaps.toApiRow 73 + store_address/store_name/ph"
+					+ "one/rate/distance_show/distance_unit/selfDeliveryRule；**mobile/contact 解密明文**；ra"
+					+ "te 比例字符串 /100 两位，0 → 空串；13 个 is_* 归一 Boolean、is_dada 0/1；selfDeliveryRule Redis "
+					+ "缺省 4 键模板）+ **config**（basic_config 命中 11 键，limit_rebate null/0 → 100；无行 → []）。类级"
+					+ " resource=PLAIN/badRequest=NONE 本方法无触发路径。只读无副作用。",
+			operationId = "h5app.wxapp.distributor")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=店铺行 79 键平铺 + config（无店铺仅 {config}；config 无行 []）。schema 以 allOf 合并店铺行与 config，example 为节选代表键（完整 80 键见 DistributionFrontStoreRow/DistributionBasicConfigData）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionDistributorDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "默认店命中（节选代表键；完整 80 键见 schema）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"name\":\"示例店铺\",\"mob"
+											+ "ile\":\"13800138000\",\"contact\":\"张三\",\"rate\":\"0.05\",\"is_ziti\":true,\"selfDelive"
+											+ "ryRule\":{\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,\"rule\":[{\"selected\":f"
+											+ "alse,\"full\":0,\"freight_fee\":0},{\"selected\":false,\"full\":0,\"freight_fee\":0}]},"
+											+ "\"config\":{\"company_id\":11,\"is_buy\":true,\"limit_rebate\":100,\"limit_time\":\"7\","
+											+ "\"return_name\":\"张三\",\"return_address\":\"上海市浦东新区世纪大道100号\",\"return_phone\":\"1380013"
+											+ "8000\",\"is_income_tax\":\"0\",\"income_tax_params\":null,\"created\":1767225600,\"updat"
+											+ "ed\":1767225600}}}"),
+									@ExampleObject(
+											name = "success-no-store",
+											summary = "无店铺且无配置（仅 config=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"config\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：方法级 FrontAuth 拦截器或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/wxapp/distributor", name = "获取分销商详情")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributor(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributor(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data = distributorH5GetDistributorService.getDistributor(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
