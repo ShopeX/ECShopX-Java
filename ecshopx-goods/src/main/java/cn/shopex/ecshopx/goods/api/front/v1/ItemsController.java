@@ -898,15 +898,89 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品详情新",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id/woa_appid/grade_id 可选。"
+					+ "**与 /items/{item_id} 同一 orchestrator，仅 item_id 改 query 传递**。goods_id>0 优先反查默认 SKU（preview 走 supplier）；否则 query item_id（宽松 Long；无效且无 goods_id → 422 商品不存在或下架）；行缺失/未 approved → 422 同文案。"
+					+ "view_mode=preview 供应商预览；distributor_id 宽松 Long（undefined/null → 0；>0 店铺 merge，详情无效 → data={item_id:0}）；isShopScreen=1 store 加物流仓；is_tdk=1 附 tdk_data；country_code TDK 语种。"
+					+ "活动/normal 分支、后置 16-28 步、is_total_store 剔除、standard 云店可售合并均同 /items/{item_id}（键集见 GoodsFrontItemsDetailData）。副作用：cur 缺省插 CNY 行；其余只读。",
+			operationId = "h5app.wxapp.goods.newitems",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "商品 SKU id（query 宽松 Long；goods_id 缺省时必填有效否则 422）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "view_mode", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "视图模式（preview → 供应商 approved 预览，跳过物流富化）", schema = @Schema(type = "string")),
+				@Parameter(name = "goods_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "SPU id（原生 Long >0 优先反查默认 SKU；非数字 → Spring 转换失败）", example = "11", schema = @Schema(type = "integer")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；undefined/null/非数字 → 0；>0 店铺 merge）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "isShopScreen", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "门店大屏（1 → store 累加物流仓；云店合并不生效）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "is_tdk", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "TDK 开关（1 → data.tdk_data）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "TDK 语种（缺省请求语种/JWT country_code）", example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=详情行+前台覆盖（example 节选，完整键集见 GoodsFrontItemsDetailData）；详情无效 → {item_id:0}。业务失败：嵌入 422 商品不存在或下架（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsFrontItemsDetailSuccessEnvelopeDoc.class,
+													GoodsFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-normal",
+											summary = "normal 分支（节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"itemName\":\"口罩\",\"price\":10000,\"store\":50,\"activity_type\":\"normal\",\"promoter_price\":0,\"promotion_activity\":[],\"kaquan_list\":{\"total_count\":\"0\",\"pagers\":{\"total\":\"0\"},\"list\":[]},\"no_post\":[],\"rate_status\":false,\"sales_setting\":true,\"store_setting\":true,\"design_works\":[],\"spec_items\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "商品不存在/未审核（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品不存在或下架\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/newitems", name = "商品详情新")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetailNew(
-			@RequestParam(value = "item_id", required = false) String itemIdStr,
-			HttpServletRequest request,
-			@RequestParam(value = "view_mode", required = false) String viewMode,
-			@RequestParam(value = "goods_id", required = false) Long goodsId,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "isShopScreen", required = false) String isShopScreenRaw,
-			@RequestParam(value = "is_tdk", required = false) String isTdkRaw) {
+			@Parameter(hidden = true) @RequestParam(value = "item_id", required = false) String itemIdStr,
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "view_mode", required = false) String viewMode,
+			@Parameter(hidden = true) @RequestParam(value = "goods_id", required = false) Long goodsId,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "isShopScreen", required = false) String isShopScreenRaw,
+			@Parameter(hidden = true) @RequestParam(value = "is_tdk", required = false) String isTdkRaw) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		String authorizerAppId = parseOptionalWoaAppidFromRequest(request);
