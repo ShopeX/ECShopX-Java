@@ -26,6 +26,7 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.distribution.service.SelfDeliveryStaffDistributorService;
 import cn.shopex.ecshopx.distribution.service.SelfDeliveryStaffListService;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDeliveryShopsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDeliveryListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontServerErrorEnvelopeDoc;
@@ -169,10 +170,88 @@ public class SelfDeliveryStaffController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "自配送列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；company_id 解析失败 → 401。self_delivery_operator_id 多值（正 Long 去重；**空 → 查全部 s"
+					+ "elf_delivery_staff**，区别 getDistributorList 的空 []）。账号 ≤500 created DESC（total_cou"
+					+ "nt 为 count 可超 500）。行=operatorToResponseRow 24 键（**mobile/contact 加密原样、password 哈"
+					+ "希原样透出**）+ role_data 恒在（8 键角色行，permission JSON 解码）+ self_delivery 合并条件 7 键（distri"
+					+ "butor_id/shop_id/staff_attribute/staff_no/staff_type/payment_method/payment_fee；"
+					+ "created/updated 覆盖）+ 条件 *_lang 3 种（username/contact/split_ledger_info，主字段同时覆盖）。恒"
+					+ " {total_count,list}。类级 DINGO_400：companyId≤0 → 嵌入 400 参数 company_id 错误（防御性）。只读。",
+			operationId = "h5app.wxapp.selfdelivery.list",
+			parameters = {
+				@Parameter(name = "self_delivery_operator_id", in = ParameterIn.QUERY,
+						description = "自配送员 operator id 多值（正 Long 去重；空 → 全部 self_delivery_staff）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {total_count,list}。行 example 为节选代表键（完整键集见 DistributionSelfDeliveryStaffRow）。业务失败：data.status_code=400（参数 company_id 错误，防御性）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSelfDeliveryListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "账号命中（行节选含 role_data 与合并键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"operator_id\""
+											+ ":1,\"login_name\":\"staff01\",\"operator_type\":\"self_delivery_staff\",\"company_id\":1"
+											+ "1,\"username\":\"张三\",\"distributor_ids\":[{\"distributor_id\":1}],\"role_data\":[{\"rol"
+											+ "e_id\":3,\"company_id\":11,\"distributor_id\":1,\"role_name\":\"配送员\",\"role_source\":\""
+											+ "custom\",\"permission\":null,\"created\":1767225600,\"updated\":1767225600}],\"distribut"
+											+ "or_id\":1,\"shop_id\":0,\"staff_no\":\"SD001\",\"staff_type\":\"full_time\",\"payment_me"
+											+ "thod\":\"monthly\",\"payment_fee\":300,\"created\":1767225600,\"updated\":1767225600}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无账号（{total_count:0,list:[]}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或 company_id 解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/selfdelivery/list", name = "自配送列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSelfDeliveryList(
-			HttpServletRequest request,
-			@RequestParam(value = "self_delivery_operator_id", required = false) List<String> selfDeliveryOperatorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "self_delivery_operator_id", required = false) List<String> selfDeliveryOperatorIdRaw) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String requestLangTag = RequestLangTag.current(langueProperties);
