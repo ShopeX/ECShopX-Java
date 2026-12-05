@@ -61,6 +61,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAftersaleAddr
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAllListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesCoords400EnvelopeDoc;
@@ -804,13 +806,93 @@ public class DistributorController {
 				showType);
 	}
 
+	@Operation(
+			summary = "获取店铺分类列表",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，本方法无 @FrontAuth → 匿名链，security=[]，无 403 面）：匿名解析失败 →"
+					+ " 401 Dingo 401001。**company_id 解析**：鉴权 company_id 优先（>0），否则 query company_id（纯 L"
+					+ "ong）；均无效 → **真实 HTTP 422 标准 ApiResult「公司ID不能为空」**（类级 resource=PLAIN）。page 缺省 1、p"
+					+ "ageSize 缺省 20（非法回落缺省；**无下限/上限校验**）。category_name LIKE 模糊（escapeSqlLike 后再经 MyBat"
+					+ "is-Plus like 补 % → 双重 %% 包裹）。created DESC。data={total_count(int),list}，行恒 6 键（ca"
+					+ "tegory_id/company_id/category_name/category_code 8 位 HEX/created/updated）。只读无副作用"
+					+ "。",
+			operationId = "h5app.wxapp.distributor.category.list",
+			parameters = {
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "企业 id（鉴权 company_id 优先；均无效 → 真实 422 公司ID不能为空）", example = "11", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非法 → 1；无下限校验）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；非法 → 20；无上限校验）", example = "20", schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(name = "category_name", in = ParameterIn.QUERY,
+						description = "分类名称 LIKE 模糊（双重 %% 包裹）", example = "餐饮", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count(int),list}（行 6 键）。无业务失败嵌入分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionCategoryListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "分类一页（6 键行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"category_id\""
+											+ ":3,\"company_id\":11,\"category_name\":\"餐饮\",\"category_code\":\"A1B2C3D4\",\"created\""
+											+ ":1767225600,\"updated\":1767225600}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无分类（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（类级 unauthorized=true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（**类级 resource=PLAIN → 标准 ApiResult**）：company_id 均无效 → {code:422,msg:公司ID不能为空}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionCategoryCompany422EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":422,\"msg\":\"公司ID不能为空\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/category/list", name = "获取店铺分类列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorCategoryList(
-			HttpServletRequest request,
-			@RequestParam(value = "company_id", required = false) String companyIdRaw,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@RequestParam(value = "category_name", required = false) String categoryName) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "category_name", required = false) String categoryName) {
 		long companyId = resolveCompanyIdForCategoryList(request, companyIdRaw);
 		if (companyId <= 0L) {
 			throw new ResourceException("公司ID不能为空");
