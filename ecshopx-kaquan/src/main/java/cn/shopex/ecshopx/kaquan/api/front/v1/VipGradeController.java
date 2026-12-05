@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBizFailEnvelop
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyParam400EnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipGradeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipGradeNewlistSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserVipSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserVipBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -117,8 +119,105 @@ public class VipGradeController {
 		this.vipGradeUserVipGradeGetService = vipGradeUserVipGradeGetService;
 	}
 
+	@Operation(
+			summary = "获取用户付费会员状态",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/claims.user_id 非正/company 属性缺陷/手机号三级解析（claims.mobile → region_mobile → mobile）全空"
+							+ "→ 嵌入 422 获取会员信息失败，信息有误（四处校验共用文案）。**无业务入参**。"
+							+ "查询：kaquan_vip_grade_rel_user（user+company，CAST(end_date)>now）+ 全部等级配置。"
+							+ "**data 多形态**：①无配置无持有 → {is_open:false,is_vip:false,is_had_vip:false}；"
+							+ "②有配置未持有 → 首个启用等级配置行（vip_grade_id/lv_type/grade_name/guide_title/background_pic_url/discount）+ is_open=true+is_vip/is_had_vip=false"
+							+ "（无启用等级 → {is_open:false,discount:0,is_vip:false,is_had_vip:false}）；"
+							+ "③持有 → **优先 svip 行否则首行**（vip_grade_id/vip_type/end_date epoch/end_time yyyy-MM-dd/day 剩余天数向上取整/valid/"
+							+ "lv_type/is_had_vip=true/is_vip/is_open；模板命中补 discount/grade_name/guide_title/background_pic_url，缺失 → valid=false）；"
+							+ "④**is_open 非 true/1 → 控制器改写 data={grade_name:\"\"}（单键）**。只读，无副作用。",
+			operationId = "h5app.wxapp.kaquan.vipgrades.uservip")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=会员状态（四种分支形态，键集见 KaquanFrontUserVipData）；"
+								+ "会话/手机号失败 → {data:{message:获取会员信息失败，信息有误,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontUserVipSuccessEnvelopeDoc.class,
+													KaquanFrontUserVipBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-holder",
+											summary = "持有有效 svip（14 键形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"vip_grade_id\":2,\"vip_type\":\"svip\","
+															+ "\"end_date\":1783526400,\"end_time\":\"2026-07-08\",\"day\":30,\"valid\":true,"
+															+ "\"lv_type\":\"svip\",\"is_had_vip\":true,\"is_vip\":true,\"is_open\":true,"
+															+ "\"discount\":15,\"grade_name\":\"钻石会员\",\"guide_title\":\"升级享8.5折\","
+															+ "\"background_pic_url\":\"https://cdn.example.com/vip.png\"}}"),
+									@ExampleObject(
+											name = "success-config-only",
+											summary = "有配置未持有（9 键形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"vip_grade_id\":1,\"lv_type\":\"vip\","
+															+ "\"grade_name\":\"黄金会员\",\"guide_title\":null,\"background_pic_url\":null,"
+															+ "\"discount\":0,\"is_open\":true,\"is_vip\":false,\"is_had_vip\":false}}"),
+									@ExampleObject(
+											name = "success-no-config",
+											summary = "无配置无持有（3 键形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":false,\"is_vip\":false,\"is_had_vip\":false}}"),
+									@ExampleObject(
+											name = "success-closed",
+											summary = "is_open 关闭改写（单键形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"grade_name\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/手机号缺陷（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取会员信息失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/vipgrades/uservip")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getUserVipGrade(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getUserVipGrade(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawClaims = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (!(rawClaims instanceof Map<?, ?>)) {
 			throw new ResourceException("获取会员信息失败，信息有误");
