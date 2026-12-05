@@ -43,6 +43,7 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsFilterService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -131,8 +132,135 @@ public class ItemsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "商品列表",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选（claims 缺失回落 0，cart_num/is_fav/会员价按登录态）。"
+					+ "**全部入参经 request.getParameter 读取（签名仅 request）**。page/pageSize 必填 int（缺失/非数字/<1 → 嵌入 422 获取商品列表出错.；pageSize>50 → 422）；keywords 特殊字符 → 嵌入 400 系统当前不支特殊字符搜索。"
+					+ "默认模式 is_default 缺省 true（false 走 SKU 全量不分页）；默认模式可走 ES（失败按配置回落 DB 或空列表）。"
+					+ "过滤键：item_id 多值/goods_id CSV/approve_status 逗号（无白名单项回落 onsale,only_show）/category 别名与 category_id（销售分类树展开）/main_category（主类目展开）/keywords（名称/简介/货号/条码/标签合并召回）/item_name/tag_id/item_params 多值/regions_id 多值合并/start_price·end_price（元×100）/brand_id/type 0|1/item_type 缺省 services/distributor_id（CSV 多值或单值；≠0 加 is_can_sale；false 忽略）/goodsSort/is_promoter（1/true → 平台+佣金价）/rebate_type CSV/card_id（折扣卡商品圈定）/store_status/is_tdk=1/isShopScreen=1（store 加物流仓）/promoter_shop_id+promoter_onsale（导购在售圈定，空/非法 → 空列表）/country_code。"
+					+ "data：total_count/list/cur 恒在；默认模式附 newFilter（26 列回显）/brand_list/select_tags_list；is_tdk=1 附 tdk_data；导购 gate 判空附 nosalestore。"
+					+ "行富化：库存汇总/多语言/药品/门店 SKU replace/distributor_info/会员价或推广佣金/促销标签/收藏购物车/跨境税/type 字符串化/logistics_store。副作用：cur 缺省插 CNY 行；其余只读。",
+			operationId = "h5app.wxapp.goods.items.list",
+			parameters = {
+				@Parameter(name = "page", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = true,
+						description = "页码（必填 int ≥1；缺失/非法 → 嵌入 422）", example = "1", schema = @Schema(type = "integer")),
+				@Parameter(name = "pageSize", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 int 1..50；>50 → 嵌入 422）", example = "20", schema = @Schema(type = "integer")),
+				@Parameter(name = "keywords", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "关键词（名称/简介/货号/条码/标签合并召回；特殊字符 → 嵌入 400）", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "SKU id 多值（非数字段忽略）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "goods_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "SPU id CSV", example = "11", schema = @Schema(type = "string")),
+				@Parameter(name = "approve_status", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "状态逗号多值（无 onsale/only_show 项 → 回落二者）", example = "onsale", schema = @Schema(type = "string")),
+				@Parameter(name = "category", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "销售分类别名（等价 category_id）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "category_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "销售分类 id（分类树展开商品集；覆盖 category 别名）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "main_category", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "主类目 id（展开 item_category keys；非数字忽略）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "item_name", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "商品名过滤", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "tag_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "标签 id（关联商品交集）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "item_params", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "商品参数多值", schema = @Schema(type = "string")),
+				@Parameter(name = "regions_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "区域 id（多值合并逗号串）", example = "310000", schema = @Schema(type = "string")),
+				@Parameter(name = "start_price", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "起价（元；×100 转分 gte；0/非法忽略）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "end_price", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "止价（元；×100 转分 lte）", example = "100", schema = @Schema(type = "string")),
+				@Parameter(name = "brand_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "品牌 id（非零 int）", example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "type", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "商品类型（仅 0/1 生效）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "item_type", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "货品类型（缺省 services）", example = "normal", schema = @Schema(type = "string", defaultValue = "services")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（CSV 多值或单值；≠0 加 is_can_sale；false 字面量忽略；is_promoter 时强制 0）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "goodsSort", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "排序 token（缺省空串）", example = "sales", schema = @Schema(type = "string")),
+				@Parameter(name = "is_promoter", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "推广模式（1/true → distributor_id=0 + 佣金价三键；select 模式加 rebate=1）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "rebate_type", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "佣金类型 CSV", schema = @Schema(type = "string")),
+				@Parameter(name = "is_default", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "默认商品维度（缺省 true；false → SKU 全量不分页无 newFilter/brand_list）", example = "true", schema = @Schema(type = "string", defaultValue = "true")),
+				@Parameter(name = "card_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "折扣卡 id（卡适用商品圈定）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_tdk", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "TDK 开关（1 → data.tdk_data）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "store_status", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "库存状态过滤", schema = @Schema(type = "string")),
+				@Parameter(name = "isShopScreen", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "门店大屏（1 → store 累加 logistics_store）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "promoter_shop_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "导购门店 id（与 promoter_onsale 联用；无在售/非法 → 空列表）", schema = @Schema(type = "string")),
+				@Parameter(name = "promoter_onsale", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "导购在售开关（1/true）", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "语种（多语言/TDK 切片）", example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list,cur,+条件键}（example 节选，行完整键集见 GoodsFrontItemsListRow allOf GoodsItemsListRow）。业务失败同 200：嵌入 422（分页校验 获取商品列表出错.）或嵌入 400（keywords 特殊字符），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsFrontItemsListSuccessEnvelopeDoc.class,
+													GoodsFrontParam422EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选 + cur + 默认模式附加键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"price\":10000,\"store\":100,\"nospec\":\"true\",\"approve_status\":\"onsale\",\"type\":\"0\",\"cart_num\":0,\"is_fav\":false,\"logistics_store\":0,\"cross_border_tax\":0,\"cross_border_tax_rate\":0,\"distributor_info\":{\"distributor_id\":\"0\",\"company_id\":\"11\",\"name\":\"平台自营\",\"logo\":\"\"},\"promotion_activity\":[]}],\"cur\":{\"id\":\"1\",\"company_id\":\"11\",\"currency\":\"CNY\",\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1,\"is_default\":true,\"use_platform\":\"normal\"},\"newFilter\":{\"distributor_id\":[0],\"approve_status\":[\"onsale\",\"only_show\"],\"audit_status\":\"approved\"},\"brand_list\":{\"total_count\":0,\"list\":[]},\"select_tags_list\":[]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空态（导购无在售等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"cur\":{\"company_id\":\"11\",\"currency\":\"CNY\",\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "fail-paging",
+											summary = "pageSize 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/ES/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/items", name = "商品列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		Map<String, Object> data = wxappGoodsItemsListService.execute(companyId, userId, request);
