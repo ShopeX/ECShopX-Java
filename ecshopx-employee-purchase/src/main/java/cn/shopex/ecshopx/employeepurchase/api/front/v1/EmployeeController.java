@@ -34,6 +34,10 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseInviteCodeServ
 import cn.shopex.ecshopx.employeepurchase.service.EmployeeRelativeBindService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDataSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthEmail400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
@@ -188,10 +192,111 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "员工认证绑定",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内 verify 失败 → 401；claims.disabled → **真实 401 Dingo 401002**。company_id"
+					+ "/user_id/member_mobile 服务端自 claims 覆写。**双通道**：JSON CT query+body 覆盖；非 JSON CT bo"
+					+ "dy 或空（required=false 吞非法 JSON）。校验顺序：enterprise_id 正 Long → auth_type 非空 → mobile"
+					+ "/account 需 employee_id、email 需 email、qr_code 需 mobile（缺失均嵌入 422）。mobile=字面 membe"
+					+ "r_mobile → claims.mobile 替换。**事务**：企业按 company+id+auth_type 查（不匹配 → 422 企业不存在）；已"
+					+ "绑定 → 422；免校验企业（is_employee_check_enabled=false）→ INSERT employees（email 分支 URL 解"
+					+ "码落 name/email，非法编码 → 嵌入 400 请填写正确的邮箱；其余落 member_mobile）；开启校验 → employee_id 定位预置行"
+					+ "（无/已绑他人 → 422）UPDATE 绑定；**同企业亲友记录全部置 disabled**；activity_id 存在则写绑定行为日志。其余异常 → 42"
+					+ "2 原文透传。成功恒 {status:true}。",
+			operationId = "h5app.wxapp.employee.auth",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；键与 query 等价 body 优先",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeAuthBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "auth-body",
+															summary = "手机号认证",
+															value = "{\"enterprise_id\":\"2\",\"auth_type\":\"mobile\",\"employee_id\":\"8\",\"activity_id\":\"5\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true}。业务失败：data.status_code=422（企业ID必填 / 认证方式必填 / 员工ID必填 / 邮箱必填 / 手机号必填 / 企业不存在 / 已经是该企业员工，不需要重复绑定 / 企业员工验证失败 / 企业员工已绑定其他用户 / 异常原文）或 400（请填写正确的邮箱）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeAuthSuccessEnvelopeDoc.class,
+													EmployeeAuthBizFailEnvelopeDoc.class,
+													EmployeeAuthEmail400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-enterprise",
+											summary = "企业不存在/auth_type 不匹配（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-bound",
+											summary = "重复绑定（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已经是该企业员工，不需要重复绑定\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-email",
+											summary = "邮箱 URL 编码非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请填写正确的邮箱\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；service 已归一业务异常，仅框架级异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/employee/auth")
 	public ResponseEntity<ApiResult<Map<String, Object>>> authentication(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 
 		Map<String, Object> claims = h5BearerJwtClaimsService
