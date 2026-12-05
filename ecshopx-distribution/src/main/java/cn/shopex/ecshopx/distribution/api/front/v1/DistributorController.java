@@ -78,6 +78,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeSuc
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidBizFailEnvelopeDoc;
@@ -2258,6 +2260,103 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", status)));
 	}
 
+	@Operation(
+			summary = "附近自提点",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。店铺集合：isNostores=1（BigDecimal 判等）→ 购物车自提店铺集合（空 → 空结果）；否则 distribut"
+					+ "or_id>0 单店或总店（无 → 空结果）。lng/lat 各自可选 BigDecimal（±180/±90，非法 → 嵌入 422 请授权当前所在位置或传入"
+					+ "正确的经纬度）；均非 0 → SQL haversine distance ASC，否则 created DESC 且 **distance 键存在值 null"
+					+ "**。自提点 LIMIT 100；**anchor 店铺 address 非空 → 首插店铺地址合成行**（id=-distributor_id 字符串/数值键"
+					+ "字符串化/hours/workdays 数组/is_store_address=true/created与updated=当前秒/contract_phone="
+					+ "解密 mobile），total+1，geo 时混合按距离排序。行=pl.* 18 列（hours JSON 解码非法→null、workdays CSV 数组"
+					+ "）。只读。",
+			operationId = "h5app.wxapp.distributor.pickuplocation",
+			parameters = {
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（±180；与 lat 均非 0 → 距离排序；非法 → 嵌入 422）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（±90）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（>0 单店；缺省总店；nostores 时作购物车店铺范围）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "isNostores", in = ParameterIn.QUERY,
+						description = "1 → 购物车自提店铺集合分支", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY,
+						description = "购物车类型（nostores 用；缺省 cart）", example = "cart", schema = @Schema(type = "string", defaultValue = "cart")),
+				@Parameter(name = "seckill_id", in = ParameterIn.QUERY,
+						description = "秒杀 id（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "seckill_ticket", in = ParameterIn.QUERY,
+						description = "秒杀票据（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY,
+						description = "跨境标记（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "bargain_id", in = ParameterIn.QUERY,
+						description = "砍价 id（nostores 用；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（首行可为店铺地址合成行）。业务失败：data.status_code=422（请授权当前所在位置或传入正确的经纬度）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionPickupSuccessEnvelopeDoc.class,
+													DistributionPickupCoordsFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-geo",
+											summary = "店铺地址行 + 自提点（距离排序）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":[{\"id\":\"-1\","
+											+ "\"company_id\":\"11\",\"distributor_id\":\"1\",\"rel_distributor_id\":\"1\",\"name\":\"示"
+											+ "例店铺\",\"lng\":\"121.47\",\"lat\":\"31.23\",\"province\":\"上海市\",\"city\":\"上海市\",\"area"
+											+ "\":\"浦东新区\",\"address\":\"世纪大道100号\",\"contract_phone\":\"13800138000\",\"hours\":[[\"09"
+											+ ":00\",\"18:00\"]],\"workdays\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"wait_pickup_days\":\"0"
+											+ "\",\"latest_pickup_time\":null,\"created\":\"1767225600\",\"updated\":\"1767225600\",\"i"
+											+ "s_store_address\":true,\"distance\":0.0},{\"id\":8,\"company_id\":11,\"distributor_id\":"
+											+ "2,\"rel_distributor_id\":1,\"name\":\"便利店自提点\",\"lng\":\"121.48\",\"lat\":\"31.24\",\"pr"
+											+ "ovince\":\"上海市\",\"city\":\"上海市\",\"area\":\"浦东新区\",\"address\":\"张杨路500号\",\"contract_p"
+											+ "hone\":\"021-12345678\",\"hours\":[[\"08:00\",\"22:00\"]],\"workdays\":[\"1\",\"2\",\"3"
+											+ "\",\"4\",\"5\",\"6\",\"7\"],\"wait_pickup_days\":\"1\",\"latest_pickup_time\":\"18:00\","
+											+ "\"created\":1767225600,\"updated\":1767225600,\"distance\":1.25}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "nostores 空/无总店",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "坐标非法/越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请授权当前所在位置或传入正确的经纬度\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -2265,16 +2364,16 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/pickuplocation", name = "附近自提点")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getNearPickupLocation(
-			HttpServletRequest request,
-			@RequestParam(value = "lng", required = false) String lng,
-			@RequestParam(value = "lat", required = false) String lat,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "isNostores", required = false) String isNostoresRaw,
-			@RequestParam(value = "cart_type", required = false, defaultValue = "cart") String cartType,
-			@RequestParam(value = "seckill_id", required = false, defaultValue = "") String seckillId,
-			@RequestParam(value = "seckill_ticket", required = false, defaultValue = "") String seckillTicket,
-			@RequestParam(value = "iscrossborder", required = false, defaultValue = "") String iscrossborder,
-			@RequestParam(value = "bargain_id", required = false, defaultValue = "0") String bargainIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "isNostores", required = false) String isNostoresRaw,
+			@Parameter(hidden = true) @RequestParam(value = "cart_type", required = false, defaultValue = "cart") String cartType,
+			@Parameter(hidden = true) @RequestParam(value = "seckill_id", required = false, defaultValue = "") String seckillId,
+			@Parameter(hidden = true) @RequestParam(value = "seckill_ticket", required = false, defaultValue = "") String seckillTicket,
+			@Parameter(hidden = true) @RequestParam(value = "iscrossborder", required = false, defaultValue = "") String iscrossborder,
+			@Parameter(hidden = true) @RequestParam(value = "bargain_id", required = false, defaultValue = "0") String bargainIdRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
 		long distributorId = parseH5DistributorIdLoose(distributorIdRaw);
