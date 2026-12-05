@@ -75,6 +75,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddress
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByJwdSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeType422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
@@ -663,6 +665,125 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "验证分销商id是否有效",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。**多分支**：show_type=self → 白名单店铺（无命中 {}）；distributor_id 非空（含 false/"
+					+ "非法 → 0）→ 指定查询（空 → 嵌入 422 店铺查询错误.；命中追加 status=is_valid 反转/old_valid=true）；isNosto"
+					+ "res=1 → 购物车店铺集合最近自提店（无坐标用固定地址北京市东城区东长安街地理编码）；lng/lat 有效非 0 → 最近店（haversine+dista"
+					+ "nce，公开或白名单混合过滤）；显式 0 → 总店（distributor_id=0）；无参且进店规则 radio_type=1 → 总店；否则默认店。**兜底"
+					+ "**：is_valid 未设/false/0 → 默认店（is_default=1,is_valid=true）原始行或最小 3 键 {distributor_"
+					+ "id:0,is_delivery:true,is_ziti:false}；is_valid=true → 尾字段 status=false/old_valid="
+					+ "false/phone 解密 + show_score/show_marketing_activity/show_sales_count 附加。**lng/la"
+					+ "t 范围校验**（±180/±90）→ 嵌入 422 经纬度范围错误.（方法级 DINGO；fieldErrors 不展开）。坐标缺失时可从会员默认地址回填（地"
+					+ "理编码出站腾讯，失败 → 嵌入 422 地图服务未配置/地址识别失败）。行=SELECT * 72 列 snake 原样（mobile/contact 加密，仅"
+					+ "尾字段 phone 解密）+ 格式化覆写（rate 字符串/12 is_* Boolean/is_dada 0-1）+ selfDeliveryRule。只读为"
+					+ "主（地址经纬度补全可能异步 enqueue）。",
+			operationId = "h5app.wxapp.distributor.is_valid",
+			parameters = {
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（缺省 0；±180 越界 → 嵌入 422；非 0 有效数字 → 最近店分支）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（缺省 0；±90 越界 → 嵌入 422）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（非空即走指定查询；false/非法 → 0；显式 0 → 总店）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "show_type", in = ParameterIn.QUERY,
+						description = "self → 白名单店铺分支（无命中 {}）", example = "self", schema = @Schema(type = "string")),
+				@Parameter(name = "show_score", in = ParameterIn.QUERY,
+						description = "非空 → 附加 scoreList{avg_star,default}", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "show_marketing_activity", in = ParameterIn.QUERY,
+						description = "非空 → 附加 marketingActivityList（13 列行）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "show_sales_count", in = ParameterIn.QUERY,
+						description = "非空 → 附加 sales_count", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "isNostores", in = ParameterIn.QUERY,
+						description = "1 → 购物车店铺集合最近自提店分支（缺省 0）", example = "0", schema = @Schema(type = "integer")),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY,
+						description = "购物车类型（nostores 分支用；缺省 cart）", example = "cart", schema = @Schema(type = "string", defaultValue = "cart")),
+				@Parameter(name = "order_type", in = ParameterIn.QUERY,
+						description = "订单类型（nostores 分支用；缺省 service）", example = "service", schema = @Schema(type = "string", defaultValue = "service")),
+				@Parameter(name = "seckill_id", in = ParameterIn.QUERY,
+						description = "秒杀活动 id（nostores 分支用；缺省空串）", schema = @Schema(type = "string")),
+				@Parameter(name = "seckill_ticket", in = ParameterIn.QUERY,
+						description = "秒杀票据（nostores 分支用；缺省空串）", schema = @Schema(type = "string")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY,
+						description = "跨境标记（nostores 分支用；缺省空串）", schema = @Schema(type = "string")),
+				@Parameter(name = "bargain_id", in = ParameterIn.QUERY,
+						description = "砍价活动 id（nostores 分支用；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 多分支（原始 72 列 + 格式化覆写 + 分支附加键 / 最小 3 键兜底 / whitelist 无命中 {}）。业务失败：data.status_code=422（店铺查询错误. / 经纬度范围错误. / 地图服务未配置 / 地址识别失败）。schema allOf 合并；example 为各分支节选代表键（完整键集见 DistributionIsValidRawRow/DistributionIsValidData）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionIsValidSuccessEnvelopeDoc.class,
+													DistributionIsValidBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-minimal",
+											summary = "兜底最小 3 键",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":0,\"is_delivery\":true,\""
+											+ "is_ziti\":false}}"),
+									@ExampleObject(
+											name = "success-explicit",
+											summary = "指定 id 命中（status 反转/old_valid=true，节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"company_id\":11,\"nam"
+											+ "e\":\"示例店铺\",\"is_valid\":\"true\",\"status\":false,\"old_valid\":true,\"phone\":\"ENC(a"
+											+ "bc)\",\"store_address\":\"世纪大道100号\",\"store_name\":\"示例店铺\",\"rate\":\"0.05\",\"is_ziti"
+											+ "\":true}}"),
+									@ExampleObject(
+											name = "success-tail",
+											summary = "is_valid=true 尾字段（phone 解密 + show_* 附加，节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"company_id\":11,\"nam"
+											+ "e\":\"示例店铺\",\"is_valid\":\"true\",\"status\":false,\"old_valid\":false,\"phone\":\"1380"
+											+ "0138000\",\"store_address\":\"世纪大道100号\",\"store_name\":\"示例店铺\",\"scoreList\":{\"avg_st"
+											+ "ar\":\"4.8\",\"default\":0},\"sales_count\":120}}"),
+									@ExampleObject(
+											name = "success-whitelist-empty",
+											summary = "show_type=self 白名单无命中（{}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "指定 id 查询空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺查询错误.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "经纬度越界（嵌入 422）",
+											value = "{\"data\":{\"message\":\"经纬度范围错误.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -670,21 +791,21 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/is_valid", name = "验证分销商id是否有效")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorIsValid(
-			HttpServletRequest request,
-			@RequestParam(name = "lng", required = false) String lngParam,
-			@RequestParam(name = "lat", required = false) String latParam,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "show_type", required = false) String showType,
-			@RequestParam(name = "show_score", required = false) String showScoreRaw,
-			@RequestParam(name = "show_marketing_activity", required = false) String showMarketingRaw,
-			@RequestParam(name = "show_sales_count", required = false) String showSalesCountRaw,
-			@RequestParam(name = "isNostores", required = false) Integer isNostoresRaw,
-			@RequestParam(name = "cart_type", required = false) String cartTypeRaw,
-			@RequestParam(name = "order_type", required = false) String orderTypeRaw,
-			@RequestParam(name = "seckill_id", required = false) String seckillIdRaw,
-			@RequestParam(name = "seckill_ticket", required = false) String seckillTicketRaw,
-			@RequestParam(name = "iscrossborder", required = false) String iscrossborderRaw,
-			@RequestParam(name = "bargain_id", required = false) String bargainIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "lng", required = false) String lngParam,
+			@Parameter(hidden = true) @RequestParam(name = "lat", required = false) String latParam,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_type", required = false) String showType,
+			@Parameter(hidden = true) @RequestParam(name = "show_score", required = false) String showScoreRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_marketing_activity", required = false) String showMarketingRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_sales_count", required = false) String showSalesCountRaw,
+			@Parameter(hidden = true) @RequestParam(name = "isNostores", required = false) Integer isNostoresRaw,
+			@Parameter(hidden = true) @RequestParam(name = "cart_type", required = false) String cartTypeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "order_type", required = false) String orderTypeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "seckill_id", required = false) String seckillIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "seckill_ticket", required = false) String seckillTicketRaw,
+			@Parameter(hidden = true) @RequestParam(name = "iscrossborder", required = false) String iscrossborderRaw,
+			@Parameter(hidden = true) @RequestParam(name = "bargain_id", required = false) String bargainIdRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
 		long filterCompanyId = companyId;
