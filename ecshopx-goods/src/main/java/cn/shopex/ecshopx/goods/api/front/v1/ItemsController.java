@@ -49,6 +49,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsDetailSuccessEnve
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBatchItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsFilterSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontKeywordsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -442,8 +443,68 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "店铺热门关键词",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）。"
+					+ "distributor_id（签名外 request 读取）：空白 → 0；**含小数点/非数字 → 嵌入 422 参数错误.**（fieldErrors distributor_id=validation.integer 内部携带不展开）；负数按原值查询。"
+					+ "店铺无命中且 ≠0 → 回落平台（0）重查。data 3 固定键 total_count/list（4 键行 id ASC）/content（list.content 字符串投影，null → 空串）。只读。",
+			operationId = "h5app.wxapp.goods.keywords",
+			parameters = {
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（空白 → 0；小数/非数字 → 嵌入 422 参数错误.；无命中回落平台）", example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={total_count,list,content}。业务失败：嵌入 422 参数错误.（distributor_id 非法，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsFrontKeywordsSuccessEnvelopeDoc.class,
+													GoodsFrontParam422EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":11,\"distributor_id\":0,\"content\":\"口罩\"}],\"content\":[\"口罩\"]}}"),
+									@ExampleObject(
+											name = "fail-distributor",
+											summary = "distributor_id 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/keywords", name = "店铺热门关键词")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getKeywords(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getKeywords(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long distributorId = parseOptionalIntegerDistributorIdForKeywords(request);
 		Map<String, Object> data = goodsKeywordsQueryService.listByShopForWxapp(companyId, distributorId);
