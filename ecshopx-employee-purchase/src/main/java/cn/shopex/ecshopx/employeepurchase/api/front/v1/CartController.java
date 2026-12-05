@@ -30,6 +30,9 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseCartDeleteServ
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartAddBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
@@ -91,10 +94,116 @@ public class CartController {
 		this.employeePurchaseCartDeleteService = employeePurchaseCartDeleteService;
 	}
 
+	@Operation(
+			summary = "内购加购",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id/user_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "@FlexibleBody Map + query/form 双通道（JSON content-type 时 query 合并后 body 优先；非法 JSON/空体回落）。company_id/user_id 取 JWT 不可覆盖。"
+					+ "校验链：企业ID必填（422）→ item_id/cart_id 至少一有效正 Long（422 商品ID必填；仅 cart_id 反查行，行缺失 → 422 加入购物车的数据有误）→ shop_id≠0 且 shop_type=distributor 时店铺 is_valid 校验（422 当前店铺已失效）→ "
+					+ "活动不存在/已取消/已暂停/已结束/企业不参与该活动 → 422；口令活动先走口令名额校验（会员信息不存在/口令企业配置不存在/名额已满 422，可能写参与绑定）；员工时段（非员工购买时段）或亲友开关+亲友时段（不是员工，无权购买/既不是员工也不是亲友，无权购买/非亲友购买时段）→ 422；"
+					+ "商品 company/onsale 校验（无效商品）、药品单次上限（超出药品单次最大可购买数量,最大可购买:N个）、活动在架（商品未参加内购活动）、库存（活动库存不足）→ 422；每人限购限额（商品购买数量已达限额/商品购买金额已达限额）→ 422。"
+					+ "三形态：**num>0** DB 行 INSERT/UPDATE（is_accumulate 缺省 true 累加）返回 10 键行；**num≤0 且已有行** DELETE 返回 data=[]；**cart_type=fastbuy** 不落库写 Redis 600s 返回 11 键回显（cart_id 恒 0）。"
+					+ "防御性 BadRequest（公司ID必填/活动ID必填/用户ID必填，claims 已前置保证）→ 嵌入 400。",
+			operationId = "h5app.wxapp.employeepurchase.cart.add",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "加购入参（@FlexibleBody；query/form 同名键等价，JSON 时 body 优先；enterprise_id/activity_id 必填，item_id/cart_id 至少一有效）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeCartAddBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"enterprise_id\":2,\"activity_id\":5,\"item_id\":101,\"num\":2,\"is_checked\":true,\"is_accumulate\":true,\"cart_type\":\"cart\",\"distributor_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功三形态：DB 行（10 键）/ data=[]（num≤0 删除）/ fastbuy 回显（11 键）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（校验链文案见 description）或防御性嵌入 400（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeCartAddSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class,
+													EmployeeActivityParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-row",
+											summary = "DB 行（新增/累加/覆盖）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_id\":1001,\"company_id\":11,\"enterpr"
+											+ "ise_id\":2,\"activity_id\":5,\"user_id\":101,\"shop_type\":\"distributor\",\"shop_id\":0"
+											+ ",\"item_id\":101,\"num\":2,\"is_checked\":true}}"),
+									@ExampleObject(
+											name = "success-deleted",
+											summary = "num≤0 且已有行（删除，data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-fastbuy",
+											summary = "cart_type=fastbuy（Redis 回显，cart_id 恒 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":11,\"user_id\":101,\"enterpri"
+											+ "se_id\":2,\"activity_id\":5,\"item_id\":101,\"cart_id\":0,\"shop_id\":0,\"cart_type\":\""
+											+ "fastbuy\",\"shop_type\":\"distributor\",\"num\":2,\"is_checked\":true}}"),
+									@ExampleObject(
+											name = "fail-not-in-activity",
+											summary = "商品未参加内购活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品未参加内购活动\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit-num",
+											summary = "每人限购（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品购买数量已达限额\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/employeepurchase/cart")
 	public ResponseEntity<ApiResult<Object>> cartDataAdd(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 
 		Map<String, Object> claims =
