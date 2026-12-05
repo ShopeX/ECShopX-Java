@@ -33,6 +33,6 @@ public class KaquanFrontCardDetailSuccessEnvelopeDoc {
 	@Schema(description = "提示文案，成功固定 success", example = "success")
 	public String msg;
 
-	@Schema(description = "卡券详情（83 键；库存原值语义，无 user_tag_ids；rel_category_ids/item_category 仅存在分类关联时返回）")
+	@Schema(description = "卡券详情（83 键；库存原值语义；本端点（getCardDetail）控制器移除 user_tag_ids → 实际 82 键；rel_category_ids/item_category 仅存在分类关联时返回；用户券详情 card_info 复用本 schema 且保留 user_tag_ids）")
 	public KaquanFrontCardDetailDataDoc data;
 }
