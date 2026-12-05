@@ -41,6 +41,7 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBodyDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyParam400EnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipGradeListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -375,9 +376,79 @@ public class VipGradeController {
 		return ResponseEntity.ok(ApiResult.ok(payResult));
 	}
 
+	@Operation(
+			summary = "会员等级列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须解析 company_id）。公司解析链（FrontNoAuthInterceptor）："
+							+ "Bearer H5 JWT（不检查 disabled，无效静默降级匿名）→ query appid / header authorizer-appid → 固定系统公司 → query company_id → Origin 域名；"
+							+ "全失败或 company 属性非正 → 类级 unauthorized=true → **真实 401 Dingo 401001**（固定文案）。"
+							+ "**无业务入参**；查询：仅 is_disabled=false 付费等级，created 升序前 100 条（toRowMap 15 键，无券包摘要）。"
+							+ "**price_list 过滤**：非空列表时仅保留 price 真值项（Boolean true/数值非 0 非 NaN/字符串非空非 0；其余剔除）——区别 /wxapp/membercard/grades 不过滤。"
+							+ "**data 直接为行数组**（无包裹对象；无等级 → []）。只读，无副作用；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.kaquan.vipgrades.list",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）", example = "38",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult **data=行数组**（15 键行，example 节选；price_list 已过滤零价格项；无等级 → []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KaquanFrontVipGradeListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"vip_grade_id\":1,\"company_id\":38,"
+															+ "\"grade_name\":\"黄金会员\",\"lv_type\":\"vip\",\"default_grade\":false,\"is_disabled\":false,"
+															+ "\"background_pic_url\":null,\"description\":null,"
+															+ "\"price_list\":[{\"name\":\"month\",\"price\":9.9,\"day\":30,\"desc\":\"月度卡\"}],"
+															+ "\"privileges\":{\"discount\":0,\"discount_desc\":\"10\"},"
+															+ "\"created\":1780848000,\"updated\":1780848000,\"guide_title\":null,\"is_default\":false,\"external_id\":\"\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无等级（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或方法内 company 属性缺陷 → 类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/vipgrades/list", name = "会员等级列表")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> listDataVipGrade(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> listDataVipGrade(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parsePositiveCompanyIdForH5FrontNoAuthList(request);
 		List<Map<String, Object>> rows = loadWxappVipGradeRows(companyId);
 		return ResponseEntity.ok(ApiResult.ok(rows));

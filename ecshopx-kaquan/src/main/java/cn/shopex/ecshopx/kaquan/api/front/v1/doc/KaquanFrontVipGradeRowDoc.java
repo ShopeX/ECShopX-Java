@@ -52,8 +52,8 @@ public class KaquanFrontVipGradeRowDoc {
 	@Schema(description = "等级说明", nullable = true)
 	public String description;
 
-	@Schema(description = "价格列表（库 JSON 数组解析；null/空白/非法 → null；元素已知键 name（购买端 card_type 匹配）/price（元，购买端 *100 转分）；其余存储键透传；**本端点不过滤零价格项**）",
-			example = "[{\"name\":\"month\",\"price\":9.9}]", nullable = true)
+	@Schema(description = "价格列表（库 JSON 数组解析；null/空白/非法 → null；元素已知键 name（购买端 card_type 匹配）/price（元，购买端 *100 转分）/day（天数）/desc（档位说明）；其余存储键透传；**grades 端点不过滤零价格项，list/newlist 过滤 price 非真值项**）",
+			example = "[{\"name\":\"month\",\"price\":9.9,\"day\":30,\"desc\":\"月度卡\"}]", nullable = true)
 	public Object price_list;
 
 	@Schema(description = "等级权益（库 JSON 列解析；null/空白/非法 → null；写入端归一键 discount（0 或 100-折数*10）/discount_desc（折数字符串，缺省 \"10\"）；其余存储键透传）",
