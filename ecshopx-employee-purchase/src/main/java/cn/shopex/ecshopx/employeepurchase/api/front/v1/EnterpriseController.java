@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.employeepurchase.service.FrontEnterpriseListService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEnterpriseListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEnterpriseDistributorSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeUserEnterpriseListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
@@ -151,13 +152,85 @@ public class EnterpriseController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取用户所属企业列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 company 属性缺失/≤0 或 claims.user_id 缺失/≤0 → 真实 401（类级 unauthorized=true → Dingo 401001）。"
+					+ "disabled 仅 0/1 生效等值过滤（空串/0/非数字忽略）；distributor_id/activity_id 原生 long 缺省 0（非数字 → Spring 转换失败）；distributor_id>0 两表等值；activity_id>0 → activity_enterprises 企业白名单（无行 → data=[]）。"
+					+ "employees+relatives 按 user 查 → 企业去重（**亲友行覆盖同企业员工行**）→ 企业 disabled=false 才入列。"
+					+ "**data 为行数组**（9 固定键；无分页）：login_account 员工按 auth_type（qr_code 归一 mobile）取 email/account/mobile、亲友恒 member_mobile（DB 原样）；disabled/is_employee/is_relative 0/1。只读。",
+			operationId = "h5app.wxapp.user.enterprises.list",
+			parameters = {
+				@Parameter(name = "disabled", in = ParameterIn.QUERY,
+						description = "成员禁用过滤（仅 0/1 生效；空串/其他值忽略）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（>0 时员工/亲友两表等值过滤）", example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY,
+						description = "活动 id（>0 → 仅该活动参与企业；活动无企业行 → []）", example = "5", schema = @Schema(type = "integer", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=行数组（9 键；无匹配 []）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeUserEnterpriseListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（员工身份，行 9 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"company_id\":11,\"name\":\"示例企业\",\"enter"
+											+ "prise_id\":2,\"enterprise_sn\":\"E001\",\"logo\":null,\"login_account\":\"13800000000\","
+											+ "\"disabled\":0,\"is_employee\":1,\"is_relative\":0}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping("/wxapp/user/enterprises")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getUserEnterprisesList(
-			HttpServletRequest request,
-			@RequestParam(value = "disabled", required = false) String disabled,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorId,
-			@RequestParam(value = "activity_id", required = false, defaultValue = "0") long activityId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "disabled", required = false) String disabled,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") long distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false, defaultValue = "0") long activityId) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseUserIdFromRequest(request);
 
