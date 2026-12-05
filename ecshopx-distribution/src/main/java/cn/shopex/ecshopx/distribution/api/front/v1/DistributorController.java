@@ -60,6 +60,9 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisement
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAftersaleAddressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAllListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
@@ -1082,6 +1085,85 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "逆地址解析",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，本方法无 @FrontAuth → 匿名链，security=[]，无 403 面）：company_"
+					+ "id 解析失败或 ≤0 → 401 Dingo 401001。lat/lng 可选字符串。**公司默认地图配置**（resolveDefaultMapConfi"
+					+ "gForThirdParty）：无 → 嵌入 422「地图配置无效，无法完成地理编码」（多语言）；type 非 amap/tencent → 嵌入 422「参数"
+					+ "有误」。**tencent 通道 lat/lng 须 BigDecimal 数字**否则嵌入 400「参数有误！经纬度不是数字！」（amap 不校验直接拼接）。"
+					+ "出站高德 regeo / 腾讯 geocoder；**HTTP 失败/非法 JSON/status 异常 → 6 键全空串仍成功**；解析结果空 → 嵌入 42"
+					+ "2「地理位置信息获取失败」。data 恒 6 键全字符串（nation/province/city/district/street/street_number；"
+					+ "amap city 空回落 province、street=township 优先、street_number=street+number 拼接）。副作用：出站"
+					+ "第三方地图 API（只读查询）。",
+			operationId = "h5app.wxapp.distributor.areainfo",
+			parameters = {
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（tencent 通道须数字；amap 直接拼接）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（同上）", example = "121.47", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=地址组件恒 6 键（第三方异常时全空串仍成功）。业务失败：data.status_code=422（地图配置无效，无法完成地理编码 / 参数有误 / 地理位置信息获取失败）或 400（参数有误！经纬度不是数字！，仅 tencent）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionAreaInfoSuccessEnvelopeDoc.class,
+													DistributionAreaInfoBizFailEnvelopeDoc.class,
+													DistributionAreaInfoCoords400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "解析命中（6 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"nation\":\"中国\",\"province\":\"上海市\",\"cit"
+											+ "y\":\"上海市\",\"district\":\"浦东新区\",\"street\":\"陆家嘴街道\",\"street_number\":\"世纪大道100号\"}}"),
+									@ExampleObject(
+											name = "success-blank",
+											summary = "第三方异常（6 键全空串仍成功）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"nation\":\"\",\"province\":\"\",\"city\":"
+											+ "\"\",\"district\":\"\",\"street\":\"\",\"street_number\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-config",
+											summary = "无默认地图配置（嵌入 422，多语言）",
+											value = "{\"data\":{\"message\":\"地图配置无效，无法完成地理编码\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "tencent 经纬度非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数有误！经纬度不是数字！\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（第三方 HTTP 异常已被捕获归空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -1089,9 +1171,9 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/areainfo", name = "逆地址解析")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getAreaInfo(
-			HttpServletRequest request,
-			@RequestParam(value = "lat", required = false) String lat,
-			@RequestParam(value = "lng", required = false) String lng) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, Object> data = distributorH5GetAreaInfoService.getAreaInfo(companyId, lat, lng);
 		return ResponseEntity.ok(ApiResult.ok(data));
