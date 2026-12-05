@@ -74,6 +74,8 @@ import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAreaByAddress
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByJwdSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeType422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
@@ -1689,6 +1691,71 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "图片验证码",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。type 缺省 bind（**白名单仅 bind**；其他值/非法字符 → ResourceException → **类级 PL"
+					+ "AIN → 真实 HTTP 422 标准 ApiResult「图片验证码类型错误」**；方法级 DINGO/NONE 的 badRequest 不影响 Reso"
+					+ "urce 分派）。data 恒 2 键 camelCase：imageToken（随机熵 MD5 hex 32 位）+ imageData（data:image"
+					+ "/png;base64 PNG 150x48，4 位去混淆字符）。**副作用**：Redis distributor-bind:company{id}:{tok"
+					+ "en} 写入验证码 TTL 300 秒（供 sms/code 校验，一次性不区分大小写）；日志记录 phrase。",
+			operationId = "h5app.wxapp.distributor.image.code",
+			parameters = {
+				@Parameter(name = "type", in = ParameterIn.QUERY,
+						description = "验证码类型（缺省 bind；白名单仅 bind，其他 → 真实 422）", example = "bind", schema = @Schema(type = "string", defaultValue = "bind"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={imageToken,imageData}（PNG data URL）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionImageVcodeSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"imageToken\":\"9e107d9d372bb6826bd81d3542a419d6\",\"imageData\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（**类级 resource=PLAIN → 标准 ApiResult**）：type 非 bind → {code:422,msg:图片验证码类型错误}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionImageVcodeType422EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-type",
+												value = "{\"code\":422,\"msg\":\"图片验证码类型错误\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常/PNG 渲染 UncheckedIOException 走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.NONE,
@@ -1696,7 +1763,8 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/image/code", name = "图片验证码")
 	public ResponseEntity<ApiResult<Map<String, String>>> getImageVcode(
-			HttpServletRequest request, @RequestParam(value = "type", required = false, defaultValue = "bind") String type) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false, defaultValue = "bind") String type) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Map<String, String> data = distributorH5ShopCaptchaSmsService.generateImageVcode(companyId, type);
 		return ResponseEntity.ok(ApiResult.ok(data));
