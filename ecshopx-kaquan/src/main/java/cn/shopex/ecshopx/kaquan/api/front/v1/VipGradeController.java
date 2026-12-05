@@ -37,7 +37,12 @@ import cn.shopex.ecshopx.kaquan.service.vipgrade.pay.VipGradeMembercardPaymentOr
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.members.service.stats.MemberTotalConsumptionReadService;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontMembercardGradesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyParam400EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -136,11 +141,137 @@ public class VipGradeController {
 		return ResponseEntity.ok(ApiResult.ok(vipgrade));
 	}
 
+	@Operation(
+			summary = "购买付费会员卡",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/user_id 非正/company 缺陷/手机号三级解析全空 → 嵌入 422 购买信息有误。"
+							+ "@FlexibleBody Map + @RequestParam Map：JSON 时 query 铺底、body 同名覆盖，随后 query 逐键 putIfAbsent（**合并值优先，query 仅补缺**）；非 JSON 仅 body。"
+							+ "vip_grade_id/card_type 必填（空白 → 422 会员卡购买失败.）；校验链（422）：非 Long/超 Int/查无 → 没有该会员卡；"
+							+ "is_disabled → 会员卡已禁用；已 svip 购非 svip → 已购买更高等级会员卡；price_list 无匹配 card_type 档 → 购买失败。"
+							+ "副作用（@Transactional）：INSERT kaquan_vip_grade_order（NOTPAY，source_type=sale，price=档 price 元*100 分，手机号加密存储）"
+							+ "+ INSERT order_associations（order_class/order_type=memberCard）+ Redis 订单号日序号 + 创建/复用交易单 + **第三方支付统单**。"
+							+ "pay_type 缺省 wxpay（小写化）：wxpay → JSAPI 参数（appId/timeStamp/nonceStr/package/signType=MD5/paySign）；"
+							+ "adapay/bspay 必传 pay_channel（缺 → 嵌入 400）；alipaymini 需 claims.alipay_user_id（缺 → 400 请在支付宝小程序授权登录）；"
+							+ "**其余 17 种支付方式显式拒绝 → 嵌入 400 不支持该支付方式：{pay_type}**；未知 → 不支持该支付方式。"
+							+ "adapay/bspay/alipaymini 成功 data=**渠道 SDK 支付参数透传**（payment_params JSON 动态键）+trade_info；"
+							+ "0 元单任意通道 → pay_status=true+trade_info。控制器统一追加 pay_fee/total_fee（分）。"
+							+ "trade_info 恒 3 键（order_id 字符串/trade_id/trade_source_type=membercard）。",
+			operationId = "h5app.wxapp.kaquan.vipgrades.buy",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "购买入参（@FlexibleBody；vip_grade_id/card_type 必填；合并值优先、query putIfAbsent 补缺）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = KaquanFrontVipBuyBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-wxpay",
+														summary = "微信 JSAPI（缺省）",
+														value = "{\"vip_grade_id\":1,\"card_type\":\"month\"}"),
+												@ExampleObject(
+														name = "body-adapay",
+														summary = "adapay（必传 pay_channel）",
+														value = "{\"vip_grade_id\":1,\"card_type\":\"month\",\"pay_type\":\"adapay\",\"pay_channel\":\"wx_lite\",\"distributor_id\":0}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=支付参数（wxpay JSAPI 9 键 / 0 元 4 键 / 渠道 SDK 动态键+trade_info；均含 pay_fee/total_fee）；"
+								+ "支付通道失败 → {data:{message,status_code:400}}；业务失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontVipBuySuccessEnvelopeDoc.class,
+													KaquanFrontVipBuyParam400EnvelopeDoc.class,
+													KaquanFrontVipBuyBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-wxpay",
+											summary = "wxpay JSAPI 支付参数",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"appId\":\"wx1234567890abcdef\",\"timeStamp\":\"1780848000\",\"nonceStr\":\"abc123def456\","
+															+ "\"package\":\"prepay_id=wx20261206abc\",\"signType\":\"MD5\",\"paySign\":\"A1B2C3D4E5F6\","
+															+ "\"trade_info\":{\"order_id\":\"261206001000010101\",\"trade_id\":\"T2612060001\",\"trade_source_type\":\"membercard\"},"
+															+ "\"pay_fee\":990,\"total_fee\":990}}"),
+									@ExampleObject(
+											name = "success-zero-fee",
+											summary = "0 元单（任意通道）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_status\":true,"
+															+ "\"trade_info\":{\"order_id\":\"261206001000010102\",\"trade_id\":\"T2612060002\",\"trade_source_type\":\"membercard\"},"
+															+ "\"pay_fee\":0,\"total_fee\":0}}"),
+									@ExampleObject(
+											name = "fail-pay-type",
+											summary = "不支持的支付方式（嵌入 400）",
+											value = "{\"data\":{\"message\":\"不支持该支付方式：alipay\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-channel",
+											summary = "adapay 缺渠道（嵌入 400）",
+											value = "{\"data\":{\"message\":\"adapay请选择支付渠道\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-higher",
+											summary = "已购更高等级（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已购买更高等级会员卡\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "必填缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员卡购买失败.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/手机号缺陷（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购买信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis/第三方网络异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/vipgrades/buy")
 	public ResponseEntity<ApiResult<Map<String, Object>>> buyDataVipGrade(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body,
-			@RequestParam Map<String, String> queryParams) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body,
+			@Parameter(hidden = true) @RequestParam Map<String, String> queryParams) {
 		Map<String, Object> merged = mergeBuyDataVipGradeInput(request, body);
 		queryParams.forEach((k, v) -> merged.putIfAbsent(k, v));
 
