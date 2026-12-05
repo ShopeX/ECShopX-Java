@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartDeleteSuc
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartAddBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartUpdateBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
@@ -498,10 +500,106 @@ public class CartController {
 		return true;
 	}
 
+	@Operation(
+			summary = "修改内购购物车数量",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id/user_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "@FlexibleBody Map + query/form 双通道（JSON content-type 时 query 合并后 body 优先）。company_id/user_id 取 JWT 不可覆盖。"
+					+ "**数量恒覆盖非累加（无 is_accumulate 语义）；无 fastbuy 分支（cart_type 不读取）**。"
+					+ "校验：企业ID必填（422）→ item_id/cart_id 至少一有效正 Long（422 商品ID必填）→ 行定位（company+user+enterprise+activity + 可选 cart_id/item_id 等值 LIMIT 1）不存在或 num≤0 → 422 更新购物车的数据有误（**不删除行**）。"
+					+ "后续校验链同加购（用定位行的 item_id）：店铺失效/活动不存在·已取消·已暂停·已结束/企业不参与该活动/口令名额/员工亲友时段/无效商品/药品单次上限/商品未参加内购活动/活动库存不足/商品购买数量·金额已达限额 → 422。"
+					+ "副作用：UPDATE employee_purchase_cart（num 覆盖/is_checked/条件 shop_id·shop_type 回写）；口令分支可能写参与绑定。成功返回回读行 10 键（复用 EmployeeCartAddRow）。"
+					+ "防御性 BadRequest（公司ID必填/活动ID必填/用户ID必填）→ 嵌入 400。",
+			operationId = "h5app.wxapp.employeepurchase.cart.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "改数入参（@FlexibleBody；query/form 同名键等价，JSON 时 body 优先；enterprise_id/activity_id 必填，item_id/cart_id 至少一有效，num 必填正数覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeCartUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"enterprise_id\":2,\"activity_id\":5,\"cart_id\":1001,\"num\":3,\"is_checked\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=回读行 10 键。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（更新购物车的数据有误/校验链文案）或防御性嵌入 400（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeCartUpdateSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class,
+													EmployeeActivityParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新后回读行",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_id\":1001,\"company_id\":11,\"enterpr"
+											+ "ise_id\":2,\"activity_id\":5,\"user_id\":101,\"shop_type\":\"distributor\",\"shop_id\":0"
+											+ ",\"item_id\":101,\"num\":3,\"is_checked\":true}}"),
+									@ExampleObject(
+											name = "fail-row-or-num",
+											summary = "行不存在或 num≤0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"更新购物车的数据有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-stock",
+											summary = "活动库存不足（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动库存不足\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping("/wxapp/employeepurchase/cart")
 	public ResponseEntity<ApiResult<Object>> updateCartData(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 
 		Map<String, Object> claims =
