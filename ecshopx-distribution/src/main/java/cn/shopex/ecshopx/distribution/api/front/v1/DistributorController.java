@@ -57,6 +57,7 @@ import cn.shopex.ecshopx.distribution.service.distributorvalid.dto.DistributorIs
 import cn.shopex.ecshopx.distribution.service.wxappdistributorlist.dto.DistributorWxappShopListQuery;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAftersaleAddressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
@@ -435,11 +436,96 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "店铺售后地址",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（H5 Bearer JWT 必需；拦截器 401 Dingo 401001"
+					+ " / disabled 403 Dingo 403001）；H5_COMPANY_ID 缺陷 → 401。**data 三态**：distributor_id "
+					+ "缺失/空白/字面 0 → **[]**；非 Long → {address:{total_count:0,list:[]},distributor_info:["
+					+ "]}（不报错）；正常 → {address,distributor_info}。address：return_type=logistics 全量（无分页），ad"
+					+ "dress_id DESC，行 22 键（**contact/mobile 解密明文**；regions_id/regions 存储字符串原样；is_defau"
+					+ "lt 1/2）+ 语言表命中主字段覆盖与 *_lang 追加（6 种条件键）。distributor_info：原始 toApiRow 73 键（**未格式化："
+					+ "mobile/contact 加密原样、rate 原始 Integer、is_* 未归一**）+ *_lang 8 种条件键；无行 → []。语言取 Reque"
+					+ "stLangTag（请求语言配置）。只读。",
+			operationId = "h5app.wxapp.distributor.aftersaleaddress",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（缺失/空白/0 → data=[]；非 Long → 空 payload 不报错；正常查询 logistics 售后地址）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 三态（正常 {address,distributor_info} / [] / 空 payload）。example 中 distributor_info 为节选代表键（完整 73 键见 DistributionRawDistributorInfoRow）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAftersaleAddressSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中地址与店铺（distributor_info 节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"address\":{\"total_count\":1,\"list\":[{\""
+											+ "address_id\":5,\"distributor_id\":1,\"company_id\":11,\"province\":\"上海市\",\"city\":\"上海"
+											+ "市\",\"area\":\"浦东新区\",\"regions_id\":\"[\\\"310000\\\",\\\"310100\\\",\\\"310115\\\"]\","
+											+ "\"regions\":\"[\\\"上海市\\\",\\\"上海市\\\",\\\"浦东新区\\\"]\",\"address\":\"世纪大道100号\",\"lng\":"
+											+ "\"121.47\",\"lat\":\"31.23\",\"contact\":\"张三\",\"mobile\":\"13800138000\",\"post_code\""
+											+ ":200120,\"created\":1767225600,\"updated\":1767225600,\"is_default\":1,\"merchant_id\":0"
+											+ ",\"name\":\"浦东退货点\",\"hours\":\"09:00-18:00\",\"return_type\":\"logistics\",\"supplier_i"
+											+ "d\":0}]},\"distributor_info\":{\"distributor_id\":1,\"name\":\"示例店铺\",\"mobile\":\"ENC(a"
+											+ "bc123)\",\"rate\":5,\"is_ziti\":1}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "distributor_id 缺失/空白/0（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-invalid-id",
+											summary = "distributor_id 非 Long（空 payload）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"address\":{\"total_count\":0,\"list\":[]},"
+											+ "\"distributor_info\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：方法级 FrontAuth 拦截器或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/wxapp/distributor/aftersaleaddress", name = "店铺售后地址")
 	public ResponseEntity<ApiResult<Object>> getAftersaleAddressByDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		if (isMissingOrBlankDistributorIdForAftersaleQuery(distributorIdRaw)) {
 			return ResponseEntity.ok(ApiResult.ok(Collections.emptyList()));
