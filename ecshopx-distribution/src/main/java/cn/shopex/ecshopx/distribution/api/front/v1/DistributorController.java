@@ -70,6 +70,9 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorCo
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDefaultDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDeliveryTypeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMinimalShopSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAreaByAddressSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail400EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
@@ -2169,10 +2172,98 @@ public class DistributorController {
 		}
 	}
 
+	@Operation(
+			summary = "根据地址获取地区",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）。**address 业务必填且先于租户校验**："
+					+ "null/空串/字面 0 → BadRequestException → **类级 badRequest=NONE → 真实 HTTP 400 标准 ApiRe"
+					+ "sult「详细地址必填」**；租户解析失败 → 401 Dingo 401001。地图配置（默认 amap/tencent 有 key 优先，否则任意有 key"
+					+ " 行）：无/type 无效 → ResourceException → **类级 PLAIN → 真实 HTTP 422「地图配置无效，无法完成地理编码」**（"
+					+ "多语言）。data=**第三方原始透传**：腾讯整段 {status,message,result{location{lat,lng}}}；高德 geocode"
+					+ "s 数组（location=lng,lat 字符串）；地址 trim 空白/第三方异常 → []。schema 复用管理端 DistributionAreaBy"
+					+ "AddressSuccessEnvelope（同 Port 同形态）。副作用：出站高德/腾讯地理编码 HTTP。",
+			operationId = "h5app.wxapp.distributor.getAreaByAddress",
+			parameters = {
+				@Parameter(name = "address", in = ParameterIn.QUERY, required = true,
+						description = "详细地址（业务必填；null/空串/0 → 真实 400 详细地址必填；trim 空白 → data=[]）", example = "上海市浦东新区世纪大道100号", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=第三方地理编码原始结果（腾讯对象 / 高德 geocodes 数组 / []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAreaByAddressSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-tencent",
+											summary = "腾讯地图（data 整段对象）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0,\"message\":\"query ok\",\"result\":{\"location\":{\"lat\":31.23,\"lng\":121.47}}}}"),
+									@ExampleObject(
+											name = "success-amap",
+											summary = "高德地图（data geocodes 数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"formatted_address\":\"上海市浦东新区\",\"country\":\"中国\",\"province\":\"上海市\",\"city\":\"上海市\",\"district\":\"浦东新区\",\"adcode\":\"310115\",\"location\":\"121.47,31.23\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "地址空白/第三方异常（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**类级 badRequest=NONE → 标准 ApiResult**）：address null/空串/0 → {code:400,msg:详细地址必填}（先于租户校验）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAreaByAddressFail400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-address",
+												value = "{\"code\":400,\"msg\":\"详细地址必填\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（**类级 resource=PLAIN → 标准 ApiResult**）：地图配置无效 → {code:422,msg:地图配置无效，无法完成地理编码}（多语言）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAreaByAddressFail422EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-mapconfig",
+												value = "{\"code\":422,\"msg\":\"地图配置无效，无法完成地理编码\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；第三方 HTTP 异常再抛走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/getAreaByAddress", name = "根据地址获取地区")
 	public ResponseEntity<ApiResult<Object>> getAreaByAddress(
-			HttpServletRequest request,
-			@RequestParam(value = "address", required = false) String address) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "address", required = false) String address) {
 		if (address == null || address.isEmpty() || "0".equals(address)) {
 			throw new BadRequestException("详细地址必填");
 		}
