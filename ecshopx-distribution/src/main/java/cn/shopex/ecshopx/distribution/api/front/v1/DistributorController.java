@@ -58,6 +58,8 @@ import cn.shopex.ecshopx.distribution.service.wxappdistributorlist.dto.Distribut
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAftersaleAddressSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
@@ -1273,6 +1275,90 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "附近退货点",
+			description =
+					"鉴权面 front：类级 @FrontNoAuth 公开但**本方法无方法级 @FrontAuth → 走匿名链**（有效 JWT 取 company_id；否"
+					+ "则 appid/固定租户/query company_id/Origin；失败或 ≤0 → 401 Dingo 401001）。类级 FrontNoAuth → security=[]（无 403 面）。lng/lat 各自可选：传入项 BigDecimal 校"
+					+ "验（lng ±180 / lat ±90，非法 → 嵌入 400 请授权当前所在位置或传入正确的经纬度，方法级 DINGO_400）；**均传且非 0 → 行含"
+					+ " distance（公里 haversine）按距离 ASC**，否则 created DESC 无 distance。distributor_id 正 Lon"
+					+ "g → 指定头店（offline_aftersales=1），否则总店（distributor_self=1）；头店无 → 空。地址集合=头店 offline_"
+					+ "aftersales_distributor_id（JSON/CSV）关联店（is_valid=true 且 offline_aftersales_other="
+					+ "1）+ 头店自身（is_valid=true 且 offline_aftersales_self 开启）；return_type=offline 全量。**di"
+					+ "stributor_name 关键词**：关联店名或 address 包含 → 内存过滤且 total_count=过滤后条数。行 22 键（contact/m"
+					+ "obile 解密明文）+ 语言覆盖/*_lang。只读。",
+			operationId = "h5app.wxapp.distributor.aftersaleslocation",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "头店 id（正 Long 生效；缺失/非法 → 总店；头店须 offline_aftersales=1）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_name", in = ParameterIn.QUERY,
+						description = "关键词（关联店名或地址包含匹配；命中时 total_count=过滤后条数）", example = "浦东", schema = @Schema(type = "string")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（±180；与 lat 均传且非 0 → distance ASC；非法 → 嵌入 400）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（±90；非法 → 嵌入 400）", example = "31.23", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 22 键 + 条件 distance/*_lang；无匹配 total_count=0）。业务失败：data.status_code=400（请授权当前所在位置或传入正确的经纬度，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionNearAftersalesSuccessEnvelopeDoc.class,
+													DistributionNearAftersalesCoords400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-distance",
+											summary = "lng/lat 均传（distance ASC，行含 distance）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"address_id\":"
+											+ "8,\"distributor_id\":1,\"company_id\":11,\"province\":\"上海市\",\"city\":\"上海市\",\"area\":"
+											+ "\"浦东新区\",\"regions_id\":\"[\\\"310000\\\",\\\"310100\\\",\\\"310115\\\"]\",\"regions\":"
+											+ "\"[\\\"上海市\\\",\\\"上海市\\\",\\\"浦东新区\\\"]\",\"address\":\"世纪大道100号\",\"lng\":\"121.47\","
+											+ "\"lat\":\"31.23\",\"contact\":\"张三\",\"mobile\":\"13800138000\",\"post_code\":200120,\"i"
+											+ "s_default\":1,\"created\":1767225600,\"updated\":1767225600,\"merchant_id\":0,\"name\":"
+											+ "\"浦东退货点\",\"hours\":\"09:00-18:00\",\"return_type\":\"offline\",\"supplier_id\":0,\"dist"
+											+ "ance\":1.25}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无头店/无关联退货点",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "经纬度越界/非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请授权当前所在位置或传入正确的经纬度\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.PLAIN,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -1283,11 +1369,11 @@ public class DistributorController {
 			name = "附近退货点",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getNearAftersalesLocation(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "distributor_name", required = false) String distributorNameRaw,
-			@RequestParam(value = "lng", required = false) String lngRaw,
-			@RequestParam(value = "lat", required = false) String latRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_name", required = false) String distributorNameRaw,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lngRaw,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String latRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		String requestLangTag = RequestLangTag.current(langueProperties);
 		Map<String, Object> data = distributorAftersalesAddressReadService.getNearAftersalesLocation(
