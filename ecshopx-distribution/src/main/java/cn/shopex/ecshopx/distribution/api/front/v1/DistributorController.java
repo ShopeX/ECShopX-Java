@@ -84,6 +84,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDetailSuc
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSliderSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionWhitelistShopsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeFailEnvelopeDoc;
@@ -669,10 +670,76 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "用户白名单店铺列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（H5 Bearer JWT 必需；拦截器 401 Dingo 401001"
+					+ " / disabled 403 Dingo 403001）；H5_COMPANY_ID 缺陷 → 401。user_id 取 claims（匿名 0 → 手机号"
+					+ "查询无 → []）。判定：members.mobile（加密存储值）匹配 distributor_white_list → 有效店铺（is_valid=1/tr"
+					+ "ue）按 distributor_id ASC。**data 直接为数组**：行=原始 toApiRow 73 键（**未格式化未解密**：mobile/con"
+					+ "tact 加密原样、rate 原始 Integer、is_* 未归一）；无命中 []。只读无副作用。",
+			operationId = "h5app.wxapp.distributor.whitelistByMember")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=原始店铺行数组（73 键；无命中 []）。example 为节选代表键（完整键集见 DistributionRawDistributorInfoRow）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionWhitelistShopsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "白名单命中（节选代表键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"distributor_id\":1,\"name\":\"示例店铺\",\"mo"
+											+ "bile\":\"ENC(abc123)\",\"rate\":5,\"is_ziti\":1,\"is_valid\":\"true\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未登录/无手机号/无白名单（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：方法级 FrontAuth 拦截器或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/wxapp/distributor/whitelistByMember", name = "用户白名单店铺列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getDistributorListByWhiteMember(
-			HttpServletRequest request) {
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
 		List<Map<String, Object>> data =
