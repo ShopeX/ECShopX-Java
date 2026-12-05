@@ -72,6 +72,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDeliveryTypeS
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMinimalShopSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionAreaByAddressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail400EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByJwdSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
@@ -2272,11 +2273,93 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "根据经纬度逆解析地区",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）。**lat/lng 均业务必填且先于租户校验**"
+					+ "：任一 null/空串/字面 0 → BadRequestException → **类级 NONE → 真实 HTTP 400 标准 ApiResult「详细"
+					+ "地址必填」**（文案与地址端点相同）；租户解析失败 → 401 Dingo 401001。**service catch(Exception) 全吞**：非 B"
+					+ "igDecimal 数字/地图配置无效/第三方异常 → **恒成功 data=[]**（无 422 面）。命中 → data：高德 {address forma"
+					+ "tted_address, address_component 6 键}；腾讯 **result 整段动态对象**（location/address_compo"
+					+ "nent 等键由腾讯 API 决定，样例见 example）。副作用：出站高德 regeo/腾讯 reverse geocoder。",
+			operationId = "h5app.wxapp.distributor.getAreaByJwd",
+			parameters = {
+				@Parameter(name = "lat", in = ParameterIn.QUERY, required = true,
+						description = "纬度（业务必填；null/空串/0 → 真实 400；非 BigDecimal 数字 → data=[]）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY, required = true,
+						description = "经度（同上）", example = "121.47", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 三态（高德 2 键对象 / 腾讯 result 动态对象 / []——非数字/配置无效/第三方异常均归 []）。无嵌入业务失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAreaByJwdSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-amap",
+											summary = "高德（address + address_component 6 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"address\":\"上海市浦东新区陆家嘴街道世纪大道100号\",\"addre"
+											+ "ss_component\":{\"nation\":\"中国\",\"province\":\"上海市\",\"city\":\"上海市\",\"district\":\"浦"
+											+ "东新区\",\"street\":\"陆家嘴街道\",\"street_number\":\"世纪大道100号\"}}}"),
+									@ExampleObject(
+											name = "success-tencent",
+											summary = "腾讯（result 动态透传，键为 API 真实样例）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"location\":{\"lat\":31.23,\"lng\":121.47},"
+											+ "\"address\":\"上海市浦东新区世纪大道100号\",\"address_component\":{\"nation\":\"中国\",\"province\":\""
+											+ "上海市\",\"city\":\"上海市\",\"district\":\"浦东新区\",\"street\":\"世纪大道\",\"street_number\":\"100"
+											+ "号\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "非数字/配置无效/第三方异常（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**类级 badRequest=NONE → 标准 ApiResult**）：lat/lng 任一 null/空串/0 → {code:400,msg:详细地址必填}（先于租户校验）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAreaByAddressFail400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "fail-coords",
+												value = "{\"code\":400,\"msg\":\"详细地址必填\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；service 已全吞业务异常，仅框架级异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/getAreaByJwd", name = "根据经纬度逆解析地区")
 	public ResponseEntity<ApiResult<Object>> getAreaByJwd(
-			HttpServletRequest request,
-			@RequestParam(value = "lat", required = false) String lat,
-			@RequestParam(value = "lng", required = false) String lng) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng) {
 		if (lat == null || lat.isEmpty() || "0".equals(lat) || lng == null || lng.isEmpty() || "0".equals(lng)) {
 			throw new BadRequestException("详细地址必填");
 		}
