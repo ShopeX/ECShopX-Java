@@ -26,6 +26,21 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.espier.service.front.FrontWxappEspierUploadImageService;
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
+import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontOssUploadBodyDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontParam400EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.Map;
@@ -46,6 +61,7 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-文件上传", description = "图片上传凭证/OSS 直传/本地上传（espier upload front）")
 @RestController("espierFrontV1UploadFile")
 @RequestMapping("/api/v1/h5app")
 public class UploadFileController {
@@ -77,13 +93,97 @@ public class UploadFileController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "上传OSS图片",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 company 属性与 claims.company_id 均缺失/≤0 → 真实 401（unauthorized=true → Dingo 401001）。"
+					+ "multipart/form-data：file part 必填（缺 → 嵌入 400 请上传文件数据；空 → 上传文件内容为空）+ form 字段 filename/group（trim 空白归一 null）。fileType 恒 image。"
+					+ "校验（嵌入 400）：Content-Type 缺失/非 image/* → mineType错误 / 上传文件只支持image格式；>50MB → 上传文件大小超出限制。"
+					+ "写入失败（qiniu/cosv5 驱动 put 未实现或存储异常）→ 嵌入 422 上传失败。"
+					+ "成功 data 恒 2 键 driver/token（复用 admin EspierOssUploadSuccessEnvelope：local {domain,key} / oss 7 键 web post 凭证 / aws {domain,key,url}）。"
+					+ "对象键 [project/]image/{companyId}/{yyyy/MM/dd}/[group/]{md5(时间)}{filename|UUID}（local 恒 .png 后缀，其余取上传扩展名）。副作用：文件字节写入存储，无写库。",
+			operationId = "h5app.wxapp.espier.image.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "multipart 请求（file part 必填 + filename/group form 字段）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierFrontOssUploadBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={driver,token}（local/oss/aws 三形态）。业务失败同 200：嵌入 400（file/MIME/大小文案）或嵌入 422（上传失败），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierOssUploadSuccessEnvelopeDoc.class,
+													EspierFrontParam400EnvelopeDoc.class,
+													EspierFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-local",
+											summary = "local 驱动（domain/key）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"local\",\"token\":{\"domain\":\"https://cdn.example.com/\",\"key\":\"image/11/2026/12/05/5f2b9c3a1e7d4f6a8b0c2d4e6f8a0b1cphoto.png\"}}}"),
+									@ExampleObject(
+											name = "fail-no-file",
+											summary = "缺 file part（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请上传文件数据\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-upload",
+											summary = "存储写入失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"上传失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内公司解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/espier/image_upload",
 			name = "上传OSS图片",
 			consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> uploadOssImage(
-			HttpServletRequest request,
-			@RequestParam(value = "file", required = false) MultipartFile file) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "file", required = false) MultipartFile file) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		Map<String, Object> merged = FlexibleHttpServletParameterMap.toObjectMap(request);
