@@ -29,6 +29,22 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalApplyService;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalWxappListService;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalApplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalApplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalMoney400EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -50,6 +66,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-分销佣金提现", description = "分销商佣金提现申请/列表（distribution front）")
 @RestController("distributionFrontV1CashWithdrawal")
 @RequestMapping("/api/v1/h5app")
 public class CashWithdrawalController {
@@ -73,9 +90,125 @@ public class CashWithdrawalController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "佣金提现申请",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内 H5_COMPANY_ID 属性与 claims.company_id 均无效 → 401 Dingo 401001（unauthori"
+					+ "zed=true）。**双通道**：恒 query+form 折叠（toObjectMap）+ body putAll 覆盖（required=false 非法"
+					+ " JSON/空体被吞）。money 分：Number.longValue 截断/字符串纯整数正则（小数/非法/超 long/超 int → 嵌入 400 参数错"
+					+ "误）；<100 分 → 422 提现金额不能少于1元；>80000 分 → 422 单次提现金额不能超过800元（**三种文案走 MessageSource 多"
+					+ "语言**，country_code query 优先 body，缺省公司默认语言）。店铺无效（默认店需切总店但总店缺失/店铺信息空）→ 422；basic_co"
+					+ "nfig.limit_rebate 纯整数分生效 → 422「最低提现金额为{X}元」（动态）。**副作用（事务）**：INSERT distribution_"
+					+ "cash_withdrawal（status=apply，user_id/open_id/wxa_appid 取 claims）+ Redis promoter"
+					+ "PopularizeCount/companyPopularizeCount 分片 hash：可提现佣金减、冻结加；扣减后 <0 回滚 → 422 申请提现金额"
+					+ "额度超出限制；事务其余 RuntimeException → 422 系统错误，请稍后再试。data=新提现单恒 14 键（remarks 恒 null）。",
+			operationId = "h5app.wxapp.cash_withdrawal",
+			parameters = {
+				@Parameter(name = "money", in = ParameterIn.QUERY, required = true,
+						description = "提现金额分（双通道：JSON body 同名键优先；100~80000；纯整数；非法 → 嵌入 400 参数错误）", example = "100", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（错误文案多语言；**query 优先于 body 同名键**；缺省公司默认语言）", example = "zh-CN", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；money 与 query 等价 body 优先；country_code query 优先",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionCashWithdrawalBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "withdrawal-body",
+															summary = "提现 1 元",
+															value = "{\"money\":\"100\",\"country_code\":\"zh-CN\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=新提现单恒 14 键（status=apply，remarks=null）。业务失败：data.status_code=422（提现金额不能少于1元 / 单次提现金额不能超过800元 / 店铺无效 / 最低提现金额为{X}元 / 申请提现金额额度超出限制 / 系统错误，请稍后再试）或 400（参数错误，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCashWithdrawalApplySuccessEnvelopeDoc.class,
+													DistributionCashWithdrawalApplyBizFailEnvelopeDoc.class,
+													DistributionCashWithdrawalMoney400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新提现单（14 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":11,\"distributor_id"
+											+ "\":\"1\",\"shop_id\":0,\"distributor_name\":\"示例店铺\",\"open_id\":\"open-1\",\"user_id\":"
+											+ "\"101\",\"distributor_mobile\":\"13800138000\",\"money\":100,\"status\":\"apply\",\"rema"
+											+ "rks\":null,\"wxa_appid\":\"wx1234567890abcdef\",\"created\":1767225600,\"updated\":17672"
+											+ "25600}}"),
+									@ExampleObject(
+											name = "fail-min",
+											summary = "低于 1 元（嵌入 422，多语言）",
+											value = "{\"data\":{\"message\":\"提现金额不能少于1元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max",
+											summary = "超 800 元（嵌入 422，多语言）",
+											value = "{\"data\":{\"message\":\"单次提现金额不能超过800元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "低于商家最低提现额（嵌入 422，动态金额）",
+											value = "{\"data\":{\"message\":\"最低提现金额为10元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-balance",
+											summary = "可提现佣金不足（嵌入 422）",
+											value = "{\"data\":{\"message\":\"申请提现金额额度超出限制\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-money-format",
+											summary = "money 非纯整数（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或方法内 company_id 解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；事务外 DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/cash_withdrawal", name = "佣金提现申请", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> applyCashWithdrawal(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
