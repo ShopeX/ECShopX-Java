@@ -27,6 +27,8 @@ import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayEnterapplyReadService;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayDealerApplysaveBodyDoc;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayDealerApplysaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayFrontBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayUserapplySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayUserapplyEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -70,8 +72,80 @@ public class HfpayDealerController {
 		this.hfpayEnterapplyReadService = hfpayEnterapplyReadService;
 	}
 
+	@Operation(
+			summary = "获取经销员入驻信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；company 属性/claims.user_id 缺陷 → 真实 401（unauthorized=true → Dingo 401001，unauthorizedPassMessage 缺省 false → 固定文案 Unable to authenticate user.）。"
+					+ "**无业务入参**（query/body 均不读取）；company_id/user_id 全部取 JWT 会话。"
+					+ "查询：hfpay_enterapply WHERE company_id+user_id ORDER BY hfpay_enterapply_id DESC LIMIT 1（同用户多条取最新，不限 apply_type）。"
+					+ "命中 → data=enterapplyDetail 84 键（72 列 + 9 个 *_full_url + 3 个控股股东展开键；created_at/updated_at 格式化 yyyy-MM-dd HH:mm:ss；"
+					+ "*_full_url 依赖 ecshopx.filesystem.import-image-public-base 配置，未配置或本地路径空 → 恒空串；控股股东 JSON 非法 → 三展开键空串）。"
+					+ "无命中 → **data=[]**（HTTP 200 成功空形态，非错误）。只读，无副作用；本方法无业务 400/422 分支。",
+			operationId = "h5app.wxapp.hfpay.userapply")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：详情行 84 键（example 节选，完整键集见 HfpayEnterapplyApplyRow）或 **data=[]**（无命中）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayUserapplySuccessEnvelopeDoc.class,
+													HfpayUserapplyEmptyEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（经销员行节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_enterapply_id\":1,\"company_id\":11,\"distributor_id\":null,\"user_id\":101,\"apply_type\":\"3\",\"id_card_type\":\"10\",\"user_name\":\"张三\",\"id_card\":\"310101199001011234\",\"user_mobile\":\"13800000000\",\"bank_acct_name\":\"张三\",\"bank_acct_num\":\"6222020000000000000\",\"bank_name\":\"工商银行\",\"status\":\"3\",\"user_cust_id\":\"6666000000000001\",\"acct_id\":\"6666000000000001\",\"resp_code\":\"C00000\",\"resp_desc\":\"成功\",\"business_code_img_full_url\":\"\",\"controlling_shareholder_cust_name\":\"\",\"controlling_shareholder_id_card_type\":\"\",\"controlling_shareholder_id_card\":\"\",\"created_at\":\"2026-12-06 10:00:00\",\"updated_at\":\"2026-12-06 10:00:00\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/hfpay/userapply", name = "获取经销员入驻信息")
-	public ResponseEntity<ApiResult<Object>> getInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseUserIdFromRequest(request);
 		Map<String, Object> row = hfpayEnterapplyReadService.getEnterapplyByCompanyAndUser(companyId, userId);
