@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckSuccessEnvelopeDoc;
@@ -674,13 +675,112 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取邀请亲友列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 ve"
+					+ "rify 失败 → 401；claims.disabled → 真实 401 401002。activity_id/enterprise_id 必填（**缺失 "
+					+ "→ 嵌入 400**，区别 activitydata 的 422；非 Long → 400 格式错误）。活动不存在/企业不参与 → 嵌入 422。page 缺省"
+					+ " 1（<1 归一）、pageSize 缺省 20（**≤0 → 不分页全量**；非法回落缺省）。查询固定 JWT user_id 作邀请人，created DE"
+					+ "SC。行基础 11 键（disabled 0/1）；会员信息命中追加 username/avatar/limit_fee/used_limitfee/left_"
+					+ "fee（算费异常三额度归 0）。只读。",
+			operationId = "h5app.wxapp.employee.invitelist",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填 Long；缺失/非 Long → 嵌入 400）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填 Long）", example = "2", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 归一 1；非法 → 1）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；**≤0 → 不分页全量**；非法 → 20）", example = "20", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 11 或 16 键）。业务失败：data.status_code=422（活动不存在 / 企业不参与该活动）或 400（活动ID必填 / 企业ID必填 / 活动ID格式错误 / 企业ID格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeInviteListSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class,
+													EmployeeActivityParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "亲友命中（16 键含额度）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":9,\"comp"
+											+ "any_id\":11,\"distributor_id\":1,\"enterprise_id\":2,\"user_id\":102,\"member_mobile\":"
+											+ "\"13900139000\",\"activity_id\":5,\"employee_id\":8,\"employee_user_id\":101,\"created\""
+											+ ":1767225600,\"disabled\":0,\"username\":\"李四\",\"avatar\":\"https://cdn.example.com/a.pn"
+											+ "g\",\"limit_fee\":50000,\"used_limitfee\":10000,\"left_fee\":40000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无邀请记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "活动 id 缺失（嵌入 400，区别 activitydata 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activity",
+											summary = "活动不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（行内算费异常已捕获归 0）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employee/invitelist")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getInviteList(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
 		Map<String, Object> claims = h5BearerJwtClaimsService
 				.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
