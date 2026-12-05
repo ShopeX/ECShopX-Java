@@ -53,6 +53,9 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardSuccessE
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontBindCardListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontBindCardListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontBindCardListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -997,11 +1000,124 @@ public class UserDiscountController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "获取等级绑定券列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性缺陷 → 嵌入 422 删除卡券失败，信息有误（**本端点不读 claims.user_id**）。"
+							+ "grade_id 必填 Long ≥1（空白/非法/<1 → 嵌入 422 等级设置ID必传）；type 必填 vip_grade/grade（空白 → 422 类型必传；"
+							+ "非空非法 → BadRequest → 类级 DINGO_400 → **嵌入 400 The selected type is invalid.**）。"
+							+ "查询：card_package_trigger（company+association_id=grade_id+trigger_type）→ 券包 row_status=1 → "
+							+ "card_package_items give_num 按券聚合 → 券模板行（card_id 升序）。"
+							+ "行=基础 72 键+5 追加键（get_num/use_num/date_status/takeEffect/give_num）；绑定列表专属转换："
+							+ "begin_date/end_date **yyyy-MM-dd HH:mm:ss 字符串**（FIX_TERM/LONG 先 epoch 改写）、begin_time/end_time epoch 字符串、"
+							+ "grade_ids/vip_grade_ids 空列表 → 空串（双形态）、kq_status/receive/card_type/date_type 字符串化、"
+							+ "**send_end_time 被 send_begin_time 覆写（源码行为）**、distributor_id 库逗号串原值、title/description zh-CN 覆盖。"
+							+ "total_count=**各行 give_num 之和**（Integer，非行数）。只读，无副作用。",
+			operationId = "h5app.wxapp.kaquan.user.bindcardlist",
+			parameters = {
+				@Parameter(name = "grade_id", in = ParameterIn.QUERY, required = true,
+						description = "等级设置 ID（Long ≥1；空白/非法/<1 → 嵌入 422 等级设置ID必传）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "type", in = ParameterIn.QUERY, required = true,
+						description = "等级类型（vip_grade/grade；空白 → 422 类型必传；其他值 → 嵌入 400）",
+						example = "grade", schema = @Schema(type = "string", allowableValues = {"vip_grade", "grade"}))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={list,total_count}（行 77 键，example 节选）；"
+								+ "type 非法 → {data:{message:The selected type is invalid.,status_code:400}}；参数/会话失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontBindCardListSuccessEnvelopeDoc.class,
+													KaquanFrontBindCardListParam400EnvelopeDoc.class,
+													KaquanFrontBindCardListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选；total_count=give_num 之和）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"give_num\":1,\"takeEffect\":\"\",\"card_id\":1,\"title\":\"满减券\",\"card_type\":\"cash\","
+															+ "\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\",\"description\":\"满100减10\","
+															+ "\"begin_date\":\"2026-06-08 00:00:00\",\"end_date\":\"2026-07-08 00:00:00\","
+															+ "\"begin_time\":\"1780848000\",\"end_time\":\"1783526400\",\"fixed_term\":0,"
+															+ "\"discount\":0,\"least_cost\":10000,\"reduce_cost\":1000,\"quantity\":100,"
+															+ "\"get_limit\":1,\"receive\":\"1\",\"kq_status\":\"0\",\"tag_ids\":[],\"brand_ids\":[],"
+															+ "\"grade_ids\":\"\",\"vip_grade_ids\":\"\",\"distributor_id\":\",9,\","
+															+ "\"send_begin_time\":1780848000,\"send_end_time\":1780848000,"
+															+ "\"time_limit\":null,\"get_num\":3,\"use_num\":1,\"date_status\":2}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无绑定（空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-type-invalid",
+											summary = "type 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"The selected type is invalid.\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-grade",
+											summary = "grade_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"等级设置ID必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-type-blank",
+											summary = "type 空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"类型必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/getBindCardList")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCardListByBindType(
-			HttpServletRequest request,
-			@RequestParam(value = "grade_id", required = false) String gradeIdParam,
-			@RequestParam(value = "type", required = false) String typeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "grade_id", required = false) String gradeIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String typeParam) {
 		long companyId = parsePositiveCompanyIdFromRequestOrThrow(request);
 		long gradeId = parseGradeIdForBindCardListOrThrow(gradeIdParam);
 		String type = parseBindCardListTypeParamOrThrow(typeParam);
