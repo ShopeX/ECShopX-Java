@@ -27,7 +27,10 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.employeepurchase.service.FrontEnterpriseListService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEnterpriseListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEnterpriseDistributorSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -164,11 +167,87 @@ public class EnterpriseController {
 		return ResponseEntity.ok(ApiResult.ok(list));
 	}
 
+	@Operation(
+			summary = "获取企业绑定店铺",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 company 属性缺失/≤0 → 真实 401（类级 DingoResponse unauthorized=true → Dingo 401001）。**不读 user_id**。"
+					+ "enterprise_id 必填正 Long（原生 Long；null/≤0 → 嵌入 422 企业ID不能为空；非数字 → Spring 类型转换失败）。"
+					+ "企业行不存在/company 不符 → 422 获取企业失败。data 恒 2 键：distributor_id（企业无绑定 null/0 → 0；否则 resolveStoreDetail 行 id 优先，未命中回落原值）+ distributor_name（无绑定/未命中 → 空串；命中取行 name，请求语种）。只读。",
+			operationId = "h5app.wxapp.user.enterprise.distributor",
+			parameters = {
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填正 Long；null/≤0 → 嵌入 422 企业ID不能为空）", example = "2", schema = @Schema(type = "integer"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={distributor_id,distributor_name}。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（企业ID不能为空/获取企业失败，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeEnterpriseDistributorSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-bound",
+											summary = "企业绑定店铺",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":9,\"distributor_name\":\"示例店铺\"}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "企业无绑定（0/空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":0,\"distributor_name\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-enterprise",
+											summary = "企业不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取企业失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company 属性缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping("/wxapp/user/enterprise/distributor")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getUserEnterpriseDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "enterprise_id", required = false) Long enterpriseId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) Long enterpriseId) {
 		long companyId = parseCompanyIdFromRequest(request);
 
 		if (enterpriseId == null || enterpriseId <= 0L) {
