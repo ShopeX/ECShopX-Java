@@ -25,6 +25,8 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryQueryService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontChildrenCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -294,11 +296,82 @@ public class CategoryController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品分类信息",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；JWT distributor_id 参与店铺规则。"
+					+ "category_id 必填（缺失/空白 → BadRequest fieldErrors category_id=validation.required embedded 422；非数字/<1 → 请传递商品分类，类级 DINGO_400 → 嵌入 422）；distributor_id 宽松 Long（空白/非数字/≤0 视为未传，>0 过滤子树）；country_code 缺省 zh-CN。"
+					+ "分类不存在 → 嵌入 422 未获取到分类详情；子树建树为空 → 422 未获取到分类信息。"
+					+ "data 单节点 9 固定键（category_id/category_name/category_level〔有效值优先否则树 level〕/parent_id/path/sort/image_url/distributor_id/customize_page_id〔null→字符串 0〕）+ **仅有非空子列表才输出 children**（子树递归同白名单）。只读。",
+			operationId = "h5app.wxapp.goods.categoryinfo",
+			parameters = {
+				@Parameter(name = "category_id", in = ParameterIn.QUERY, required = true,
+						description = "分类 id（必填正 Long；缺失 → 422 请传递商品分类〔fieldErrors〕；非数字/<1 → 422）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松解析；空白/非数字/≤0 视为未传；>0 过滤子树）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语种（多语言覆盖 category_name；缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=单节点 9 键（有子分类附 children 子树）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（请传递商品分类/未获取到分类详情/未获取到分类信息，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsFrontCategoryInfoSuccessEnvelopeDoc.class,
+													GoodsFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-with-children",
+											summary = "含子树",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"category_id\":\"1\",\"category_name\":\"服装\",\"category_level\":\"1\",\"parent_id\":\"0\",\"path\":\"0\",\"sort\":\"0\",\"image_url\":null,\"distributor_id\":\"0\",\"customize_page_id\":\"0\",\"children\":[{\"category_id\":\"2\",\"category_name\":\"上衣\",\"category_level\":\"2\",\"parent_id\":\"1\",\"path\":\"0,1\",\"sort\":\"0\",\"image_url\":null,\"distributor_id\":\"0\",\"customize_page_id\":\"0\"}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "分类不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未获取到分类详情\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；携带禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/categoryinfo", name = "商品分类信息")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCategoryInfo(HttpServletRequest request,
-			@RequestParam(name = "category_id", required = false) String categoryIdRaw,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCategoryInfo(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "category_id", required = false) String categoryIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long jwtDistributorId = parseJwtDistributorIdFromRequest(request);
 		long categoryId = parseRequiredCategoryId(categoryIdRaw);
