@@ -26,6 +26,22 @@ import cn.shopex.ecshopx.deposit.service.DepositWxappMemberRechargeService;
 import cn.shopex.ecshopx.deposit.service.RechargeAgreementReadService;
 import cn.shopex.ecshopx.deposit.service.RechargeRuleListService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBodyDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargePayFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -42,6 +58,7 @@ import org.springframework.web.bind.annotation.RestController;
     badRequest = DingoResponse.BadRequestStyle.DINGO_400,
     unauthorized = true
 )
+@Tag(name = "H5-预存款充值", description = "会员预存款充值下单/充值规则/充值协议（deposit recharge front）")
 @RestController("depositRechargeFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class RechargeController {
@@ -62,10 +79,155 @@ public class RechargeController {
 		this.rechargeRuleListService = rechargeRuleListService;
 	}
 
+	@Operation(
+			summary = "预存款充值",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内再次 verify（含 token 黑名单/company_id 正整数校验）失败 → 401 Dingo 401001；claims.d"
+					+ "isabled → **真实 401 Dingo 401002**。**双通道**：JSON CT → query 非空首值 + body putAll 覆盖；"
+					+ "非 JSON CT → resolver 已折叠的 query/form（required=false 非法 JSON/空体被吞）。client_ip 由 X-"
+					+ "Forwarded-For 首段/RemoteAddr 强制覆写。**total_fee 分**（BigDecimal 截断；缺失/非法/≤0 → 嵌入 422"
+					+ "）。pay_type 缺省 wxpay：wxpay* → 微信统一下单（wxpayh5→MWEB 返回 mweb_url / wxpaypc→NATIVE 返回"
+					+ " code_url / 其他→JSAPI 客户端参数 7 键；wxpayapp 亦走 JSAPI 形态）；alipaymini 需 claims.alipay_"
+					+ "user_id 否则嵌入 400；其余值仅落库返回 trade_info。身份/金额/货币/落库校验失败 → 嵌入 422（五种文案）；支付配置缺失/微信下单失"
+					+ "败 → 嵌入 400（DINGO_400，**微信 err_code_des/return_msg 原文透传**）。**副作用**：插入 deposit_tra"
+					+ "de（NOTPAY，money=金额×默认货币汇率四舍五入；getCur 无默认货币时 INSERT 初始化）；微信通道出站 unifiedorder。金额按 "
+					+ "company+money 匹配充值规则落 recharge_rule_id。",
+			operationId = "h5app.wxapp.deposit.recharge",
+			parameters = {
+				@Parameter(name = "total_fee", in = ParameterIn.QUERY,
+						description = "充值金额分（双通道：JSON body 同名键优先；缺失/非法/≤0 → 嵌入 422）", example = "2000", schema = @Schema(type = "string")),
+				@Parameter(name = "pay_type", in = ParameterIn.QUERY,
+						description = "支付方式（双通道；缺省 wxpay；wxpayh5/wxpaypc/wxpayapp/alipaymini 等见描述）", example = "wxpay", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY,
+						description = "门店 id（双通道；缺省/空白 → 0）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_name", in = ParameterIn.QUERY,
+						description = "门店名称（双通道；拼进微信下单 body）", example = "示例门店", schema = @Schema(type = "string")),
+				@Parameter(name = "detail", in = ParameterIn.QUERY,
+						description = "交易详情（双通道；透传微信 detail）", example = "预存款充值", schema = @Schema(type = "string")),
+				@Parameter(name = "X-Forwarded-For", in = ParameterIn.HEADER,
+						description = "鉴权隐含：客户端 IP 来源（首段；无则 RemoteAddr；覆写 merged.client_ip）", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；五键与 query 等价、body 优先",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DepositRechargeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge-body",
+															summary = "微信小程序充值 20 元",
+															value = "{\"total_fee\":\"2000\",\"pay_type\":\"wxpay\",\"shop_id\":\"10\",\"shop_name\":\"示例门店\""
+											+ ",\"detail\":\"预存款充值\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 四分支（JSAPI/APP 7 键 / MWEB mweb_url / NATIVE code_url / 非微信仅 trade_info）。业务失败：data.status_code=422（商户ID必填 / 用户ID必填 / 请填写正确的充值金额 / 默认货币初始化失败 / 添加失败）或 400（请在支付宝小程序授权登录 / 不支持支付服务，请联系商家 / 支付失败 / 微信 err_code_des/return_msg 原文）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeSuccessEnvelopeDoc.class,
+													DepositRechargeBizFailEnvelopeDoc.class,
+													DepositRechargePayFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-jsapi",
+											summary = "微信 JSAPI/APP（7 键客户端参数）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"appId\":\"wxmini_appid\",\"timeStamp\":\"1"
+											+ "767157200\",\"nonceStr\":\"aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW\",\"package\":\"prepay_id=pr"
+											+ "epay_abc\",\"signType\":\"MD5\",\"paySign\":\"C380BEC2BFD727A4B6845133519F3AD6\",\"trade"
+											+ "_info\":{\"order_id\":\"CZ123\",\"trade_id\":\"CZ123\"}}}"),
+									@ExampleObject(
+											name = "success-mweb",
+											summary = "微信 H5（wxpayh5）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"mweb_url\":\"https://wx.tenpay.com/cgi-bin"
+											+ "/mweb?t=1\",\"trade_info\":{\"order_id\":\"CZ123\",\"trade_id\":\"CZ123\"}}}"),
+									@ExampleObject(
+											name = "success-native",
+											summary = "微信扫码（wxpaypc）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"code_url\":\"weixin://wxpay/bizpayurl?pr=a"
+											+ "bc\",\"trade_info\":{\"order_id\":\"CZ123\",\"trade_id\":\"CZ123\"}}}"),
+									@ExampleObject(
+											name = "success-trade-only",
+											summary = "非微信通道（仅落库）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"trade_info\":{\"order_id\":\"CZ123\",\"tra"
+											+ "de_id\":\"CZ123\"}}}"),
+									@ExampleObject(
+											name = "fail-money",
+											summary = "total_fee 缺失/非法/≤0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的充值金额\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-user",
+											summary = "claims.user_id 缺失/非 Long（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-alipay-auth",
+											summary = "alipaymini 未授权（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请在支付宝小程序授权登录\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-pay-config",
+											summary = "微信支付配置缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"不支持支付服务，请联系商家\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-wx-err",
+											summary = "微信下单失败（err_code_des 原文透传，测试样例）",
+											value = "{\"data\":{\"message\":\"商户订单号重复，但下单参数 notify_url 不一致。请检查并确保使用唯一的商户订单号以及一致的下单参数，避免重复提交。"
+											+ "\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis/微信 HTTP 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/deposit/recharge")
 	public ResponseEntity<ApiResult<Map<String, Object>>> recharge(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
