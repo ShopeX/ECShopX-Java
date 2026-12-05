@@ -77,6 +77,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorIn
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeType422EnvelopeDoc;
@@ -2174,6 +2176,73 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "店铺关联商家是否可用",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。distributor_id 宽松 Long（缺省 0）。判定：0 → status=true；店铺行不存在 → Resource"
+					+ "Exception → **方法级 DINGO → 嵌入 422「店铺信息查询失败」**；merchant_id null/0 或商家行不存在 → true；否"
+					+ "则 !merchant.disabled（**商家按 id 直查无 company 过滤**）。data 恒 {status:Boolean}。只读无副作用。*"
+					+ "*路径拼写 isvaild 原样**。",
+			operationId = "h5app.wxapp.distributor.merchant.isvaild",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long 缺省 0；0 → true；>0 店铺无 → 嵌入 422）", example = "1", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:Boolean}。业务失败：data.status_code=422（店铺信息查询失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionMerchantIsvaildSuccessEnvelopeDoc.class,
+													DistributionMerchantIsvaildFail422EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-true",
+											summary = "未关联商家或商家可用",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-false",
+											summary = "商家已禁用",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-shop",
+											summary = "店铺不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"店铺信息查询失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.NONE,
@@ -2181,8 +2250,8 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/merchant/isvaild", name = "店铺关联商家是否可用")
 	public ResponseEntity<ApiResult<Map<String, Boolean>>> getDistributorMerchantIsvaild(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long distributorId = parseH5DistributorIdLoose(distributorIdRaw);
 		boolean status = distributorH5MerchantAvailableService.merchantAvailableForDistributor(companyId, distributorId);
