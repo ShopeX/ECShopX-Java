@@ -48,6 +48,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPriceStoreSuccessEnvel
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBatchItemsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsFilterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -271,8 +272,69 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品筛选条件",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）。"
+					+ "**入参三通道**：query filter=JSON 对象串（{col:value, col|op:value, or:{...}}；解析失败回落）→ filter[col] / filter[col][] bracket 键（重复键合并数组）→ 其余键忽略；is_default 被移除。"
+					+ "条件格式 col 或 col|op（op：contains/like/gt/lt/gte/lte/neq/direct；col 须在 items 82 列白名单，非法列忽略）；or 子对象为 OR 组；标量/数组=等值或 IN。"
+					+ "data 4 固定键 main_category_ids/distributor_ids/item_params/item_spec（3 键属性组+2 键值行）+ 条件 main_category_list（5 键顶级类目行）/distributor_list（3 键店铺名行前 10）。只读。",
+			operationId = "h5app.wxapp.goods.items.filter",
+			parameters = {
+				@Parameter(name = "filter", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "筛选 JSON 对象串（优先；键 col 或 col|op；or 子对象 OR 组）",
+						example = "{\"approve_status\":\"onsale\",\"price|gte\":1000}", schema = @Schema(type = "string")),
+				@Parameter(name = "filter[approve_status]", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "bracket 形式条件键（示例：状态等值；任意白名单 col 均可，重复键/[]后缀合并数组）",
+						example = "onsale", schema = @Schema(type = "string")),
+				@Parameter(name = "filter[price|gte]", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "bracket 形式操作符键（示例：价格下限，分）", example = "1000", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=筛选聚合（4 固定键+2 条件键；无命中各数组 []）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontItemsFilterSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"main_category_ids\":[1],\"distributor_ids\":[9],\"item_params\":[{\"attribute_id\":20,\"attribute_name\":\"颜色\",\"values\":[{\"attribute_value_id\":30,\"attribute_value_name\":\"红色\"}]}],\"item_spec\":[],\"main_category_list\":[{\"category_id\":1,\"category_name\":\"服装\",\"is_main_category\":1,\"parent_id\":0,\"sort\":0}],\"distributor_list\":[{\"name\":\"示例店铺\",\"shop_code\":\"S001\",\"distributor_id\":9}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"main_category_ids\":[],\"distributor_ids\":[],\"item_params\":[],\"item_spec\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/items/filter", name = "商品筛选条件")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsFilter(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsFilter(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Map<String, Object> filterMap = wxappGoodsItemsFilterRequestParser.parseFilter(request);
 		Map<String, Object> data = wxappGoodsItemsFilterService.buildFilterResult(companyId, filterMap);
