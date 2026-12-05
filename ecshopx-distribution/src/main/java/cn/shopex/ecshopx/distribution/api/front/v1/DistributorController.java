@@ -66,6 +66,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckUserInWh
 import cn.shopex.ecshopx.distribution.api.admin.v1.doc.DistributionConfigInRuleGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionInRuleFrontFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
@@ -442,9 +443,83 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取分销商统计",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（H5 Bearer JWT 必需；拦截器 401 Dingo 401001"
+					+ " / disabled 403 Dingo 403001）；H5_COMPANY_ID 缺陷 → 401。无业务入参。店铺解析 getDistributorIn"
+					+ "foForCompanyShop(companyId,0)：默认店/总店；无 → **data=[]**。命中 → Redis promoterPopulari"
+					+ "zeCount:{distributorId/20} 读 5 指标（**camelCase 键** itemTotalPrice/rebateTotal/noC"
+					+ "loseRebate/cashWithdrawalRebate/freezeCashWithdrawalRebate，Long 分；缺失/非法 → 0）。只读无"
+					+ "副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.distributor.count")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（命中 5 键 camelCase Long 分 / 无店铺 []）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionDistributorCountSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有佣金记录（5 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"itemTotalPrice\":10000,\"rebateTotal\":100"
+											+ "0,\"noCloseRebate\":500,\"cashWithdrawalRebate\":400,\"freezeCashWithdrawalRebate\":100}"
+											+ "}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "Redis 无记录（全 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"itemTotalPrice\":0,\"rebateTotal\":0,\"noC"
+											+ "loseRebate\":0,\"cashWithdrawalRebate\":0,\"freezeCashWithdrawalRebate\":0}}"),
+									@ExampleObject(
+											name = "success-no-store",
+											summary = "无店铺（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：方法级 FrontAuth 拦截器或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/wxapp/distributor/count", name = "获取分销商统计")
-	public ResponseEntity<ApiResult<Object>> getDistributorCount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getDistributorCount(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Object data = distributorH5GetDistributorCountService.getDistributorCount(companyId);
 		return ResponseEntity.ok(ApiResult.ok(data));
