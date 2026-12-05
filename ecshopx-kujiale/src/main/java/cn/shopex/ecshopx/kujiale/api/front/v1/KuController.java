@@ -36,6 +36,7 @@ import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksLikeSaveService;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontTagsListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -160,6 +161,54 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "方案标签列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；**方法无参数**，不读 company/claims，匿名直接可访问；平台级标签表无 company 过滤）。"
+							+ "查询：kujiale_designer_tags WHERE is_disabled=0，tag_category_id ASC, id ASC；按类目分组——"
+							+ "组头 8 键取该类目**首行**库值（id/tag_category_id/tag_category_name/type/is_multiple_selected/is_disabled 恒 0/created/updated），"
+							+ "tags=组内全部标签 {tag_id,tag_name} 数组。**data 直接为分组数组**（无标签 → []）。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.kujiale.designtagslist")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult **data=类目分组数组**（组头 8 键 + tags 2 键项；无标签 → []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeFrontTagsListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（两组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"id\":1,\"tag_category_id\":\"C1\",\"tag_category_name\":\"风格\",\"type\":1,"
+															+ "\"is_multiple_selected\":1,\"is_disabled\":0,\"created\":1780848000,\"updated\":1780848000,"
+															+ "\"tags\":[{\"tag_id\":\"T1\",\"tag_name\":\"现代简约\"},{\"tag_id\":\"T2\",\"tag_name\":\"北欧\"}]},"
+															+ "{\"id\":3,\"tag_category_id\":\"C2\",\"tag_category_name\":\"户型\",\"type\":1,"
+															+ "\"is_multiple_selected\":0,\"is_disabled\":0,\"created\":1780848000,\"updated\":null,"
+															+ "\"tags\":[{\"tag_id\":\"T3\",\"tag_name\":\"三居\"}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无标签（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/kujiale/desginTagsList", name = "方案标签列表")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getDesginTagsList() {
