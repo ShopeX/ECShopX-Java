@@ -25,6 +25,19 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.distribution.service.SelfDeliveryStaffDistributorService;
 import cn.shopex.ecshopx.distribution.service.SelfDeliveryStaffListService;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDeliveryShopsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -45,6 +58,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-自配送员", description = "自配送员店铺/配送单列表（distribution selfdelivery front）")
 @RestController("distributionFrontV1SelfDeliveryStaff")
 @RequestMapping("/api/v1/h5app")
 public class SelfDeliveryStaffController {
@@ -62,10 +76,87 @@ public class SelfDeliveryStaffController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "自配送员店铺列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；H5_COMPANY_ID/claims.company_id 均无效 → 401。self_delivery_operator_id 多值（正"
+					+ " Long 去重保序；非法/非正跳过）；**解析后为空 → data=[]**。链路：ids → self_delivery_staff 账号（≤500，cre"
+					+ "ated DESC）→ distributor_ids JSON 收集店铺集合（空 → {list:[],total_count:0}）→ 店铺查询（**LIM"
+					+ "IT 100**，created DESC+distributor_id ASC；total_count 为 count 可超 100）。行=原始 toApiR"
+					+ "ow 73 键（**mobile/contact 解密明文**；rate Integer/is_* 未归一）+ 条件 *_lang。类级 DINGO_400：c"
+					+ "ompanyId≤0 → 嵌入 400 参数company_id错误（resolveCompanyId 已拦，防御性）。只读。",
+			operationId = "h5app.wxapp.selfdelivery.getDistributorList",
+			parameters = {
+				@Parameter(name = "self_delivery_operator_id", in = ParameterIn.QUERY,
+						description = "自配送员 operator id 多值（正 Long 去重；全非法/缺失 → data=[]）", example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（{list,total_count} / ids 空 []）。行 example 为节选代表键（完整 73 键见 DistributionRawDistributorInfoRow，本路径 mobile/contact 解密）。业务失败：data.status_code=400（参数company_id错误，防御性）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSelfDeliveryShopsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "店铺命中（行节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"distributor_id\":1,\"name\":\"示"
+											+ "例店铺\",\"mobile\":\"13800138000\",\"contact\":\"张三\",\"rate\":5,\"is_ziti\":1,\"is_valid"
+											+ "\":\"true\"}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty-ids",
+											summary = "ids 缺失/全非法（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-empty-shops",
+											summary = "无关联店铺（{list:[],total_count:0}）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器或 company_id 解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/selfdelivery/getDistributorList", name = "自配送员店铺列表")
 	public ResponseEntity<ApiResult<Object>> getSelfDeliveryStaffDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "self_delivery_operator_id", required = false) List<String> selfDeliveryOperatorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "self_delivery_operator_id", required = false) List<String> selfDeliveryOperatorIdRaw) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String requestLangTag = RequestLangTag.current(langueProperties);
