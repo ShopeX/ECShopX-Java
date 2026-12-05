@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalApplyService;
 import cn.shopex.ecshopx.distribution.service.CashWithdrawalWxappListService;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalPage400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalApplyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCashWithdrawalMoney400EnvelopeDoc;
@@ -222,8 +224,100 @@ public class CashWithdrawalController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "提现申请列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内 company_id 解析失败或 **claims.user_id 空白 → 401 Dingo 401001**。**page/pag"
+					+ "eSize 均必填无缺省**：纯数字正则 ^\\d+$（负号/小数/空白/超 int 均拒），page≥1、pageSize 1~50，违反 → 嵌入 400（分"
+					+ "页参数错误 / 每页最多查询50条数据，**MessageSource 多语言**，country_code query，缺省公司默认语言）。查询固定 JWT "
+					+ "company_id+user_id，created DESC。data={total_count(int),list}，行恒 14 键 snake（**键序与"
+					+ "申请返回不同：shop_id 在 wxa_appid 后**；无 created_date）。只读无副作用。",
+			operationId = "h5app.wxapp.cash_withdrawals",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填；纯数字 ≥1；缺失/非法 → 嵌入 400 分页参数错误）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填；纯数字 1~50；缺失/非法/超限 → 嵌入 400 每页最多查询50条数据）", example = "20", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（分页错误文案多语言；缺省公司默认语言）", example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count(int),list}（行 14 键）。业务失败：data.status_code=400（分页参数错误 / 每页最多查询50条数据，DINGO_400 多语言）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCashWithdrawalListSuccessEnvelopeDoc.class,
+													DistributionCashWithdrawalPage400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提现单一页（14 键行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"comp"
+											+ "any_id\":11,\"distributor_id\":\"1\",\"distributor_name\":\"示例店铺\",\"open_id\":\"open-1"
+											+ "\",\"user_id\":\"101\",\"distributor_mobile\":\"13800138000\",\"money\":100,\"status\":"
+											+ "\"apply\",\"remarks\":null,\"wxa_appid\":\"wx1234567890abcdef\",\"shop_id\":0,\"created"
+											+ "\":1767225600,\"updated\":1767225600}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 缺失/超 50（嵌入 400）",
+											value = "{\"data\":{\"message\":\"每页最多查询50条数据\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器、方法内 company_id 解析失败或 claims.user_id 空白 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/cash_withdrawals", name = "提现申请列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCashWithdrawalList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = FlexibleHttpServletParameterMap.toObjectMap(request);
 		Object pageObj = merged.get("page");
 		Object pageSizeObj = merged.get("pageSize");
