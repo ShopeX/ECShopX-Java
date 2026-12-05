@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseCartDataListSe
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseCartDeleteService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
@@ -471,11 +472,110 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取内购购物车列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id/user_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "enterprise_id/activity_id 必填正 Long（缺失/空白/非数字/≤0 → 嵌入 422 企业ID必填/活动ID必填）。"
+					+ "空态（活动不存在 / status=cancel·pending·over / 无购物车行 / SKU 全失效）→ {invalid_cart:[],valid_cart:[],purchase_mode:null}（**无 purchase_mode_desc 键**）。"
+					+ "命中：valid_cart 恒 1 分组（shop_id/shop_name/is_ziti 恒 false/is_delivery 恒 true + 选中行合计 4 键 + list）；行=handle 显式构造 40 键（17 键 PHP 字符串化；type=1 行跳过；is_prescription 仅药品；limit/aggregate 4 键）；invalid_cart 行 14 键不字符串化。"
+					+ "价格：活动价覆写 price、原价存 sale_price；不共享库存时 store 用活动库存，无活动行 store=0。"
+					+ "**副作用**：SKU 不存在的购物车行 DELETE；失效行批量 UPDATE is_checked=false；num≤0 且有库存 → UPDATE num=1；num>库存仅内存钳制不回写。",
+			operationId = "h5app.wxapp.employeepurchase.cart.list",
+			parameters = {
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填正 Long；缺失/非数字/≤0 → 嵌入 422 企业ID必填）", example = "2", schema = @Schema(type = "string")),
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；活动不存在 → 空态而非报错）", example = "5", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={invalid_cart,valid_cart,purchase_mode,purchase_mode_desc}（空态缺 purchase_mode_desc；行键集见 EmployeeCartValidRow/EmployeeCartInvalidRow）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeCartListSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（单分组单行，非药品 39 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"invalid_cart\":[],\"valid_cart\":[{\"shop_"
+											+ "id\":0,\"shop_name\":\"\",\"is_ziti\":false,\"is_delivery\":true,\"item_fee\":18000,\"ca"
+											+ "rt_total_price\":18000,\"cart_total_num\":2,\"cart_total_count\":1,\"total_fee\":18000,\""
+											+ "list\":[{\"cart_id\":\"1001\",\"company_id\":\"11\",\"enterprise_id\":\"2\",\"activity_"
+											+ "id\":\"5\",\"user_id\":\"101\",\"shop_type\":\"employee_purchase\",\"shop_id\":0,\"item_"
+											+ "id\":\"101\",\"num\":\"2\",\"is_checked\":true,\"price\":\"9000\",\"sale_price\":\"10000"
+											+ "\",\"market_price\":\"12000\",\"item_name\":\"口罩\",\"pics\":\"\",\"item_spec_desc\":\"\""
+											+ ",\"goods_id\":\"11\",\"type\":\"0\",\"taxation_num\":\"0\",\"taxstrategy_id\":\"0\",\"or"
+											+ "igincountry_id\":\"\",\"is_medicine\":\"0\",\"start_num\":\"0\",\"is_last_price\":false,"
+											+ "\"discount_fee\":0,\"total_fee\":18000,\"store\":50,\"brief\":null,\"item_type\":\"norma"
+											+ "l\",\"approve_status\":\"onsale\",\"parent_id\":0,\"item_category\":null,\"crossborder_t"
+											+ "ax_rate\":\"0\",\"origincountry_name\":\"\",\"origincountry_img_url\":\"\",\"limit_num\""
+											+ ":2,\"limit_fee\":50000,\"aggregate_num\":0,\"aggregate_fee\":0}]}],\"purchase_mode\":\"c"
+											+ "ash\",\"purchase_mode_desc\":\"现金\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空态（活动不存在/无行/全失效；无 purchase_mode_desc）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"invalid_cart\":[],\"valid_cart\":[],\"purchase_mode\":null}}"),
+									@ExampleObject(
+											name = "fail-enterprise",
+											summary = "enterprise_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/cart")
 	public ResponseEntity<ApiResult<Object>> getCartDataList(
-			HttpServletRequest request,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
