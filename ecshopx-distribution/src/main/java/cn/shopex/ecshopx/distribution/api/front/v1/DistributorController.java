@@ -76,6 +76,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByJwdSucc
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionImageVcodeType422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaByAddressFail422EnvelopeDoc;
@@ -832,6 +834,161 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取店铺列表",
+			description =
+					"鉴权面 front 公开（方法级 @FrontNoAuth，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 401 Din"
+					+ "go 401001。**坐标校验**：lng/lat 仅传其一 → 嵌入 400 errors validation.required；非数字 → valida"
+					+ "tion.numeric；越界（±180/±90）→ 中文范围文案（Advice 展开 errors）。type：1 省市区 LIKE+请求坐标/默认地址；2 "
+					+ "默认地址坐标；3 省市区+city/address 地理编码；缺省 请求坐标→默认地址→is_recommend=1。sort_type：1/2 有 geo 距"
+					+ "离升/降序否则默认店优先；3/4 净销量/净额 FIELD 排序；其他 created DESC。is_valid 缺省 IN(true,false)；show"
+					+ "_type=self 白名单（无命中空结果，无坐标附 sort_id）；否则公开或白名单混合。isNostores 非 0 → 购物车店铺集合+is_ziti="
+					+ "1；card_id/distributor_tag_id/item_tag_id/exclude_distributor_id 过滤；禁用商家店铺剔除。data"
+					+ " 恒 5 键（total_count/list/tagList 6 键标签/**defualt_address 拼写原样** 17 键或{}/is_recomm"
+					+ "end）。行 79 键格式化+distance 三件套+*_lang+sort_id+distributor_category_name+show_* 条件块（"
+					+ "tagList 13 键/discountCardList 16 列/marketingActivityList 13 列/sales_count/scoreL"
+					+ "ist/itemList 7 键每店 10 条）。副作用：默认地址坐标非数字异步 enqueue；地理编码出站。",
+			operationId = "h5app.wxapp.distributor.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非法 → 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 10；非法 → 10；<1 归一 1）", example = "10", schema = @Schema(type = "string", defaultValue = "10")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（与 lat 成对；仅传其一/非数字/越界 → 嵌入 400）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（同上）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "province", in = ParameterIn.QUERY,
+						description = "省 LIKE（type=1/3）", example = "上海", schema = @Schema(type = "string")),
+				@Parameter(name = "city", in = ParameterIn.QUERY,
+						description = "市 LIKE（type=1/3；type=3 兼地理编码）", example = "上海", schema = @Schema(type = "string")),
+				@Parameter(name = "area", in = ParameterIn.QUERY,
+						description = "区 LIKE（去「区」后缀）", example = "浦东", schema = @Schema(type = "string")),
+				@Parameter(name = "address", in = ParameterIn.QUERY,
+						description = "详细地址（type=3 地理编码）", example = "世纪大道100号", schema = @Schema(type = "string")),
+				@Parameter(name = "type", in = ParameterIn.QUERY,
+						description = "定位模式（1 省市区/2 默认地址/3 地址编码/缺省 0 坐标或推荐）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "show_tag", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 tagList（缺省 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "show_discount", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 discountCardList（缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "show_marketing_activity", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 marketingActivityList（缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "show_sales_count", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 sales_count（缺省 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "show_score", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 scoreList（缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "show_items", in = ParameterIn.QUERY,
+						description = "非 0 → 行附 itemList（每店 10 条；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "item_tag_id", in = ParameterIn.QUERY,
+						description = "商品标签 id 逗号分隔（show_items 过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "search_type", in = ParameterIn.QUERY,
+						description = "1 店名或商品名命中 / 其他仅店名（缺省 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "name", in = ParameterIn.QUERY,
+						description = "店名 LIKE（search_type=1 兼商品名）", example = "示例", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（非 0/false 精确过滤）", schema = @Schema(type = "string")),
+				@Parameter(name = "distributorIds", in = ParameterIn.QUERY,
+						description = "店铺 id 多值（distributor_id 缺省时生效）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_ziti", in = ParameterIn.QUERY,
+						description = "自提过滤（Integer）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_delivery", in = ParameterIn.QUERY,
+						description = "配送过滤（Integer）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_dada", in = ParameterIn.QUERY,
+						description = "达达过滤（Integer）", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_category_id", in = ParameterIn.QUERY,
+						description = "店铺分类等值（非数字忽略）", schema = @Schema(type = "string")),
+				@Parameter(name = "exclude_distributor_id", in = ParameterIn.QUERY,
+						description = "排除店铺 id（正 Long）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_valid", in = ParameterIn.QUERY,
+						description = "有效状态精确匹配（缺省 IN(true,false)）", schema = @Schema(type = "string")),
+				@Parameter(name = "get_shop", in = ParameterIn.QUERY,
+						description = "非 0/false → 要求 shop_id 非空", schema = @Schema(type = "string")),
+				@Parameter(name = "card_id", in = ParameterIn.QUERY,
+						description = "卡券 id → 关联店铺集合过滤", schema = @Schema(type = "string")),
+				@Parameter(name = "isNostores", in = ParameterIn.QUERY,
+						description = "非 0 → 购物车店铺集合+自提（缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY,
+						description = "购物车类型（nostores 用；缺省 cart）", example = "cart", schema = @Schema(type = "string", defaultValue = "cart")),
+				@Parameter(name = "order_type", in = ParameterIn.QUERY,
+						description = "订单类型（nostores 用；缺省 service）", example = "service", schema = @Schema(type = "string", defaultValue = "service")),
+				@Parameter(name = "seckill_id", in = ParameterIn.QUERY,
+						description = "秒杀 id（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "seckill_ticket", in = ParameterIn.QUERY,
+						description = "秒杀票据（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY,
+						description = "跨境标记（nostores 用；缺省空串）", schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "bargain_id", in = ParameterIn.QUERY,
+						description = "砍价 id（nostores 用；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "distributor_tag_id", in = ParameterIn.QUERY,
+						description = "店铺标签 id 逗号分隔过滤", schema = @Schema(type = "string")),
+				@Parameter(name = "sort_type", in = ParameterIn.QUERY,
+						description = "排序（1/2 距离或默认店；3/4 销量/销售额；其他 created DESC；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "show_type", in = ParameterIn.QUERY,
+						description = "self → 白名单店铺（附 sort_id）", schema = @Schema(type = "string", defaultValue = ""))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 5 键（total_count/list/tagList/defualt_address/is_recommend）。业务失败：data.status_code=400（经纬度范围错误. + errors）。行 example 为节选代表键（完整键集见 DistributionShopListRow）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionShopListSuccessEnvelopeDoc.class,
+													DistributionShopListCoords400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "geo 列表（行节选 + show_sales_count/show_score 块）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"distributor_i"
+											+ "d\":1,\"name\":\"示例店铺\",\"mobile\":\"13800138000\",\"rate\":\"0.05\",\"is_ziti\":true,\""
+											+ "distance\":\"1.25\",\"distance_show\":\"1.25\",\"distance_unit\":\"km\",\"distributor_ca"
+											+ "tegory_name\":\"餐饮\",\"sales_count\":120,\"scoreList\":{\"avg_star\":\"4.8\",\"default\""
+											+ ":0}}],\"tagList\":[{\"tag_id\":3,\"tag_name\":\"优质\",\"tag_color\":\"#FF0000\",\"font_co"
+											+ "lor\":\"#FFFFFF\",\"description\":null,\"tag_icon\":null}],\"defualt_address\":{},\"is_r"
+											+ "ecommend\":0}}"),
+									@ExampleObject(
+											name = "success-recommend",
+											summary = "无定位兜底（is_recommend=1，空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"tagList\":[]"
+											+ ",\"defualt_address\":{},\"is_recommend\":1}}"),
+									@ExampleObject(
+											name = "fail-coords",
+											summary = "坐标非数字（嵌入 400 + errors）",
+											value = "{\"data\":{\"message\":\"经纬度范围错误.\",\"errors\":{\"lng\":[\"validation.numeric\"],\"lat\""
+											+ ":[\"validation.numeric\"]},\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis/地理编码异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -840,45 +997,45 @@ public class DistributorController {
 			notFound = false)
 	@GetMapping(value = "/wxapp/distributor/list", name = "获取店铺列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(name = "pageSize", required = false, defaultValue = "10") String pageSizeRaw,
-			@RequestParam(name = "lng", required = false) String lng,
-			@RequestParam(name = "lat", required = false) String lat,
-			@RequestParam(name = "province", required = false) String province,
-			@RequestParam(name = "city", required = false) String city,
-			@RequestParam(name = "area", required = false) String area,
-			@RequestParam(name = "address", required = false) String address,
-			@RequestParam(name = "type", required = false, defaultValue = "0") String typeRaw,
-			@RequestParam(name = "show_tag", required = false, defaultValue = "1") String showTagRaw,
-			@RequestParam(name = "show_discount", required = false, defaultValue = "0") String showDiscountRaw,
-			@RequestParam(name = "show_marketing_activity", required = false, defaultValue = "0") String showMarketingActivityRaw,
-			@RequestParam(name = "show_sales_count", required = false, defaultValue = "1") String showSalesCountRaw,
-			@RequestParam(name = "show_score", required = false, defaultValue = "0") String showScoreRaw,
-			@RequestParam(name = "show_items", required = false, defaultValue = "0") String showItemsRaw,
-			@RequestParam(name = "item_tag_id", required = false) String itemTagIdRaw,
-			@RequestParam(name = "search_type", required = false, defaultValue = "1") String searchTypeRaw,
-			@RequestParam(name = "name", required = false) String name,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "distributorIds", required = false) List<String> distributorIds,
-			@RequestParam(name = "is_ziti", required = false) Integer isZiti,
-			@RequestParam(name = "is_delivery", required = false) Integer isDelivery,
-			@RequestParam(name = "is_dada", required = false) Integer isDada,
-			@RequestParam(name = "distributor_category_id", required = false) String distributorCategoryIdRaw,
-			@RequestParam(name = "exclude_distributor_id", required = false) String excludeDistributorIdRaw,
-			@RequestParam(name = "is_valid", required = false) String isValidRaw,
-			@RequestParam(name = "get_shop", required = false) String getShopRaw,
-			@RequestParam(name = "card_id", required = false) String cardId,
-			@RequestParam(name = "isNostores", required = false, defaultValue = "0") String isNostoresRaw,
-			@RequestParam(name = "cart_type", required = false, defaultValue = "cart") String cartType,
-			@RequestParam(name = "order_type", required = false, defaultValue = "service") String orderType,
-			@RequestParam(name = "seckill_id", required = false, defaultValue = "") String seckillId,
-			@RequestParam(name = "seckill_ticket", required = false, defaultValue = "") String seckillTicket,
-			@RequestParam(name = "iscrossborder", required = false, defaultValue = "") String iscrossborder,
-			@RequestParam(name = "bargain_id", required = false, defaultValue = "0") String bargainIdRaw,
-			@RequestParam(name = "distributor_tag_id", required = false) String distributorTagIdRaw,
-			@RequestParam(name = "sort_type", required = false, defaultValue = "0") String sortTypeRaw,
-			@RequestParam(name = "show_type", required = false, defaultValue = "") String showType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false, defaultValue = "10") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "lng", required = false) String lng,
+			@Parameter(hidden = true) @RequestParam(name = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(name = "province", required = false) String province,
+			@Parameter(hidden = true) @RequestParam(name = "city", required = false) String city,
+			@Parameter(hidden = true) @RequestParam(name = "area", required = false) String area,
+			@Parameter(hidden = true) @RequestParam(name = "address", required = false) String address,
+			@Parameter(hidden = true) @RequestParam(name = "type", required = false, defaultValue = "0") String typeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_tag", required = false, defaultValue = "1") String showTagRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_discount", required = false, defaultValue = "0") String showDiscountRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_marketing_activity", required = false, defaultValue = "0") String showMarketingActivityRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_sales_count", required = false, defaultValue = "1") String showSalesCountRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_score", required = false, defaultValue = "0") String showScoreRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_items", required = false, defaultValue = "0") String showItemsRaw,
+			@Parameter(hidden = true) @RequestParam(name = "item_tag_id", required = false) String itemTagIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "search_type", required = false, defaultValue = "1") String searchTypeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "distributorIds", required = false) List<String> distributorIds,
+			@Parameter(hidden = true) @RequestParam(name = "is_ziti", required = false) Integer isZiti,
+			@Parameter(hidden = true) @RequestParam(name = "is_delivery", required = false) Integer isDelivery,
+			@Parameter(hidden = true) @RequestParam(name = "is_dada", required = false) Integer isDada,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_category_id", required = false) String distributorCategoryIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "exclude_distributor_id", required = false) String excludeDistributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "is_valid", required = false) String isValidRaw,
+			@Parameter(hidden = true) @RequestParam(name = "get_shop", required = false) String getShopRaw,
+			@Parameter(hidden = true) @RequestParam(name = "card_id", required = false) String cardId,
+			@Parameter(hidden = true) @RequestParam(name = "isNostores", required = false, defaultValue = "0") String isNostoresRaw,
+			@Parameter(hidden = true) @RequestParam(name = "cart_type", required = false, defaultValue = "cart") String cartType,
+			@Parameter(hidden = true) @RequestParam(name = "order_type", required = false, defaultValue = "service") String orderType,
+			@Parameter(hidden = true) @RequestParam(name = "seckill_id", required = false, defaultValue = "") String seckillId,
+			@Parameter(hidden = true) @RequestParam(name = "seckill_ticket", required = false, defaultValue = "") String seckillTicket,
+			@Parameter(hidden = true) @RequestParam(name = "iscrossborder", required = false, defaultValue = "") String iscrossborder,
+			@Parameter(hidden = true) @RequestParam(name = "bargain_id", required = false, defaultValue = "0") String bargainIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_tag_id", required = false) String distributorTagIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "sort_type", required = false, defaultValue = "0") String sortTypeRaw,
+			@Parameter(hidden = true) @RequestParam(name = "show_type", required = false, defaultValue = "") String showType) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
 		String requestLangTag = RequestLangTag.current(langueProperties);
