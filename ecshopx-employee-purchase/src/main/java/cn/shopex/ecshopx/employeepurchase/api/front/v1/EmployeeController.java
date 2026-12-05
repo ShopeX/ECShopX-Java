@@ -35,6 +35,10 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeeRelativeBindService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckEmail400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthEmail400EnvelopeDoc;
@@ -51,6 +55,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -154,11 +159,107 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "员工身份校验",
+			description =
+					"鉴权面 front 公开（**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**，security=[]，无 403 面）：H5_COMPAN"
+					+ "Y_ID 缺失/非数字/≤0 → 401 Dingo 401001。auth_type 必填（缺失 → 嵌入 422 验证方式必填；大小写归一）。**分支**："
+					+ "email → email/vcode 必填、须含 @（否则嵌入 400 请填写正确的邮箱）、Redis 验证码校验即消耗（错误 → 422 验证码错误）、按邮"
+					+ "箱后缀匹配企业（无 → 422 未关联企业信息…），命中恒 1 行 6 键；mobile/qr_code → mobile 必填（member_mobile 占"
+					+ "位替换 claims.mobile，加密后匹配）；account → account/auth_code 必填（**auth_code 明文比对且原样透出**）"
+					+ "；其他 → 422 请选择正确的验证方式。activity_id>0 → 活动企业集合；否则 enterprise_id/distributor_id 过滤；*"
+					+ "*仅 account 且无活动/企业时限定未绑定 user_id=0**。无命中 → 422（不返回空 list）。员工行 19 键（name/mobile 解"
+					+ "密明文）+ distributor_name（0 → 总店名）。副作用：email 验证码消耗删 Redis。",
+			operationId = "h5app.wxapp.employee.check",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；键按 auth_type 分支必填",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = EmployeeCheckBodyDoc.class),
+											examples = {
+													@ExampleObject(
+															name = "check-mobile",
+															summary = "手机号校验",
+															value = "{\"auth_type\":\"mobile\",\"mobile\":\"13800138000\",\"enterprise_id\":\"2\"}"),
+													@ExampleObject(
+															name = "check-email",
+															summary = "邮箱验证码校验",
+															value = "{\"auth_type\":\"email\",\"email\":\"staff@example.com\",\"vcode\":\"123456\"}")
+											})))
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（email 分支 6 键企业行恒 1 / 员工分支 19 键行）。业务失败：data.status_code=422（验证方式必填 / 请选择正确的验证方式 / 手机号必填 / 账号必填 / 密码必填 / 邮箱必填 / 验证码必填 / 验证码错误 / 未关联企业信息，请确认后再操作）或 400（请填写正确的邮箱）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeCheckSuccessEnvelopeDoc.class,
+													EmployeeCheckBizFailEnvelopeDoc.class,
+													EmployeeCheckEmail400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-mobile",
+											summary = "员工行命中（19 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":8,\"comp"
+											+ "any_id\":11,\"distributor_id\":1,\"operator_id\":0,\"name\":\"张三\",\"mobile\":\"13800138"
+											+ "000\",\"account\":\"staff01\",\"email\":null,\"auth_code\":\"pass123\",\"enterprise_id\""
+											+ ":2,\"user_id\":0,\"member_mobile\":null,\"created\":1767225600,\"updated\":1767225600,\""
+											+ "disabled\":false,\"enterprise_sn\":\"ENT001\",\"enterprise_name\":\"示例企业\",\"auth_type\""
+											+ ":\"mobile\",\"distributor_name\":\"示例店铺\"}]}}"),
+									@ExampleObject(
+											name = "success-email",
+											summary = "邮箱后缀命中企业（6 键恒 1 行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"enterprise_id"
+											+ "\":2,\"enterprise_name\":\"示例企业\",\"enterprise_sn\":\"ENT001\",\"auth_type\":\"email\","
+											+ "\"distributor_id\":1,\"operator_id\":0}]}}"),
+									@ExampleObject(
+											name = "fail-no-enterprise",
+											summary = "无命中/活动企业空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未关联企业信息，请确认后再操作\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-vcode",
+											summary = "邮箱验证码错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"验证码错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析失败或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（类级 unauthorized=true）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/employee/check")
 	@FrontNoAuth
 	public ResponseEntity<ApiResult<Map<String, Object>>> employeeCheck(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 
 		Object companyAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
