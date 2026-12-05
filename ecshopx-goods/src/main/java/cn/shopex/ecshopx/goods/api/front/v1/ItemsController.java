@@ -50,6 +50,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelope
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBatchItemsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsFilterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontKeywordsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -432,10 +433,73 @@ public class ItemsController {
 				.body(body);
 	}
 
+	@Operation(
+			summary = "商品会员价",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）。"
+					+ "item_id（path）必填正 Long（空白 → 422 获取会员价详情出错.〔validation.required〕；<1 → min.numeric；非数字 → integer；BadRequest embedded 422，errors 不展开）。"
+					+ "商品行不存在 → 嵌入 422 商品获取失败。多规格（nospec false/0）取全部 SKU 否则单 SKU；不分页。"
+					+ "data 恒 2 键 total_count/list（**复用 admin GoodsMemberPriceListSuccessEnvelope 同源**：基础行+富化+药品条件键+item_spec/item_spec_desc+memberGrade 两桶等级模板 mprice 回填）；请求语种多语言。只读。",
+			operationId = "h5app.wxapp.goods.memberprice",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "商品 SKU id（必填正 Long；空白/<1/非数字 → 嵌入 422 获取会员价详情出错.）", example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行键集见 GoodsMemberPriceListRow）。业务失败：嵌入 422（获取会员价详情出错./商品获取失败，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsMemberPriceListSuccessEnvelopeDoc.class,
+													GoodsFrontParam422EnvelopeDoc.class,
+													GoodsFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "单规格（行节选 + memberGrade）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":101,\"item_name\":\"口罩\",\"price\":10000,\"memberGrade\":{\"vipGrade\":{},\"grade\":{\"1\":{\"vip_grade_id\":1,\"grade_name\":\"VIP1\",\"mprice\":\"9000\"}}}}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "商品不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品获取失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/memberprice/{item_id}", name = "商品会员价")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMemberPriceList(
-			@PathVariable("item_id") String itemIdStr,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("item_id") String itemIdStr,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long itemId = parsePathItemIdForMemberPrice(itemIdStr);
 		Map<String, Object> data =
