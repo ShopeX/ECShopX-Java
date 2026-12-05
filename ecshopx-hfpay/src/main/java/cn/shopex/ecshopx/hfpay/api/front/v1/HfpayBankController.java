@@ -27,6 +27,21 @@ import cn.shopex.ecshopx.hfpay.service.bank.HfpayBankListService;
 import cn.shopex.ecshopx.hfpay.service.bank.HfpayBankSaveService;
 import cn.shopex.ecshopx.hfpay.service.bank.HfpayBankUnbindService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileRequestMergeService;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayBankdelBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayBankdelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayFrontParam400EnvelopeDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayFrontBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +59,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-汇付银行卡", description = "提现银行卡查询/保存/解绑（hfpay bank front）")
 @RestController("hfpayBankFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class HfpayBankController {
@@ -98,10 +114,96 @@ public class HfpayBankController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "解除并删除绑定银行卡",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；company 属性缺陷 → 真实 401；user_id 可选（有则加等值过滤）。"
+					+ "@FlexibleBody Map + query/form 首值合并后 body 非 null 键覆盖。"
+					+ "card_num 必填非空白（→ 嵌入 400 缺少必填参数: card_num）；distributor_id 可选非空白须有效整数（→ 嵌入 400 distributor_id 格式错误，须为有效整数）。"
+					+ "定位 company+card_num（+user_id/distributor_id）selectOne；无卡 → data={result:false} 不报错。"
+					+ "bind_card_id 非空 → **汇付 unbd01 第三方解绑**（resp_code 非 C00000/C00001/C00002 → 嵌入 422 resp_desc 原文）；随后 **DELETE hfpay_bank_card**（行数>0 → result true）。副作用另含 Redis 日序号。",
+			operationId = "h5app.wxapp.hfpay.bankdel",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "解绑入参（@FlexibleBody；query/form 等价，body 优先；card_num 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = HfpayBankdelBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"card_num\":\"6222020000000000000\",\"distributor_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={result:Boolean}（无卡 false）。业务失败同 200：嵌入 400（card_num/distributor_id）或嵌入 422（汇付 resp_desc），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayBankdelSuccessEnvelopeDoc.class,
+													HfpayFrontParam400EnvelopeDoc.class,
+													HfpayFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true}}"),
+									@ExampleObject(
+											name = "success-no-card",
+											summary = "无匹配卡（result false）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":false}}"),
+									@ExampleObject(
+											name = "fail-card-num",
+											summary = "card_num 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少必填参数: card_num\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company 属性缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/汇付网络异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/hfpay/bankdel", name = "解除并删除绑定银行卡")
 	public ResponseEntity<ApiResult<Map<String, Object>>> unBindBank(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Long optionalUserId = parseOptionalAuthUserIdFromRequest(request);
 		Map<String, Object> merged = hfpayHfFileRequestMergeService.merge(request, body);
