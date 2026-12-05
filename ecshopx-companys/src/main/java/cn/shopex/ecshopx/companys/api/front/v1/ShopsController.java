@@ -43,6 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysNearestWxShopsValidationFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsBaseInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5WxShopsSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -346,13 +347,72 @@ public class ShopsController {
 		return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(root);
 	}
 
+	@Operation(
+			summary = "门店通用配置",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]；拦截器匿名解析失败仍 401）。**公司定位与 H5 JWT 无关**：domain quer"
+					+ "y 域名解析 → 否则 system-main-companys-id 配置；均无 → data=[]。country_code 缺省 zh-CN。**成功响应非标准 ApiR"
+					+ "esult：仅 {data:...}**（语言切片 4 条件键；自营店行存在且切片非空 → brand_name/logo 覆盖为自营店值 ?? 空串；切片空 → []）。lo"
+					+ "aded 空分支调用 getOpenDistributorDivided（结果丢弃；其 Redis IO/解析失败 → 422 店铺隔离白名单设置读写失败）。只读。",
+			operationId = "h5app.wxapp.shops.setting",
+			parameters = {
+				@Parameter(name = "domain", in = ParameterIn.QUERY,
+						description = "域名（解析公司；缺省用 system-main-companys-id 配置）", example = "shop.example.com", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:...}**（4 条件键对象或 []）。失败：data.status_code=422（店铺隔离白名单设置读写失败，loaded 空分支）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysH5WxShopsSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有切片（自营店覆盖 brand_name/logo）",
+											value = "{\"data\":{\"logo\":\"https://img.example.com/self.png\",\"intro\":\"示例店铺\",\"brand_name\":\"自营品牌\",\"background\":null}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无公司/无切片（data=[]）",
+											value = "{\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器匿名解析全失败）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。注：方法本身不校验 company_id。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；wxShopsSetting Redis 读取异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/setting",
 			produces = MediaType.APPLICATION_JSON_VALUE,
 			name = "门店通用配置")
 	public ResponseEntity<?> getWxShopsSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "domain", required = false) String domain) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "domain", required = false) String domain) {
 		String lang = WxShopsBaseInfoService.resolveCountryCodeForWxSetting(request);
 		Object payload = h5WxShopsSettingGetService.getWxShopsSetting(domain, lang);
 		Map<String, Object> root = new LinkedHashMap<>();
