@@ -45,6 +45,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDetai
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInternalSaleEligibilitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
@@ -267,11 +268,95 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "查询内购资格",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id/user_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "activity_id/enterprise_id 必填正 Long（缺失/非数字/≤0 → 嵌入 422 活动ID必填/企业ID必填）；活动不存在 → 422 活动不存在；企业不在活动 CSV → 422 企业不参与该活动。"
+					+ "data 恒 2 键：internal_sale_eligible（0/1）+ eligible_as（employee=在企员工 disabled=false 优先；relative=该活动亲友 disabled=false；none=皆非）。"
+					+ "**不校验活动 status/时间窗**。只读无副作用。",
+			operationId = "h5app.wxapp.employeepurchase.internal.sale.eligibility",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；不存在 → 嵌入 422 活动不存在）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填正 Long；不参与该活动 → 嵌入 422）", example = "2", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={internal_sale_eligible,eligible_as}。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（活动ID必填/企业ID必填/活动不存在/企业不参与该活动，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeInternalSaleEligibilitySuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-employee",
+											summary = "在企员工",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"internal_sale_eligible\":1,\"eligible_as\":\"employee\"}}"),
+									@ExampleObject(
+											name = "success-none",
+											summary = "非员工非亲友",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"internal_sale_eligible\":0,\"eligible_as\":\"none\"}}"),
+									@ExampleObject(
+											name = "fail-enterprise",
+											summary = "企业不参与该活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业不参与该活动\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/internal-sale-eligibility")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getInternalSaleEligibility(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
