@@ -26,6 +26,21 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardDetailListService;
 import cn.shopex.ecshopx.kaquan.service.discount.DiscountCardWxappGetCardListService;
 import cn.shopex.ecshopx.kaquan.service.discount.dto.WxappGetCardListParams;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontCardDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontCardDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontCardDetailParam400EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -40,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 		unauthorized = true,
 		notFound = false)
+@Tag(name = "H5-卡券模板", description = "卡券列表/详情（kaquan discount card front）")
 @RestController("kaquanDiscountCardFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class DiscountCardController {
@@ -78,10 +94,137 @@ public class DiscountCardController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "卡券详情",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth**（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性非 Number/非数字串/≤0 → ResourceException「删除卡券失败，信息有误」（源码原文文案）→ HTTP 200 嵌入 422。"
+							+ "path cardId 必填整数串（正则 ^-?\\d+$，负数可通过；空白/非整数/超 Long 范围 → BadRequest「获取卡券的详细信息出错.」，"
+							+ "类级 DINGO_400 → **HTTP 200 嵌入 400，无 errors 键**——专属 Advice 仅绑定 admin Controller，front 不适用）。"
+							+ "查询：loadDetailForAdmin(companyId, cardId, \"\")——**不按店铺过滤**；查无 → Resource「该优惠券已失效」→ 嵌入 422。"
+							+ "成功 data=加载器聚合 83 键（基础行 snake_case 移除 distributor_id + rel_distributor_ids/distributor_info/use_all_distributor/"
+							+ "rel_item_ids/itemTreeLists(SKU 树)/use_all_items/rel_category_ids/item_category/rel_tag_ids/tag_list/rel_brand_ids/brand_list/is_active 等；"
+							+ "title/description 多语言覆盖；can_share/can_give_friend/receive 布尔化、can_use_with_other_discount 字符串、use_all_shops 三态、use_scenes 多值归一 QUICK）；"
+							+ "控制器**移除 user_tag_ids**；**无 admin 展示层转换**：discount/least_cost/reduce_cost/most_cost 库存原值（分/百分比，不转元不转折数）、"
+							+ "time_limit 保留解码列表或 null、begin_time/end_time=begin_date/end_date 原值、无 days/time_limit_type/time_limit_date 派生键。只读，无副作用。",
+			operationId = "h5app.wxapp.kaquan.carddetail.get",
+			parameters = {
+				@Parameter(name = "cardId", in = ParameterIn.PATH, required = true,
+						description = "卡券模板 ID（整数串 ^-?\\d+$，负数可通过；空白/非整数/超 Long → 嵌入 400；查无 → 嵌入 422 该优惠券已失效）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data=83 键详情（example 节选，完整键集见 KaquanFrontCardDetailData）；"
+								+ "cardId 校验失败 → {data:{message:获取卡券的详细信息出错.,status_code:400}}（无 errors）；"
+								+ "查无卡券/company 属性缺陷 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontCardDetailSuccessEnvelopeDoc.class,
+													KaquanFrontCardDetailParam400EnvelopeDoc.class,
+													KaquanFrontCardDetailBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "查询成功（节选；金额分原值，无展示层转换）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"card_id\":1,\"company_id\":38,\"card_type\":\"cash\",\"title\":\"满减券\","
+															+ "\"color\":\"Color010\",\"description\":\"满100减10，全场通用\","
+															+ "\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\",\"begin_date\":1780848000,"
+															+ "\"end_date\":1783526400,\"begin_time\":1780848000,\"end_time\":1783526400,"
+															+ "\"fixed_term\":0,\"discount\":0,\"least_cost\":10000,"
+															+ "\"reduce_cost\":1000,\"most_cost\":99999900,\"quantity\":100,"
+															+ "\"use_platform\":\"mall\",\"use_all_shops\":\"false\",\"rel_shops_ids\":[],"
+															+ "\"use_scenes\":\"ONLINE\",\"receive\":true,\"can_share\":false,"
+															+ "\"can_give_friend\":false,\"can_use_with_other_discount\":\"false\","
+															+ "\"time_limit\":[{\"type\":\"MONDAY\",\"begin_hour\":\"9\",\"begin_minute\":\"0\",\"end_hour\":\"18\",\"end_minute\":\"0\"}],"
+															+ "\"grade_ids\":[],\"vip_grade_ids\":[],\"tag_ids\":[],\"brand_ids\":[],"
+															+ "\"rel_tag_ids\":[],\"rel_brand_ids\":[],\"tag_list\":[],\"brand_list\":[],"
+															+ "\"rel_distributor_ids\":[\"1\"],\"distributor_info\":[{"
+															+ "\"distributor_id\":1,\"company_id\":38,\"name\":\"旗舰店\",\"mobile\":null,"
+															+ "\"address\":null,\"logo\":null,\"province\":null,\"city\":null,\"area\":null,"
+															+ "\"shop_id\":0,\"is_valid\":\"true\",\"created\":1780848000,\"updated\":1780848000}],"
+															+ "\"use_all_distributor\":false,\"rel_item_ids\":[\"6938\"],"
+															+ "\"itemTreeLists\":[{\"item_id\":\"6938\",\"goods_id\":\"500\","
+															+ "\"item_name\":\"兑换商品\",\"price\":\"9900\",\"store\":\"10\",\"nospec\":true,"
+															+ "\"item_type\":\"normal\",\"use_limit\":0,\"item_category\":\"12\","
+															+ "\"item_main_cat_id\":\"12\",\"company_id\":\"38\",\"itemId\":\"6938\","
+															+ "\"itemName\":\"兑换商品\",\"consumeType\":\"every\",\"itemBn\":\"\",\"companyId\":\"38\"}],"
+															+ "\"use_all_items\":\"false\",\"is_active\":false,"
+															+ "\"created\":1780848000,\"updated\":1780848000}}"),
+									@ExampleObject(
+											name = "success-all-shops",
+											summary = "全店铺/全场商品券（节选；time_limit 空 → null）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"card_id\":2,\"company_id\":38,"
+															+ "\"card_type\":\"cash\",\"title\":\"全场券\",\"rel_distributor_ids\":null,"
+															+ "\"distributor_info\":[],\"use_all_distributor\":true,\"rel_item_ids\":[],"
+															+ "\"use_all_items\":\"true\",\"is_active\":false,\"time_limit\":null,"
+															+ "\"begin_time\":1780848000,\"end_time\":1783526400,"
+															+ "\"discount\":0,\"least_cost\":0,\"reduce_cost\":0,\"most_cost\":0}}"),
+									@ExampleObject(
+											name = "fail-card-id",
+											summary = "cardId 非整数（嵌入 400，无 errors 键）",
+											value = "{\"data\":{\"message\":\"获取卡券的详细信息出错.\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-coupon-invalid",
+											summary = "查无卡券（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该优惠券已失效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company-context",
+											summary = "company 属性缺陷（嵌入 422，源码原文文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/wxapp/getCardDetail/{cardId}", name = "卡券详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDiscountCardDetail(
-			HttpServletRequest request, @PathVariable("cardId") String cardId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("cardId") String cardId) {
 		long companyId = parsePositiveCompanyIdFromRequestOrThrow(request);
 		discountCardDetailListService.validateCardIdForAdminDetail(cardId);
 		String cardIdTrimmed = cardId.trim();
