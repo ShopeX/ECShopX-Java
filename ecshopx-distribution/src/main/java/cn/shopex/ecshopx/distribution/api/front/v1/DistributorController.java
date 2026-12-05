@@ -83,6 +83,9 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQr
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSliderSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeBodyDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckSmsVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSmsCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
@@ -2355,6 +2358,88 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "验证短信验证码",
+			description =
+					"鉴权面 front 公开（方法级 @FrontNoAuth，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 401 Din"
+					+ "go 401001。body 双键 distributor_id/vcode（String.valueOf+trim）：双缺 → 422 validation."
+					+ "required，×2、单缺 ×1（方法级 DINGO_422）。店铺解析：>0 显式（无 row 走兜底）→ 默认店（is_valid=false 或 sel"
+					+ "f=0 需切总店）→ 总店（distributor_id 覆写 0）；无/mobile 空或 0 → 422 店铺或店铺联系手机不存在。**验证码**：Redi"
+					+ "s distributor-bind:company{id}:{mobile}（**mobile 为加密原样拼接 key**）与 vcode trim 精确匹配"
+					+ "（区分大小写），失败 → 422 验证码错误；命中删 key（一次性）。成功 data=79 键格式化店铺行（**mobile/contact 加密原样未解密*"
+					+ "*）。副作用：Redis 验证码删除。",
+			operationId = "h5app.wxapp.distributor.sms.code.check",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞 → null → 双缺 422）；固定 2 键",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DistributionCheckSmsVcodeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "check-body",
+															value = "{\"distributor_id\":\"1\",\"vcode\":\"123456\"}"))))
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=79 键店铺行（mobile/contact 加密原样；example 节选，完整键集见 DistributionDefaultDetailRow）。业务失败：data.status_code=422（validation.required，×1/×2 / 店铺或店铺联系手机不存在 / 验证码错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DistributionCheckSmsVcodeSuccessEnvelopeDoc.class,
+													DistributionCheckSmsVcodeFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "验证通过（店铺行节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"name\":\"示例店铺\",\"mob"
+											+ "ile\":\"ENC(abc123)\",\"contact\":\"ENC(def456)\",\"rate\":\"0.05\",\"is_ziti\":true,\"s"
+											+ "elfDeliveryRule\":{\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,\"rule\":[{\"sel"
+											+ "ected\":false,\"full\":0,\"freight_fee\":0},{\"selected\":false,\"full\":0,\"freight_fee"
+											+ "\":0}]}}}"),
+									@ExampleObject(
+											name = "fail-vcode",
+											summary = "验证码不匹配",
+											value = "{\"data\":{\"message\":\"验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "双键全缺",
+											value = "{\"data\":{\"message\":\"validation.required，validation.required，\",\"status_code\":422}"
+											+ "}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -2363,7 +2448,8 @@ public class DistributorController {
 			notFound = false)
 	@PostMapping(value = "/wxapp/distributor/sms/code", name = "验证短信验证码", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> checkSmsVcode(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = requirePositiveH5CompanyId(request);
 		Object did = body == null ? null : body.get("distributor_id");
 		String distributorIdRaw = did == null ? null : String.valueOf(did).trim();
