@@ -28,6 +28,9 @@ import cn.shopex.ecshopx.deposit.service.WxappDepositToPointService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositTradeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositToPointBodyDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositToPointSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositToPointBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositClaimsFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontDisabled403EnvelopeDoc;
@@ -310,9 +313,117 @@ public class DepositController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "预存款兑换积分",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内再次 verify 失败 → 401 Dingo 401001；claims.disabled → **真实 401 Dingo 4010"
+					+ "02**。双通道：JSON CT → query 非空首值 + body putAll 覆盖；非 JSON CT → resolver 折叠 query/for"
+					+ "m（required=false 非法 JSON/空体被吞）。唯一业务键 **money 分**：null → 0；**Long.parseLong 严格整数，"
+					+ "小数/非法 → 真实 500**（NumberFormatException 未捕获）；0/负数可通过（仅 >余额拒绝）。校验：money>余额 → 嵌入 42"
+					+ "2「储值金额不足请充值」；积分规则未开启 → 嵌入 422「{name}支付未开启」（名称动态，缺省 积分）；换算 point=ceil(元×deduct_po"
+					+ "int)。**@Transactional 副作用**：point_member 加分（无行 INSERT）+ point_member_log（journal"
+					+ "_type=16）+ INSERT deposit_trade（consume/SUCCESS）+ 扣 user_deposit 余额 + Redis shop"
+					+ "DepositTotal 减/dayConsumeTotal{yyyy-MM-dd} 增；consume 内部异常归一「支付失败」（余额不足除外）。claims"
+					+ " 缺陷 → 嵌入 422（商户ID必填/用户ID必填）。data 恒 4 键全字符串（company_id/user_id/deposit/point 兑换后余"
+					+ "额）。",
+			operationId = "h5app.wxapp.deposit.to.point",
+			parameters = {
+				@Parameter(name = "money", in = ParameterIn.QUERY,
+						description = "兑换金额分（双通道：JSON body 同名键优先；严格整数；缺省 0；小数/非法 → 真实 500）", example = "100", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；唯一键 money 与 query 等价、body 优先",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DepositToPointBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "to-point-body",
+															summary = "兑换 1 元",
+															value = "{\"money\":\"100\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=兑换后余额恒 4 键全字符串。业务失败：data.status_code=422（商户ID必填 / 用户ID必填 / 储值金额不足请充值 / {积分名}支付未开启 / 余额不足，支付失败 / 支付失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositToPointSuccessEnvelopeDoc.class,
+													DepositToPointBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "兑换后余额（4 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"11\",\"user_id\":\"101\",\""
+											+ "deposit\":\"4900\",\"point\":\"100\"}}"),
+									@ExampleObject(
+											name = "fail-balance",
+											summary = "money 大于余额（嵌入 422）",
+											value = "{\"data\":{\"message\":\"储值金额不足请充值\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-point-disabled",
+											summary = "积分规则未开启（嵌入 422，名称动态缺省 积分）",
+											value = "{\"data\":{\"message\":\"积分支付未开启\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pay",
+											summary = "consume 内部异常归一（嵌入 422）",
+											value = "{\"data\":{\"message\":\"支付失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"真实 HTTP 500 两来源：money 非严格整数（小数/非法文本 → parseMoneyFen Long.parseLong NumberFormatException 未捕获）；其余未处理异常（GlobalExceptionHandler.handleException）。均固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/deposit/to/point")
 	public ResponseEntity<ApiResult<Map<String, Object>>> depositToPoint(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
