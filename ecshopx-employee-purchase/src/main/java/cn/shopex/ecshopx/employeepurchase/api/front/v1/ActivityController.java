@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeBehavior429Ou
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityListFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
@@ -286,11 +288,70 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取内购活动详情",
+			description =
+					"鉴权面公开：方法级 @FrontNoAuth 覆盖类级 @FrontAuth（security=[]，无 401/403 面；方法不读 JWT）。"
+					+ "activity_id/company_id 均必填正 Long（trim 后 Long.parseLong；缺失/非数字/≤0 → ResourceException"
+					+ "，类级 DINGO → HTTP 200 嵌入 422：活动ID必填/公司ID必填）。按 company_id+activity_id 精确查活动（L"
+					+ "IMIT 1），不存在 → 嵌入 422 活动不存在。data 9 固定键：activity_id（String.valueOf 字符串化）/name"
+					+ "/title/pages_template_id（null→0）/share_pic/pic（DB 原样可 null）/purchase_mode（cash/prepaid_"
+					+ "point，旧活动可 null）/purchase_mode_desc（现金/预充点数/空串）/if_relative_join（prepaid_point 恒"
+					+ " 0，否则 0/1）。不校验活动 status/时间窗/企业参与。只读，无副作用。",
+			operationId = "h5app.wxapp.employeepurchase.activity.detail",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；缺失/非数字/≤0 → 嵌入 422 活动ID必填）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY, required = true,
+						description = "公司 id（必填正 Long；缺失/非数字/≤0 → 嵌入 422 公司ID必填）", example = "11", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=9 固定键详情。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（活动ID必填/公司ID必填/活动不存在，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeActivityDetailSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"activity_id\":\"5\",\"name\":\"员工内购节\",\"title\":\"内购专场\",\"pages_template_id\":0,\"share_pic\":\"\",\"pic\":\"\",\"purchase_mode\":\"cash\",\"purchase_mode_desc\":\"现金\",\"if_relative_join\":1}}"),
+									@ExampleObject(
+											name = "fail-missing-activity",
+											summary = "activity_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping("/wxapp/employeepurchase/activity/detail")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityDetail(
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "company_id", required = false) String companyIdRaw) {
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdRaw) {
 		long activityId = parseItemDetailRequiredPositiveQuery(activityIdRaw, "活动ID必填");
 		long companyId = parseItemDetailRequiredPositiveQuery(companyIdRaw, "公司ID必填");
 		Map<String, Object> data = frontActivityDetailService.getActivityDetail(companyId, activityId);
