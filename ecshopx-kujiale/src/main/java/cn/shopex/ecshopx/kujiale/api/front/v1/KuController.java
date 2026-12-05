@@ -33,6 +33,16 @@ import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksH5ListService;
 import cn.shopex.ecshopx.kujiale.integration.KujialeH5CitiesClient;
 import cn.shopex.ecshopx.kujiale.service.KujialeH5ProductListByPicIdService;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksLikeSaveService;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignDetailSuccessEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +55,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @DingoResponse(resource = DingoResponse.ResourceStyle.DINGO)
+@Tag(name = "H5-酷家乐设计", description = "设计师方案/渲染图/标签/城市（kujiale front）")
 @RestController("kujialeKuFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class KuController {
@@ -88,10 +99,80 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(list));
 	}
 
+	@Operation(
+			summary = "设计师方案详情",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；本方法不读 company/claims，**匿名直接可访问**，公司解析失败才由拦截器 401）。"
+							+ "类级 @DingoResponse 仅设 resource=DINGO（unauthorized 缺省 false → 拦截器 401 为 plain {code:401,msg}，本方法无会话校验不触发）。"
+							+ "入参为**类型化 @FlexibleBody DTO**（KujialeDesginWorkDetailRequest，@JsonProperty design_id/plan_id，未知键忽略）；"
+							+ "body 缺失或 design_id/plan_id 空白 → Resource「参数错误」→ HTTP 200 嵌入 422。"
+							+ "查询：kujiale_designer_works WHERE design_id+plan_id；**查无 → data={basicInfo:[],levelinfo:[],picinfo:[]}（200 空形态非错误）**。"
+							+ "命中：basicInfo 25 键（design_mesh_url 派生：design_pano_url 非空 → pano572 展示链接否则空串）；"
+							+ "levelinfo/picinfo/taginfo 各 id 升序数组；picinfo 非空 → 另附 web_view_url=false，"
+							+ "首个 pano_link 非空且 pic_type 非 0 的图片链接替换 www.kujiale.com → pano53.p.kujiale.com（回写首行与 basicInfo.design_pano_url）。"
+							+ "**副作用：命中时 view_count+1（UPDATE；异常仅记日志；返回读值为更新前）**。",
+			operationId = "h5app.wxapp.kujiale.designdetail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：命中 → 标准 ApiResult data=详情（example 节选）；查无 → data 三键空数组；参数缺失 → {data:{message:参数错误,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeFrontDesignDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（各层节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"basicInfo\":{\"id\":1,\"design_name\":\"现代简约三居\",\"cover_pic\":\"https://cdn.example.com/cover.jpg\","
+															+ "\"is_origin\":1,\"is_excellent\":1,\"is_real_excellent\":0,\"is_top\":0,"
+															+ "\"design_id\":\"D123\",\"plan_id\":\"P456\",\"comm_name\":\"某某小区\",\"city\":\"上海\","
+															+ "\"name\":\"张设计\",\"tag_id\":\",1,\",\"design_pano_url\":\"https://pano53.p.kujiale.com/pano/D123\","
+															+ "\"user_avatar\":null,\"email\":null,\"user_name\":\"designer1\",\"user_id\":\"U1\","
+															+ "\"organization_id\":\"O1\",\"created\":1780848000,\"updated\":1780848000,"
+															+ "\"view_count\":10,\"like_count\":2,\"ku_created\":1780848000,"
+															+ "\"design_mesh_url\":\"https://pano572.p.kujiale.com/design/D123/show\"},"
+															+ "\"levelinfo\":[{\"id\":1,\"design_id\":\"D123\",\"plan_id\":\"P456\",\"spec_name\":\"三室两厅\","
+															+ "\"src_area\":\"120\",\"area\":\"120\",\"real_area\":\"100\",\"plan_pic\":\"https://cdn.example.com/plan.jpg\","
+															+ "\"created\":1780848000,\"updated\":1780848000}],"
+															+ "\"picinfo\":[{\"id\":1,\"pic_id\":\"PIC1\",\"pic_type\":\"1\",\"pic_detail_type\":1,"
+															+ "\"room_name\":\"客厅\",\"img\":\"https://cdn.example.com/pic.jpg\","
+															+ "\"pano_link\":\"https://pano53.p.kujiale.com/pano/D123\",\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"level\":\"1\",\"created\":1780848000,\"updated\":1780848000}],"
+															+ "\"taginfo\":[{\"id\":1,\"tag_category_id\":\"C1\",\"tag_category_name\":\"风格\","
+															+ "\"tag_id\":\"T1\",\"tag_name\":\"现代简约\",\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"created\":1780848000,\"updated\":1780848000}],"
+															+ "\"web_view_url\":false}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "查无方案（三键空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"basicInfo\":[],\"levelinfo\":[],\"picinfo\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "design_id/plan_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（view_count 更新异常已内部吞掉）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/kujiale/desginDetail", name = "设计师方案详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> desginWorkDetail(
-			@FlexibleBody KujialeDesginWorkDetailRequest body) {
+			@Parameter(hidden = true) @FlexibleBody KujialeDesginWorkDetailRequest body) {
 		if (body == null
 				|| !StringUtils.hasText(body.getDesignId())
 				|| !StringUtils.hasText(body.getPlanId())) {
