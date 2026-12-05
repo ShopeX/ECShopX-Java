@@ -42,6 +42,7 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuySuccessEnvelop
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipBuyParam400EnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipGradeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontVipGradeNewlistSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -454,9 +455,81 @@ public class VipGradeController {
 		return ResponseEntity.ok(ApiResult.ok(rows));
 	}
 
+	@Operation(
+			summary = "会员等级列表(newlist)",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]）。公司解析链同 /wxapp/vipgrades/list"
+							+ "（Bearer JWT 不检查 disabled → appid/authorizer-appid → 固定系统公司 → query company_id → Origin；全失败 → 真实 401 Dingo 401001）。"
+							+ "**无业务入参**；行查询与过滤同 list（仅未禁用 created 升序前 100，15 键行，price_list 真值过滤）。"
+							+ "**区别 list：data={list,cur} 包裹**——cur=公司默认币种（toCurResponseMap snake_case 8 键，null 省略，rate 整数值输出 JSON 整数；无币种行 → {}）。"
+							+ "无等级 → list=[]（cur 仍返回）。只读，无副作用；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.kaquan.vipgrades.newlist",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）", example = "38",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,cur}（15 键行 example 节选；无等级 list=[]、cur 仍返回）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KaquanFrontVipGradeNewlistSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"vip_grade_id\":1,\"company_id\":38,"
+															+ "\"grade_name\":\"黄金会员\",\"lv_type\":\"vip\",\"default_grade\":false,\"is_disabled\":false,"
+															+ "\"price_list\":[{\"name\":\"month\",\"price\":9.9,\"day\":30,\"desc\":\"月度卡\"}],"
+															+ "\"privileges\":{\"discount\":0,\"discount_desc\":\"10\"},"
+															+ "\"created\":1780848000,\"updated\":1780848000,\"is_default\":false,\"external_id\":\"\"}],"
+															+ "\"cur\":{\"id\":1,\"company_id\":38,\"currency\":\"CNY\",\"title\":\"中国人民币\","
+															+ "\"symbol\":\"￥\",\"rate\":1,\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无等级（list=[]，cur 仍返回）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],"
+															+ "\"cur\":{\"company_id\":38,\"currency\":\"CNY\",\"symbol\":\"￥\",\"rate\":1,\"is_default\":true}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或方法内 company 属性缺陷 → 类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/vipgrades/newlist", name = "会员等级列表(newlist)")
-	public ResponseEntity<ApiResult<Map<String, Object>>> listDataVipGradeNewlist(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> listDataVipGradeNewlist(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parsePositiveCompanyIdForH5FrontNoAuthList(request);
 		List<Map<String, Object>> rows = loadWxappVipGradeRows(companyId);
 		CurrencyExchangeRate curEntity = companyDefaultCurrencyService.getCur(companyId);
