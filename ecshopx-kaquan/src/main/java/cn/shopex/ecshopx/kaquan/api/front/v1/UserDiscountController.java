@@ -62,6 +62,8 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardListSuccessE
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardMobileBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontMyCardListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardListCartEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -748,28 +750,188 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取结算选券列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）。"
+							+ "**本端点专属校验链**：claims 缺失/company 属性缺陷/claims.user_id 非正 → UnauthorizedException「未授权或登录已过期」"
+							+ "→ 类级 unauthorized=true → **真实 401 Dingo 401001**（固定文案，区别其他端点的嵌入 422）。"
+							+ "SQL 恒 card_type IN (discount,cash) + use_platform（缺省 mall）；**valid 缺省 true** → status IN (1,4) 且在有效期（可用券）；"
+							+ "valid=false/0 → status=2 或未开始或已过期（不可用券）；code/card_id（正 Long）/amount（Int，least_cost≤amount）等值过滤；"
+							+ "distributor_id 空/0/undefined 忽略 → 缺省仅平台券 rel_distributor_ids='all'，>0 → all 或 LIKE；page_size>50 截 50、≤0 回落 20。"
+							+ "商品范围（valid=true 时）：items JSON 数组（元素 item_id/num/price 或 total_fee，price*num*100 转分）优先；"
+							+ "否则 is_checkout 非 false/0 → 加载购物车（cart_type=cxd 且 cxdid>0 → 导购购物车；否则普通购物车，"
+							+ "iscrossborder/isShopScreen 透传购物车查询；**空 → 嵌入 422 购物车为空**）；否则 item_id 单品。"
+							+ "评估器逐行判定 valid（金额门槛/店铺/门店），invalid_desc 固定文案；valid=true 时**剔除不可用行并减 total**。"
+							+ "行=formatter 白名单字符串化（详见 KaquanFrontNewCardRow）+ valid/tagClass/invalid_desc/coupon/itemIfall/itemList/storeList（29 键门店对象）/ifall。"
+							+ "**total_count 字符串**；cur id/company_id 字符串化。**point_use 参数服务端未读取**。只读。",
+			operationId = "h5app.wxapp.kaquan.user.newcardlist.get",
+			parameters = {
+				@Parameter(name = "amount", in = ParameterIn.QUERY,
+						description = "订单金额（分；有效 Int → least_cost≤amount 过滤 + 门槛判定；非法忽略）", example = "10000",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "items", in = ParameterIn.QUERY,
+						description = "商品行 JSON 数组（元素 item_id 必填、num 缺省 1、price/item_fee 元或 total_fee；优先于购物车/单品）",
+						example = "[{\"item_id\":6938,\"num\":1,\"price\":99}]", schema = @Schema(type = "string")),
+				@Parameter(name = "code", in = ParameterIn.QUERY,
+						description = "券码等值过滤", example = "900123456789", schema = @Schema(type = "string")),
+				@Parameter(name = "card_id", in = ParameterIn.QUERY,
+						description = "券模板 ID（正 Long 等值；非法忽略）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY,
+						description = "微信门店 ID（>0 时行级门店排除判定 → invalid_desc 不适用于该门店）", example = "12345",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "item_id", in = ParameterIn.QUERY,
+						description = "单品 SKU ID（items 未传且非 checkout 时生效）", example = "6938", schema = @Schema(type = "string")),
+				@Parameter(name = "page_no", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 归一 1；非数值 → 框架 400）", example = "1",
+						schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；>50 截 50、≤0 回落 20；非数值 → 框架 400）", example = "20",
+						schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "use_platform", in = ParameterIn.QUERY,
+						description = "适用平台等值（**缺省 mall**）", example = "mall", schema = @Schema(type = "string")),
+				@Parameter(name = "page_type", in = ParameterIn.QUERY,
+						description = "页面类型（picker → 显式 discount/cash 二类；其余同缺省）", example = "picker",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "use_scenes", in = ParameterIn.QUERY,
+						description = "使用场景等值", example = "ONLINE", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 ID（空/0/undefined → 仅平台券；>0 → all 或 LIKE 匹配 + 行级店铺适用判定）", example = "9",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "is_checkout", in = ParameterIn.QUERY,
+						description = "结算模式（非 false/0 且 items 未传 → 加载购物车；空购物车 → 422）", example = "true",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY,
+						description = "购物车类型（cxd+cxdid>0 → 导购购物车；缺省 cart）", example = "cart",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "cxdid", in = ParameterIn.QUERY,
+						description = "导购促销单 ID（cart_type=cxd 时正 Long 生效）", example = "0",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "point_use", in = ParameterIn.QUERY,
+						description = "**服务端未读取**（保留参数，无效果）", schema = @Schema(type = "string")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY,
+						description = "跨境标记（透传普通购物车查询）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "isShopScreen", in = ParameterIn.QUERY,
+						description = "店铺筛选标记（透传普通购物车查询）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "valid", in = ParameterIn.QUERY,
+						description = "可用过滤（**缺省 true**=可用券并剔除不可用行；false/0 → 已用/未开始/过期券）", example = "true",
+						schema = @Schema(type = "string", defaultValue = "true"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={list,total_count(字符串),cur}（行键集见 KaquanFrontNewCardRow，example 节选）；"
+								+ "购物车为空 → {data:{message:购物车为空,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontNewCardListSuccessEnvelopeDoc.class,
+													KaquanFrontNewCardListCartEmptyEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "可用券（行节选；字符串化）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":\"1001\",\"user_id\":\"101\",\"company_id\":\"38\",\"card_id\":\"1\","
+															+ "\"code\":\"900123456789\",\"source_type\":\"admin\",\"status\":\"1\",\"card_type\":\"cash\","
+															+ "\"use_platform\":\"mall\",\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\","
+															+ "\"get_date\":\"1780848000\",\"title\":\"满减券\",\"discount\":\"0\",\"least_cost\":\"10000\","
+															+ "\"reduce_cost\":\"1000\",\"rel_shops_ids\":\"all\",\"rel_item_ids\":[\"all\"],"
+															+ "\"rel_distributor_ids\":\"all\",\"consume_source\":null,\"trans_id\":null,"
+															+ "\"is_give_by_friend\":\"0\",\"is_return_back\":\"0\",\"is_chat_room\":\"0\","
+															+ "\"use_bound\":\"0\",\"description\":\"满100减10\",\"source_id\":\"0\","
+															+ "\"valid\":true,\"coupon\":{\"card_id\":\"1\",\"title\":\"满减券\",\"code\":\"900123456789\","
+															+ "\"card_type\":\"cash\",\"valid\":true,\"least_cost\":\"10000\",\"reduce_cost\":\"1000\"},"
+															+ "\"itemIfall\":true,\"itemList\":[],\"storeList\":[],\"ifall\":true}],"
+															+ "\"total_count\":\"1\","
+															+ "\"cur\":{\"id\":\"1\",\"company_id\":\"38\",\"currency\":\"CNY\",\"title\":\"中国人民币\","
+															+ "\"symbol\":\"￥\",\"rate\":1,\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-invalid",
+											summary = "valid=false（不可用券；invalid_desc）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":\"1002\",\"card_id\":\"2\",\"status\":\"2\",\"card_type\":\"discount\","
+															+ "\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\",\"title\":\"8.5折券\","
+															+ "\"rel_item_ids\":[\"all\"],\"valid\":false,\"tagClass\":\"used\",\"invalid_desc\":\"已使用\","
+															+ "\"coupon\":{\"card_id\":\"2\",\"title\":\"8.5折券\",\"card_type\":\"discount\",\"valid\":false,\"discount\":\"15\"},"
+															+ "\"itemIfall\":true,\"itemList\":[],\"storeList\":[],\"ifall\":true}],"
+															+ "\"total_count\":\"1\",\"cur\":{\"company_id\":\"38\",\"currency\":\"CNY\",\"rate\":1,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":\"0\",\"cur\":{\"company_id\":\"38\",\"currency\":\"CNY\",\"rate\":1,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "fail-cart-empty",
+											summary = "checkout 购物车为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写，或**本端点专属校验链**（claims 缺失/company 缺陷/user_id 非正 → UnauthorizedException「未授权或登录已过期」，"
+								+ "unauthorizedPassMessage=false → 固定文案）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/购物车端口异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/newGetCardList")
 	public ResponseEntity<ApiResult<Map<String, Object>>> newGetCardList(
-			HttpServletRequest request,
-			@RequestParam(value = "amount", required = false) String amount,
-			@RequestParam(value = "items", required = false) String items,
-			@RequestParam(value = "code", required = false) String code,
-			@RequestParam(value = "card_id", required = false) String cardId,
-			@RequestParam(value = "shop_id", required = false) String shopId,
-			@RequestParam(value = "item_id", required = false) String itemId,
-			@RequestParam(value = "page_no", required = false, defaultValue = "1") int pageNo,
-			@RequestParam(value = "page_size", required = false, defaultValue = "20") int pageSize,
-			@RequestParam(value = "use_platform", required = false) String usePlatform,
-			@RequestParam(value = "page_type", required = false) String pageType,
-			@RequestParam(value = "use_scenes", required = false) String useScenes,
-			@RequestParam(value = "distributor_id", required = false) String distributorId,
-			@RequestParam(value = "is_checkout", required = false) String isCheckout,
-			@RequestParam(value = "cart_type", required = false) String cartType,
-			@RequestParam(value = "cxdid", required = false) String cxdid,
-			@RequestParam(value = "point_use", required = false) String pointUse,
-			@RequestParam(value = "iscrossborder", required = false) String iscrossborder,
-			@RequestParam(value = "isShopScreen", required = false) String isShopScreen,
-			@RequestParam(value = "valid", required = false, defaultValue = "true") String valid) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "amount", required = false) String amount,
+			@Parameter(hidden = true) @RequestParam(value = "items", required = false) String items,
+			@Parameter(hidden = true) @RequestParam(value = "code", required = false) String code,
+			@Parameter(hidden = true) @RequestParam(value = "card_id", required = false) String cardId,
+			@Parameter(hidden = true) @RequestParam(value = "shop_id", required = false) String shopId,
+			@Parameter(hidden = true) @RequestParam(value = "item_id", required = false) String itemId,
+			@Parameter(hidden = true) @RequestParam(value = "page_no", required = false, defaultValue = "1") int pageNo,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false, defaultValue = "20") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "use_platform", required = false) String usePlatform,
+			@Parameter(hidden = true) @RequestParam(value = "page_type", required = false) String pageType,
+			@Parameter(hidden = true) @RequestParam(value = "use_scenes", required = false) String useScenes,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(value = "is_checkout", required = false) String isCheckout,
+			@Parameter(hidden = true) @RequestParam(value = "cart_type", required = false) String cartType,
+			@Parameter(hidden = true) @RequestParam(value = "cxdid", required = false) String cxdid,
+			@Parameter(hidden = true) @RequestParam(value = "point_use", required = false) String pointUse,
+			@Parameter(hidden = true) @RequestParam(value = "iscrossborder", required = false) String iscrossborder,
+			@Parameter(hidden = true) @RequestParam(value = "isShopScreen", required = false) String isShopScreen,
+			@Parameter(hidden = true) @RequestParam(value = "valid", required = false, defaultValue = "true") String valid) {
 		Map<String, Object> claims = readH5ClaimsForNewGetCardListOrThrow(request);
 		long companyId = parsePositiveCompanyIdFromRequestForNewGetCardListOrThrow(request);
 		long userId = parsePositiveUserIdForNewGetCardListOrThrow(claims);
