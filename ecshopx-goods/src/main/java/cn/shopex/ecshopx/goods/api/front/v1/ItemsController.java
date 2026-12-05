@@ -46,6 +46,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvel
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPriceStoreSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -386,10 +387,70 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品收藏",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（沿用分组默认 FrontToken；拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；claims.user_id 缺失/≤0 → 真实 401。"
+					+ "item_id（path）宽松 Long（空白/非数字 → **fav=0 不抛错**；负数也按原值查询）。data 恒 1 键 fav（0/1；按 user_id+item_id 查 member_items_fav，**不筛 company_id**）。只读。",
+			operationId = "h5app.wxapp.goods.items.fav",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "商品 SKU id（宽松 Long；非法 → fav=0）", example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={fav:0|1}。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontItemFavSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(name = "success-faved", value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"fav\":1}}"),
+									@ExampleObject(name = "success-not-faved", value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"fav\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/items/{item_id}/fav", name = "商品收藏")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsFav(
-			@PathVariable("item_id") String itemIdStr, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("item_id") String itemIdStr,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long userId = parseRequiredUserIdFromRequest(request);
 		Long parsed = parsePathItemIdSoft(itemIdStr);
 		int fav = parsed == null ? 0 : wxappItemsFavStatusService.isFavorited(userId, parsed.longValue());
