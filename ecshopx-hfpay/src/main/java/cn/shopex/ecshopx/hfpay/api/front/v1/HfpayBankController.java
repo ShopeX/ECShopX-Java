@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.hfpay.service.bank.HfpayBankSaveService;
 import cn.shopex.ecshopx.hfpay.service.bank.HfpayBankUnbindService;
 import cn.shopex.ecshopx.hfpay.service.enterapply.HfpayHfFileRequestMergeService;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayBankdelBodyDoc;
+import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayBankinfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayBankdelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayFrontParam400EnvelopeDoc;
 import cn.shopex.ecshopx.hfpay.api.front.v1.doc.HfpayFrontBizFailEnvelopeDoc;
@@ -83,10 +84,83 @@ public class HfpayBankController {
 		this.hfpayBankListService = hfpayBankListService;
 	}
 
+	@Operation(
+			summary = "获取单条银行卡信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；company 属性缺陷 → 真实 401；user_id 可选（有则等值过滤）。"
+					+ "distributor_id 可选（trim 非空白须 Long，否则嵌入 400 distributor_id 参数格式错误；等值过滤）。"
+					+ "updated_at DESC, id DESC LIMIT 1；无行 → **data=[]（空数组）**。data 命中为 13 固定键行（toDetailMap；created_at/updated_at 格式化；card_num DB 原样明文）。只读。",
+			operationId = "h5app.wxapp.hfpay.bankinfo",
+			parameters = {
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（可选；非空白须 Long 否则嵌入 400；等值过滤）", example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功双形态：银行卡行 13 键或 data=[]（无匹配）。业务失败：嵌入 400 distributor_id 参数格式错误（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													HfpayBankinfoSuccessEnvelopeDoc.class,
+													HfpayFrontParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_bank_card_id\":1,\"company_id\":11,\"distributor_id\":0,\"user_id\":101,\"user_cust_id\":\"6666000000000001\",\"card_type\":null,\"bank_id\":\"01020000\",\"bank_name\":\"工商银行\",\"card_num\":\"6222020000000000000\",\"bind_card_id\":\"BC001\",\"is_cash\":\"1\",\"created_at\":\"2026-12-06 10:00:00\",\"updated_at\":\"2026-12-06 10:00:00\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-distributor",
+											summary = "distributor_id 非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"distributor_id 参数格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company 属性缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/hfpay/bankinfo", name = "获取单条银行卡信息")
 	public ResponseEntity<ApiResult<Object>> getInfo(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Long optionalUserId = parseOptionalAuthUserIdFromRequest(request);
 		Object data = hfpayBankGetInfoService.getBankCardAsResponseData(companyId, optionalUserId, distributorId);
