@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryListSuccessEnv
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontChildrenCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontLevelCategorySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPromoterCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -479,11 +480,74 @@ public class CategoryController {
 		}
 	}
 
+	@Operation(
+			summary = "店铺推广分类",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选（业务员多店维度解析）；JWT distributor_id 参与合并（可被跳过）。"
+					+ "is_main_category 1/true/yes 主类目（缺省非主）；distributor_id 原样串（多店维度解析）；country_code 缺省 zh-CN。"
+					+ "**区别 /category**：不写 is_show_front 过滤；无产品模型覆写/回退逻辑（非主无树 → 主类目重查并移除店铺过滤）；无 ECX-925 排序；节点白名单**无 customize_page_id/is_main_category**。"
+					+ "data 树数组（7 键节点+条件分润 3 键+children 恒在；无命中 []）。只读。",
+			operationId = "h5app.wxapp.goods.promoter.category",
+			parameters = {
+				@Parameter(name = "is_main_category", in = ParameterIn.QUERY,
+						description = "主类目开关（1/true/yes 主；缺省/0/false 非主）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（原样串；业务员多店维度解析）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语种（多语言覆盖 category_name；缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=推广分类树数组（节点键集见 GoodsFrontPromoterCategoryNode；无命中 []）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontPromoterCategorySuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"category_id\":\"1\",\"category_name\":\"服装\",\"category_level\":\"1\",\"parent_id\":\"0\",\"image_url\":null,\"level\":0,\"children\":[{\"category_id\":\"2\",\"category_name\":\"上衣\",\"category_level\":\"2\",\"parent_id\":\"1\",\"image_url\":null,\"level\":1,\"children\":[]}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；携带禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/promoter/category", name = "店铺推广分类")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getPromoterCategoryList(HttpServletRequest request,
-			@RequestParam(name = "is_main_category", required = false) String isMainCategory,
-			@RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getPromoterCategoryList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "is_main_category", required = false) String isMainCategory,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		long jwtDistributorId = parseJwtDistributorIdFromRequest(request);
