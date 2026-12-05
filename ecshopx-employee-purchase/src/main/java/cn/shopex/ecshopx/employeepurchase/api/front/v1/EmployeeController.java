@@ -36,6 +36,8 @@ import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBodyDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckEmail400EnvelopeDoc;
@@ -114,13 +116,91 @@ public class EmployeeController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "发送邮箱验证码",
+			description =
+					"鉴权面 front 公开（方法级 @FrontNoAuth，security=[]，无 403 面）：H5_COMPANY_ID 缺失/非数字/≤0 → 401"
+					+ " Dingo 401001。email 必填（宽松正则、恰一个 @，否则嵌入 422 收件邮箱格式不正确）；distributor_id/enterprise_"
+					+ "id 宽松整数（缺省 0，>0 过滤）。按邮箱后缀匹配企业（auth_type=email）：无 → 422 企业不存在；非 email → 422 请选择其他"
+					+ "验证方式；SMTP 配置缺失/端口非数字 → 422 企业发件箱配置错误。**限频**：同邮箱 60 秒冷却 → 422 发送过于频繁；日 >5 次 → 422"
+					+ " 该邮箱今日发送次数已达上限；同 IP 日 >200 → 422 请求过于频繁（X-Forwarded-For 首段/RemoteAddr）。**副作用**：冷"
+					+ "却/计数 Redis 写入（日计数 TTL 24h）+ 6 位 CSPRNG 验证码存 Redis TTL 1800 秒 + 企业 SMTP 出站发信（465 "
+					+ "SSL/587 STARTTLS）。data={status:Boolean}（SMTP 异常 false 仍 200）。",
+			operationId = "h5app.wxapp.employee.email.vcode",
+			parameters = {
+				@Parameter(name = "email", in = ParameterIn.QUERY, required = true,
+						description = "收件邮箱（必填；宽松正则恰一个 @；后缀匹配企业）", example = "staff@example.com", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id 过滤（宽松整数缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY,
+						description = "企业 id 过滤（宽松 Long 缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "X-Forwarded-For", in = ParameterIn.HEADER,
+						description = "鉴权隐含：IP 限频来源（首段；无则 RemoteAddr）", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:Boolean}（SMTP 异常 false 仍 200）。业务失败：data.status_code=422（收件邮箱格式不正确 / 企业不存在 / 请选择其他验证方式 / 企业发件箱配置错误 / 发送过于频繁，请稍后再试 / 该邮箱今日发送次数已达上限 / 请求过于频繁，请稍后再试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeEmailVcodeSuccessEnvelopeDoc.class,
+													EmployeeEmailVcodeFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-smtp-fail",
+											summary = "SMTP 发送异常（status=false 仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-cooldown",
+											summary = "60 秒冷却（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发送过于频繁，请稍后再试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-daily",
+											summary = "邮箱日限 5 次（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该邮箱今日发送次数已达上限\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析失败或 H5_COMPANY_ID 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态（SMTP 异常已被 gateway 捕获）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employee/email/vcode")
 	@FrontNoAuth
 	public ResponseEntity<ApiResult<Map<String, Object>>> sendEmailVcode(
-			HttpServletRequest request,
-			@RequestParam(value = "email", required = false) String email,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(value = "enterprise_id", required = false, defaultValue = "0") String enterpriseIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "email", required = false) String email,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false, defaultValue = "0") String enterpriseIdRaw) {
 		Object companyAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;
 		if (companyAttr instanceof Number n) {
