@@ -52,6 +52,7 @@ import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsFilterSuccessEnve
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontKeywordsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsScancodeAddcartBodyDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsScancodeAddcartSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontShareInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendParam400EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.admin.v1.doc.GoodsMemberPriceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
@@ -720,10 +721,80 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "分享商品信息",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（沿用分组默认 FrontToken；拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；claims.user_id 缺失/≤0 → 真实 401。"
+					+ "item_id（path）宽松 Long（非法/<1 → 嵌入 422 商品不存在或者已下架）；分享轻量行不存在 → 422 同文案。"
+					+ "data 5 固定键 item_id/item_name/brief/price（null 保留）/pics（url+isCode 2 键行；pics_create_qrcode JSON 数组下标对齐，文本 true/布尔 true 才 isCode=true）。只读。",
+			operationId = "h5app.wxapp.goods.share.items",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "商品 SKU id（宽松正 Long；非法/<1 → 嵌入 422）", example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=5 固定键分享信息。业务失败：嵌入 422 商品不存在或者已下架（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsFrontShareInfoSuccessEnvelopeDoc.class,
+													GoodsFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"item_name\":\"口罩\",\"brief\":null,\"price\":10000,\"pics\":[{\"url\":\"https://cdn.example.com/p1.jpg\",\"isCode\":false}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											value = "{\"data\":{\"message\":\"商品不存在或者已下架\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/share/items/{item_id}", name = "分享商品信息")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getShareInfo(
-			@PathVariable("item_id") String itemIdStr, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("item_id") String itemIdStr,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Long parsed = parsePathItemIdSoft(itemIdStr);
 		if (parsed == null || parsed < 1L) {
