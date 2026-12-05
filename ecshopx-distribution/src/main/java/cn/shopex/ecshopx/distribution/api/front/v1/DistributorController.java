@@ -79,6 +79,8 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionIsValidSucces
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListCoords400EnvelopeDoc;
@@ -1279,11 +1281,94 @@ public class DistributorController {
 	/**
 	 * 对齐 PHP：{@code GET /wxapp/distributor/salesperson/qrcode}（frontnoauth）。
 	 */
+	@Operation(
+			summary = "获取单门店导购二维码",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：匿名解析失败 → 401 Dingo 40100"
+					+ "1。company_id 鉴权优先兜底 query（≤0 → **真实 422 公司ID不能为空**，类级 PLAIN）；distributor_id 宽松 L"
+					+ "ong ≤0 → **真实 422 店铺ID不能为空**。unionid：claims 优先，缺失且登录 → 会员关联查询。**恒成功**：店铺无/shop_c"
+					+ "ode 空/营销中心异常 → 6 键空串形态；命中 → 营销中心（members.store.salesperson.qrcode.single 签名出站）返回"
+					+ "键 putAll 覆盖 6 键基础（work_qrcode/work_qrcode_configid/salesperson_name/salesperson_"
+					+ "avatar/salesperson_common_name/bg_avatar_url）；有二维码无头像 → 回填企微配置头像 + 通用名 客服。副作用：出站"
+					+ "营销中心签名查询；企微配置读取异常被吞。",
+			operationId = "h5app.wxapp.distributor.salesperson.qrcode",
+			parameters = {
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "企业 id（鉴权优先；均无效 → 真实 422）", example = "11", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；≤0 → 真实 422 店铺ID不能为空）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 **恒成功**：标准 ApiResult data=6 键基础形态（营销中心命中时其键覆盖；无命中全空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSalespersonQrcodeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "导购二维码命中（6 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"work_qrcode\":\"https://work.weixin.qq.com"
+											+ "/ca/abc123\",\"work_qrcode_configid\":\"cfg123\",\"salesperson_name\":\"张三\",\"salespers"
+											+ "on_avatar\":\"https://cdn.example.com/avatar.png\",\"salesperson_common_name\":\"\",\"bg"
+											+ "_avatar_url\":\"https://cdn.example.com/bg.png\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "店铺无编码/营销中心异常（全空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"work_qrcode\":\"\",\"work_qrcode_configid"
+											+ "\":\"\",\"salesperson_name\":\"\",\"salesperson_avatar\":\"\",\"salesperson_common_name"
+											+ "\":\"\",\"bg_avatar_url\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"真实 HTTP 422（**类级 resource=PLAIN → 标准 ApiResult**）：公司ID不能为空 / 店铺ID不能为空。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSalespersonQrcodeFail422EnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "fail-company",
+												value = "{\"code\":422,\"msg\":\"公司ID不能为空\"}"),
+										@ExampleObject(
+												name = "fail-shop",
+												value = "{\"code\":422,\"msg\":\"店铺ID不能为空\"}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（营销中心/企微配置异常已被吞）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/salesperson/qrcode", name = "获取单门店导购二维码")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorSalespersonQrcode(
-			HttpServletRequest request,
-			@RequestParam(value = "company_id", required = false) String companyIdRaw,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) String companyIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		long companyId = resolveCompanyIdForCategoryList(request, companyIdRaw);
 		if (companyId <= 0L) {
 			throw new ResourceException("公司ID不能为空");
