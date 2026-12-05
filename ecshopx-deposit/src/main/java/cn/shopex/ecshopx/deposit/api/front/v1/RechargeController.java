@@ -27,6 +27,8 @@ import cn.shopex.ecshopx.deposit.service.RechargeAgreementReadService;
 import cn.shopex.ecshopx.deposit.service.RechargeRuleListService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBodyDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewBodyDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargePayFailEnvelopeDoc;
@@ -241,10 +243,125 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "预存款充值（新）",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内再次 verify 失败 → 401 Dingo 401001；claims.disabled → **真实 401 Dingo 4010"
+					+ "02**。双通道同 recharge（JSON CT query+body 覆盖；非 JSON CT resolver 折叠；required=false 非法"
+					+ " JSON/空体被吞）。**与 recharge 差异**：pay_type/detail 按 containsKey 判缺省（pay_type 缺键 → wx"
+					+ "payh5、键在值 null → null、任意 JSON 类型原样回显；detail 缺键 → 充值储值）；**不覆写 client_ip、不调用微信下单、无"
+					+ " alipaymini 校验、无支付嵌入 400 面**。total_fee 分（BigDecimal 截断；缺键/null/非法/≤0 → 嵌入 422）。身"
+					+ "份/金额/货币/落库失败 → 嵌入 422（五种文案同 recharge）。data 恒 3 键（order_id/pay_type 原始回显/order_ty"
+					+ "pe=recharge）。**副作用**：插入 deposit_trade（NOTPAY，money=金额×默认货币汇率；getCur 无默认货币时 INSER"
+					+ "T 初始化）。",
+			operationId = "h5app.wxapp.deposit.recharge_new",
+			parameters = {
+				@Parameter(name = "total_fee", in = ParameterIn.QUERY,
+						description = "充值金额分（双通道：JSON body 同名键优先；缺键/null/非法/≤0 → 嵌入 422）", example = "2000", schema = @Schema(type = "string")),
+				@Parameter(name = "pay_type", in = ParameterIn.QUERY,
+						description = "支付方式（双通道；仅落库+原样回显不下单；缺键 → wxpayh5；JSON body 可传 null/任意类型）", example = "wxpayh5", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY,
+						description = "门店 id（双通道；缺省/空白 → 0）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_name", in = ParameterIn.QUERY,
+						description = "门店名称（双通道；空白落库 null）", example = "示例门店", schema = @Schema(type = "string")),
+				@Parameter(name = "detail", in = ParameterIn.QUERY,
+						description = "交易详情（双通道；缺键 → 充值储值）", example = "充值储值", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "JSON body 可选（required=false，非法 JSON/空体被吞回落 query/form）；五键与 query 等价、body 优先；pay_type 支持 null/任意 JSON 类型",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = DepositRechargeNewBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "recharge-new-body",
+															summary = "H5 充值 20 元",
+															value = "{\"total_fee\":\"2000\",\"pay_type\":\"wxpayh5\",\"shop_id\":\"10\",\"shop_name\":\"示例门店"
+											+ "\",\"detail\":\"充值储值\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 3 键（order_id/pay_type 原始回显/order_type=recharge）。业务失败：data.status_code=422（商户ID必填 / 用户ID必填 / 请填写正确的充值金额 / 默认货币初始化失败 / 添加失败）。无支付 400 面。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeNewSuccessEnvelopeDoc.class,
+													DepositRechargeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "落库成功（缺省 pay_type=wxpayh5）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"CZ123\",\"pay_type\":\"wxpayh"
+											+ "5\",\"order_type\":\"recharge\"}}"),
+									@ExampleObject(
+											name = "success-paytype-null",
+											summary = "body pay_type:null（原样回显 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"CZ123\",\"pay_type\":null,\"o"
+											+ "rder_type\":\"recharge\"}}"),
+									@ExampleObject(
+											name = "fail-money",
+											summary = "total_fee 缺键/null/非法/≤0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的充值金额\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-user",
+											summary = "claims.user_id 缺失/非 Long（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/deposit/recharge_new")
 	public ResponseEntity<ApiResult<Map<String, Object>>> rechargeNew(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
