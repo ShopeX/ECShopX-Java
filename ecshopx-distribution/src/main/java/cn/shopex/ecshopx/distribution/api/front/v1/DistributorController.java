@@ -62,6 +62,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersale
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAllListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckUserInWhiteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAreaInfoCoords400EnvelopeDoc;
@@ -1624,13 +1625,71 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "检查用户是否在白名单",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，本方法无 @FrontAuth → 匿名链，security=[]，无 403 面）：company_"
+					+ "id 解析失败或 ≤0 → 401 Dingo 401001。distributor_id 宽松 Long（缺失/非法 → 0 → 店铺无 → status=f"
+					+ "alse）。user_id 取 claims（匿名 0）。判定：店铺行无（仅按 distributor_id 查）→ false；open_divided nu"
+					+ "ll/0 → true；否则 members.mobile（加密存储值）匹配 distributor_white_list 命中 → true。**恒成功 da"
+					+ "ta={status:Boolean}**，无业务失败分支。只读无副作用。",
+			operationId = "h5app.wxapp.distributor.checkUserInWhite",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；缺失/非法 → 0 → status=false）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 **恒成功**：标准 ApiResult data={status:Boolean}（未开分账 true；开启后须白名单命中）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionCheckUserInWhiteSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-true",
+											summary = "未开分账或白名单命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-false",
+											summary = "店铺不存在或白名单未命中",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/distributor/checkUserInWhite",
 			name = "检查用户是否在白名单",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> checkUserValidInDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		long distributorId = parseH5DistributorIdLoose(distributorIdRaw);
 		long companyId = requirePositiveH5CompanyId(request);
 		long userId = resolveH5UserId(request);
