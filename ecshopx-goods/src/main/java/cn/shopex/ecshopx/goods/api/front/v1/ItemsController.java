@@ -42,6 +42,18 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemShareInfoService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsFilterService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +74,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-商品", description = "wxapp 商品列表/详情/筛选/关键词/收藏/分享（goods items front）")
 @RestController("goodsFrontV1Items")
 @RequestMapping("/api/v1/h5app/wxapp/goods")
 public class ItemsController {
@@ -186,9 +199,70 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "检查是否可分享",
+			description =
+					"鉴权面 front：方法级 @FrontAuth 覆盖类级 @FrontNoAuth（沿用分组默认 FrontToken；拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；claims.user_id 缺失/≤0 → 真实 401（unauthorized=true → Dingo 401001）。"
+					+ "无入参。data：status 恒在（Boolean）——ItemShareSetting 未开启恒 true；开启则会员 grade_id 或 VIP 等级键命中 valid_grade → true；否则 false 并附 msg（提示文案）/page（跳转页，Object 原样）。只读 Redis 设置 + 会员/VIP 查询。",
+			operationId = "h5app.wxapp.goods.checkshare.items")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={status}（可分享）或 {status:false,msg,page}（拒绝）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontCheckShareSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-allowed",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-denied",
+											summary = "拒绝（附 msg/page）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"msg\":\"暂无分享权限\",\"page\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内 company/user_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/checkshare/items", name = "检查是否可分享")
-	public ResponseEntity<ApiResult<Map<String, Object>>> checkShare(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> checkShare(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseRequiredUserIdFromRequest(request);
 		Map<String, Object> data = itemsUserItemShareCheckService.checkUserItemShare(companyId, userId);
