@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsFilterService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -53,6 +55,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -152,12 +155,78 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品文描",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）；匿名须可识别租户来源（claims / query company_id / query appid / header authorizer-appid / Origin / Referer 之一，全缺 → 真实 401 Dingo 401001）。"
+					+ "item_id（path）必填正 Long（空白 → 422 商品ID无效〔validation.required〕；<1 → validation.min.numeric；非数字 → validation.integer；BadRequest embedded 422 + DINGO_400 → HTTP 200 嵌入 422，errors 键不展开）。"
+					+ "**成功返回 text/html;charset=UTF-8 纯文描体**（非 JSON 信封）：平台行存在走 platform 详情否则 supplier 详情；intro null → 空串；String 原样；Map/List → JSON 序列化。"
+					+ "商品不存在/详情空 → 嵌入 422 商品不存在或已下架（JSON）。claims.woa_appid 透传详情富化。只读。",
+			operationId = "h5app.wxapp.goods.itemintro",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "商品 SKU id（必填正 Long；空白/<1/非数字 → 嵌入 422 商品ID无效）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "租户来源兜底（匿名无 claims 时可作租户识别依据之一）", example = "11", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "小程序 appid（租户识别依据之一）", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 双形态：成功 text/html 纯文描体（intro 字符串/JSON 序列化/空串）；参数或业务失败 application/json 嵌入 422 {data:{message,status_code}}（商品ID无效/商品不存在或已下架，无 code 键）。",
+				content = {
+					@Content(
+							mediaType = "text/html",
+							schema = @Schema(type = "string", description = "商品文描 HTML/文本（intro null → 空串）"),
+							examples = @ExampleObject(name = "intro-html", value = "<p>商品详情文描</p>")),
+					@Content(
+							mediaType = "application/json",
+							schema = @Schema(oneOf = {GoodsFrontParam422EnvelopeDoc.class, GoodsFrontBizFailEnvelopeDoc.class}),
+							examples = {
+								@ExampleObject(
+										name = "fail-item-id",
+										summary = "item_id 非法（嵌入 422）",
+										value = "{\"data\":{\"message\":\"商品ID无效\",\"status_code\":422}}"),
+								@ExampleObject(
+										name = "fail-not-found",
+										summary = "商品不存在（嵌入 422）",
+										value = "{\"data\":{\"message\":\"商品不存在或已下架\",\"status_code\":422}}")
+							})
+				}),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户来源全缺（无 claims/company_id/appid/authorizer-appid/Origin/Referer）或 company 属性缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(
 			value = "/itemintro/{item_id}",
 			name = "商品文描",
 			produces = "text/html;charset=UTF-8")
 	public ResponseEntity<String> getItemsIntro(
-			@PathVariable("item_id") String itemIdStr, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("item_id") String itemIdStr,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long itemId = parsePathItemIdForWxappIntro(itemIdStr);
 		requireWxappIntroAccessContextOrUnauthorized(request);
 		long companyId = parseCompanyIdFromRequest(request);
