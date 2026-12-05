@@ -48,6 +48,9 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontConsumeSoftFailEnvel
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontConsumeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontCurrentGradePackageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserAuthBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardBodyDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontExchangeCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -308,10 +311,120 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", ok)));
 	}
 
+	@Operation(
+			summary = "兑换券锁定商品",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/user_id 非正/company 属性缺陷 → 嵌入 422 删除卡券失败，信息有误（共用文案）。"
+							+ "@FlexibleBody Map：**JSON 时 query 铺底、body 同名覆盖；非 JSON 仅 body（form）**。"
+							+ "三键必填（缺失/非法 → 嵌入 422 参数错误）：user_card_id/item_id 正整数；distributor_id ≥0（0=平台）。"
+							+ "校验链（嵌入 422）：券记录查无 → 兑换券不存在；status 非 1/10 → 已被使用或无效；card_type≠new_gift → 兑换券类型错误；"
+							+ "begin_date>now → 未到使用日期；end_date≤now → 已过期；distributor_id>0 查无店铺 → 店铺不存在；模板查无 → 兑换券模板不存在；"
+							+ "模板店铺白名单（\",id,\" 串）不含 → 不适用的门店；use_bound≠0 时商品不在适用范围（normal 行/分类树/标签/品牌）→ 不适用的商品。"
+							+ "**幂等**：券已锁定同一 item+distributor → 直接成功不再扣库存。"
+							+ "副作用（@Transactional + Redis 锁 lock:discount:item:{company}:{item}，6s TTL 3 次重试失败 → 422 请稍后重试..）："
+							+ "use_limit>0 时同模板同商品已兑换数达上限 → 422 兑换已达上限；原子扣减商品库存 1（失败 → 422 库存已用尽）；"
+							+ "换绑（原 status=10）回补原商品库存 1；UPDATE 券 rel_item_ids/rel_distributor_ids/status=10/used_time=now/expired_time=min(now+lock_time 小时, end_date)。"
+							+ "成功恒 data={status:true}。",
+			operationId = "h5app.wxapp.kaquan.user.exchangecard",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "兑换锁定入参（@FlexibleBody；3 必填键；JSON 时同名 query 被 body 覆盖，非 JSON 仅 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = KaquanFrontExchangeCardBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"user_card_id\":1001,\"item_id\":6938,\"distributor_id\":0}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功（含幂等重复锁定）→ 标准 ApiResult data={status:true}；业务失败 → {data:{message,status_code:422}}（文案见 KaquanFrontExchangeCardBizFailEnvelope）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontExchangeCardSuccessEnvelopeDoc.class,
+													KaquanFrontExchangeCardBizFailEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "锁定成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "参数缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-used",
+											summary = "券已用/无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"兑换券使用失败，该兑换券已被使用或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-stock",
+											summary = "库存已用尽（嵌入 422）",
+											value = "{\"data\":{\"message\":\"兑换券使用失败，该商品库存已用尽\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "商品兑换达上限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"兑换券使用失败，该商品兑换已达到上限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-lock",
+											summary = "并发锁未获取（嵌入 422）",
+											value = "{\"data\":{\"message\":\"兑换券使用失败，请稍后重试..\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/user/exchangeCard")
 	public ResponseEntity<ApiResult<Map<String, Object>>> exchangeCard(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5ClaimsOrThrow(request);
 		long userId = parsePositiveUserIdFromClaimsOrThrow(claims);
 		long companyId = parsePositiveCompanyIdFromRequestOrThrow(request);
