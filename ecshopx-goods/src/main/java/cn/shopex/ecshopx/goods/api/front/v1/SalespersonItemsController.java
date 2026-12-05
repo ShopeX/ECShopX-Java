@@ -24,6 +24,23 @@ import cn.shopex.ecshopx.common.web.QywxSalespersonAuthAttributes;
 import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsDetailService;
 import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsListService;
 import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsListServiceImpl;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsSalespersonItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendParam400EnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsQywxAuth400EnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsQywxAuth401EnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsQywxAuth403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @QywxSalespersonAuth
+@Tag(name = "H5-导购商品", description = "企微导购商品列表/详情（goods salesperson items front）")
 @RestController("goodsSalespersonItemsFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class SalespersonItemsController {
@@ -52,8 +70,123 @@ public class SalespersonItemsController {
 		this.salespersonItemsDetailService = salespersonItemsDetailService;
 	}
 
+	@Operation(
+			summary = "获取商品列表",
+			description =
+					"鉴权面企微导购：类级 @QywxSalespersonAuth（独立会话拦截器，非分组默认 FrontToken；失败真实 400 400001 / 401 401001 / 403 403001 Dingo 直写）。company/user_id 取导购会话属性（company 缺失/≤0 → 真实 401）。"
+					+ "**全部入参经 request 读取（签名仅 request）**。page/pageSize 必填 int 1..50（缺失/非法/<1/>50 → BadRequest 获取商品列表出错.，**无 embedded → 类级 DINGO_400 → 嵌入 400**，区别 /goods/items 的 422）。"
+					+ "distributor_id：首个 id>0 时校验店铺 is_valid=true，失败 → **data=[]（顶层空数组）**；CSV 多值/单值 ≠0 加 is_can_sale；false 忽略。"
+					+ "过滤键（较 /goods/items 精简）：approve_status 白名单回落/category 别名与 category_id 树（树空/交集空 → 空列表仍附附加键）/keywords→item_name（无标签货号召回）/item_type 缺省 normal/main_category/tag_id/goodsSort/is_default/is_tdk/country_code；恒排除跨境 type、audit_status=approved、is_gift=0；无 ES/推广/价格区间参数。"
+					+ "data：total_count/list/newFilter/brand_list/select_tags_list/cur 恒在（cur.rate Double 原样）+ 条件 nosalestore/tdk_data。行富化同 wxapp 列表（无 promoter 三键）。副作用：cur 缺省插 CNY 行；其余只读。",
+			operationId = "h5app.wxapp.goods.salesperson.items.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填 int ≥1；缺失/非法 → 嵌入 400 获取商品列表出错.）", example = "1", schema = @Schema(type = "integer")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 int 1..50）", example = "20", schema = @Schema(type = "integer")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（CSV/单值；首 id>0 校验 is_valid，失败 → data=[]；false 忽略）", example = "9", schema = @Schema(type = "string")),
+				@Parameter(name = "approve_status", in = ParameterIn.QUERY,
+						description = "状态逗号多值（无 onsale/only_show 项回落二者）", example = "onsale", schema = @Schema(type = "string")),
+				@Parameter(name = "category", in = ParameterIn.QUERY,
+						description = "销售分类别名（等价 category_id）", schema = @Schema(type = "string")),
+				@Parameter(name = "category_id", in = ParameterIn.QUERY,
+						description = "销售分类 id（树展开；树空/交集空 → 空列表）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "keywords", in = ParameterIn.QUERY,
+						description = "关键词（**映射 item_name**，无标签/货号召回）", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "item_type", in = ParameterIn.QUERY,
+						description = "货品类型（缺省 normal）", example = "normal", schema = @Schema(type = "string", defaultValue = "normal")),
+				@Parameter(name = "main_category", in = ParameterIn.QUERY,
+						description = "主类目 id（展开 item_category keys）", schema = @Schema(type = "string")),
+				@Parameter(name = "tag_id", in = ParameterIn.QUERY,
+						description = "标签 id", schema = @Schema(type = "string")),
+				@Parameter(name = "goodsSort", in = ParameterIn.QUERY,
+						description = "排序 token（缺省空串）", schema = @Schema(type = "string")),
+				@Parameter(name = "is_default", in = ParameterIn.QUERY,
+						description = "默认商品维度（缺省 true；false → SKU 全量）", example = "true", schema = @Schema(type = "string", defaultValue = "true")),
+				@Parameter(name = "is_tdk", in = ParameterIn.QUERY,
+						description = "TDK 开关（1 → data.tdk_data）", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语种（多语言/TDK）", example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：列表对象（example 节选，行键集见 GoodsFrontItemsListRow）或 **data=[]**（店铺校验失败）。业务失败同 200：嵌入 400（分页校验，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsSalespersonItemsListSuccessEnvelopeDoc.class,
+													GoodsRecommendParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选+附加键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":101,\"item_name\":\"口罩\",\"price\":10000,\"store\":100,\"type\":\"0\",\"cart_num\":0,\"is_fav\":false}],\"newFilter\":{\"distributor_id\":[\"0\"],\"approve_status\":[\"onsale\",\"only_show\"]},\"brand_list\":{\"total_count\":0,\"list\":[]},\"select_tags_list\":[],\"cur\":{\"company_id\":\"11\",\"currency\":\"CNY\",\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1.0,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "success-invalid-distributor",
+											summary = "店铺校验失败（顶层空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-paging",
+											summary = "page 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（企微导购拦截器会话参数 BadRequest 直写）：Dingo {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "auth-bad-request",
+												value = "{\"data\":{\"message\":\"参数错误\",\"code\":400001,\"status_code\":400}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：企微导购拦截器会话缺失/非法（401001）或方法内 company 属性缺陷（类级 unauthorized=true → Dingo 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate wxapp user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403（企微导购拦截器 Forbidden 直写）：Dingo {data:{message,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"data\":{\"message\":\"无权限\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/goods/salesperson/items", name = "获取商品列表")
-	public ResponseEntity<ApiResult<Object>> getItemList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getItemList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		Object out = salespersonItemsListService.execute(companyId, userId, request);
