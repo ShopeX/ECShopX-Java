@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeD
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontConsumeCardSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontConsumeSoftFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontConsumeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontCurrentGradePackageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserAuthBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -567,8 +569,89 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", result)));
 	}
 
+	@Operation(
+			summary = "触发当前等级券包",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）。"
+							+ "**无业务入参**（不读 query/body）；claims 缺失/claims.user_id 非正/company 属性缺陷 → 嵌入 422 删除卡券失败，信息有误（共用校验文案）。"
+							+ "判定：userVipGradeGet(companyId,userId).is_vip=Boolean.TRUE → type=vip_grade（取 vip_grade_id）；"
+							+ "否则查会员表 grade_id>0 → type=grade；会员信息空/grade_id≤0 → 嵌入 422 会员信息异常。"
+							+ "副作用（triggerPackage）：去重表（company+user+grade+type）命中 → **幂等直接返回**；"
+							+ "未命中 → 按等级绑定逐券包 receivesPackage 发券（INSERT 领取记录/明细 + 逐券发放；**单包异常吞掉仅 debug 日志，不影响响应**）+ INSERT 去重记录。"
+							+ "成功 data={type:vip_grade|grade}（无论是否实际发券）。",
+			operationId = "h5app.wxapp.kaquan.user.currentgradepackage")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={type}（vip_grade/grade）；业务失败 → {data:{message,status_code:422}}（会话缺陷/会员信息异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontCurrentGradePackageSuccessEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-grade",
+											summary = "普通会员等级触发",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"type\":\"grade\"}}"),
+									@ExampleObject(
+											name = "success-vip",
+											summary = "付费会员等级触发",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"type\":\"vip_grade\"}}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "会员信息异常（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员信息异常\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（单包发放异常已内部吞掉）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping("/wxapp/user/currentGardCardPackage")
-	public ResponseEntity<ApiResult<Map<String, Object>>> currentGardCardPackage(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> currentGardCardPackage(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5ClaimsOrThrow(request);
 		long userId = parsePositiveUserIdFromClaimsOrThrow(claims);
 		long companyId = parsePositiveCompanyIdFromRequestOrThrow(request);
