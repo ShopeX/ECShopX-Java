@@ -32,6 +32,20 @@ import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendMatchService;
 import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendRequestParser;
 import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendSalabilityResolver;
 import cn.shopex.ecshopx.goods.service.recommend.GoodsRecommendScene;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendMatchBodyDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendMatchSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendParam400EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +65,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontNoAuth
+@Tag(name = "H5-商品推荐", description = "商品推荐匹配/结算合并（goods recommend front）")
 @RestController("goodsFrontV1GoodsRecommend")
 @RequestMapping("/api/v1/h5app/wxapp/goods/recommendations")
 public class GoodsRecommendFrontController {
@@ -74,10 +89,86 @@ public class GoodsRecommendFrontController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "匹配商品推荐",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选（会员价）。"
+					+ "@Activated(goods.recommend.match) **仅对 Operator JWT 会话生效**（匿名 user=null 放行）。"
+					+ "@FlexibleBody Map + query/form 双通道（**body 优先**，query 首值仅补缺键）。"
+					+ "scene 必填 detail/cart/checkout/order_detail（大小写不敏感；非法 → 嵌入 400 推荐展示设置不符合要求）；main_item_ids/exclude_item_ids 数组/CSV/单值/{item_id} 对象（非法 → 嵌入 400 商品 ID 无效；去重保序 >0）。"
+					+ "distributor_id 上下文：standard 须 >0，platform 须缺省/0；无效 → **空结果不报错**；main 空/场景关闭/无候选亦空结果。"
+					+ "data 恒 2 键 items/total；行 10 固定键+会员条件键；可售过滤（无货/下架剔除）、exclude 按 goods_id、同 SPU 去重、场景 sort/limit。只读。",
+			operationId = "h5app.wxapp.goods.recommendations.match",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "匹配入参（@FlexibleBody；query/form 同名键补缺；scene 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = GoodsRecommendMatchBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"scene\":\"detail\",\"distributor_id\":9,\"main_item_ids\":[101],\"exclude_item_ids\":[102]}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={items,total}（空态四源均 {items:[],total:0}）。业务失败：嵌入 400（scene/item_ids 文案，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													GoodsRecommendMatchSuccessEnvelopeDoc.class,
+													GoodsRecommendParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"items\":[{\"item_id\":201,\"item_name\":\"推荐商品\",\"price\":9000,\"market_price\":12000,\"sales\":5,\"pics\":null,\"distributor_id\":0,\"approve_status\":\"onsale\",\"store\":50,\"matched_main_item_id\":101}],\"total\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "上下文无效/场景关闭/无候选",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"items\":[],\"total\":0}}"),
+									@ExampleObject(
+											name = "fail-scene",
+											summary = "scene 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"推荐展示设置不符合要求\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@Activated(routeAlias = "goods.recommend.match")
 	@PostMapping(value = "/match", name = "匹配商品推荐", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> match(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyId(request);
 		Map<String, Object> input = mergeInput(request, body);
 		GoodsRecommendScene scene = GoodsRecommendScene.parse(stringVal(input.get("scene")));
