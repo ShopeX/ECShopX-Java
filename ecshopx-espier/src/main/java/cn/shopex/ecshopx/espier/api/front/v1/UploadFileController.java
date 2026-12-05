@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontOssUploadBodyDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadTokenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadImageBodyDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadImageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontLocalUploadBodyDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontLocalUploadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontParam400EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -44,6 +46,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
@@ -380,12 +383,87 @@ public class UploadFileController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "本地上传",
+			description =
+					"鉴权面公开：方法级 @FrontNoAuth 覆盖类级 @FrontAuth（security=[]）。company_id 三级解析：拦截器属性 → claims → **query/form company_id**（正 Long；全缺 → 真实 401 Dingo 401001）。"
+					+ "multipart：images part 必填（缺 → 嵌入 400 请上传图片）+ form 字段 filetype（缺省 image；白名单 image/videos）/group。"
+					+ "**仅支持 local 存储驱动**（否则嵌入 400 本地上传仅支持本地存储配置）。校验（全嵌入 400）：filetype=file → 不支持的文件存储类型file；Content-Type 缺失/主类型不符/子类型白名单（image: jpeg/jpg/png/gif；videos: mp4）→ 不支持的图片存储类型{ct}；>50MB → 图片上传最大为50M。写入失败 → 嵌入 422 上传失败。"
+					+ "成功 data 恒 1 键 image_url（**相对对象键非完整 URL**；local 键尾恒 .png）。副作用：文件字节写入本地磁盘；**无 Redis 日计数**（区别 upload/upload_token）、无写库。",
+			operationId = "h5app.wxapp.espier.uploadlocal",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "multipart 请求（images part 必填 + filetype/group/company_id form 字段）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierFrontLocalUploadBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={image_url:相对键}。业务失败同 200：嵌入 400（images/驱动/filetype/MIME/大小）或嵌入 422（上传失败），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierFrontLocalUploadSuccessEnvelopeDoc.class,
+													EspierFrontParam400EnvelopeDoc.class,
+													EspierFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"image_url\":\"image/11/2026/12/05/5f2b9c3a1e7d4f6a8b0c2d4e6f8a0b1cphoto.png.png\"}}"),
+									@ExampleObject(
+											name = "fail-no-images",
+											summary = "缺 images part（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请上传图片\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-driver",
+											summary = "非 local 驱动（嵌入 400）",
+											value = "{\"data\":{\"message\":\"本地上传仅支持本地存储配置\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内三级公司解析全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；携带禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/espier/uploadlocal",
 			name = "本地上传",
 			consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	@FrontNoAuth
-	public ResponseEntity<ApiResult<Map<String, Object>>> uploadeLocalImage(HttpServletRequest request) {
+	@SecurityRequirements
+	public ResponseEntity<ApiResult<Map<String, Object>>> uploadeLocalImage(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyIdForFrontNoAuth(request, claims);
 		Map<String, Object> merged = FlexibleHttpServletParameterMap.toObjectMap(request);
