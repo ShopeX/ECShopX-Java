@@ -70,6 +70,8 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageBodyDo
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageParam400EnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -410,11 +412,101 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", result)));
 	}
 
+	@Operation(
+			summary = "删除用户券",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/user_id 非正/company 缺陷 → 嵌入 422 删除卡券失败，信息有误（共用文案）。"
+							+ "**id 与 code 二选一必填**（均空白/字面 0 → 嵌入 422 核销卡券失败,code码 和 卡券id 二选一必填.，源码原文）；"
+							+ "id 有效正 Long 时按主键过滤（**非 Long → 直接 HTTP 200 data={status:false} 软失败**；≤0 视为不传）；code trim 等值。"
+							+ "删除（@Transactional）：company+user_id[+id][+code] selectOne → 无行 false；deleteById 命中 true。"
+							+ "**单层 data={status:Boolean}**（区别核销端点双层包裹）；false 均为 HTTP 200 软失败。"
+							+ "副作用：物理 DELETE kaquan_user_discount 单行。多行匹配时 selectOne 抛 DB 异常 → 500。",
+			operationId = "h5app.wxapp.kaquan.user.removecard",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.QUERY,
+						description = "用户券记录 ID（与 code 二选一；正 Long 按主键过滤；非 Long → 软失败 status:false；空白/0 视为不传）",
+						example = "1001", schema = @Schema(type = "string")),
+				@Parameter(name = "code", in = ParameterIn.QUERY,
+						description = "券码（与 id 二选一；trim 等值；空白/0 视为不传）",
+						example = "900123456789", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功/软失败 → 标准 ApiResult data={status:Boolean}（false=id 非法/查无/删除未命中）；"
+								+ "参数/会话失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontRemoveCardSuccessEnvelopeDoc.class,
+													KaquanFrontRemoveCardBizFailEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "soft-fail",
+											summary = "id 非法/查无（软失败，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-required",
+											summary = "id/code 均缺（嵌入 422，源码原文）",
+											value = "{\"data\":{\"message\":\"核销卡券失败,code码 和 卡券id 二选一必填.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常（含仅 code 匹配多行时 selectOne 异常）走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/removeCard")
 	public ResponseEntity<ApiResult<Map<String, Object>>> DeleteUserCard(
-			HttpServletRequest request,
-			@RequestParam(value = "id", required = false) String idParam,
-			@RequestParam(value = "code", required = false) String codeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String idParam,
+			@Parameter(hidden = true) @RequestParam(value = "code", required = false) String codeParam) {
 		if (isBlankOrZeroQueryParam(idParam) && isBlankOrZeroQueryParam(codeParam)) {
 			throw new ResourceException("核销卡券失败,code码 和 卡券id 二选一必填.");
 		}
