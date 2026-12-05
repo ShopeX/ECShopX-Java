@@ -222,6 +222,55 @@ public class DeliveryStaffController {
 		return out;
 	}
 
+	@Operation(
+			summary = "配送员统计详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（缺失/无效 → 真实 401 Dingo {code:401001}；claims.disabled → 真实 403 Dingo {code:403001}）。"
+					+ "**桩端点**：方法体仅返回 HTTP 200 空响应体（ResponseEntity<Void>），无入参、不读取 JWT 属性、无任何业务逻辑/副作用。"
+					+ "类级 DINGO/unauthorized=true、badRequest 缺省 NONE（本方法均不触发）。",
+			operationId = "h5app.wxapp.datacube.DeliverystaffdataDetail"
+			)
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 **空响应体**（桩端点，无 JSON）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：H5 Bearer JWT 缺失/无效/过期 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DatacubeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DatacubeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案「服务器内部错误」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DatacubeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/datacube/DeliverystaffdataDetail", name = "配送员统计详情")
 	public ResponseEntity<Void> getDeliverystaffdataDetail() {
 		return ResponseEntity.ok().build();
