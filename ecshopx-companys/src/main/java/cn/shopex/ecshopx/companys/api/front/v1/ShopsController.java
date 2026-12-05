@@ -46,6 +46,8 @@ import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsBaseInfoSucces
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5WxShopsSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysWxShopsListValidationFailEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5WxShopsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysH5WxShopsDetailFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -245,12 +247,83 @@ public class ShopsController {
 		return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(root);
 	}
 
+	@Operation(
+			summary = "获取单个微信门店详情",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）；**不校验 H5_COMPANY_ID/shop_ids 白名单（与 admin 详情不同）"
+					+ "**。country_code 缺省 zh-CN。path wx_shop_id ≥1 整数（空白 required/非整数 integer/<1 min → fieldErr"
+					+ "ors errors 信封 422 获取门店详情出错.）。**行不存在 → {resource_id:null,base_setting:{logo/intro 空串}} 仍成"
+					+ "功**；命中 → 30 键 + resource_name 条件键（资源包行缺失 → 422 resource_id={id}的资源包不存在！）+ base_setting 恒"
+					+ "写入（三形态：company_id falsy → 空串对；非 zh-CN 切片空且 loaded 非空 → []；否则设置对象）。**成功响应非标准 ApiResult：仅 "
+					+ "{data:...}**（32 键上限）。只读。",
+			operationId = "h5app.wxapp.shops.wxshops.detail",
+			parameters = {
+				@Parameter(name = "wx_shop_id", in = ParameterIn.PATH, required = true,
+						description = "门店 id（≥1 整数）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**仅 {data:...}**（32 键上限或 resource_id=null 形态）。失败：data.status_code=422（获取门店详情出错.+errors / 资源包不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													CompanysH5WxShopsDetailSuccessEnvelopeDoc.class,
+													CompanysH5WxShopsDetailFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-notfound",
+											summary = "行不存在（仍成功；完整 32 键见 CompanysH5WxShopsDetailData）",
+											value = "{\"data\":{\"resource_id\":null,\"base_setting\":{\"logo\":\"\",\"intro\":\"\"}}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "path 非整数（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"获取门店详情出错.\",\"status_code\":422,\"errors\":{\"wx_shop_id\":[\"validation.integer\"]}}}"),
+									@ExampleObject(
+											name = "fail-resource",
+											summary = "资源包行缺失（嵌入 422，动态 id）",
+											value = "{\"data\":{\"message\":\"resource_id=5的资源包不存在！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器匿名解析全失败）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。注：方法本身不校验 company_id。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxshops/{wx_shop_id}",
 			produces = MediaType.APPLICATION_JSON_VALUE,
 			name = "获取单个微信门店详情")
 	public ResponseEntity<?> getWxShopsDetail(
-			HttpServletRequest request, @PathVariable("wx_shop_id") String wxShopIdPath) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("wx_shop_id") String wxShopIdPath) {
 		long wxShopId = parsePositiveWxShopIdForH5DetailOrThrow(wxShopIdPath);
 		String lang = WxShopsBaseInfoService.resolveCountryCodeForWxSetting(request);
 		Map<String, Object> payload = h5WxShopsDetailService.getWxShopsDetail(wxShopId, lang);
