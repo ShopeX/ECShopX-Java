@@ -44,6 +44,7 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPriceStoreSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontParam422EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -536,11 +537,71 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商品价格库存",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id/woa_appid 可选。"
+					+ "item_id（path）宽松解析（空白/非数字/<1 → **data={item_id:0} 不抛错**）；distributor_id 宽松 Long（undefined/null 字面量 → 0；>0 店铺 merge 否则 platform）；isShopScreen=1 → store 累加物流仓。"
+					+ "活动限定 SKU 集不含 path id → 改用首个限定 id；limited_time_sale/seckill/group 活动分支（act_price/activity_price）否则 normal 分支（member_price/vip_price/svip_price 会员条件键）。"
+					+ "data 为 10 键白名单投影（containsKey 才输出）+ 条件 spec_items（每 SKU 同白名单）；store：item_total_store 优先 → 拼团 min → standard 云店可售合并。只读。",
+			operationId = "h5app.wxapp.goods.items.price.store",
+			parameters = {
+				@Parameter(name = "item_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "商品 SKU id（宽松正 Long；非法 → data={item_id:0}）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；undefined/null/非数字 → 0；>0 走店铺 merge）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "isShopScreen", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "门店大屏（1 → store 累加 logistics_store；standard 云店合并不生效）", example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=白名单 10 键（+条件 spec_items）；非法 item_id/详情无效 → {item_id:0}。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontPriceStoreSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "单规格（价格库存键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"price\":10000,\"market_price\":12000,\"cost_price\":8000,\"store\":50,\"spec_items\":[]}}"),
+									@ExampleObject(
+											name = "success-invalid-id",
+											summary = "非法 item_id（仅 item_id:0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/items_price_store/{item_id}", name = "商品价格库存")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsPriceAndStore(
-			@PathVariable("item_id") String itemIdStr,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("item_id") String itemIdStr,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		String authorizerAppId = parseOptionalWoaAppidFromRequest(request);
