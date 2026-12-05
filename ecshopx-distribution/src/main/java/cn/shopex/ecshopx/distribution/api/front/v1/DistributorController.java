@@ -59,6 +59,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorDe
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAftersaleAddressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAllListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionNearAftersalesCoords400EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionAdvertisementParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionFrontUnauthorizedDingoEnvelopeDoc;
@@ -872,17 +873,95 @@ public class DistributorController {
 		return StringUtils.hasText(s) ? s : "";
 	}
 
+	@Operation(
+			summary = "店铺全量列表",
+			description =
+					"鉴权面 front 公开（方法级 @FrontNoAuth，security=[]）：有效 JWT 取 company_id（无 403 面）；否则匿名链 ap"
+					+ "pid/固定租户/query company_id/Origin；失败或 ≤0 → 401 Dingo 401001。查询固定 **distributor_se"
+					+ "lf=0（不含总店）** 且 is_valid IN(true,false)；name/province/city LIKE 模糊（转义）。page 缺省 1（"
+					+ "<1 归一 1）、pageSize 缺省 10（≤0 → 10，**无上限**；非法回落缺省）。**lng/lat 均传非 0 且 Double 可解析 → g"
+					+ "eo**：haversine 公里，delivery_distance>0 的店按 distance≤delivery_distance 过滤；行含 dista"
+					+ "nce（公里字符串）+ distance_show（<1km 米取整/否则公里 2 位）+ distance_unit（m/km）。**无 ORDER BY（D"
+					+ "B 自然序）**。data={total_count(int),list}，行 79 键（formatStoreRow，mobile/contact 解密明文）"
+					+ "+ 条件 distance/*_lang（8 种）。只读。",
+			operationId = "h5app.wxapp.distributor.alllist",
+			parameters = {
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（与 lat 均传非 0 且可解析 → geo 距离过滤/展示）", example = "121.47", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（同上）", example = "31.23", schema = @Schema(type = "string")),
+				@Parameter(name = "name", in = ParameterIn.QUERY,
+						description = "店铺名 LIKE 模糊", example = "示例", schema = @Schema(type = "string")),
+				@Parameter(name = "province", in = ParameterIn.QUERY,
+						description = "省 LIKE 模糊", example = "上海", schema = @Schema(type = "string")),
+				@Parameter(name = "city", in = ParameterIn.QUERY,
+						description = "市 LIKE 模糊", example = "上海", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 归一 1；非法 → 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 10；≤0 → 10；无上限；非法 → 10）", example = "10", schema = @Schema(type = "string", defaultValue = "10"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count(int),list}（行 79 键 + 条件 distance/*_lang）。example 为节选代表键（完整键集见 DistributionAllListRow）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionAllListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-geo",
+											summary = "geo 启用（节选代表键，含 distance 三件套）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"distributor_i"
+											+ "d\":1,\"name\":\"示例店铺\",\"mobile\":\"13800138000\",\"contact\":\"张三\",\"rate\":\"0.05\","
+											+ "\"is_ziti\":true,\"distance\":\"1.25\",\"distance_show\":\"1.25\",\"distance_unit\":\"km"
+											+ "\",\"selfDeliveryRule\":{\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,\"rule\":["
+											+ "{\"selected\":false,\"full\":0,\"freight_fee\":0},{\"selected\":false,\"full\":0,\"freig"
+											+ "ht_fee\":0}]}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配店铺",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/distributor/alllist", name = "店铺全量列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getAllDistributorList(
-			HttpServletRequest request,
-			@RequestParam(value = "lng", required = false) String lng,
-			@RequestParam(value = "lat", required = false) String lat,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "province", required = false) String province,
-			@RequestParam(value = "city", required = false) String city,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "province", required = false) String province,
+			@Parameter(hidden = true) @RequestParam(value = "city", required = false) String city,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		int page = 1;
 		if (pageRaw != null && StringUtils.hasText(pageRaw.trim())) {
