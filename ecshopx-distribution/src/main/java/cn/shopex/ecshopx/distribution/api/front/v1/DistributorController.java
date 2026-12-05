@@ -69,6 +69,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleBo
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDefaultDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDeliveryTypeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMinimalShopSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
@@ -1154,16 +1155,92 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取全部门店",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。查询固定 **distributor_self=0 且 is_valid=true**；distributor_id/region"
+					+ "auth_id >0 等值过滤；first_letter 非空等值；**category_id 仅回显 filter 不参与查询**；sort_type=5 →"
+					+ " first_letter ASC + distributor_id DESC，其他 → created DESC + distributor_id DESC。"
+					+ "page 缺省 1（<1 归一）；pageSize 缺省 10（**≤0 → 不分页全量**）。**total_count 恒 0**（searchCount="
+					+ "false 响应契约）；tagList 恒 []；filter 回显固定 3 键 + 条件 4 键。行恒 4 键（distributor_id/name/log"
+					+ "o/first_letter；name/logo 语言覆盖）。只读。",
+			operationId = "h5app.wxapp.distributor.get_all_distributor",
+			parameters = {
+				@Parameter(name = "regionauth_id", in = ParameterIn.QUERY,
+						description = "区域授权 id（>0 等值过滤；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "category_id", in = ParameterIn.QUERY,
+						description = "分类 id（**仅回显 filter，不参与查询过滤**；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "first_letter", in = ParameterIn.QUERY,
+						description = "名称首字母（非空等值过滤）", example = "S", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（>0 等值过滤；缺省 0）", example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 归一 1；非法 → 1）", example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 10；**≤0 → 不分页全量**；非法 → 10）", example = "10", schema = @Schema(type = "string", defaultValue = "10")),
+				@Parameter(name = "sort_type", in = ParameterIn.QUERY,
+						description = "排序（5 → first_letter ASC；其他 → created DESC；均次级 distributor_id DESC）", example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 4 键（total_count 恒 0 / list 4 键行 / tagList 恒 [] / filter 回显）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionMinimalShopSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "首字母过滤命中（filter 含 first_letter）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[{\"distributor_i"
+											+ "d\":1,\"name\":\"示例店铺\",\"logo\":\"https://cdn.example.com/logo.png\",\"first_letter\":"
+											+ "\"S\"}],\"tagList\":[],\"filter\":{\"company_id\":11,\"distributor_self\":0,\"is_valid\""
+											+ ":\"true\",\"first_letter\":\"S\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配（filter 仅固定 3 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[],\"tagList\":[]"
+											+ ",\"filter\":{\"company_id\":11,\"distributor_self\":0,\"is_valid\":\"true\"}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/get_all_distributor", name = "获取全部门店")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getAllDistributor(
-			HttpServletRequest request,
-			@RequestParam(value = "regionauth_id", required = false, defaultValue = "0") String regionauthIdRaw,
-			@RequestParam(value = "category_id", required = false, defaultValue = "0") String categoryIdRaw,
-			@RequestParam(value = "first_letter", required = false) String firstLetter,
-			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeRaw,
-			@RequestParam(value = "sort_type", required = false, defaultValue = "0") String sortTypeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "regionauth_id", required = false, defaultValue = "0") String regionauthIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "category_id", required = false, defaultValue = "0") String categoryIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "first_letter", required = false) String firstLetter,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "sort_type", required = false, defaultValue = "0") String sortTypeRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		int regionauthId = parseIntLoose(regionauthIdRaw, 0);
 		int categoryId = parseIntLoose(categoryIdRaw, 0);
