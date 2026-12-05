@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.deposit.service.RechargeRuleListService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBodyDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewBodyDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeAgreementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeCompany400EnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBizFailEnvelopeDoc;
@@ -391,8 +393,89 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "获取充值协议",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内再次 verify 失败 → 401 Dingo 401001；claims.disabled → **真实 401 Dingo 4010"
+					+ "02**。claims.company_id 缺失/空白/非 Long/≤0 → BadRequestException → HTTP 200 嵌入 400「缺"
+					+ "少企业信息」（DINGO_400）。**无业务入参**。**data 二态**：deposit_recharge_agreement 按 company_id "
+					+ "主键命中 → {company_id,content} 2 键字符串；无行 → **空数组 []**。只读无副作用。",
+			operationId = "h5app.wxapp.deposit.recharge.agreement")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（命中 {company_id,content} / 无行 []）。业务失败：data.status_code=400（缺少企业信息，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeAgreementSuccessEnvelopeDoc.class,
+													DepositRechargeCompany400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中协议（2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"11\",\"content\":\"<p>充值协议内"
+											+ "容</p>\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无协议（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "claims.company_id 缺陷（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少企业信息\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/deposit/recharge/agreement")
-	public ResponseEntity<ApiResult<Object>> getRechargeAgreementByCompanyId(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getRechargeAgreementByCompanyId(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
