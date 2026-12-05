@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.im.service.MeiqiaConfigService;
 import cn.shopex.ecshopx.im.api.front.v1.doc.ImFrontMeiqiaGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.im.api.front.v1.doc.ImFrontMeiqiaDistributorGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.im.api.front.v1.doc.ImFrontEchatUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -137,9 +138,77 @@ public class ImController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "获取店铺美洽客服配置",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）；公司解析链同 /wxapp/im/meiqia（Bearer JWT 不检查 disabled → appid/authorizer-appid → 固定系统公司 → query company_id → Origin；全失败 → 真实 401）。"
+					+ "**本控制器无 @DingoResponse → 401 恒 plain {code:401,msg:无权访问该API,非法访问！}**。"
+					+ "path distributor_id 经 LeadingNumberParser.parseAsString：取前导数字段（^[+-]?\\d+，可带符号；非数字开头/空 → 字面量 0），**不校验存在性、不抛参数错**。"
+					+ "读取：先取公司配置（getInfo 4 键归一）；is_distributor_open≠true → **直接返回公司配置（无错误，区别 admin 端点前置 422 未开启店铺独立客服）**；"
+					+ "true → Redis im:meiqia:distributor:{companyId}:{前导数字段}；缺失/解析失败/null → 公司配置兜底；"
+					+ "命中 → 存储 JSON 透传（保存端点仅写 channel/meiqia_url 两键）+ meiqia_url 修补（非 map → 默认 6 键；map → 各值 String.valueOf trim、null → 空串，common/wxapp/h5/app/aliapp/pc 6 键 putIfAbsent 补齐，**其余存储键保留**）。"
+					+ "只读 Redis，无副作用；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.im.meiqia.distributor.get",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.PATH, required = true,
+						description = "店铺 id（取前导数字段作 Redis key 段；9abc → 9；abc/空 → 0；不校验存在性）",
+						example = "9", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "匿名公司解析①：小程序授权方 appid（wx 前缀微信，否则支付宝；缺省读 header authorizer-appid；有值但查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取，再失败走 Origin 域名）",
+						example = "11", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：店铺配置 2 键（channel+meiqia_url）或公司配置兜底 4 键（开关关/无店铺配置/解析失败，均非错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ImFrontMeiqiaDistributorGetSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-distributor",
+											summary = "店铺配置命中（2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"channel\":\"single\",\"meiqia_url\":{\"common\":\"https://meiqia.example.com/shop9\",\"wxapp\":\"\",\"h5\":\"\",\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-company-fallback",
+											summary = "公司配置兜底（4 键；开关关或无店铺配置）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"channel\":\"single\",\"meiqia_url\":{\"common\":\"\",\"wxapp\":\"\",\"h5\":\"\",\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"},\"is_open\":false,\"is_distributor_open\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 **plain**（无 data 键）：拦截器匿名公司解析全失败直写，或方法内 company 属性缺陷 → {code:401,msg:无权访问该API,非法访问！}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ImFrontEchatUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"无权访问该API,非法访问！\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/im/meiqia/distributor/{distributor_id}", name = "获取店铺美洽客服配置")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getDistributorMeiQiaSetting(
-			HttpServletRequest request, @PathVariable("distributor_id") String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("distributor_id") String distributorId) {
 		Object attr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		if (!(attr instanceof Number n)) {
 			throw new UnauthorizedException("无权访问该API,非法访问！");
