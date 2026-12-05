@@ -68,6 +68,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionInRuleFrontFa
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleBodyDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDistributorCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDefaultDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionDeliveryTypeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleOkEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCheckInRuleNegEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionCategoryCompany422EnvelopeDoc;
@@ -1276,13 +1277,82 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "店铺配送方式",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）。**quick 分支**：distributor"
+					+ "_id 缺失/空白/字面 undefined（大小写敏感）→ **不校验租户**恒返回 [{快递配送,delivery}]；字面 0 与其他值走店铺路径（非 L"
+					+ "ong → 0）。店铺路径：company_id 缺陷 → 401 Dingo 401001；resolveForCompanyShop（指定 id 有效行 →"
+					+ " 默认店 → 总店）；is_ziti=true → ziti 行（含 address，null → 空串）在前，is_delivery=true → deliv"
+					+ "ery 行（无 address 键）在后；均否/无店铺 → []。**lng/lat 签名接收但方法体未使用**。只读无副作用。",
+			operationId = "h5app.wxapp.distributor.deliverytype",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（缺失/空白/undefined → quick 恒快递配送；0/非法 → 默认店/总店解析）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "lng", in = ParameterIn.QUERY,
+						description = "经度（签名接收但当前实现未使用）", schema = @Schema(type = "string")),
+				@Parameter(name = "lat", in = ParameterIn.QUERY,
+						description = "纬度（签名接收但当前实现未使用）", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=配送方式数组（quick 单 delivery 行 / 店铺 0~2 行，ziti 行含 address）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionDeliveryTypeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-quick",
+											summary = "quick 分支（恒快递配送）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"delivery_name\":\"快递配送\",\"delivery_type"
+											+ "\":\"delivery\"}]}"),
+									@ExampleObject(
+											name = "success-both",
+											summary = "自提+快递（ziti 在前含 address）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"delivery_name\":\"自提\",\"delivery_type\":"
+											+ "\"ziti\",\"address\":\"世纪大道100号\"},{\"delivery_name\":\"快递配送\",\"delivery_type\":\"deliv"
+											+ "ery\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无店铺/均未开启（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（仅店铺路径）：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。quick 分支不触发。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@SuppressWarnings("unused")
 	@GetMapping(value = "/wxapp/distributor/deliverytype", name = "店铺配送方式")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getDeliveryType(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
-			@RequestParam(value = "lng", required = false) String lng,
-			@RequestParam(value = "lat", required = false) String lat) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "lng", required = false) String lng,
+			@Parameter(hidden = true) @RequestParam(value = "lat", required = false) String lat) {
 		if (isDeliveryTypeQuickBranch(distributorIdRaw)) {
 			List<Map<String, Object>> quick = new ArrayList<>();
 			Map<String, Object> one = new LinkedHashMap<>();
