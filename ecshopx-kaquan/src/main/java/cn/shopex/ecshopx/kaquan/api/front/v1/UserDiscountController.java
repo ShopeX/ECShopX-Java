@@ -60,6 +60,7 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardDetailSucces
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUserCardMobileBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontMyCardListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -795,16 +796,152 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取我的卡券列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/user_id 非正/company 属性缺陷 → 嵌入 422 删除卡券失败，信息有误；手机号三级解析全空白 → 嵌入 422 获取优惠券失败，信息有误。"
+							+ "分页：page<1 归一 1；pageSize>50 截 50、≤0 回落 20（类型绑定失败 → Spring 框架 400）。"
+							+ "status 页签语义（缺省 1）：1 → status IN (1,4,10) 且 end_date>now（可用）；2 → status=2（已用）；"
+							+ "3 → status IN (1,5,6) 且 end_date<now（过期）；**其他值 → 无状态过滤**。"
+							+ "scope_type=all → 不限店铺；**缺省/其他 → 仅 rel_distributor_ids='all' 平台券**；"
+							+ "card_type 等值（空白/0 忽略）；source_type/source_id 按**券模板** kdc.source_type/source_id 过滤（source_id 正 Long，非法忽略）。"
+							+ "SQL：DISTINCT 用户券 49 列 + 模板 description/source_id，**source_type 取模板值**；ORDER BY end_date ASC, id DESC。"
+							+ "行装饰：begin/end_date → yyyy-MM-dd（上海）字符串；tagClass used/notstarted/overdue（进行中无键）；coupon 摘要（discount 为 Integer）；"
+							+ "distributor_id 按模板 source_type 推导 + distributor_info（0 → 平台自营占位 73 键；>0 → 4 键简要或 {}）。"
+							+ "**data 双形态**：无命中仅 {list:[],total_count:0}；命中另附 count（4 键分类计数，忽略 card_type 过滤）+ cur（默认币种 camelCase）。只读。",
+			operationId = "h5app.wxapp.kaquan.user.mycardlist.get",
+			parameters = {
+				@Parameter(name = "status", in = ParameterIn.QUERY,
+						description = "页签（缺省 1：1 可用/2 已用/3 过期；其他值 → 无状态过滤）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "card_type", in = ParameterIn.QUERY,
+						description = "卡券类型等值（cash/discount/new_gift 等；空白/0 忽略）", example = "cash",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "scope_type", in = ParameterIn.QUERY,
+						description = "范围（all=不限店铺；缺省/其他 → 仅平台券 rel_distributor_ids='all'）", example = "all",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "source_type", in = ParameterIn.QUERY,
+						description = "券模板来源类型等值（admin/distributor；空白/0 忽略）", example = "admin",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "source_id", in = ParameterIn.QUERY,
+						description = "券模板来源 ID（正 Long 等值；非法忽略）", example = "9",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；<1 归一 1；非数值 → 框架 400）", example = "1",
+						schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；>50 截 50、≤0 回落 20；非数值 → 框架 400）", example = "20",
+						schema = @Schema(type = "integer", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：命中 → data={list,total_count,count,cur}（行键集见 KaquanFrontMyCardRow，example 节选）；"
+								+ "无命中 → data={list:[],total_count:0}（无 count/cur）；会话/手机号失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontMyCardListSuccessEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class,
+													KaquanFrontUserCardMobileBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（cash 券行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":1001,\"user_id\":101,\"company_id\":38,\"card_id\":1,\"code\":\"900123456789\","
+															+ "\"source_type\":\"admin\",\"source_id\":0,\"status\":1,\"card_type\":\"cash\","
+															+ "\"use_platform\":\"mall\",\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\","
+															+ "\"get_date\":1780848000,\"title\":\"满减券\",\"description\":\"满100减10\","
+															+ "\"discount\":0,\"least_cost\":10000,\"reduce_cost\":1000,\"most_cost\":99999900,"
+															+ "\"rel_shops_ids\":\"all\",\"rel_item_ids\":\"all\",\"rel_distributor_ids\":\"all\","
+															+ "\"use_scenes\":\"ONLINE\",\"use_bound\":0,\"is_give_by_friend\":false,"
+															+ "\"coupon\":{\"card_id\":1,\"title\":\"满减券\",\"code\":\"900123456789\",\"card_type\":\"cash\","
+															+ "\"least_cost\":10000,\"reduce_cost\":1000},"
+															+ "\"distributor_id\":0,"
+															+ "\"distributor_info\":{\"distributor_id\":0,\"company_id\":38,\"name\":\"平台自营\",\"store_name\":\"平台自营\"}}],"
+															+ "\"total_count\":1,\"count\":{\"total\":1,\"discount\":0,\"cash\":1,\"new_gift\":0},"
+															+ "\"cur\":{\"id\":1,\"companyId\":38,\"title\":\"中国人民币\",\"currency\":\"CNY\",\"symbol\":\"￥\",\"rate\":1.0,\"isDefault\":true,\"usePlatform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-used",
+											summary = "已用页签（tagClass=used；节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":1002,\"card_id\":2,\"code\":\"900123456790\",\"source_type\":\"distributor\",\"source_id\":9,"
+															+ "\"status\":2,\"card_type\":\"discount\",\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\","
+															+ "\"title\":\"8.5折券\",\"tagClass\":\"used\","
+															+ "\"coupon\":{\"card_id\":2,\"title\":\"8.5折券\",\"code\":\"900123456790\",\"card_type\":\"discount\",\"discount\":15},"
+															+ "\"distributor_id\":9,"
+															+ "\"distributor_info\":{\"distributor_id\":\"9\",\"company_id\":\"38\",\"logo\":\"\",\"name\":\"旗舰店\"}}],"
+															+ "\"total_count\":1,\"count\":{\"total\":1,\"discount\":1,\"cash\":0,\"new_gift\":0},"
+															+ "\"cur\":{\"companyId\":38,\"currency\":\"CNY\",\"symbol\":\"￥\",\"rate\":1.0,\"isDefault\":true}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（仅 2 键，无 count/cur）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取优惠券失败，信息有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "会话/company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/getUserCardList")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMyUserCardList(
-			HttpServletRequest request,
-			@RequestParam(value = "status", required = false, defaultValue = "1") String status,
-			@RequestParam(value = "card_type", required = false) String cardType,
-			@RequestParam(value = "scope_type", required = false) String scopeType,
-			@RequestParam(value = "source_type", required = false) String sourceType,
-			@RequestParam(value = "source_id", required = false) String sourceIdParam,
-			@RequestParam(value = "page", required = false, defaultValue = "1") int page,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "status", required = false, defaultValue = "1") String status,
+			@Parameter(hidden = true) @RequestParam(value = "card_type", required = false) String cardType,
+			@Parameter(hidden = true) @RequestParam(value = "scope_type", required = false) String scopeType,
+			@Parameter(hidden = true) @RequestParam(value = "source_type", required = false) String sourceType,
+			@Parameter(hidden = true) @RequestParam(value = "source_id", required = false) String sourceIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize) {
 		Map<String, Object> claims = readH5ClaimsOrThrow(request);
 		Object claimUid = claims.get("user_id");
 		if (claimUid == null || !h5UserIdTruthy(claimUid)) {
