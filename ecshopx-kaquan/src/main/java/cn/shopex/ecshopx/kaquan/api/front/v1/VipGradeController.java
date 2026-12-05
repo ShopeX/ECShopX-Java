@@ -36,6 +36,19 @@ import cn.shopex.ecshopx.kaquan.service.vipgrade.VipGradeUserVipGradeGetService;
 import cn.shopex.ecshopx.kaquan.service.vipgrade.pay.VipGradeMembercardPaymentOrchestratorService;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.members.service.stats.MemberTotalConsumptionReadService;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontMembercardGradesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -57,6 +70,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-会员卡等级", description = "会员卡/付费会员等级与购买（kaquan vip grade front）")
 @RestController("kaquanVipGradeFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class VipGradeController {
@@ -257,9 +271,94 @@ public class VipGradeController {
 		return rows;
 	}
 
+	@Operation(
+			summary = "获取会员卡等级聚合",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须解析 company_id）。公司解析链（FrontNoAuthInterceptor）："
+							+ "Bearer H5 JWT（不检查 disabled，无效静默降级匿名）→ query appid / header authorizer-appid → 固定系统公司 → query company_id → Origin 域名；"
+							+ "全失败或 company 属性非正 → 类级 unauthorized=true → **真实 401 Dingo 401001**（固定文案）。"
+							+ "**无业务入参**；登录态可选：claims.user_id>0 → data 追加 total_consumption（Redis totalConsumption:sha1(userId)，**分** BigDecimal，无值/非法 → 0）；匿名无本键。"
+							+ "member_card_list：全部等级（buildBaseGradeRow 13 键 + default_grade 布尔/crm_open 恒 \"false\"/voucher_package 券包摘要 5 键；"
+							+ "**isMemberCount=false 无 member_count**；promotion_condition/privileges JSON 解析 null/空白/非法 → null；zh-CN 多语言覆盖；按 total_consumption 升序）。"
+							+ "vip_grade_list：仅未禁用付费等级（created 升序前 100 条，toRowMap 15 键**无券包摘要**；price_list/privileges JSON 解析；"
+							+ "**不做零价格过滤**，区别 /wxapp/vipgrades/list、/newlist）。只读 DB+Redis，无副作用；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.kaquan.membercard.grades.get",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）", example = "38",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={member_card_list,vip_grade_list[,total_consumption]}（行键集见 KaquanFrontMemberCardGradeRow/KaquanFrontVipGradeRow；example 节选）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KaquanFrontMembercardGradesSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名（无 total_consumption 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"member_card_list\":[{\"company_id\":\"38\",\"grade_id\":1,\"grade_name\":\"普通会员\","
+															+ "\"background_pic_url\":null,\"grade_background\":null,"
+															+ "\"promotion_condition\":{\"total_consumption\":0},"
+															+ "\"privileges\":{\"discount\":0,\"discount_desc\":\"10\"},"
+															+ "\"created\":1780848000,\"updated\":1780848000,\"third_data\":null,\"external_id\":null,"
+															+ "\"description\":null,\"dm_grade_code\":null,\"default_grade\":true,\"crm_open\":\"false\","
+															+ "\"voucher_package\":[{\"package_id\":5,\"title\":\"新人券包\",\"package_describe\":\"注册礼\",\"limit_count\":1,\"get_num\":10}]}],"
+															+ "\"vip_grade_list\":[{\"vip_grade_id\":1,\"company_id\":38,\"grade_name\":\"黄金会员\",\"lv_type\":\"vip\","
+															+ "\"default_grade\":false,\"is_disabled\":false,\"background_pic_url\":null,\"description\":null,"
+															+ "\"price_list\":[{\"name\":\"month\",\"price\":9.9}],"
+															+ "\"privileges\":{\"discount\":0,\"discount_desc\":\"10\"},"
+															+ "\"created\":1780848000,\"updated\":1780848000,\"guide_title\":null,\"is_default\":false,\"external_id\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-logged-in",
+											summary = "登录态（追加累计消费，分；列表节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"member_card_list\":[],\"vip_grade_list\":[],\"total_consumption\":10000}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无等级配置（匿名）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"member_card_list\":[],\"vip_grade_list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或方法内 company 属性缺陷 → 类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping("/wxapp/membercard/grades")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getGradeList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getGradeList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parsePositiveCompanyIdForH5FrontNoAuthList(request);
 		LinkedHashMap<String, Object> result = new LinkedHashMap<>();
 		result.put("member_card_list", memberCardGradeQueryService.getGradeListByCompanyId(companyId, false));
