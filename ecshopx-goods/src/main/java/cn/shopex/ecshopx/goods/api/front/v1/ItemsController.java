@@ -44,6 +44,7 @@ import cn.shopex.ecshopx.goods.service.wxapp.WxappGoodsItemsListService;
 import cn.shopex.ecshopx.goods.service.wxapp.WxappShopItemsListService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCheckShareSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontShopItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontPriceStoreSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontItemFavSuccessEnvelopeDoc;
@@ -347,8 +348,80 @@ public class ItemsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "小店商品列表",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；user_id 可选。"
+					+ "**全部入参经 request 读取**。shop_user_id 推广范围 user（Long 非法→0，缺省登录会员）；goodsMode=all 全部推广商品否则 select rebate=1；推广 JOIN 计数 0/goods 集空 → **早退 {total_count:0,list:[]} 无附加键**。"
+					+ "page/pageSize 宽松（缺省 1/20；非法/≤0 归一；**无 422 分页校验**，区别 /goods/items）；keywords 同时写 item_name+keywords；distributor_id 原样串（false 忽略）；category_id 宽松 Long 树展开；goodsSort；country_code。"
+					+ "恒 is_default=true/approve_status=onsale,only_show。data：total_count/list/goods_total/brand_list/select_tags_list + 条件 nosalestore（gate 判空时仅前三键）。"
+					+ "行富化：会员价+促销标签+无标签去 activity_price+**store 三级回填**（行 store>0 保留 → 店铺 distributor_items.store → 平台在售 SKU；is_total_store=true 禁平台回填）；无 cur/newFilter/tdk_data/cart_num/is_fav/跨境税。只读。",
+			operationId = "h5app.wxapp.goods.shopitems.list",
+			parameters = {
+				@Parameter(name = "shop_user_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "推广范围会员 id（Long；非法→0；缺省登录会员）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "页码（宽松 int；缺省 1；非法/<1 归一 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "每页条数（宽松 int；缺省 20；非法/≤0 归一 20；无上限校验）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "keywords", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "关键词（同时写 item_name+keywords）", example = "口罩", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 id（原样串透传；false 忽略）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "category_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "销售分类 id（宽松 Long；>0 树展开 item_id 集）", example = "10", schema = @Schema(type = "string")),
+				@Parameter(name = "goodsSort", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "排序 token", schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "语种（多语言；缺省请求语种/JWT/zh-CN）", example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=小店列表（example 节选，行键集见 GoodsFrontItemsListRow；早退/gate 空态键集缩减）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontShopItemsListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选+附加键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"item_id\":101,\"item_name\":\"口罩\",\"price\":10000,\"store\":50,\"approve_status\":\"onsale\",\"promotion_activity\":[]}],\"goods_total\":1,\"brand_list\":{\"total_count\":0,\"list\":[]},\"select_tags_list\":[]}}"),
+									@ExampleObject(
+											name = "success-early-empty",
+											summary = "推广集空早退（无附加键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/shopitems", name = "小店商品列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getShopItemsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getShopItemsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		Map<String, Object> data = wxappShopItemsListService.execute(companyId, userId, request);
