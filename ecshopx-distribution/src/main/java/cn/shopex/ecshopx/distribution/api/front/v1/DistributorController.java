@@ -81,6 +81,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvai
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSliderSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
@@ -2105,10 +2106,70 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(List.of(payload)));
 	}
 
+	@Operation(
+			summary = "大屏首页轮播",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：company_id 解析失败或 ≤0 → 40"
+					+ "1 Dingo 401001。distributor_id 宽松 Long（缺省 0）。查询 company+distributor 单行；无 → **总部 d"
+					+ "istributor_id=0 兜底**；均无 → data=[]（区别管理端默认模板）。命中 → 8 键（slide_id/title/sub_title/c"
+					+ "ompany_id/style_params/image_list/desc_status Boolean/distributor_id）；style_para"
+					+ "ms/image_list JSON 解码（空白/非法 → {}/[]；键值管理端保存透传，样例见 example）。只读无副作用。",
+			operationId = "h5app.wxapp.distributor.slider",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long 缺省 0；店铺无配置 → 总部 0 兜底）", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（8 键轮播对象 / 均无 []）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSliderSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "轮播命中（8 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"slide_id\":1,\"title\":\"示例轮播\",\"sub_titl"
+											+ "e\":\"副标题\",\"company_id\":11,\"style_params\":{\"shape\":\"circle\"},\"image_list\":[\""
+											+ "https://cdn.example.com/1.jpg\"],\"desc_status\":true,\"distributor_id\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "店铺与总部均无配置（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败或 H5_COMPANY_ID≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/slider", name = "大屏首页轮播")
 	public ResponseEntity<ApiResult<Object>> getSlider(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long distributorId = parseH5DistributorIdLoose(distributorIdRaw);
 		Object data = distributorH5GetSliderService.getSlider(companyId, distributorId);
