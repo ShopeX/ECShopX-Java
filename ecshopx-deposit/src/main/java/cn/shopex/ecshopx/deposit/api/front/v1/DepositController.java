@@ -26,6 +26,19 @@ import cn.shopex.ecshopx.deposit.service.DepositTradeListService;
 import cn.shopex.ecshopx.deposit.service.UserDepositBalanceReadService;
 import cn.shopex.ecshopx.deposit.service.WxappDepositToPointService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositClaimsFailEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -42,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-预存款", description = "会员预存款余额/流水/转积分（deposit front）")
 @RestController("depositDepositFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class DepositController {
@@ -86,8 +100,94 @@ public class DepositController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "获取预存款余额",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内再次 ve"
+					+ "rify（含 token 黑名单/company_id 正整数校验）失败 → 401 Dingo 401001；claims.disabled（true/1/true 串）→ Unauthorize"
+					+ "dException → **真实 401 Dingo 401002「该账号已被禁用.」**（方法内路径非 403）。claims.company_id 空白/非 Long → HTTP 2"
+					+ "00 嵌入 422「商户ID必填」；user_id 缺失/空白/非 Long → 嵌入 422「用户ID必填」（ResourceException → DINGO）。**无业务"
+					+ "入参**（身份全部来自 JWT claims）。data 恒 3 键全字符串（company_id/user_id/deposit 分）：Redis hash userDepositTotal_"
+					+ "{companyId} field={userId} 命中 → BigDecimal.longValue()（≤0 归 0/非法 → 0）；miss → user_deposit.money（无行 → 0），"
+					+ "**DB 路径负值原样**。只读，无回填/无副作用；类级 DINGO_400 本方法无 BadRequest 路径。",
+			operationId = "h5app.wxapp.deposit.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=余额恒 3 键全字符串（deposit 单位分）。业务失败：data.status_code=422（商户ID必填 / 用户ID必填）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositInfoSuccessEnvelopeDoc.class,
+													DepositClaimsFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "余额（分，字符串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"11\",\"user_id\":\"101\",\"deposit\":\"5000\"}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "无余额记录（0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"11\",\"user_id\":\"101\",\"deposit\":\"0\"}}"),
+									@ExampleObject(
+											name = "fail-user",
+											summary = "claims.user_id 缺失/非 Long（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户ID必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "claims.company_id 空白/非 Long（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商户ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/deposit/info")
-	public ResponseEntity<ApiResult<Map<String, Object>>> info(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> info(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
