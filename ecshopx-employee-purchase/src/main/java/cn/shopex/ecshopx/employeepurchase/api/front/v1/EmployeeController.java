@@ -33,6 +33,21 @@ import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseActivityDataSe
 import cn.shopex.ecshopx.employeepurchase.service.EmployeePurchaseInviteCodeService;
 import cn.shopex.ecshopx.employeepurchase.service.EmployeeRelativeBindService;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDataSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -54,6 +69,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-员工内购", description = "员工认证/内购活动/邀请（employee-purchase front）")
 @RestController("employeepurchaseEmployeeFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class EmployeeController {
@@ -221,11 +237,116 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取内购活动数据",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内 verify 失败 → 401 401001（原文不透传）；claims.disabled → **真实 401 Dingo 40100"
+					+ "2**。company_id 宽松解析（缺省 1）；user_id claims 优先（local profile 才接受 query 兜底）。activity"
+					+ "_id/enterprise_id 必填：缺失 → 嵌入 422 活动ID必填/企业ID必填；非 Long → 嵌入 400 活动ID格式错误/企业ID格式错误"
+					+ "（DINGO_400）。活动不存在/企业不参与（enterprise_id CSV）→ 嵌入 422。**口令准入软失败**：ensurePassphrase "
+					+ "异常被捕获写 extraTips（额度三元组全 0，展示字段仍返回）。额度：新契约（purchase_mode 非空）取企业 per_capita_limitf"
+					+ "ee；if_share_limitfee → 员工+亲友共享合计；亲友无共享用 relative_limitfee。data 19 固定键 + 条件 enter"
+					+ "prise_id/invited_num（员工）或 enterprise_id（亲友）/extraTips。只读（口令验证态读 Redis）。",
+			operationId = "h5app.wxapp.employee.activitydata",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填 Long；缺失 → 422；非 Long → 400）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填 Long；须在活动 enterprise_id CSV 中）", example = "2", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=活动数据（20 固定键 + 条件键；口令软失败附 extraTips 且额度全 0）。业务失败：data.status_code=422（活动ID必填 / 企业ID必填 / 活动不存在 / 企业不参与该活动 / 企业额度配置缺失）或 400（活动ID格式错误 / 企业ID格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeActivityDataSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class,
+													EmployeeActivityParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-employee",
+											summary = "员工命中（含 enterprise_id/invited_num）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_fee\":100000,\"aggregate_fee\":20000"
+											+ ",\"left_fee\":80000,\"activity_id\":5,\"name\":\"员工内购节\",\"title\":\"内购专场\",\"pic\":\"ht"
+											+ "tps://cdn.example.com/act.png\",\"share_pic\":\"https://cdn.example.com/share.png\",\"pu"
+											+ "rchase_mode\":\"cash\",\"purchase_mode_desc\":\"现金\",\"if_relative_join\":1,\"invite_lim"
+											+ "it\":3,\"relative_begin_time\":1767225600,\"relative_end_time\":1767830400,\"is_passphra"
+											+ "se_enabled\":0,\"passphrase_participate_quota\":null,\"passphrase_limitfee\":null,\"pass"
+											+ "phrase_user_verified\":0,\"is_employee\":1,\"is_relative\":0,\"enterprise_id\":2,\"invit"
+											+ "ed_num\":1}}"),
+									@ExampleObject(
+											name = "success-passphrase-tips",
+											summary = "口令未准入（extraTips + 额度全 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"limit_fee\":0,\"aggregate_fee\":0,\"left_f"
+											+ "ee\":0,\"activity_id\":5,\"name\":\"员工内购节\",\"title\":\"内购专场\",\"pic\":null,\"share_pic"
+											+ "\":null,\"purchase_mode\":\"cash\",\"purchase_mode_desc\":\"现金\",\"if_relative_join\":1,"
+											+ "\"invite_limit\":3,\"relative_begin_time\":null,\"relative_end_time\":null,\"is_passphra"
+											+ "se_enabled\":1,\"passphrase_participate_quota\":100,\"passphrase_limitfee\":50000,\"pass"
+											+ "phrase_user_verified\":0,\"is_employee\":0,\"is_relative\":0,\"extraTips\":\"请先验证口令\"}}"),
+									@ExampleObject(
+											name = "fail-activity",
+											summary = "活动不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "活动 id 非 Long（嵌入 400）",
+											value = "{\"data\":{\"message\":\"活动ID格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employee/activitydata")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityData(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
 		Map<String, Object> claims = h5BearerJwtClaimsService
 				.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
