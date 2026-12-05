@@ -80,6 +80,7 @@ import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionShopListSucce
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSelfDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionSalespersonQrcodeFail422EnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionPickupCoordsFailEnvelopeDoc;
 import cn.shopex.ecshopx.distribution.api.front.v1.doc.DistributionMerchantIsvaildFail422EnvelopeDoc;
@@ -1637,9 +1638,65 @@ public class DistributorController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "总部自提点店铺详情",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth → 匿名链，security=[]，无 403 面）：匿名解析失败 → 401 Dingo 40100"
+					+ "1。**company_id 特例**：属性缺失兜底 1；空白/解析 0/≤0 → data=[]（不报错）。无业务入参。总店 SQL：distributor_"
+					+ "self=1 LIMIT 1（不校验 is_valid）；无 → data=[]。命中 → 79 键格式化行（mobile/contact 解密明文；**dis"
+					+ "tributor_id 保留真实 id**，区别 detail 虚拟总店覆写 0）+ 条件 *_lang 8 种（语言覆盖同时替换主字段）。只读无副作用。",
+			operationId = "h5app.wxapp.distributor.self")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 二态（总店 79 键行 / []）。example 为节选代表键（完整键集见 DistributionDefaultDetailRow）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionSelfDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "总店命中（节选代表键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"distributor_id\":1,\"name\":\"总部店铺\",\"mob"
+											+ "ile\":\"13800138000\",\"contact\":\"张三\",\"rate\":\"0.05\",\"is_ziti\":true,\"distributo"
+											+ "r_self\":1,\"selfDeliveryRule\":{\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,\""
+											+ "rule\":[{\"selected\":false,\"full\":0,\"freight_fee\":0},{\"selected\":false,\"full\":0"
+											+ ",\"freight_fee\":0}]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无总店或 company_id≤0（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名租户解析全失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DistributionFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/distributor/self", name = "总部自提点店铺详情")
 	public ResponseEntity<ApiResult<Object>> getDistributionSelfDetail(
-			HttpServletRequest request) {
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Long authNullable = readNullableH5CompanyIdFromRequestAttributes(request);
 		long companyIdForFilter = Optional.ofNullable(authNullable).orElse(1L);
 		if (companyIdForFilter <= 0L) {
