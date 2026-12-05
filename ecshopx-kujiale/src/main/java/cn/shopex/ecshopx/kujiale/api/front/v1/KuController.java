@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.kujiale.integration.KujialeH5CitiesClient;
 import cn.shopex.ecshopx.kujiale.service.KujialeH5ProductListByPicIdService;
 import cn.shopex.ecshopx.kujiale.service.KujialeDesignerWorksLikeSaveService;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -82,10 +84,76 @@ public class KuController {
 		this.kujialeH5ProductListByPicIdService = kujialeH5ProductListByPicIdService;
 	}
 
+	@Operation(
+			summary = "设计师方案列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；本方法不读 company/claims，匿名直接可访问；平台级作品表无 company 过滤）。"
+							+ "入参为**类型化 @FlexibleBody DTO**（KujialeDesginWorkListRequest，未知键忽略；body 缺失按全缺省处理）。"
+							+ "page<1 归一 1；pageSize 缺省/＜1 → **50（无上限截断）**；keywords trim → design_name LIKE；"
+							+ "tags_params：**JSON 数组**逐元素 {tag_category_id,tag_id} 查 design_id **交集**（交集空 → design_id='' 恒空结果；"
+							+ "**非数组且非空对象 → 嵌入 422 参数无效**；空对象 {} 视为未传）；"
+							+ "city_id：标量 → city LIKE %值%，数组 → 多 city LIKE OR（空白元素剔除，全空视为未传）；"
+							+ "sort：hot → view_count DESC / latest → ku_created DESC / 其他 → 无排序。"
+							+ "data 恒 2 键 total_count（Long）+ list（26 键行：24 库列 + **is_like 恒 false** + taginfo 9 键标签数组；"
+							+ "无 design_mesh_url/pano 替换，区别详情端）。只读，无副作用。",
+			operationId = "h5app.wxapp.kujiale.designlist")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={total_count,list}（行 26 键，example 节选）；tags_params 形状非法 → {data:{message:参数无效,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeFrontDesignListSuccessEnvelopeDoc.class,
+													KujialeFrontDesignListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"design_name\":\"现代简约三居\",\"cover_pic\":\"https://cdn.example.com/cover.jpg\","
+															+ "\"is_origin\":1,\"is_excellent\":1,\"is_real_excellent\":0,\"is_top\":0,"
+															+ "\"design_id\":\"D123\",\"plan_id\":\"P456\",\"comm_name\":\"某某小区\",\"city\":\"上海\","
+															+ "\"name\":\"张设计\",\"tag_id\":\",1,\",\"design_pano_url\":\"https://www.kujiale.com/pano/D123\","
+															+ "\"user_avatar\":null,\"email\":null,\"user_name\":\"designer1\",\"user_id\":\"U1\","
+															+ "\"organization_id\":\"O1\",\"created\":1780848000,\"updated\":1780848000,"
+															+ "\"view_count\":10,\"like_count\":2,\"ku_created\":1780848000,\"is_like\":false,"
+															+ "\"taginfo\":[{\"id\":1,\"tag_category_id\":\"C1\",\"tag_category_name\":\"风格\","
+															+ "\"tag_id\":\"T1\",\"tag_name\":\"现代简约\",\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"created\":1780848000,\"updated\":1780848000}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-tags-shape",
+											summary = "tags_params 非数组（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/kujiale/desginList", name = "设计师方案列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> desginWorkList(
-			@FlexibleBody KujialeDesginWorkListRequest body) {
+			@Parameter(hidden = true) @FlexibleBody KujialeDesginWorkListRequest body) {
 		Map<String, Object> data =
 				kujialeDesignerWorksH5ListService.getDesignerWorksList(
 						body != null ? body : new KujialeDesginWorkListRequest());
