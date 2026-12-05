@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.espier.service.front.FrontWxappEspierUploadImageService
 import cn.shopex.ecshopx.espier.storage.FileStorageService;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontOssUploadBodyDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadTokenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontParam400EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -35,6 +36,7 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeD
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -76,12 +78,94 @@ public class UploadFileController {
 		this.uploadImageService = uploadImageService;
 	}
 
+	@Operation(
+			summary = "图片上传凭证",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 company 属性与 claims.company_id 均缺失/≤0 → 真实 401（unauthorized=true → Dingo 401001）。user_id 缺失回落 0（日配额按 userId=0 计）。"
+					+ "filetype 必填白名单 file/image/videos（trim；缺失/非法 → 嵌入 422 不支持的文件存储类型{原值}）；filename/group trim 空白归一 null；COS 驱动下 filename 非空白须含有效扩展名（否则嵌入 400 文件名必须包含有效的扩展名）。"
+					+ "**副作用（先于校验）**：Redis uploadImageNum:{companyId}:{userId} 日计数 +1（TTL 86400s；上限 USER_UPLOAD_IMAGE_NUM 缺省 10 → 超限嵌入 422 今日图片上传超过限制）。"
+					+ "成功 data 恒 2 键 driver/token（token 五形态 local/oss/aws/qiniu/cosv5，复用 admin 凭证嵌套 schema；仅生成凭证不写入，qiniu/cosv5 也可成功）；未知驱动 → 嵌入 400 请选择正确的存储系统！。",
+			operationId = "h5app.wxapp.espier.image.upload.token",
+			parameters = {
+				@Parameter(name = "filename", in = ParameterIn.QUERY,
+						description = "文件名（可选；空白归一 null → key 用 UUID；COS 驱动非空白须含扩展名）", example = "photo.png", schema = @Schema(type = "string")),
+				@Parameter(name = "group", in = ParameterIn.QUERY,
+						description = "分组（可选；非空进对象键路径段）", example = "avatar", schema = @Schema(type = "string")),
+				@Parameter(name = "filetype", in = ParameterIn.QUERY, required = true,
+						description = "存储类型（必填白名单 file/image/videos；非法 → 嵌入 422）", example = "image", schema = @Schema(type = "string", allowableValues = {"file", "image", "videos"}))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={driver,token}（五驱动形态）。业务失败同 200：嵌入 422（日配额/filetype）或嵌入 400（COS 扩展名/未知驱动），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierFrontUploadTokenSuccessEnvelopeDoc.class,
+													EspierFrontBizFailEnvelopeDoc.class,
+													EspierFrontParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-local",
+											summary = "local 驱动（domain/key）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"driver\":\"local\",\"token\":{\"domain\":\"https://cdn.example.com/\",\"key\":\"image/11/2026/12/05/avatar/5f2b9c3a1e7d4f6a8b0c2d4e6f8a0b1cphoto.png\"}}}"),
+									@ExampleObject(
+											name = "fail-quota",
+											summary = "日配额超限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"今日图片上传超过限制\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-filetype",
+											summary = "filetype 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不支持的文件存储类型audio\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内公司解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/espier/image_upload_token", name = "图片上传凭证")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPicUploadToken(
-			HttpServletRequest request,
-			@RequestParam(value = "filename", required = false) String filename,
-			@RequestParam(value = "group", required = false) String group,
-			@RequestParam(value = "filetype", required = false) String filetype) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "filename", required = false) String filename,
+			@Parameter(hidden = true) @RequestParam(value = "group", required = false) String group,
+			@Parameter(hidden = true) @RequestParam(value = "filetype", required = false) String filetype) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = parsePositiveLongOrZero(claims.get("user_id"));
