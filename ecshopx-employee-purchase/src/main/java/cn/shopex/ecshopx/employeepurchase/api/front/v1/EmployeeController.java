@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDataS
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeAuthBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBodyDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInviteCodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEmailVcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeCheckBizFailEnvelopeDoc;
@@ -716,11 +718,101 @@ public class EmployeeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取亲友邀请码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 ve"
+					+ "rify 失败 → 401；claims.disabled → 真实 401 401002。activity_id/enterprise_id 必填（缺失 → "
+					+ "嵌入 422；非 Long → 嵌入 400 格式错误，DINGO_400）。守卫（422）：活动不存在 / 企业不参与（CSV）/ if_relative_j"
+					+ "oin 非 true → 活动不可以邀请亲友 / 无启用员工行 → 只有员工可以邀请 / 已邀亲友数 ≥ invite_limit（null 缺省 0 恒拒）→"
+					+ " 已达到邀请上限。**副作用**：7 位随机码 Redis setNX 认领（ticket=hashids 企业+活动+用户；最多 5 万次，碰撞尽 → 422"
+					+ " 邀请码生成失败，请重试）。data 恒 {invite_code:7 位数字字符串}。",
+			operationId = "h5app.wxapp.employee.invitecode",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填 Long）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填 Long；须在活动 CSV 中）", example = "2", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={invite_code:7 位数字字符串}。业务失败：data.status_code=422（活动ID必填 / 企业ID必填 / 活动不存在 / 企业不参与该活动 / 活动不可以邀请亲友 / 只有员工可以邀请 / 已达到邀请上限 / 邀请码生成失败，请重试）或 400（活动ID格式错误 / 企业ID格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeInviteCodeSuccessEnvelopeDoc.class,
+													EmployeeInviteCodeFailEnvelopeDoc.class,
+													EmployeeActivityParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"invite_code\":\"1234567\"}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "邀请数达上限（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已达到邀请上限\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-employee",
+											summary = "非员工（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只有员工可以邀请\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-format",
+											summary = "id 非 Long（嵌入 400）",
+											value = "{\"data\":{\"message\":\"活动ID格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employee/invitecode")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getInviteCode(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw) {
 		Map<String, Object> claims = h5BearerJwtClaimsService
 				.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
