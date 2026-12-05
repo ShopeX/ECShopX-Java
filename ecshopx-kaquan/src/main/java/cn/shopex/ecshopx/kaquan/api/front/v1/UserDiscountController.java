@@ -64,6 +64,8 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontMyCardListSuccessEnv
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontNewCardListCartEmptyEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceiveCardSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceiveCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -145,13 +147,126 @@ public class UserDiscountController {
 		this.packageReceivesShowCardPackageService = packageReceivesShowCardPackageService;
 	}
 
+	@Operation(
+			summary = "领取优惠券",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/claims.user_id 非正 → 嵌入 422 您还不是会员，无法领取优惠券；company 缺陷 → 422 删除卡券失败，信息有误；"
+							+ "手机号三级解析（claims.mobile → 会员表 region_mobile → mobile）全空 → 422 获取优惠券失败，信息有误。"
+							+ "card_id 宽松 Long（空白/非正/非法 → 视为不传 → 422 该优惠券已失效）；salesperson_id 宽松 Long 缺省 0；"
+							+ "导购码 work_userid 优先，空白读 salesperson_code。"
+							+ "领取（@Transactional READ_COMMITTED + 卡券行 **FOR UPDATE 锁**，ECX-10897 防并发超发）："
+							+ "导购券限额（coupon_type=guide 且 guide_issue_quantity>0，导购已发≥限 → 422）→ 券查无 422 该优惠券已失效 → "
+							+ "已过期 422 优惠券已过期 → 库存 quantity≤已领 422 优惠券已领完 → kq_status 非正常 422 优惠券状态异常 → "
+							+ "会员等级/付费等级限定校验（422 三种文案）→ 个人限领 get_limit 422 已超过个人限领数量。"
+							+ "副作用：source_type=dmcrm 且大润发 CRM 开启 → **第三方发券**取 dm_card_code；INSERT kaquan_user_discount（随机去重券码，"
+							+ "source_from=商城本地领取；失败 → 422 数据创建失败，请稍后重试）；导购任务完成记录（coupons_user）；微信领取成功模板消息（内部吞异常）。"
+							+ "成功 data={status:{code,dm_card_code,total_lastget_num,lastget_num}}（剩余量 max(0,…)）。",
+			operationId = "h5app.wxapp.kaquan.user.receivecard",
+			parameters = {
+				@Parameter(name = "card_id", in = ParameterIn.QUERY, required = true,
+						description = "券模板 ID（契约必填；空白/非正/非 Long → 嵌入 422 该优惠券已失效）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "salesperson_id", in = ParameterIn.QUERY,
+						description = "导购 ID（宽松 Long 缺省 0；>0 且绑定店铺时记导购任务）", example = "0",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "work_userid", in = ParameterIn.QUERY,
+						description = "导购企微 userid（优先于 salesperson_code；导购券限额按此统计）",
+						schema = @Schema(type = "string", defaultValue = "")),
+				@Parameter(name = "salesperson_code", in = ParameterIn.QUERY,
+						description = "导购码别名（work_userid 空白时读取）",
+						schema = @Schema(type = "string", defaultValue = ""))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={status:4 键}；业务失败 → {data:{message,status_code:422}}（文案见 KaquanFrontReceiveCardBizFailEnvelope）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontReceiveCardSuccessEnvelopeDoc.class,
+													KaquanFrontReceiveCardBizFailEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class,
+													KaquanFrontUserCardMobileBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "领取成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"code\":\"ABCD2345EFGH\",\"dm_card_code\":\"\",\"total_lastget_num\":96,\"lastget_num\":0}}}"),
+									@ExampleObject(
+											name = "fail-not-member",
+											summary = "非会员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您还不是会员，无法领取优惠券\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-out-of-stock",
+											summary = "已领完（嵌入 422）",
+											value = "{\"data\":{\"message\":\"优惠券已领完\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-user-limit",
+											summary = "超个人限领（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已超过个人限领数量\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-grade",
+											summary = "等级不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员等级不符合领取条件\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取优惠券失败，信息有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方 CRM 异常未捕获走此形态（模板消息异常已内部吞掉）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/receiveCard")
 	public ResponseEntity<ApiResult<Map<String, Object>>> receiveCard(
-			HttpServletRequest request,
-			@RequestParam(value = "card_id", required = false) String cardIdParam,
-			@RequestParam(value = "salesperson_id", required = false, defaultValue = "0") String salespersonIdParam,
-			@RequestParam(value = "work_userid", required = false, defaultValue = "") String workUserid,
-			@RequestParam(value = "salesperson_code", required = false, defaultValue = "") String salespersonCodeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "card_id", required = false) String cardIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "salesperson_id", required = false, defaultValue = "0") String salespersonIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "work_userid", required = false, defaultValue = "") String workUserid,
+			@Parameter(hidden = true) @RequestParam(value = "salesperson_code", required = false, defaultValue = "") String salespersonCodeParam) {
 		Map<String, Object> claims = readH5ClaimsOrThrow(request);
 		long userId = parsePositiveUserIdForReceiveCardOrThrow(claims);
 		long companyId = parsePositiveCompanyIdFromRequestOrThrow(request);
