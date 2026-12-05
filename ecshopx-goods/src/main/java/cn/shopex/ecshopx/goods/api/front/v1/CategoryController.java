@@ -23,6 +23,19 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryQueryService;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = true)
 @FrontNoAuth
+@Tag(name = "H5-商品分类", description = "wxapp 商品分类树/子分类/等级/店铺上架/详情/推广分类（goods category front）")
 @RestController("goodsFrontV1Category")
 @RequestMapping("/api/v1/h5app/wxapp/goods")
 public class CategoryController {
@@ -50,12 +64,78 @@ public class CategoryController {
 		this.itemsCategoryQueryService = itemsCategoryQueryService;
 	}
 
+	@Operation(
+			summary = "商品分类",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；JWT distributor_id 参与店铺规则解析。"
+					+ "is_main_category（1/true/yes 主类目；缺省/0/false 非主；按产品模型/店铺解析可覆写）；distributor_id 原生 Long（非数字 → Spring 转换失败）；only_top 真值（1/true/yes/非零数字）→ 单层顶级；country_code 缺省 zh-CN 多语言覆盖。"
+					+ "恒过滤 is_show_front=1；非主类目无树且满足回退条件 → 主类目重查；顶层无效 customize_page_id 归 0；is_main_category 全树覆写 Boolean。"
+					+ "**data 为树数组**（白名单节点：category_id/category_name/category_level/parent_id/is_main_category/level/children 恒在 + 条件 image_url/customize_page_id/has_children〔仅单层〕/profit 3 键〔主类目三级有配置〕）。sort DESC, created ASC。只读。",
+			operationId = "h5app.wxapp.goods.category.list",
+			parameters = {
+				@Parameter(name = "is_main_category", in = ParameterIn.QUERY,
+						description = "主类目开关（1/true/yes 主；缺省/0/false 非主；产品模型可覆写）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（原生 Long；非数字 → Spring 类型转换失败；参与产品模型店铺规则）", example = "0", schema = @Schema(type = "integer")),
+				@Parameter(name = "only_top", in = ParameterIn.QUERY,
+						description = "仅顶级（1/true/yes/非零数字 → parent_id=0 单层；缺省 false）", example = "false", schema = @Schema(type = "string", defaultValue = "false")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语种（多语言覆盖 category_name；缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data=分类树数组（白名单节点键集见 GoodsFrontCategoryNode；无命中 []）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontCategoryListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "两级树（非主类目）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"category_id\":\"1\",\"category_name\":\"服装\",\"category_level\":\"1\",\"parent_id\":\"0\",\"image_url\":null,\"customize_page_id\":null,\"is_main_category\":false,\"level\":0,\"children\":[{\"category_id\":\"2\",\"category_name\":\"上衣\",\"category_level\":\"2\",\"parent_id\":\"1\",\"image_url\":null,\"customize_page_id\":null,\"is_main_category\":false,\"level\":1,\"children\":[]}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；携带禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/category", name = "商品分类")
-	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getCategoryList(HttpServletRequest request,
-			@RequestParam(name = "is_main_category", required = false) String isMainCategory,
-			@RequestParam(name = "distributor_id", required = false) Long distributorId,
-			@RequestParam(name = "only_top", required = false, defaultValue = "false") String onlyTop,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getCategoryList(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "is_main_category", required = false) String isMainCategory,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) Long distributorId,
+			@Parameter(hidden = true) @RequestParam(name = "only_top", required = false, defaultValue = "false") String onlyTop,
+			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long jwtDistributorId = parseJwtDistributorIdFromRequest(request);
 		List<Map<String, Object>> data = itemsCategoryQueryService.getWxappCategoryList(companyId, isMainCategory,
