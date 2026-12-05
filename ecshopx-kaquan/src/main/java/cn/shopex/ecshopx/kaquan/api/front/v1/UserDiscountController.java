@@ -74,6 +74,7 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardSuccessEnv
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontShowPackageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontShowPackageBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontUsedCardBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1624,14 +1625,127 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "自助核销卡券",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "claims 缺失/claims.user_id 非正 → 嵌入 422 使用失败，信息有误；company 缺陷 → 422 删除卡券失败，信息有误。"
+							+ "**code 与 shop_id 均必填**（空白/字面 0 → 嵌入 422 核销卡券失败,提交卡券信息有误.）。"
+							+ "verify_code：模板 use_scenes=SELF 且传入时与 self_consume_code 严格比对（不符 → 422 您的验证码错误）；"
+							+ "remark_amount/consume_outer_str 可选（后者非空覆写核销说明，缺省 用户自助核销）。"
+							+ "核销（@Transactional）：company+code+user_id LIMIT 1；查无/status 非 1/4 → 422 已被使用或无效；未到期/已过期 → 422；"
+							+ "card_id≤0 或模板查无 → 422 该优惠券已失效；shop_id 命中适用门店 → location_name=**公司名(门店名) 组合**（区别买单核销仅门店名）。"
+							+ "UPDATE 带 status IN (1,4) 守卫（ECX-10899）：status=2/consume_outer_str/verify_code/remark_amount/location；"
+							+ "未命中 → **HTTP 200 软失败 data={status:{status:false}}**。"
+							+ "成功副作用：导购券统计 pay_num+1（先于 UPDATE）；INSERT 核销日志（used_status=consume）；微信已使用模板消息（**无论成败均尝试**，内部吞异常）。"
+							+ "成功 data={status:{status:true}}（双层包裹）。",
+			operationId = "h5app.wxapp.kaquan.user.usedcard",
+			parameters = {
+				@Parameter(name = "code", in = ParameterIn.QUERY, required = true,
+						description = "券码（必填；空白/字面 0 → 嵌入 422）", example = "900123456789", schema = @Schema(type = "string")),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY, required = true,
+						description = "微信门店 ID（必填；空白/0 → 嵌入 422；命中适用门店写 location_name/id）", example = "12345",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "verify_code", in = ParameterIn.QUERY,
+						description = "自助核销验证码（模板 use_scenes=SELF 且传入时严格比对 self_consume_code）", example = "1234",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "remark_amount", in = ParameterIn.QUERY,
+						description = "核销备注金额（可选；非空写入券记录）", example = "100.00", schema = @Schema(type = "string")),
+				@Parameter(name = "consume_outer_str", in = ParameterIn.QUERY,
+						description = "核销说明覆写（可选；缺省 用户自助核销）", example = "用户自助核销", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → data={status:{status:true}}；软失败（并发已核销）→ data={status:{status:false}}；"
+								+ "业务失败 → {data:{message,status_code:422}}（文案见 KaquanFrontUsedCardBizFailEnvelope）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontConsumeCardSuccessEnvelopeDoc.class,
+													KaquanFrontConsumeSoftFailEnvelopeDoc.class,
+													KaquanFrontUsedCardBizFailEnvelopeDoc.class,
+													KaquanFrontUserAuthBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "核销成功（双层 status）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"status\":true}}}"),
+									@ExampleObject(
+											name = "soft-fail",
+											summary = "并发已核销（软失败，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{\"status\":false}}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "code/shop_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"核销卡券失败,提交卡券信息有误.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-verify",
+											summary = "验证码错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"优惠券使用失败，您的验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-used",
+											summary = "券已用/无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"优惠券使用失败，该优惠券已被使用或无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session",
+											summary = "user_id 缺陷（嵌入 422，专属文案）",
+											value = "{\"data\":{\"message\":\"使用失败，信息有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 缺陷（嵌入 422，共用文案）",
+											value = "{\"data\":{\"message\":\"删除卡券失败，信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器直写）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（模板消息异常已内部吞掉）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/usedCard")
 	public ResponseEntity<ApiResult<Map<String, Object>>> userUsedCard(
-			HttpServletRequest request,
-			@RequestParam(value = "code", required = false) String codeParam,
-			@RequestParam(value = "shop_id", required = false) String shopIdParam,
-			@RequestParam(value = "verify_code", required = false) String verifyCodeParam,
-			@RequestParam(value = "remark_amount", required = false) String remarkAmountParam,
-			@RequestParam(value = "consume_outer_str", required = false) String consumeOuterStrParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "code", required = false) String codeParam,
+			@Parameter(hidden = true) @RequestParam(value = "shop_id", required = false) String shopIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "verify_code", required = false) String verifyCodeParam,
+			@Parameter(hidden = true) @RequestParam(value = "remark_amount", required = false) String remarkAmountParam,
+			@Parameter(hidden = true) @RequestParam(value = "consume_outer_str", required = false) String consumeOuterStrParam) {
 		if (isBlankOrZeroQueryParam(codeParam) || isBlankOrZeroQueryParam(shopIdParam)) {
 			throw new ResourceException("核销卡券失败,提交卡券信息有误.");
 		}
