@@ -43,6 +43,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityListF
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityParam400EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
@@ -543,12 +544,125 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取内购活动商品详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/claims.company_id 缺失或≤0 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "item_id（path）/enterprise_id/activity_id（query）均必填正 Long（缺失/非数字/≤0 → 嵌入 422 商品ID必填/企业ID必填/活动ID必填）。"
+					+ "**签名外 query 由 goods facade 直接读 request**：distributor_id（Long 宽松，非法→0；standard 商品模型且 JWT operator_type=distributor 且 >0 时走店铺合并分支）、"
+					+ "operate_source（缺省 platform；supplier 且 page_from 空时走供应商分支）、page_from、attribute_ids（多值或逗号分隔；非数字段忽略；非空 → item_params_list/item_spec_list 且移除 attribute_ids/attr_values_custom）。"
+					+ "data=goods 商品详情行（GoodsItemsDetailRow 键集）+ 内购覆盖/新增：activity_type 恒 employee_purchase、activity_info（31 键，status 为 DB 原始态）、"
+					+ "activity_price/store/approve_status/limit_num/limit_fee 按活动行在架态覆写（shelf_status null/1 在架；无活动行 → store 0 + approve_status instock + limit 0）、"
+					+ "nospec 多规格时主行 store=SKU 之和且逐 SKU 覆写、cur（默认货币，缺省自动插 CNY 行）、sales（item_total_sales 优先）、rate_status/sales_setting/store_setting（Redis 开关）、distributor_id（活动店铺）。"
+					+ "失败（嵌入 422）：商品不存在（goods 空/422 或 item_id/goods_id 非正）/ 商品详情数据不完整（facade 捕获异常统一文案）/ 活动不存在 / 企业不参与该活动 / 默认货币初始化失败。"
+					+ "副作用：默认货币缺失时 INSERT companys_currency_exchange_rate（CNY）；其余只读（读 Redis 三开关）。",
+			operationId = "h5app.wxapp.employeepurchase.activity.item.detail",
+			parameters = {
+				@Parameter(name = "item_id", in = ParameterIn.PATH, required = true,
+						description = "商品 SKU id（必填正 Long；缺失/非数字/<1 → 嵌入 422 商品ID必填）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY, required = true,
+						description = "企业 id（必填正 Long；不参与该活动 → 嵌入 422 企业不参与该活动）", example = "2", schema = @Schema(type = "string")),
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；不存在 → 嵌入 422 活动不存在）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（goods facade 读取；宽松 Long，非法 → 0；standard+JWT distributor+>0 走店铺合并分支）", example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "operate_source", in = ParameterIn.QUERY,
+						description = "来源（缺省 platform；supplier 且 page_from 空 → 供应商分支；platform → tagList 增强）", example = "platform", schema = @Schema(type = "string", defaultValue = "platform")),
+				@Parameter(name = "page_from", in = ParameterIn.QUERY,
+						description = "页面来源（非空时 supplier 分支失效走 platform）", schema = @Schema(type = "string")),
+				@Parameter(name = "attribute_ids", in = ParameterIn.QUERY,
+						description = "属性 id（多值或逗号分隔；非数字段忽略；非空 → item_params_list/item_spec_list，移除 attribute_ids/attr_values_custom）", example = "1,2", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data=goods 详情键集+内购覆盖/新增（example 节选，完整键集见 EmployeeActivityItemDetailData allOf GoodsItemsDetailRow）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeActivityItemDetailSuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（单规格，data 节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"goods_id\":11,\"item_name\""
+											+ ":\"口罩\",\"price\":10000,\"store\":50,\"nospec\":true,\"approve_status\":\"onsale\",\"it"
+											+ "em_bn\":\"BN001\",\"activity_price\":9000,\"limit_num\":2,\"limit_fee\":50000,\"activity"
+											+ "_type\":\"employee_purchase\",\"activity_info\":{\"id\":5,\"company_id\":11,\"distributo"
+											+ "r_id\":0,\"operator_id\":0,\"name\":\"员工内购节\",\"title\":\"内购专场\",\"pages_template_id\":0"
+											+ ",\"pic\":null,\"share_pic\":null,\"enterprise_id\":[2],\"display_time\":1767225600,\"emp"
+											+ "loyee_begin_time\":1767225600,\"employee_end_time\":1767830400,\"employee_limitfee\":100"
+											+ "000,\"if_relative_join\":1,\"invite_limit\":3,\"relative_begin_time\":null,\"relative_en"
+											+ "d_time\":null,\"if_share_limitfee\":0,\"relative_limitfee\":0,\"minimum_amount\":0,\"pur"
+											+ "chase_mode\":\"cash\",\"purchase_mode_desc\":\"现金\",\"close_modify_hours_after_activity\""
+											+ ":0,\"status\":\"active\",\"if_share_store\":0,\"price_display_config\":null,\"is_discou"
+											+ "nt_description_enabled\":0,\"discount_description\":\"\",\"created\":1767139200,\"update"
+											+ "d\":null},\"cur\":{\"currency\":\"CNY\",\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1."
+											+ "0,\"is_default\":true,\"use_platform\":\"normal\"},\"sales\":12,\"rate_status\":false,\""
+											+ "sales_setting\":true,\"store_setting\":true,\"distributor_id\":0,\"spec_items\":[]}}"),
+									@ExampleObject(
+											name = "fail-item-not-found",
+											summary = "商品不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-enterprise",
+											summary = "企业不参与该活动（嵌入 422）",
+											value = "{\"data\":{\"message\":\"企业不参与该活动\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/activity/item/{item_id}")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityItemDetail(
-			HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) String enterpriseIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
