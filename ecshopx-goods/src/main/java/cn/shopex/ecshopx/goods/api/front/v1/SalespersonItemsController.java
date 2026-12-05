@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsDetailService
 import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsListService;
 import cn.shopex.ecshopx.goods.service.salesperson.SalespersonItemsListServiceImpl;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsSalespersonItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsSalespersonItemDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsRecommendParam400EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsQywxAuth400EnvelopeDoc;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsQywxAuth401EnvelopeDoc;
@@ -198,8 +199,92 @@ public class SalespersonItemsController {
 		return ResponseEntity.ok(ApiResult.ok(dataMap));
 	}
 
+	@Operation(
+			summary = "获取商品详情",
+			description =
+					"鉴权面企微导购：类级 @QywxSalespersonAuth（独立会话；失败真实 400 400001 / 401 401001 / 403 403001）。company 缺失/≤0 → 真实 401；user_id/woa_appid 取导购会话。"
+					+ "goods_id/item_id/distributor_id 均 request 宽松 Long（空白/非数字 → 0；distributor_id 另接受 undefined/null 字面量）。"
+					+ "goods_id>0 反查 approved 默认 SKU（缺失回落 item_id）；item 缺失/audit_status≠approved/详情无效 → **data={item_id:0} 不抛错**。"
+					+ "活动限定 SKU 集换 id；distributor_id>0 店铺 merge 否则 platform 详情。"
+					+ "**区别 wxapp 详情**：无活动/normal 分支与后置 16-28 步；仅会员价+promoter_price 归一+cur（rate Double）+store 对齐+promotion_activity（首条附 activity_name，缺省「未知活动」）；不剔除 is_total_store。副作用：cur 缺省插 CNY 行；其余只读。",
+			operationId = "h5app.wxapp.goods.salesperson.itemsinfo",
+			parameters = {
+				@Parameter(name = "goods_id", in = ParameterIn.QUERY,
+						description = "SPU id（宽松 Long；>0 反查 approved 默认 SKU）", example = "11", schema = @Schema(type = "string")),
+				@Parameter(name = "item_id", in = ParameterIn.QUERY,
+						description = "SKU id（宽松 Long；无效 → data={item_id:0}）", example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（宽松 Long；undefined/null → 0；>0 店铺 merge）", example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=详情行+导购覆盖（example 节选，完整键集见 GoodsSalespersonItemDetailData）；无效 → {item_id:0}。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsSalespersonItemDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（节选）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"price\":10000,\"store\":50,\"promoter_price\":0,\"promotion_activity\":[],\"cur\":{\"currency\":\"CNY\",\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1.0,\"is_default\":true},\"spec_items\":[]}}"),
+									@ExampleObject(
+											name = "success-invalid",
+											summary = "商品无效（仅 item_id:0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"item_id\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（企微导购拦截器会话参数 BadRequest 直写）：Dingo {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "auth-bad-request",
+												value = "{\"data\":{\"message\":\"参数错误\",\"code\":400001,\"status_code\":400}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：企微导购拦截器会话缺失/非法（401001）或方法内 company 属性缺陷。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate wxapp user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403（企微导购拦截器 Forbidden 直写）：Dingo {data:{message,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsQywxAuth403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "forbidden",
+												value = "{\"data\":{\"message\":\"无权限\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/goods/salesperson/itemsinfo", name = "获取商品详情")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getItemsDetail(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseOptionalUserIdFromRequest(request);
 		long goodsId = parseLongParam(request, "goods_id", 0L);
