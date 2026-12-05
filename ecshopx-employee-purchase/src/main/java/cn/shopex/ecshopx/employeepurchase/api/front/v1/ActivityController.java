@@ -45,6 +45,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityDetai
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
@@ -794,16 +795,120 @@ public class ActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取内购活动商品分类树",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）+ 方法内 verify 失败/company_id 缺陷 → 真实 401 401001；claims.disabled → 真实 401 401002。"
+					+ "activity_id 必填正 Long（缺失/非数字/≤0 → 嵌入 422 活动ID必填）；**main_cat_id/cat_id/item_name/item_bn 被接收但忽略**。"
+					+ "只读 Redis 缓存 employee_purchase_category:companyId_activityId（由商品增删/导入侧 store 重建）；缺失/空白/解析失败 → data=[]（静默回落，不报错，活动不存在亦返回 []）。"
+					+ "节点=fromListEntity 25 平铺键（多数字符串化；sort 恒字符串）+ getTree 附加 level（根 0）/children（category_level=3 节点无 children 键，其余恒有可为空数组）；本缓存无多语言/分润/customize_page_name 增强。",
+			operationId = "h5app.wxapp.employeepurchase.activity.items.category",
+			parameters = {
+				@Parameter(name = "activity_id", in = ParameterIn.QUERY, required = true,
+						description = "活动 id（必填正 Long；缺失/非数字/≤0 → 嵌入 422 活动ID必填）", example = "5", schema = @Schema(type = "string")),
+				@Parameter(name = "main_cat_id", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**", schema = @Schema(type = "string")),
+				@Parameter(name = "cat_id", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**", schema = @Schema(type = "string")),
+				@Parameter(name = "item_name", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**", schema = @Schema(type = "string")),
+				@Parameter(name = "item_bn", in = ParameterIn.QUERY,
+						description = "**被接收但忽略**", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为分类树数组（节点 25 平铺键 + level/children；缓存缺失 → []）。业务失败：HTTP 200 嵌入 422 {data:{message,status_code}}（活动ID必填，无 code 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EmployeeActivityCategorySuccessEnvelopeDoc.class,
+													EmployeeActivityBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（两级树，节点 27 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"category_id\":\"1\",\"company_id\":\"11\""
+											+ ",\"category_name\":\"服装\",\"category_code\":null,\"parent_id\":\"0\",\"category_level\":"
+											+ "\"1\",\"is_main_category\":\"1\",\"is_show_front\":\"1\",\"path\":\"0\",\"distributor_id"
+											+ "\":\"0\",\"sort\":\"0\",\"goods_params\":null,\"goods_spec\":null,\"image_url\":null,\"c"
+											+ "rossborder_tax_rate\":null,\"created\":\"1767139200\",\"updated\":\"0\",\"customize_page"
+											+ "_id\":\"0\",\"commission_ratio\":\"0\",\"category_id_taobao\":null,\"parent_id_taobao\":"
+											+ "null,\"taobao_category_info\":null,\"invoice_tax_rate_id\":null,\"invoice_tax_rate\":nul"
+											+ "l,\"regionauth_id\":\"0\",\"level\":0,\"children\":[{\"category_id\":\"2\",\"company_id\""
+											+ ":\"11\",\"category_name\":\"上衣\",\"category_code\":null,\"parent_id\":\"1\",\"category_"
+											+ "level\":\"2\",\"is_main_category\":\"1\",\"is_show_front\":\"1\",\"path\":\"0,1\",\"dist"
+											+ "ributor_id\":\"0\",\"sort\":\"0\",\"goods_params\":null,\"goods_spec\":null,\"image_url\""
+											+ ":null,\"crossborder_tax_rate\":null,\"created\":\"1767139200\",\"updated\":\"0\",\"cust"
+											+ "omize_page_id\":\"0\",\"commission_ratio\":\"0\",\"category_id_taobao\":null,\"parent_id"
+											+ "_taobao\":null,\"taobao_category_info\":null,\"invoice_tax_rate_id\":null,\"invoice_tax_"
+											+ "rate\":null,\"regionauth_id\":\"0\",\"level\":1,\"children\":[]}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "缓存缺失/解析失败（静默回落空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-activity-id",
+											summary = "activity_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动ID必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify/company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/activity/items/category")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getActivityItemCategory(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", required = false) String activityIdRaw,
-			@RequestParam(value = "main_cat_id", required = false) @SuppressWarnings("unused")
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", required = false) String activityIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "main_cat_id", required = false) @SuppressWarnings("unused")
 					String mainCatId,
-			@RequestParam(value = "cat_id", required = false) @SuppressWarnings("unused") String catId,
-			@RequestParam(value = "item_name", required = false) @SuppressWarnings("unused")
+			@Parameter(hidden = true) @RequestParam(value = "cat_id", required = false) @SuppressWarnings("unused") String catId,
+			@Parameter(hidden = true) @RequestParam(value = "item_name", required = false) @SuppressWarnings("unused")
 					String itemName,
-			@RequestParam(value = "item_bn", required = false) @SuppressWarnings("unused") String itemBn) {
+			@Parameter(hidden = true) @RequestParam(value = "item_bn", required = false) @SuppressWarnings("unused") String itemBn) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
