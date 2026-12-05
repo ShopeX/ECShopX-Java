@@ -29,6 +29,8 @@ import cn.shopex.ecshopx.espier.storage.FileStorageService;
 import cn.shopex.ecshopx.espier.api.admin.v1.doc.EspierOssUploadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontOssUploadBodyDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadTokenSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadImageBodyDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUploadImageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontParam400EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
@@ -283,8 +285,90 @@ public class UploadFileController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "上传图片",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；方法内 company 属性与 claims.company_id 均缺失/≤0 → 真实 401（unauthorized=true → Dingo 401001）。user_id 缺失回落 0。"
+					+ "multipart：仅 file part（MultipartHttpServletRequest.getFile，方法签名无 @RequestParam）；无其他入参。"
+					+ "**副作用（先于文件校验）**：Redis uploadImageNum:{companyId}:{userId} 日计数 +1（TTL 86400s；上限 USER_UPLOAD_IMAGE_NUM 缺省 10 → 超限嵌入 422 今日图片上传超过限制）。"
+					+ "校验（全嵌入 422）：file 缺 → Upload File Error；>50MB → 图片上传最大为50M；扩展名仅 jpg/jpeg/png → 仅支持jpg，jpeg，png图片的上传；写入失败 → 上传失败。"
+					+ "成功 data 恒 1 键 url（image 盘公开 URL；objectKey=[companyId/]yyyy/MM/dd/md5(时间)md5(内容).ext，claims.company_id 真值才带前缀）。文件字节写入 image 盘，无写库。",
+			operationId = "h5app.wxapp.espier.upload",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "multipart 请求（仅 file part；jpg/jpeg/png ≤50MB）",
+							content =
+									@Content(
+											mediaType = "multipart/form-data",
+											schema = @Schema(implementation = EspierFrontUploadImageBodyDoc.class))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={url}。业务失败同 200：嵌入 422（日配额/Upload File Error/大小/扩展名/上传失败），无 code 键。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													EspierFrontUploadImageSuccessEnvelopeDoc.class,
+													EspierFrontBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"url\":\"https://cdn.example.com/11/2026/12/05/9e107d9d372bb6826bd81d3542a419d6e4b0f1a2c3d4e5f6a7b8c9d0e1f2a3b4.png\"}}"),
+									@ExampleObject(
+											name = "fail-no-file",
+											summary = "缺 file part（嵌入 422）",
+											value = "{\"data\":{\"message\":\"Upload File Error\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ext",
+											summary = "扩展名非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"仅支持jpg，jpeg，png图片的上传\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器 JWT 缺失/非法或方法内公司解析失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/espier/upload", name = "上传图片")
-	public ResponseEntity<ApiResult<Map<String, Object>>> uploadImage(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> uploadImage(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = parsePositiveLongOrZero(claims.get("user_id"));
