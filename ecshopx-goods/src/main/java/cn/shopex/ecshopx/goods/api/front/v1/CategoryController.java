@@ -24,6 +24,7 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryQueryService;
 import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontCategoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.goods.api.front.v1.doc.GoodsFrontChildrenCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -184,11 +185,81 @@ public class CategoryController {
 		}
 	}
 
+	@Operation(
+			summary = "分类子分类",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]）。company 取拦截器属性（缺失/≤0 → 真实 401 Dingo 401001）；JWT distributor_id 参与店铺规则。"
+					+ "cat_id（path）原样字符串作 parent_id 等值（**不校验数字/存在性**，无匹配 → total_count 0 空列表）；distributor_id 原生 Long 非 null 且 ≠0 才过滤；country_code 缺省 zh-CN 多语言覆盖。"
+					+ "data 2 固定键 total_count/list；**行为 fromListEntity 25 平铺键**（多数字符串化；is_main_category 保持字符串 1/0 不覆写 Boolean；无 children/level/分润/白名单裁剪）；created DESC 固定第 1 页 100 条。只读。",
+			operationId = "h5app.wxapp.goods.category.children",
+			parameters = {
+				@Parameter(name = "cat_id", in = ParameterIn.PATH, required = true,
+						description = "父分类 id（原样字符串等值 parent_id；不校验数字；无匹配 → 空列表）", example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY,
+						description = "店铺 id（原生 Long；非 null 且 ≠0 才过滤；非数字 → Spring 转换失败）", example = "0", schema = @Schema(type = "integer")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语种（多语言覆盖 category_name；缺省 zh-CN）", example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={total_count,list}（行 25 平铺键；无命中 list=[]）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = GoodsFrontChildrenCategorySuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 25 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"category_id\""
+											+ ":\"2\",\"company_id\":\"11\",\"category_name\":\"上衣\",\"category_code\":null,\"parent_id"
+											+ "\":\"1\",\"category_level\":\"2\",\"is_main_category\":\"0\",\"is_show_front\":\"1\",\"p"
+											+ "ath\":\"0,1\",\"distributor_id\":\"0\",\"sort\":\"0\",\"goods_params\":null,\"goods_spec"
+											+ "\":null,\"image_url\":null,\"crossborder_tax_rate\":null,\"created\":\"1767139200\",\"up"
+											+ "dated\":\"0\",\"customize_page_id\":\"0\",\"commission_ratio\":\"0\",\"category_id_taoba"
+											+ "o\":null,\"parent_id_taobao\":null,\"taobao_category_info\":null,\"invoice_tax_rate_id\""
+											+ ":null,\"invoice_tax_rate\":null,\"regionauth_id\":\"0\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析失败直写，或方法内 company 属性缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；携带禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/category/{cat_id}", name = "分类子分类")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getChildrenCategorys(HttpServletRequest request,
-			@PathVariable("cat_id") String catId,
-			@RequestParam(name = "distributor_id", required = false) Long distributorId,
-			@RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getChildrenCategorys(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("cat_id") String catId,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) Long distributorId,
+			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long jwtDistributorId = parseJwtDistributorIdFromRequest(request);
 		Map<String, Object> data = itemsCategoryQueryService.getWxappChildrenCategorys(companyId, catId, distributorId,
