@@ -26,6 +26,19 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.employeepurchase.service.FrontEnterpriseListService;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeEnterpriseListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
 		unauthorized = true,
 		notFound = false)
+@Tag(name = "H5-内购企业", description = "内购企业列表/用户企业/企业店铺（employee-purchase enterprise front）")
 @RestController("employeepurchaseEnterpriseFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class EnterpriseController {
@@ -54,14 +68,78 @@ public class EnterpriseController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "获取企业列表（免登录）",
+			description =
+					"鉴权面公开：方法级 @FrontNoAuth（security=[]）。company_id 由 FrontNoAuth 拦截器匿名解析（Bearer JWT 或 appid/authorizer-appid → 公司），解析失败拦截器直写 401；方法内 company 属性缺失/≤0 → 真实 401 标准 ApiResult 无权访问该API,非法访问！（类级 DingoResponse unauthorized=true → Dingo 401001 形态）。"
+					+ "page/pageSize 缺省 1/20（≤0 归一；非数字 → Spring 类型转换失败）；enterprise_sn trim 精确；enterprise_id>0 精确（原生 Long）。"
+					+ "恒过滤 disabled=false；sort ASC, created DESC 分页。行 15 固定键（is_employee_check_enabled 字符串 true/false；distributor_name 0→总店名/其余映射缺失空串）；**不返回企业 SMTP 配置**（relay_host/smtp_port/email_user/password/suffix，免登录安全约束）。只读。",
+			operationId = "h5app.wxapp.enterprises.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；≤0 归一 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（缺省 20；≤0 归一 20）", example = "20", schema = @Schema(type = "integer", defaultValue = "20")),
+				@Parameter(name = "enterprise_sn", in = ParameterIn.QUERY,
+						description = "企业编号精确匹配（trim）", example = "E001", schema = @Schema(type = "string")),
+				@Parameter(name = "enterprise_id", in = ParameterIn.QUERY,
+						description = "企业 id 精确过滤（>0 生效；非数字 → Spring 类型转换失败）", example = "2", schema = @Schema(type = "integer"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={total_count,list}（行 15 键；无命中 list=[]）。本方法无业务 422 分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeEnterpriseListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行 15 键全量）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":2,\"comp"
+											+ "any_id\":11,\"distributor_id\":0,\"operator_id\":0,\"qr_code_bg_image\":null,\"name\":\""
+											+ "示例企业\",\"enterprise_sn\":\"E001\",\"logo\":null,\"auth_type\":\"mobile\",\"disabled\":fa"
+											+ "lse,\"sort\":0,\"created\":1767139200,\"updated\":null,\"is_employee_check_enabled\":\"f"
+											+ "alse\",\"distributor_name\":\"\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写 Dingo 401001；或方法内 company 属性缺失/≤0 → UnauthorizedException（类级 unauthorized=true）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/enterprises")
 	@FrontNoAuth
+	@SecurityRequirements
 	public ResponseEntity<ApiResult<Map<String, Object>>> getEnterprisesList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) Integer page,
-			@RequestParam(value = "pageSize", required = false) Integer pageSize,
-			@RequestParam(value = "enterprise_sn", required = false) String enterpriseSn,
-			@RequestParam(value = "enterprise_id", required = false) Long enterpriseId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) Integer page,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) Integer pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_sn", required = false) String enterpriseSn,
+			@Parameter(hidden = true) @RequestParam(value = "enterprise_id", required = false) Long enterpriseId) {
 		long companyId = parseCompanyIdFromRequest(request);
 
 		Map<String, Object> data =
