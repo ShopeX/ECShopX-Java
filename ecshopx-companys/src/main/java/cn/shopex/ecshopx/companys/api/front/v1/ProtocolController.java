@@ -32,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysProtocolSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysProtocolUpdateTimeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.front.v1.doc.CompanysFrontServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -179,10 +180,70 @@ public class ProtocolController {
 		return companyId;
 	}
 
+	@Operation(
+			summary = "协议发布时间",
+			description =
+					"鉴权面 front 公开（类级 @FrontNoAuth，security=[]）：H5_COMPANY_ID 缺陷 → 401 Dingo 401001。country_co"
+					+ "de 可选（协议按语言）。data 恒 1 键 update_time：privacy 与 member_register 的 update_time 取最大（均 0 → In"
+					+ "teger 0，否则 Long）。只读为主（Redis 缺失 DB 回填），无业务失败分支。",
+			operationId = "h5app.wxapp.shops.protocolUpdateTime",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY,
+						description = "语言标签（协议按语言存储）", example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY,
+						description = "鉴权隐含：小程序 appid", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY,
+						description = "鉴权隐含：公司 id", example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={update_time}（均无 → 0）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysProtocolUpdateTimeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有发布时间",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"update_time\":1767225600}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "均无（update_time=0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"update_time\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名解析失败或方法内 company_id 缺陷 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/protocolUpdateTime", name = "协议发布时间")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getUpdateTime(
-			HttpServletRequest request,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		long companyId = requirePositiveH5CompanyId(request);
 		long t = shopProtocolSetService.getUpdateTime(companyId, countryCode);
 		LinkedHashMap<String, Object> data = new LinkedHashMap<>(1);
