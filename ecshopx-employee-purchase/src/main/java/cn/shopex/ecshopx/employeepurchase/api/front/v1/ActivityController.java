@@ -46,6 +46,7 @@ import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityBizFa
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeInternalSaleEligibilitySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeIsOpenSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeActivityCategorySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.employeepurchase.api.front.v1.doc.EmployeeFrontDisabled403EnvelopeDoc;
@@ -251,6 +252,61 @@ public class ActivityController {
 		return request.getRemoteAddr() != null ? request.getRemoteAddr() : "";
 	}
 
+	@Operation(
+			summary = "查询内购应用开关",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 401 Dingo 401001 / disabled 403 Dingo 403001）；**方法体不读 JWT/claims**（无方法内 401 面）。"
+					+ "无入参。data 恒 1 键 is_open：CompanysActivationService.getApplications 当前为固定启用映射（employee_purchase=true）→ **恒 true**；控制器保留缺键 false / Boolean.parseBoolean 兜底。只读无副作用。",
+			operationId = "h5app.wxapp.employeepurchase.is.open")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={is_open:true}（当前实现恒 true）。本方法无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeIsOpenSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_open\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontAuth 拦截器）：JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EmployeeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/employeepurchase/is_open")
 	public ResponseEntity<ApiResult<Map<String, Object>>> isOpen() {
 		Map<String, Object> applications = companysActivationService.getApplications();
