@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeBodyDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewBodyDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeAgreementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeRuleListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeCompany400EnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.deposit.api.front.v1.doc.DepositRechargeSuccessEnvelopeDoc;
@@ -376,8 +377,98 @@ public class RechargeController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取充值规则列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth H5 Bearer JWT（拦截器 401 Dingo 401001 / disabled 403 Dingo "
+					+ "403001）；方法内再次 verify 失败 → 401 Dingo 401001；claims.disabled → **真实 401 Dingo 4010"
+					+ "02**。claims.company_id 缺失/空白/非 Long/≤0 → HTTP 200 嵌入 400「缺少企业信息」（DINGO_400）。查询固定"
+					+ " JWT company_id，create_time DESC；page 缺省 1、pageSize 缺省 20（非正整数/非法 → 缺省，**无上限**）。"
+					+ "data={total_count,list}，行恒 6 键 **camelCase**（id Integer；**money 分→元 2 位小数 HALF_U"
+					+ "P**，DB null/空白 → null；ruleType gift/money/point；ruleData money/point 非负整数字符串）。只读"
+					+ "无副作用。",
+			operationId = "h5app.wxapp.deposit.rechargerules",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（正整数；缺省/非法/≤0 → 1）", example = "1", schema = @Schema(type = "integer", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（正整数；缺省/非法/≤0 → 20；无上限）", example = "20", schema = @Schema(type = "integer", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 6 键 camelCase，money 元）。业务失败：data.status_code=400（缺少企业信息，DINGO_400）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													DepositRechargeRuleListSuccessEnvelopeDoc.class,
+													DepositRechargeCompany400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "规则一页（6 键行，money 元）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":3,\"comp"
+											+ "anyId\":\"11\",\"money\":\"100.00\",\"ruleType\":\"money\",\"ruleData\":\"1000\",\"creat"
+											+ "eTime\":\"2026-01-01 12:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无规则（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "claims.company_id 缺陷（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少企业信息\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 两形态：FrontAuth 拦截器/方法内 verify 失败 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；方法内 claims.disabled → Dingo {data:{message:该账号已被禁用.,code:401002,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+										@ExampleObject(
+												name = "disabled-401",
+												summary = "方法内 disabled（401002，真实 401 非 403）",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = DepositFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/deposit/rechargerules")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getRechargeRuleList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getRechargeRuleList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims =
 				h5BearerJwtClaimsService
 						.verifyAndExtractClaims(request)
