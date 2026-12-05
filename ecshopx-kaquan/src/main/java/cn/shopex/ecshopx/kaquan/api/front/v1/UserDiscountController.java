@@ -72,6 +72,8 @@ import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageBizFai
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontReceivePackageParam400EnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontRemoveCardBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontShowPackageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kaquan.api.front.v1.doc.KaquanFrontShowPackageBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1886,10 +1888,115 @@ public class UserDiscountController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "获取券包弹窗展示",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）。"
+							+ "**本端点会话校验走 UnauthorizedException**（claims 缺失/user_id 非正/company 缺陷 →「删除卡券失败，信息有误」"
+							+ "→ 类级 unauthorized=true → **真实 401 Dingo 401001 固定文案**，区别多数端点的嵌入 422）。"
+							+ "receive_type 必填枚举 template/grade/vip_grade（空白/其他 → 嵌入 422 显示类型必传）。"
+							+ "查询：card_package_receive WHERE company+user+front_show=0+receive_type+receive_status IN (1,2)；"
+							+ "无记录/无明细/无券 id → data 两键 []（HTTP 200 空形态）；明细券模板缺失 → 422 卡券数据异常，请稍后重试。"
+							+ "**副作用：命中后 UPDATE front_show=1（一次性弹窗；重复调用返回空形态）**。"
+							+ "data 2 键：receive_record_list（8 键记录：receive_time yyyy-MM-dd HH:mm:ss、receive_status in_progress/success、"
+							+ "receive_card_list 券行）+ all_card_list（券行平铺）。券行=toCardSubset 白名单 21 键"
+							+ "（FIX_TERM/LONG 日期改写+takeEffect；日期 yyyy-MM-dd 字符串；grade_ids/vip_grade_ids 逗号串；金额分整型；zh-CN 覆盖）。",
+			operationId = "h5app.wxapp.kaquan.user.showpackage",
+			parameters = {
+				@Parameter(name = "receive_type", in = ParameterIn.QUERY, required = true,
+						description = "领取类型（必填枚举；空白/其他 → 嵌入 422 显示类型必传）",
+						example = "template", schema = @Schema(type = "string", allowableValues = {"template", "grade", "vip_grade"}))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={receive_record_list,all_card_list}（example 节选；无未展示记录两键 []）；"
+								+ "参数/数据失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KaquanFrontShowPackageSuccessEnvelopeDoc.class,
+													KaquanFrontShowPackageBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中未展示记录（券行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"receive_record_list\":[{"
+															+ "\"receive_id\":10,\"package_id\":5,\"receive_type\":\"template\",\"receive_status\":\"success\","
+															+ "\"front_show\":0,\"receive_time\":\"2026-12-06 10:00:00\",\"success_count\":1,"
+															+ "\"receive_card_list\":[{\"takeEffect\":\"\",\"card_id\":1,\"card_type\":\"cash\","
+															+ "\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\",\"description\":\"满100减10\","
+															+ "\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\",\"fixed_term\":0,\"quantity\":100,"
+															+ "\"receive\":\"1\",\"title\":\"满减券\",\"kq_status\":\"0\",\"grade_ids\":\"\",\"vip_grade_ids\":\"\","
+															+ "\"get_limit\":1,\"gift\":\"\",\"default_detail\":\"\",\"discount\":0,\"least_cost\":10000,"
+															+ "\"reduce_cost\":1000,\"receive_status\":\"success\"}]}],"
+															+ "\"all_card_list\":[{\"takeEffect\":\"\",\"card_id\":1,\"card_type\":\"cash\","
+															+ "\"date_type\":\"DATE_TYPE_FIX_TIME_RANGE\",\"description\":\"满100减10\","
+															+ "\"begin_date\":\"2026-06-08\",\"end_date\":\"2026-07-08\",\"fixed_term\":0,\"quantity\":100,"
+															+ "\"receive\":\"1\",\"title\":\"满减券\",\"kq_status\":\"0\",\"grade_ids\":\"\",\"vip_grade_ids\":\"\","
+															+ "\"get_limit\":1,\"gift\":\"\",\"default_detail\":\"\",\"discount\":0,\"least_cost\":10000,"
+															+ "\"reduce_cost\":1000,\"receive_status\":\"success\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无未展示记录（两键空数组；重复调用即此形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"receive_record_list\":[],\"all_card_list\":[]}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "receive_type 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"显示类型必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-card-data",
+											summary = "券模板缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"卡券数据异常，请稍后重试\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写，或**本端点会话校验**（claims 缺失/user_id 非正/company 缺陷 → UnauthorizedException，"
+								+ "unauthorizedPassMessage=false → 固定文案）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/wxapp/user/showCardPackage")
 	public ResponseEntity<ApiResult<Map<String, Object>>> showCardPackage(
-			HttpServletRequest request,
-			@RequestParam(value = "receive_type", required = false) String receiveTypeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "receive_type", required = false) String receiveTypeParam) {
 		Object rawClaims = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (!(rawClaims instanceof Map<?, ?>)) {
 			throw new UnauthorizedException(MSG_REMOVE_AUTH_INVALID);
