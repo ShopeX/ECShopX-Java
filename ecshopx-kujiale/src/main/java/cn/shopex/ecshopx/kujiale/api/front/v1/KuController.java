@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignDetailSucces
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontTagsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignerPicSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -325,10 +326,60 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取渲染图详情",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；不读 company/claims，匿名直接可访问）。"
+							+ "query pic_id 可选（未传/空白 → 查无 → data=[]）。"
+							+ "查询：kujiale_designer_works_pic WHERE pic_id LIMIT 1（**无 company 过滤**）；"
+							+ "**查无 → data=[]（HTTP 200 空形态非错误）**；命中 → 12 键渲染图行（picToSnakeMap；"
+							+ "**pano_link 库值原样不做域名替换**，区别方案详情端）。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.kujiale.designerpic.get",
+			parameters = {
+				@Parameter(name = "pic_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "渲染图 ID（可选；未传/查无 → data=[]）", example = "PIC1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：命中 → 标准 ApiResult data=12 键渲染图行；查无/未传 → data=[]。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeFrontDesignerPicSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"pic_id\":\"PIC1\",\"pic_type\":\"1\","
+															+ "\"pic_detail_type\":1,\"room_name\":\"客厅\",\"img\":\"https://cdn.example.com/pic.jpg\","
+															+ "\"pano_link\":\"https://www.kujiale.com/pano/D123\",\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"level\":\"1\",\"created\":1780848000,\"updated\":1780848000}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "查无/未传（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/kujiale/getDesignerDetail", name = "获取渲染图详情")
 	public ResponseEntity<ApiResult<Object>> getDesignerPicById(
-			@RequestParam(value = "pic_id", required = false) String picId) {
+			@Parameter(hidden = true) @RequestParam(value = "pic_id", required = false) String picId) {
 		Object data = kujialeDesignerWorksDetailService.getDesignerPicByPicId(picId);
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
