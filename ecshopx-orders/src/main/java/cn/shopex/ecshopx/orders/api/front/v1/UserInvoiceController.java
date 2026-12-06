@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvel
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceProtocolSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
@@ -618,9 +619,109 @@ public class UserInvoiceController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "发票协议",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 解析：claims → H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），全缺/≤0 → 真实 401 Dingo 401001 固定文案（「未授权」不透出）；"
+							+ "匿名 appid 查无公司 → 拦截器直写 401001；禁用 JWT → 401002（HTTP 仍 401）。**无 body**。"
+							+ "读取 Redis invoice_protocol_{company_id} 整包 JSON：**三种 data 形态**——"
+							+ "根对象 → 协议字段 Map（固定键 special_invoice_confirm_open/title/content + 设置端透传键，单键 data 包装解包）；"
+							+ "根数组 → 原样 List（空数组 → []）；未缓存/空串/解析失败/根 null 或标量 → 兜底 {protocol:[]}。"
+							+ "副作用：无（只读 Redis；无 DB/异步/第三方）。",
+			operationId = "h5app.wxapp.order.invoice.protocol",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "appid",
+						required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；wx 前缀查微信授权表，其余查支付宝小程序；查无 → 真实 401）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "authorizer-appid",
+						required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "company_id",
+						required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；正整数；再回退 Origin 域名）",
+						schema = @Schema(type = "string"),
+						example = "38"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "Authorization",
+						required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"),
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 三形态：协议字段对象（special_invoice_confirm_open/title/content）/ 存储根数组原样 List / 兜底 {protocol:[]}。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontInvoiceProtocolSuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceProtocolSuccessEnvelopeDoc.OrdersFrontInvoiceProtocolSuccessArrayEnvelopeDoc.class,
+									OrdersFrontInvoiceProtocolSuccessEnvelopeDoc.OrdersFrontInvoiceProtocolFallbackEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-object",
+											summary = "协议字段对象",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"special_invoice_confirm_open\":1,"
+													+ "\"title\":\"发票协议\",\"content\":\"<p>示例协议内容</p>\"}}"),
+									@ExampleObject(
+											name = "success-array",
+											summary = "存储根为数组（原样透传）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-fallback",
+											summary = "未缓存/解析失败（兜底 protocol:[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"protocol\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/protocol", name = "发票协议", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Object>> getInvoiceProtocol(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getInvoiceProtocol(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> auth = resolveFrontNoAuthClaims(request);
 		long companyId = longVal(auth.get("company_id"));
 		if (companyId <= 0L) {
