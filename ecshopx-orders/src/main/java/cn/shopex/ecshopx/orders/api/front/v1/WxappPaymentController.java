@@ -26,9 +26,24 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentRechargeEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappPaymentService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -44,6 +59,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-支付", description = "H5/wxapp 发起支付、支付参数、支付结果查询与预存款支付")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -78,6 +94,122 @@ public class WxappPaymentController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "发起支付",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认；本方法无 @FrontAuth）。可选 Authorization Bearer JWT；"
+							+ "company_id 三级回退：claims → H5_COMPANY_ID 属性（匿名链 appid/authorizer-appid/固定租户/query company_id/Origin）→ "
+							+ "**merged.company_id**，全缺 → 真实 401 Dingo 401001 固定文案（「无权访问该API,非法访问！」不透出）；禁用 JWT → 401002。"
+							+ "user_id 缺省 0（**不强制登录**；deposit 需 claims.user_card_code、alipaymini 需 claims.alipay_user_id）。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；三 mediaType 等价。"
+							+ "order_id 必填（null/空白/\"0\"/非 Long → **嵌入 400** 订单号不存在）；**前两位大写 CZ → 充值分支**"
+							+ "（deposit_trade，仅 wxpay 系，data 加 order_type=recharge + trade_info 2 键）。"
+							+ "pay_type 与 auth_code 至少其一（缺 → 400 支付方式必填；缺省 wxpayh5；条码前缀强制 wxpaypos/alipaypos）；"
+							+ "adapay 需 pay_channel。订单校验：assoc 查无/状态非 NOTPAY、PART_PAYMENT → 400 当前订单不需要支付；"
+							+ "supplier_order → 400 暂不支持该订单类型的支付；类型不支持 → 400 无此类型订单！；处方门禁 → 嵌入 422 系列。"
+							+ "total_fee=0 且 point>0 强制 point。**副作用**：UPDATE normal_orders.pay_type/pay_channel；"
+							+ "doPayment 交易创建/积分/预存款扣减/第三方统一下单（通道形态并集见 OrdersPaymentData）。"
+							+ "data=通道支付参数 + order_id/team_id/order_info（153 键；**items 拆出 logistics_items**）+ 条件 auth_code。",
+			operationId = "h5app.wxapp.payment",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "发起支付入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontPaymentBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "order",
+													summary = "订单支付",
+													value = "{\"order_id\":\"202612070001\",\"pay_type\":\"wxpayjs\",\"return_url\":\"https://m.example.com/pay/result\"}"),
+											@ExampleObject(
+													name = "recharge",
+													summary = "CZ 充值分支",
+													value = "{\"order_id\":\"CZ202612070001\",\"pay_type\":\"wxpay\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontPaymentBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontPaymentBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=通道支付参数并集（订单分支含 order_info/logistics_items；CZ 分支 order_type=recharge）。"
+								+ "失败同 200：**嵌入 400**（订单号/支付方式/订单状态/通道系列）或嵌入 422（处方/积分/交易单/配置系列）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontPaymentSuccessEnvelopeDoc.class,
+									OrdersFrontPaymentRechargeEnvelopeDoc.class,
+									OrdersFrontPaymentParam400EnvelopeDoc.class,
+									OrdersFrontPaymentBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-jsapi",
+											summary = "微信 JSAPI 拉起（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"wxpayjs\",\"appId\":\"wx1234567890\","
+															+ "\"timeStamp\":\"1765123200\",\"nonceStr\":\"5K8264ILTKCH16CQ2502SI8ZNMTM67VS\","
+															+ "\"package\":\"prepay_id=wx201410272009395522657a690389285100\",\"signType\":\"MD5\","
+															+ "\"paySign\":\"C380BEC2BFD727A4B6845133519F3AD6\","
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"202612070001T1\",\"trade_source_type\":\"normal_normal\"},"
+															+ "\"order_id\":\"202612070001\",\"team_id\":null,"
+															+ "\"order_info\":{\"order_id\":\"202612070001\",\"total_fee\":20500,\"pay_type\":\"wxpayjs\","
+															+ "\"items\":[],\"logistics_items\":[]}}}"),
+									@ExampleObject(
+											name = "success-recharge",
+											summary = "CZ 充值（JSAPI 形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"appId\":\"wx1234567890\",\"timeStamp\":\"1765123200\","
+															+ "\"nonceStr\":\"5K8264ILTKCH16CQ2502SI8ZNMTM67VS\",\"package\":\"prepay_id=wx201410272009395522657a690389285100\","
+															+ "\"signType\":\"MD5\",\"paySign\":\"C380BEC2BFD727A4B6845133519F3AD6\","
+															+ "\"trade_info\":{\"order_id\":\"CZ202612070001\",\"trade_id\":\"CZ202612070001\"},\"order_type\":\"recharge\"}}"),
+									@ExampleObject(
+											name = "fail-paytype",
+											summary = "支付方式缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"支付方式必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-prescription",
+											summary = "处方门禁（嵌入 422）",
+											value = "{\"data\":{\"message\":\"处方药商品请先开方\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 三级回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@PostMapping(
 			value = "/payment",
 			name = "发起支付",
@@ -88,7 +220,8 @@ public class WxappPaymentController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> payment(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
