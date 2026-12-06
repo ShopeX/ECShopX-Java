@@ -159,6 +159,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBodyD
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontRegSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSmsCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSmsCodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4875,6 +4877,86 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "短信码",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401）；authUserId=claims.user_id（可 0 匿名）。"
+							+ "query type 缺省 sign，枚举 sign/forgot_password/login/update/merchant_login（其他 → 422 手机验证码类型错误）。"
+							+ "**场景规则**：sign 已注册非导入会员 → 422 该手机号已注册；forgot_password 未注册 → 422 该手机号未注册"
+							+ "（已登录 forgot_password 按 user_id 取注册号发送）；update 手机号空/非 ^1\\d{10}$ → **嵌入 403 登录有误,请重新登录**；"
+							+ "其他场景手机号须 ^1[3-9]\\d{9}$（否则 400 手机号码错误）。"
+							+ "**非 update 场景图形码必填**（token/yzm 缺失 → 400；不匹配 → 422 图片验证码错误，命中删除一次性）。"
+							+ "验证码 6 位写 Redis member-{type}:company{id}:{mobile}（TTL 300s，**明文不返回**）；日限缺省 5 次（超限 → 422 验证码发送过多）。"
+							+ "**成功 data={message:短信发送成功}（恒 1 键）**。副作用：图形码消费；Redis 验证码/日限；短信第三方发送。",
+			operationId = "h5app.wxapp.members.smscode",
+			parameters = {
+				@Parameter(name = "mobile", in = ParameterIn.QUERY, required = false,
+						description = "手机号（update 场景 ^1\\d{10}$；其他 ^1[3-9]\\d{9}$；已登录 forgot_password 可省略——按 user_id 取注册号）",
+						schema = @Schema(type = "string"), example = "13800138000"),
+				@Parameter(name = "type", in = ParameterIn.QUERY, required = false,
+						description = "验证码场景（缺省 sign；枚举 sign/forgot_password/login/update/merchant_login）",
+						schema = @Schema(type = "string", defaultValue = "sign"), example = "sign"),
+				@Parameter(name = "token", in = ParameterIn.QUERY, required = false,
+						description = "图形验证码 token（非 update 场景必填；缺失 → 400 请输入图片验证码token）",
+						schema = @Schema(type = "string"), example = "img-token"),
+				@Parameter(name = "yzm", in = ParameterIn.QUERY, required = false,
+						description = "图形验证码答案（非 update 场景必填；缺失 → 400 请输入图片验证码；不匹配 → 422）",
+						schema = @Schema(type = "string"), example = "a1b2")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 多形态：成功 data={message:短信发送成功}；失败 → {data:{message,status_code:400|422|403}}"
+								+ "（400 图形码缺失/手机号码错误；422 类型/注册态/图片码/百度绑定/日限/短信失败；403 update 手机号特例）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontSmsCodeSuccessEnvelopeDoc.class,
+													MembersFrontSmsCodeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发送成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"短信发送成功\"}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "图片码错误（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"图片验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-fail-403",
+											summary = "update 手机号特例（HTTP 仍 200，嵌入 403）",
+											value = "{\"data\":{\"message\":\"登录有误,请重新登录\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -4886,11 +4968,11 @@ public class MembersController {
 			name = "短信码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getSmsCode(
-			HttpServletRequest request,
-			@RequestParam(value = "mobile", required = false) String mobile,
-			@RequestParam(value = "type", required = false) String type,
-			@RequestParam(value = "token", required = false) String token,
-			@RequestParam(value = "yzm", required = false) String yzm) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String type,
+			@Parameter(hidden = true) @RequestParam(value = "token", required = false) String token,
+			@Parameter(hidden = true) @RequestParam(value = "yzm", required = false) String yzm) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long authUserId = parsePositiveLongOrZero(claims.get("user_id"));
