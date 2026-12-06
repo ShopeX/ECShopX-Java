@@ -50,6 +50,7 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnv
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicMixedCatSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -394,6 +395,68 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "疫情登记类目",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**无入参、无 body、无 DB**：纯静态枚举。data 恒 {temperature（21 项体温选项）,job（20 项职业选项）}。"
+							+ "只读无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.epidemic.mixed.cat")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data={temperature（21 项）,job（20 项）}静态枚举；无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontEpidemicMixedCatSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "静态枚举（temperature 节选）",
+												value =
+														"{\"code\":200,\"msg\":\"success\",\"data\":{"
+																+ "\"temperature\":[\"36.0℃及以下\",\"36.1℃\",\"36.2℃\",\"37.9℃\",\"38.0℃及以上\"],"
+																+ "\"job\":[\"非高危职业\",\"进口冷链\",\"口岸检疫\",\"公共交通\",\"生鲜市场\",\"船舶引航\","
+																+ "\"物流运输\",\"航空空勤\",\"家政护理\",\"保安保洁\",\"旅馆酒店\",\"维修装修\",\"个体经营\","
+																+ "\"出国学习工作\",\"教育培训\",\"环卫绿化\",\"养老院\",\"儿童福利院\",\"救助管理机构\","
+																+ "\"集中隔离点和居家隔离服务人员\"]}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/epidemic/mixed/cat", name = "疫情登记类目", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicRegisterMixedCats() {
