@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationUpdateBo
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -361,14 +362,97 @@ public class MedicationPersonnelController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "用药人列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 Dingo 401001（固定文案）。"
+							+ "分页宽松解析：page 缺失/非 Int → 1（**负值不校验**）；**pageSize 缺失/非 Int/≤0 → null → 不分页返回全部**。"
+							+ "查询（readOnly）：company+user_id；is_default DESC, created DESC；total_count=Long 计数。"
+							+ "data 恒 2 键 total_count + list（12 键行，同详情端；无记录 → 0/[]）。只读，无副作用；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.members.medicationpersonnel.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY,
+						description = "页码（缺省 1；非 Int 回落 1；负值不校验，仅 pageSize>0 时参与 offset）", example = "1",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY,
+						description = "每页条数（**缺失/非 Int/≤0 → 不分页返回全部**；无上限截断）", example = "20",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（12 键行，example 节选；无记录 → 0/[]）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontMedicationListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（本人默认在前）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":["
+															+ "{\"id\":1,\"company_id\":38,\"user_id\":101,\"user_family_name\":\"张三\","
+															+ "\"user_family_id_card\":\"310101199001011234\",\"user_family_age\":30,\"user_family_gender\":1,"
+															+ "\"user_family_phone\":\"13800000000\",\"relationship\":1,\"is_default\":1,"
+															+ "\"created\":1780848000,\"updated\":1780848000},"
+															+ "{\"id\":2,\"company_id\":38,\"user_id\":101,\"user_family_name\":\"张小四\","
+															+ "\"user_family_id_card\":\"310101201501011234\",\"user_family_age\":11,\"user_family_gender\":2,"
+															+ "\"user_family_phone\":\"13800000000\",\"relationship\":3,\"is_default\":0,"
+															+ "\"created\":1780848001,\"updated\":1780848001}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/medicationPersonnel/list",
 			name = "用药人列表",
 			produces = org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeParam) {
 		int page = parseMedicationPersonnelListPage(pageParam);
 		Integer pageSize = parseMedicationPersonnelListPageSize(pageSizeParam);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
