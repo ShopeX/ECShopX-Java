@@ -88,6 +88,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteSucce
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -929,14 +932,114 @@ public class MembersController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "修改地址",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。**path 校验先于 body/会话**。"
+							+ "path address_id：空白 → 422 缺少地址id；非正整数 → 422 地址ID格式不正确（无 fieldErrors）。"
+							+ "@FlexibleBody Map 仅 body；6 必填键正则校验同创建端（各自 422 文案）；"
+							+ "**is_def 键存在才更新**（Boolean 原值/Number==1/串 true 或 1 → true，**其余一律 false 不抛错**，区别创建端严格校验）；"
+							+ "**postalCode 键存在且非空白才更新**。"
+							+ "副作用：**第三方地理编码**（重新计算 lat/lng）→ 事务 UPDATE（设默认先清其他默认；"
+							+ "查无/清默认 0 行/UPDATE 0 行/回读缺失 → 422 未查询到更新数据）。成功 data=回读 17 键行。",
+			operationId = "h5app.wxapp.members.address.update",
+			parameters = {
+				@Parameter(name = "address_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "地址 ID（正 Long；空白 → 422 缺少地址id；非正整数 → 422 地址ID格式不正确）",
+						example = "1", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "修改地址入参（@FlexibleBody 仅 body；6 必填 + is_def/postalCode 键存在语义）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontAddressUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"username\":\"张三\",\"telephone\":\"13800000000\",\"province\":\"上海\",\"city\":\"上海市\",\"county\":\"浦东新区\",\"adrdetail\":\"某某路200号\",\"is_def\":true}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=17 键更新后行；失败 → {data:{message,status_code:422}}（9 文案见 BizFail schema）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontAddressUpdateSuccessEnvelopeDoc.class,
+													MembersFrontAddressUpdateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "修改成功（回读行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"address_id\":1,\"company_id\":38,\"user_id\":101,"
+															+ "\"username\":\"张三\",\"telephone\":\"13800000000\",\"area\":null,\"province\":\"上海\","
+															+ "\"city\":\"上海市\",\"county\":\"浦东新区\",\"adrdetail\":\"某某路200号\",\"postalCode\":null,"
+															+ "\"is_def\":true,\"created\":1780848000,\"updated\":1780848001,\"third_data\":null,"
+															+ "\"lng\":\"121.6\",\"lat\":\"31.3\"}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "path 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"地址ID格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "查无/更新未命中（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/地理编码网络异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(
 			value = "/wxapp/member/address/{address_id}",
 			name = "修改地址",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateAddress(
-			HttpServletRequest request,
-			@PathVariable("address_id") String addressId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("address_id") String addressId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 
 		String rawId = addressId == null ? "" : addressId.trim();
