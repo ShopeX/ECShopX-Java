@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignerPicSuccess
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontProductListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontLikeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontLikeBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -531,11 +533,98 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(kujialeH5CitiesClient.fetchCities()));
 	}
 
+	@Operation(
+			summary = "设计师方案点赞",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken）+ **专属过滤器 H5KujialeLikeJwtAuthenticationFilter（仅本路由）**："
+							+ "JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001（直写）。"
+							+ "控制器再校验专属 claims 属性（缺失/user_id 非正 Int → UnauthorizedException → 类级 Dingo 仅 resource=DINGO、unauthorized 缺省 false "
+							+ "→ **真实 401 plain {code:401,msg:无权访问该API,非法访问！}**，区别过滤器 Dingo 形态）。"
+							+ "入参为类型化 @FlexibleBody DTO（design_id/plan_id/is_like 三键必填字符串；空白 → 嵌入 422 参数错误）。"
+							+ "**is_like 字面 \"true\" → like，其余一律 unlike**。"
+							+ "副作用：like 无记录 → INSERT 点赞行 + 方案 like_count+1；unlike 有记录 → DELETE + like_count−1（无记录静默成功）。"
+							+ "**重复点赞/任何内部异常统一转 422 点赞异常**（内层「已经点赞过」不透出）。成功恒 data={status:true}。",
+			operationId = "h5app.wxapp.kujiale.like")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={status:true}；参数/点赞失败 → {data:{message,status_code:422}}（参数错误/点赞异常）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeFrontLikeSuccessEnvelopeDoc.class,
+													KujialeFrontLikeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "点赞/取消成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "必填缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "重复点赞/内部异常（嵌入 422，统一文案）",
+											value = "{\"data\":{\"message\":\"点赞异常\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：专属过滤器 JWT 缺失/非法 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "控制器 claims 属性缺失/user_id 非正 → **plain {code:401,msg:无权访问该API,非法访问！}**（unauthorized 缺省 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc.class,
+													cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontLikeUnauthorizedPlainDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-dingo",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-plain",
+											value = "{\"code\":401,\"msg\":\"无权访问该API,非法访问！\"}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（专属过滤器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常已被 saveLike 转 422，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/kujiale/like", name = "设计师方案点赞")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateDesignLikeCount(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) KujialeDesignLikeRequest body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) KujialeDesignLikeRequest body) {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> claims =
 				(Map<String, Object>) request.getAttribute(H5KujialeLikeAuthAttributes.JWT_CLAIMS);
