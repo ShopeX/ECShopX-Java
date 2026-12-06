@@ -40,6 +40,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumParam400
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckStatusBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountSuccessEnvelopeDoc;
@@ -817,9 +820,101 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "选中状态",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）。"
+							+ "cart_id **必填**（单值/逗号串/数组，每段严格正 Long；缺失/0/空白/非数字 → 嵌入 422 购物车参数错误）；"
+							+ "is_checked 宽松 Boolean（null/空/\"false\"/\"0\"/0 → false，其他 → true；缺省 false）；"
+							+ "**buy_user_id≠0 时替换目标 user_id（代改）**。"
+							+ "**副作用**：UPDATE orders_cart.is_checked（IN cart_id + user + company 且当前值≠目标值）；"
+							+ "data.status=影响行数 Int（已是目标值/未命中 → 0）。",
+			operationId = "h5app.wxapp.cartupdate.checkstatus",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "改勾选状态入参（@FlexibleBody Map；query 等价合并，body 同名键优先；cart_id 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersFrontCartCheckStatusBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "check",
+														summary = "勾选多行",
+														value = "{\"cart_id\":\"9001,9002\",\"is_checked\":true}"),
+												@ExampleObject(
+														name = "uncheck",
+														summary = "取消勾选",
+														value = "{\"cart_id\":9001,\"is_checked\":false}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={status:影响行数}（已是目标值/未命中 → 0）。业务失败同 200：嵌入 422（购物车参数错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontCartCheckStatusSuccessEnvelopeDoc.class,
+									OrdersFrontCartCheckStatusBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":2}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "已是目标值（0 行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "cart_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车参数错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/cartupdate/checkstatus", name = "选中状态", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateCartCheckStatus(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
