@@ -26,6 +26,13 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.userinvoice.UserInvoiceCreateService;
 import cn.shopex.ecshopx.orders.service.front.userinvoice.UserInvoiceProtocolService;
 import cn.shopex.ecshopx.orders.service.front.userinvoice.UserInvoiceResendEmailService;
@@ -33,6 +40,14 @@ import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceDetailService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceListService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceSettingService;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceUpdateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +60,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-发票", description = "H5/wxapp 会员发票申请、更新、列表、详情、重发邮箱、开票配置与协议")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -79,6 +95,133 @@ public class UserInvoiceController {
 		this.userInvoiceProtocolService = userInvoiceProtocolService;
 	}
 
+	@Operation(
+			summary = "申请发票",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；claims company_id/user_id 缺失或非数字 → 嵌入 422 参数错误。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "**两种模式**：order_id 非空白 → 单订单模式（Redis 防重锁 10s；订单须本人，非 Long/查无/非本人 → **嵌入 500** 订单号为{N}的订单不存在；"
+							+ "已有 success/pending/fail/inProgress 申请 → 422 您有发票申请正在处理；invoice_item 入参被忽略，取订单全部净额>0 商品行）；"
+							+ "无 order_id → 多订单模式（invoice_item 必填 [{order_id,id}]；按租户 invoice_limit=order 每订单一行 / item 合并一行）。"
+							+ "校验：invoice_type 仅 enterprise/individual；company_title 必填；enterprise 需 company_tax_number；email/mobile 至少其一；"
+							+ "失败文案前缀「开票申请有误：」。租户配置闸门：invoice_status 关闭 / NOTPAY+apply_type=2 / 全部售后 / 售后处理中 / try_times≥5。"
+							+ "**副作用（@Transactional）**：INSERT order_invoice/order_invoice_items（含条件运费行）/order_invoice_log；"
+							+ "UPDATE 商品行 is_invoice=1、订单 invoice_status=pending、发票金额回写；多订单模式 publish InvoicePushOmsJob（OMS 推送）。"
+							+ "data：单订单=36 列申请行对象；多订单=36 列行数组（invoice_status=pending）。",
+			operationId = "h5app.wxapp.order.invoice.apply",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "申请发票入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontInvoiceApplyBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "single-order",
+													summary = "单订单模式",
+													value = "{\"order_id\":\"202612070001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"company_tax_number\":\"91330100MA27X88888\","
+															+ "\"email\":\"user@example.com\"}"),
+											@ExampleObject(
+													name = "multi-order",
+													summary = "多订单模式（invoice_item 选择商品行）",
+													value = "{\"invoice_type\":\"individual\",\"company_title\":\"张三\","
+															+ "\"mobile\":\"13800000000\","
+															+ "\"invoice_item\":[{\"order_id\":\"202612070001\",\"id\":1}]}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontInvoiceApplyBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontInvoiceApplyBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：单订单模式 data=36 列申请行对象；多订单模式 data=36 列行数组（invoice_status=pending）。"
+								+ "失败同 200：嵌入 422（校验/防重/租户闸门等文案）或**嵌入 500 订单号为{N}的订单不存在**（单订单模式非 Long/查无/非本人）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontInvoiceApplySuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceApplySuccessEnvelopeDoc.OrdersFrontInvoiceApplySuccessListEnvelopeDoc.class,
+									OrdersFrontInvoiceApplyBizFailEnvelopeDoc.class,
+									OrdersFrontInvoiceApplyBizFail500EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-single",
+											summary = "单订单模式（36 列行对象，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"invoice_apply_bn\":\"I38000000000000010001\","
+															+ "\"user_id\":101,\"company_id\":38,\"order_id\":\"202612070001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"company_tax_number\":\"91330100MA27X88888\","
+															+ "\"email\":\"user@example.com\",\"invoice_status\":\"pending\",\"try_times\":0,\"invoice_amount\":20500,"
+															+ "\"invoice_method\":\"online\",\"invoice_source\":\"user\",\"is_oms\":0,\"create_time\":1765123200,"
+															+ "\"update_time\":1765123200,\"order_shop_id\":\"1\"}}"),
+									@ExampleObject(
+											name = "success-multi",
+											summary = "多订单模式（36 列行数组，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"id\":2,\"invoice_apply_bn\":\"I38000000000000020002\","
+															+ "\"user_id\":101,\"company_id\":38,\"order_id\":\"202612070001\",\"invoice_type\":\"individual\","
+															+ "\"company_title\":\"张三\",\"mobile\":\"13800000000\",\"invoice_status\":\"pending\","
+															+ "\"try_times\":0,\"invoice_amount\":9900,\"invoice_method\":\"online\",\"invoice_source\":\"user\"}]}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "同单在途申请（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您有发票申请正在处理\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "校验失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"开票申请有误：发票抬头不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-500",
+											summary = "单订单模式订单不存在/非本人（嵌入 500）",
+											value = "{\"data\":{\"message\":\"订单号为202612070001的订单不存在\",\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；业务性订单不存在走 HTTP 200 嵌入 500（见 200 examples）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/apply",
@@ -90,7 +233,8 @@ public class UserInvoiceController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> createInvoice(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
