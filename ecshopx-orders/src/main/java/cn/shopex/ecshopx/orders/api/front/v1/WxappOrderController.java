@@ -59,6 +59,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineBackaccountSu
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherEmptyEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUpdateVoucherBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUpdateVoucherBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUpdateVoucherSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -2614,6 +2617,113 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "修改凭证",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id/user_id≤0 → 真实 401 固定文案。company_id/user_id 由 claims 覆写。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "id/order_id/bank_account_id 必填正 Long；voucher_pic 必填非空数组（或 JSON 数组字符串）。"
+							+ "**前置校验链**：凭证查无/租户或订单不匹配 → 422 凭证不存在；订单查无 → 422 订单不存在；"
+							+ "order_status≠NOTPAY → 422 订单已支付，请勿重复操作；pay_type≠offline_pay → 422 订单支付方式错误；"
+							+ "归属（promoter_user_id truthy 比 salesman_id，否则本人）→ 422 订单用户错误；"
+							+ "**仅 check_status=2 已拒绝凭证可改**（否则 422 不能修改凭证）；收款账户查无 → 422 收款账户不存在。"
+							+ "pay_fee 非法/不一致回退订单 total_fee（不报错）；transfer_remark 码点截断 100；付款账户四键出现才更新。"
+							+ "**副作用**：UPDATE offline_payment（账户四键快照/check_status=0/pay_fee/凭证图/备注/update_time）；"
+							+ "UPDATE normal_orders.offline_payment_status=0；流程日志「线下转账提交」（operator_type=user）。"
+							+ "data=更新后凭证行（24 键，voucher_pic 解码数组，与获取凭证同构）。",
+			operationId = "h5app.wxapp.order.offline.update.voucher",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "修改凭证入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontOfflineUpdateVoucherBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"id\":1,\"order_id\":\"202612070001\",\"bank_account_id\":1,"
+																+ "\"voucher_pic\":[\"https://example.com/voucher/2.jpg\"],"
+																+ "\"transfer_remark\":\"已重新转账\",\"pay_fee\":20500,"
+																+ "\"pay_account_name\":\"张三\",\"pay_account_bank\":\"招商银行\","
+																+ "\"pay_account_no\":\"6225880000000000\",\"pay_sn\":\"20261207123456\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontOfflineUpdateVoucherBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontOfflineUpdateVoucherBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=更新后凭证行（24 键，check_status=0）。失败同 200：嵌入 422（必填/凭证/订单/归属/状态/账户 12 条文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOfflineUpdateVoucherSuccessEnvelopeDoc.class,
+									OrdersFrontOfflineUpdateVoucherBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新后凭证行（24 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"order_id\":202612070001,\"company_id\":38,"
+															+ "\"user_id\":101,\"total_fee\":20500,\"pay_fee\":20500,\"check_status\":0,\"bank_account_id\":1,"
+															+ "\"bank_account_name\":\"示例科技有限公司\",\"bank_account_no\":\"6222020000000000000\","
+															+ "\"bank_name\":\"中国工商银行\",\"voucher_pic\":[\"https://example.com/voucher/2.jpg\"],"
+															+ "\"transfer_remark\":\"已重新转账\",\"pay_account_name\":\"张三\",\"pay_sn\":\"20261207123456\","
+															+ "\"update_time\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "非已拒绝凭证（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能修改凭证\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-paid",
+											summary = "订单已支付（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已支付，请勿重复操作\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id/user_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/offline/update/voucher",
@@ -2625,7 +2735,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateOfflineVoucher(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
