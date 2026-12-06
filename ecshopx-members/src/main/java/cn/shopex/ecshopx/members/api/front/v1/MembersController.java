@@ -168,6 +168,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberEditInfoSucc
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTokenRefreshSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTokenRefresh401NoCodeEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -6059,9 +6061,79 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(new H5LoginResponseData(Boolean.FALSE)));
 	}
 
+	@Operation(
+			summary = "C端刷新token",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器对无效 JWT 静默降级匿名链，不直写 401——**鉴权由服务层执行**）。"
+							+ "Authorization 头须 Bearer 前缀（忽略大小写）且 token 非空，否则真实 401 英文长句（无 code 键，原文透出）。"
+							+ "签发器校验：黑名单（401 The token has been blacklisted，无 code 键）→ HS256 签名/issuer/必需 claims → "
+							+ "**刷新窗口 now-iat ≤ refresh-ttl-minutes**（超窗/校验失败 → 401 固定 Unable to authenticate user. + code=401001）。"
+							+ "**成功 data={result:true}（恒 1 键）；新 JWT 经响应头 Authorization: Bearer 返回（不在 body）**。"
+							+ "副作用：旧 token 加入黑名单（TTL=旧 exp）；签发新 JWT（claims 保留，缺 id 回填 sub）。"
+							+ "密钥缺失签发 JOSEException → 500。",
+			operationId = "h5app.wxapp.members.token.refresh",
+			parameters = {
+				@Parameter(name = "Authorization", in = ParameterIn.HEADER, required = true,
+						description = "Bearer <当前 JWT>（须在刷新窗口内且未入黑名单；刷新后旧 token 失效）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9.example.token")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={result:true}；**新 JWT 在响应头 Authorization: Bearer**。无嵌入失败分支。",
+				headers = @io.swagger.v3.oas.annotations.headers.Header(
+						name = "Authorization",
+						description = "成功时返回 Bearer <新 JWT>（旧 token 已加入黑名单）",
+						schema = @Schema(type = "string")),
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontTokenRefreshSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												summary = "刷新成功（新 token 见响应头）",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"result\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：Bearer 缺失/空 token/黑名单 → {data:{message:原文案,status_code:401}}（**无 code 键**）；"
+								+ "签名/issuer/claims/刷新窗口失败 → {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontTokenRefresh401NoCodeEnvelopeDoc.class,
+													MembersFrontUnauthorizedDingoEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized-blacklisted",
+											summary = "黑名单（原文透出，无 code）",
+											value = "{\"data\":{\"message\":\"The token has been blacklisted\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "unauthorized-window",
+											summary = "超刷新窗口/校验失败（固定文案 + 401001）",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；如密钥缺失签发 JOSEException → IllegalStateException。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/token/refresh", name = "C端刷新token")
-	public ResponseEntity<ApiResult<Map<String, Boolean>>> tokenRefresh(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Boolean>>> tokenRefresh(@Parameter(hidden = true) HttpServletRequest request) {
 		String newJwt = h5MemberTokenRefreshService.tokenRefresh(request);
 		return ResponseEntity.ok()
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + newJwt)
