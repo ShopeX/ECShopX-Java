@@ -131,6 +131,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddBodyDoc
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4456,16 +4458,86 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(memberAddressAreaService.getAddressArea()));
 	}
 
+	@Operation(
+			summary = "解密手机",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；**本端点无 401 面**——FrontNoAuthInterceptor 对 decryptPhone 特判："
+							+ "租户解析失败置 company_id=0 放行，不直写 401）。有效 Bearer JWT 仍可用（不强制）。"
+							+ "query 4 键：appid/encryptedData/iv 缺失 → 嵌入 400+code=400001 当前公众号或小程序未绑定或已解绑，请重新授权；"
+							+ "code 缺失/无效、secret 未配置（DB wechat_authorizer → yaml 回退）、微信 code2Session 失败 → 同一 400001 信封（DECRYPT_PHONE_PARITY 策略）。"
+							+ "解密（AES/CBC，session_key+iv+encryptedData）或 payload JSON 解析失败 → 嵌入 400 授权手机号失败（无 code 键）。"
+							+ "**成功 data=微信手机号 payload 原样透传**（phoneNumber/purePhoneNumber/countryCode/watermark{timestamp,appid}；"
+							+ "键集证据 WxJava WxMaPhoneNumberInfo/Watermark，值由微信运行时决定）。"
+							+ "副作用：第三方微信 code2Session 调用；无写库。",
+			operationId = "h5app.wxapp.members.decryptphone",
+			parameters = {
+				@Parameter(name = "appid", in = ParameterIn.QUERY, required = true,
+						description = "小程序 appid（缺失 → 400001；用于 secret 解析与 code2Session）",
+						schema = @Schema(type = "string"), example = "wx1234567890abcdef"),
+				@Parameter(name = "code", in = ParameterIn.QUERY, required = true,
+						description = "wx.login 临时凭证（缺失/无效 → 400001）",
+						schema = @Schema(type = "string"), example = "081abc"),
+				@Parameter(name = "encryptedData", in = ParameterIn.QUERY, required = true,
+						description = "getPhoneNumber 加密数据 Base64（缺失 → 400001；解密失败 → 400 授权手机号失败）",
+						schema = @Schema(type = "string"), example = "encData"),
+				@Parameter(name = "iv", in = ParameterIn.QUERY, required = true,
+						description = "加密初始向量 Base64（缺失 → 400001）",
+						schema = @Schema(type = "string"), example = "abcIV")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 data=微信手机号 payload；未绑定/参数缺失/code2Session 失败 → "
+								+ "{data:{message:当前公众号或小程序未绑定或已解绑，请重新授权,code:400001,status_code:400}}；解密/解析失败 → {data:{message:授权手机号失败,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontDecryptPhoneSuccessEnvelopeDoc.class,
+													MembersFrontDecryptPhoneBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "解密成功（微信 payload 透传）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"phoneNumber\":\"13800138000\",\"purePhoneNumber\":\"13800138000\",\"countryCode\":\"86\","
+															+ "\"watermark\":{\"timestamp\":\"1700000000\",\"appid\":\"wx1234567890abcdef\"}}}"),
+									@ExampleObject(
+											name = "biz-fail-400001",
+											summary = "未绑定/参数缺失（HTTP 仍 200，嵌入 400 + code=400001）",
+											value = "{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\",\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "biz-fail-decrypt",
+											summary = "解密失败（HTTP 仍 200，嵌入 400 无 code）",
+											value = "{\"data\":{\"message\":\"授权手机号失败\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/wxapp/member/decryptPhone",
 			name = "解密手机",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getNoAuthDecryptPhoneNumber(
-			@RequestParam(value = "appid", required = false) String appid,
-			@RequestParam(value = "code", required = false) String code,
-			@RequestParam(value = "encryptedData", required = false) String encryptedData,
-			@RequestParam(value = "iv", required = false) String iv) {
+			@Parameter(hidden = true) @RequestParam(value = "appid", required = false) String appid,
+			@Parameter(hidden = true) @RequestParam(value = "code", required = false) String code,
+			@Parameter(hidden = true) @RequestParam(value = "encryptedData", required = false) String encryptedData,
+			@Parameter(hidden = true) @RequestParam(value = "iv", required = false) String iv) {
 		return ResponseEntity.ok(
 				ApiResult.ok(
 						memberNoAuthDecryptPhoneService.getNoAuthDecryptPhoneNumber(
