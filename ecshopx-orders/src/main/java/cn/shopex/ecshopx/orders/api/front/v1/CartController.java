@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuc
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartDelBatBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartDelBatSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartDelBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListBizFailEnvelopeDoc;
@@ -711,9 +713,86 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "批量删购物车",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；DELETE 携带 JSON body（@FlexibleBody）。"
+							+ "cart_id_list 逗号串/数组归一后逐段 OR 匹配 cart_id（数字段精确；空白/非数字段原文等值通常无命中；缺省/false→空串）。"
+							+ "**默认不按 user_id 过滤**（仅 company+cart_id）；buy_user_id 宽松真值时另加 user_id 等值过滤（非数字串视为真但归 0）。"
+							+ "**副作用**：命中行逐条 DELETE orders_cart；无命中也返回 {status:true}。无业务失败分支。",
+			operationId = "h5app.wxapp.cartdelbat",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "批量删购物车入参（@FlexibleBody Map；query 等价合并，body 同名键优先；2 键均可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = OrdersFrontCartDelBatBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "csv",
+														summary = "逗号串",
+														value = "{\"cart_id_list\":\"9001,9002\",\"buy_user_id\":101}"),
+												@ExampleObject(
+														name = "array",
+														summary = "数组",
+														value = "{\"cart_id_list\":[9001,9002]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {status:true}（无命中也 true）；无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontCartDelBatSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(value = "/cartdelbat", name = "批量删购物车", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteCartDataBat(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
