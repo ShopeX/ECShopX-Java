@@ -29,12 +29,14 @@ import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceSettingGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceProtocolSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceSettingBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
@@ -695,9 +697,88 @@ public class UserInvoiceController {
 		return new AuthIds(userId, companyId);
 	}
 
+	@Operation(
+			summary = "开票配置",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；claims company_id 缺失或非数字 → 嵌入 422 参数错误。无 query/body/path 业务入参。"
+							+ "读取 Redis InvoiceSetting:{company_id}（companys 共读）：**data 两形态**——"
+							+ "非空 JSON 对象 → 配置 Map 原样透传（写侧 11 键白名单：invoice_status/invoice_limit/invoice_method/freight_invoice/"
+							+ "freight_name/apply_type/invoice_open_term/special_invoice/apply_node/invoice_seller_type/freight_tax_rate，"
+							+ "与后台开票配置查询共用 CompanysInvoiceSettingGetData）；"
+							+ "未设置/空白/非对象/空对象/读取或解析异常 → **[] 空数组**。"
+							+ "副作用：无（只读 Redis；无 DB/异步/第三方）。",
+			operationId = "h5app.wxapp.order.invoice.setting")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 两形态：配置对象（11 键上限）或 [] 空数组（未设置/异常兜底）。"
+								+ "失败同 200：嵌入 422 参数错误（claims company_id 缺失或非数字）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersInvoiceSettingGetSuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceSettingBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "开票配置对象（11 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"invoice_status\":\"1\",\"invoice_limit\":\"order\","
+													+ "\"invoice_method\":\"online\",\"freight_invoice\":\"2\",\"freight_name\":\"运费\",\"apply_type\":\"1\","
+													+ "\"invoice_open_term\":30,\"special_invoice\":\"1\",\"apply_node\":\"1\",\"invoice_seller_type\":\"1\","
+													+ "\"freight_tax_rate\":13}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未设置/异常兜底（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-params",
+											summary = "claims 异常（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/setting", name = "开票配置", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Object>> getInvoiceSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getInvoiceSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
