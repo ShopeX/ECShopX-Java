@@ -62,6 +62,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -1853,6 +1857,109 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "创建订单",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 三级回退（claims → H5_COMPANY_ID 属性〔匿名 appid/固定租户/Origin 解析〕→ query company_id），"
+							+ "全缺 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002；user_id 缺省 0（匿名建单）。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "与 /order 差异：**pay_type 缺省空串**（仅建单，支付走 /wxapp/payment）；order_type 键缺失/null 才缺省 service（空串 → 422）；"
+							+ "不处理 epidemic_register_info；promoter_user_id 显式归一。创单校验链同 /order（isCheck=true **落库**：订单/行/库存/积分/拼团/员工购）。"
+							+ "**自动支付分支**：请求 pay_type=point 且 total_fee=0 且非处方 → 本地积分完结（pay_status=true+trade_info）；paypal 返回通道形态。"
+							+ "主形态 data 恒 5 键 {order_id,pay_type,order_type,team_id,total_fee}。"
+							+ "副作用：创建订单全链写库 + 流程日志/支付提醒异步 dispatch。失败：嵌入 422（创单/自动支付段）/ 嵌入 400（身份证/推荐加购）。",
+			operationId = "h5app.wxapp.order_new.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "创建订单入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontOrderNewBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "normal",
+													summary = "普通单建单（后续 /payment 支付）",
+													value = "{\"order_type\":\"normal\",\"pay_type\":\"wxpay\",\"receipt_type\":\"logistics\",\"distributor_id\":9,\"receiver_name\":\"张三\",\"receiver_mobile\":\"13800000000\",\"receiver_state\":\"上海市\",\"receiver_city\":\"上海市\",\"receiver_district\":\"黄浦区\",\"receiver_address\":\"示例路1号\"}"),
+											@ExampleObject(
+													name = "point-auto",
+													summary = "纯积分自动支付（总额 0）",
+													value = "{\"order_type\":\"normal_pointsmall\",\"pay_type\":\"point\",\"cart_type\":\"cart\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontOrderNewBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontOrderNewBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。主形态 data=订单摘要恒 5 键；自动积分支付分支 data=支付结果（pay_status/trade_info；paypal 通道形态）。"
+								+ "失败同 200：嵌入 422（创单文案）或嵌入 400（身份证/推荐加购）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrderNewSuccessEnvelopeDoc.class,
+									OrdersFrontOrderNewBizFailEnvelopeDoc.class,
+									OrdersFrontOrderNewParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "订单摘要（主形态）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202612070001\","
+															+ "\"pay_type\":\"wxpay\",\"order_type\":\"normal\",\"team_id\":null,\"total_fee\":20500}}"),
+									@ExampleObject(
+											name = "success-point-auto",
+											summary = "自动积分支付完结",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_status\":true,"
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"T202612070001\",\"trade_source_type\":\"normal_pointsmall\"}}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "order_type 空串（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "身份证格式（嵌入 400）",
+											value = "{\"data\":{\"message\":\"身份证格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 三级回退全缺 → Dingo 固定文案 401001；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/order_new",
@@ -1864,7 +1971,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createNewOrder(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> authMap;
 		Object raw = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (raw instanceof Map<?, ?> authRaw) {
