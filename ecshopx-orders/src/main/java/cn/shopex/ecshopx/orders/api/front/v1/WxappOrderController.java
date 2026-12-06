@@ -55,6 +55,7 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnv
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -681,14 +682,103 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "拼团订单列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims。**无 body**。"
+							+ "user_id=0 → data={list:[],total_count:[]}（total_count 空数组形态）。"
+							+ "查当前用户参团的团（team_member JOIN，m.disabled=0）；group_goods_type **缺省 services**（键存在时空串也精确匹配）；"
+							+ "team_status 仅 1/2/3 生效（其他值/缺省忽略过滤）；created DESC 分页。"
+							+ "行=团 15 列 + member_list（团员 9 键，全局 pageSize*10 截断）+ 活动命中 person_num/itemId/itemName/price/pics（items 展示优先回退活动值）。"
+							+ "只读无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.groupOrders",
+			parameters = {
+				@Parameter(name = "page", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = false,
+						description = "页码（缺省 1；非数字 → 1；下限 1）", example = "1",
+						schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = false,
+						description = "每页条数（缺省 50；非数字 → 50；>100 → 100；≤0 → 10）", example = "50",
+						schema = @Schema(type = "string", defaultValue = "50")),
+				@Parameter(name = "team_status", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = false,
+						description = "团状态过滤（仅 1 拼团中/2 成功/3 失败生效；其他值/缺省=不过滤）", example = "1",
+						schema = @Schema(type = "string", allowableValues = {"1", "2", "3"})),
+				@Parameter(name = "group_goods_type", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = false,
+						description = "团商品类型（**缺省 services**；键存在时原值精确匹配〔含空串〕）", example = "services",
+						schema = @Schema(type = "string", defaultValue = "services"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data={total_count（Long；user_id=0 时 []）,list（团行数组）}；无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontGroupOrderListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "参团命中（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":["
+															+ "{\"id\":1,\"team_id\":\"T202612100001\",\"company_id\":38,\"act_id\":5,\"head_mid\":101,"
+															+ "\"begin_time\":1765332000,\"end_time\":1765418400,\"join_person_num\":1,\"team_status\":1,"
+															+ "\"group_goods_type\":\"services\",\"disabled\":false,\"created\":1765332000,\"updated\":1765332000,"
+															+ "\"order_id\":\"202612070001\",\"member_info\":{\"headimgurl\":\"https://cdn.example.com/h.jpg\",\"nickname\":\"wx_nick\"},"
+															+ "\"member_list\":[{\"member_id\":101,\"order_id\":\"202612070001\",\"join_time\":1765332000,"
+															+ "\"member_info\":{\"headimgurl\":\"https://cdn.example.com/h.jpg\",\"nickname\":\"wx_nick\"},"
+															+ "\"team_id\":\"T202612100001\",\"company_id\":38,\"act_id\":5,\"group_goods_type\":\"services\",\"disabled\":false}],"
+															+ "\"person_num\":2,\"itemId\":501,\"itemName\":\"示例商品\",\"price\":9900,\"pics\":\"[\\\"https://cdn.example.com/a.jpg\\\"]\"}]}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "user_id=0（total_count 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/groupOrders", name = "拼团订单列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getGroupOrderList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String page,
-			@RequestParam(name = "pageSize", required = false) String pageSize,
-			@RequestParam(name = "team_status", required = false) String teamStatus,
-			@RequestParam(name = "group_goods_type", required = false) String groupGoodsType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(name = "team_status", required = false) String teamStatus,
+			@Parameter(hidden = true) @RequestParam(name = "group_goods_type", required = false) String groupGoodsType) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
