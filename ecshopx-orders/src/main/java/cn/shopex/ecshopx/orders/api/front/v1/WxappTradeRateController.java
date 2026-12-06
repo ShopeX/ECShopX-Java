@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateParam400En
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
@@ -480,14 +482,147 @@ public class WxappTradeRateController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("count", count)));
 	}
 
+	@Operation(
+			summary = "评价列表",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 解析：claims → H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），全缺/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
+							+ "item_id 必填（缺失/空白/非 Long/<1 → **嵌入 400** 商品ID异常）；page 默认 1、pageSize 默认 20（≤0/非数字回退默认，无上限）；"
+							+ "order_type 可选（=pointsmall 查积分商城商品表，其余走普通表）。"
+							+ "item_id → goods_id 后按 goods_id+company_id+disabled=false 查询，ORDER BY created/star/rate_pic_num/content_len DESC。"
+							+ "data 恒 {total_count,list}（行 23 键：布尔归一 + avatar/username〔脱敏 (n-1)*+末字符，缺失→匿名用户〕/praise_num/reply{total_count}）；"
+							+ "**商品查无/goods_id 异常 → data=[]**。副作用：无（只读）。",
+			operationId = "h5app.wxapp.order.rate.list",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "item_id",
+						required = true,
+						description = "商品 item ID（**必填**；缺失/空白/非 Long/<1 → 嵌入 400 商品ID异常；商品查无 → data=[]）",
+						schema = @Schema(type = "string"),
+						example = "1001"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "page",
+						required = false,
+						description = "页码（可选；默认 1；≤0/非数字回退 1）",
+						schema = @Schema(type = "integer", defaultValue = "1"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "pageSize",
+						required = false,
+						description = "每页条数（可选；默认 20；≤0/非数字回退 20；无上限校验）",
+						schema = @Schema(type = "integer", defaultValue = "20"),
+						example = "20"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_type",
+						required = false,
+						description = "订单类型（可选；=pointsmall 查积分商城商品表；其余值走普通商品表）",
+						schema = @Schema(type = "string"),
+						example = "normal"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "appid",
+						required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "authorizer-appid",
+						required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "company_id",
+						required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；再回退 Origin 域名）",
+						schema = @Schema(type = "string"),
+						example = "38"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "Authorization",
+						required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"),
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 恒 {total_count,list}（行 23 键）；商品查无/goods_id 异常 data=[]。失败同 200：**嵌入 400** 商品ID异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRateListSuccessEnvelopeDoc.class,
+									OrdersFrontRateListSuccessEnvelopeDoc.OrdersFrontRateListEmptyEnvelopeDoc.class,
+									OrdersFrontRateListParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "评价分页（行 23 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":12,\"list\":[{\"rate_id\":1,\"company_id\":38,"
+															+ "\"item_id\":1001,\"goods_id\":501,\"order_id\":\"202612070001\",\"user_id\":101,"
+															+ "\"rate_pic\":\"https://example.com/rate/1.jpg\",\"rate_pic_num\":1,\"content\":\"质量很好，物流快\","
+															+ "\"content_len\":27,\"is_reply\":false,\"disabled\":false,\"anonymous\":false,\"star\":5,"
+															+ "\"created\":1765123200,\"updated\":1765123200,\"unionid\":\"oX1234567890\",\"item_spec_desc\":\"红色\","
+															+ "\"order_type\":\"normal\",\"avatar\":\"https://cdn.example.com/h.jpg\",\"username\":\"**三\","
+															+ "\"praise_num\":3,\"reply\":{\"total_count\":1}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "商品查无（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "item_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"商品ID异常\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/rate/list", name = "评价列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getRateList(
-			HttpServletRequest request,
-			@RequestParam(value = "item_id", required = false) String itemIdRaw,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@RequestParam(value = "order_type", required = false) String orderType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "item_id", required = false) String itemIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "order_type", required = false) String orderType) {
 		if (itemIdRaw == null || !StringUtils.hasText(itemIdRaw.trim())) {
 			throw new BadRequestException("商品ID异常");
 		}
