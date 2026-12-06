@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.members.service.MedicationPersonnelListService;
 import cn.shopex.ecshopx.members.service.MedicationPersonnelUpdateService;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationParam400EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationCreateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
@@ -78,12 +81,106 @@ public class MedicationPersonnelController {
 	private final MedicationPersonnelListService medicationPersonnelListService;
 	private final MedicationPersonnelDeleteService medicationPersonnelDeleteService;
 
+	@Operation(
+			summary = "用药人创建",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 Dingo 401001（固定文案）。"
+							+ "@FlexibleBody Map **仅 body**（不合并 query）。6 键必填（缺失/非法 → 嵌入 422，文案见 Body schema）："
+							+ "姓名/身份证号 trim 非空；年龄非负 Int；性别 Number/数字串；手机号 ^1[3456789][0-9]{9}$；relationship Int。"
+							+ "服务端校验（@Transactional，嵌入 422）：同 user 身份证重复 → 不能重复添加同一个用药人；"
+							+ "relationship ∉ 1..5 → 与本人关系类型错误；relationship=1 已存在本人 → 提示修改；年龄 <6 → 不支持添加6岁以下用药人。"
+							+ "副作用：INSERT medication_personnel（relationship=1 → is_default=1，否则 0）。成功恒 data={success:true}。",
+			operationId = "h5app.wxapp.members.medicationpersonnel.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "用药人创建入参（@FlexibleBody 仅 body；6 必填键）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontMedicationCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"user_family_name\":\"张三\",\"user_family_id_card\":\"310101199001011234\",\"user_family_age\":30,\"user_family_gender\":1,\"user_family_phone\":\"13800000000\",\"relationship\":2}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={success:true}；校验失败 → {data:{message,status_code:422}}（10 文案见 MembersFrontMedicationCreateBizFailEnvelope）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMedicationCreateSuccessEnvelopeDoc.class,
+													MembersFrontMedicationCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "fail-duplicate",
+											summary = "身份证重复（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能重复添加同一个用药人\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-age",
+											summary = "年龄小于 6（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不支持添加6岁以下用药人\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-phone",
+											summary = "手机号格式（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的手机号\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/medicationPersonnel",
 			name = "用药人创建",
 			produces = org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> create(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
