@@ -38,6 +38,8 @@ import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListSuccessE
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontTagsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignerPicSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -384,6 +386,66 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取城市列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；**方法无参数**，匿名直接可访问）。"
+							+ "**第三方透传**：GET https://qhstatic-cos.kujiale.com/openapi/cities.json（10s 连接/读取超时；"
+							+ "ecshopx.kujiale.cities-json.insecure-tls 可选跳过证书校验）→ JSON 解析为 Object **原样透传 data**。"
+							+ "**data=省份对象数组原样透传**（2026-12-06 授权抓取远端样例：31 省元素恒 {province,cities}，cities 元素恒 {name,cityid}；远端变更需同步 schema）。"
+							+ "失败（嵌入 422）：远端非 200/空 body → 获取城市列表失败；JSON 非法 → 解析JSON数据失败；"
+							+ "网络异常 → 获取城市列表失败: {异常消息}。副作用：每次请求实时外呼第三方（无缓存）。",
+			operationId = "h5app.wxapp.kujiale.locationlist")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=省份数组（cities.json 原样透传，example 为真实抓取节选）；"
+								+ "失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeFrontCitiesSuccessEnvelopeDoc.class,
+													KujialeFrontCitiesBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "成功（真实远端样例节选：北京/上海）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"province\":\"北京\",\"cities\":[{\"name\":\"北京\",\"cityid\":36}]},"
+															+ "{\"province\":\"上海\",\"cities\":[{\"name\":\"上海\",\"cityid\":39}]}]}"),
+									@ExampleObject(
+											name = "fail-fetch",
+											summary = "远端非 200/空 body（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取城市列表失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-parse",
+											summary = "JSON 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"解析JSON数据失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-network",
+											summary = "网络异常（嵌入 422，动态后缀）",
+											value = "{\"data\":{\"message\":\"获取城市列表失败: connect timed out\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；客户端已知异常均已转 422，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/kujiale/getLocationList", name = "获取城市列表")
 	public ResponseEntity<ApiResult<Object>> getLocationList() {
