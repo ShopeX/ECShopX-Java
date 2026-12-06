@@ -71,6 +71,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403Envelop
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1320,9 +1323,112 @@ public class MembersController {
 		return ApiResult.ok(Map.of("status", true));
 	}
 
+	@Operation(
+			summary = "会员注销",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性→claims 回退，user_id claims；任一 ≤0 或手机号（claims.mobile → 会员表解密回退）全空 → UnauthorizedException「未登录」→ 真实 401 固定文案。"
+							+ "@FlexibleBody Map：query 铺底 → body 覆盖 → Origin 覆写 origin；**仅读取 is_delete**（有效值=非空非 0）。"
+							+ "**三分支（均 HTTP 200）**：①会员查无/存在未完成普通订单 → {status:false,msg:member_logout_config.title 或默认「订单完成之前，无法注销会员。如有疑问，请联系客服」}；"
+							+ "②可注销且 is_delete 未确认 → {status:true,msg:脱敏手机号 138****0000}（**预检不删除**）；"
+							+ "③is_delete 确认 → 注销事务 → {status:true,msg:注销成功}。"
+							+ "注销事务副作用（@Transactional）：开放平台/数云**第三方解绑** → DELETE wechat_users（unionid）/members_associations/"
+							+ "members_address/members_info/members + 新客标签回收 + 禁用分销员 + 删除付费会员关联 + INSERT 注销记录（手机号固定加密）；"
+							+ "内部异常统一转嵌入 422 注销失败（Resource 原文透传）。",
+			operationId = "h5app.wxapp.members.member.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "注销入参（@FlexibleBody；仅 is_delete 确认开关；缺失=预检模式）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontMemberDeleteBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-confirm",
+														summary = "确认注销",
+														value = "{\"is_delete\":1}"),
+												@ExampleObject(
+														name = "body-precheck",
+														summary = "预检（空 body 或 is_delete 缺省）",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：阻止 {status:false,msg:阻止文案}；预检 {status:true,msg:脱敏手机号}；成功 {status:true,msg:注销成功}；"
+								+ "事务失败 → {data:{message:注销失败,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMemberDeleteSuccessEnvelopeDoc.class,
+													MembersFrontMemberDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "注销成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"msg\":\"注销成功\"}}"),
+									@ExampleObject(
+											name = "precheck",
+											summary = "预检（脱敏手机号，不删除）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"msg\":\"138****0000\"}}"),
+									@ExampleObject(
+											name = "blocked",
+											summary = "未完成订单阻止（默认文案）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"msg\":\"订单完成之前，无法注销会员。如有疑问，请联系客服\"}}"),
+									@ExampleObject(
+											name = "fail-tx",
+											summary = "事务失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"注销失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company/user_id/手机号缺陷（「未登录」固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；事务外异常走此形态（事务内已转 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(value = "/wxapp/member", name = "会员注销", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		long companyId = parsePositiveLongOrZero(request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID));
