@@ -76,6 +76,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffForbidden403EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
@@ -1740,6 +1744,100 @@ public class WxappOrderController {
 		}
 	}
 
+	@Operation(
+			summary = "取消配送",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。company_id/user_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_id 必填（键缺失/null/空白 → 嵌入 422 订单号必填；非 Long/≤0 → 422 订单号缺少！）。"
+							+ "**业务权限 gate**（AccessGuard）：订单 receipt_type=merchant 且当前会员为自配送员且订单店铺在其归属集合，"
+							+ "否则 → **嵌入 403 无权操作该单据**（ForbiddenException DINGO 路径，HTTP 仍 200）。"
+							+ "仅 normal 实体族订单；self_delivery_status=CONFIRMING/DONE 不可取消。"
+							+ "**副作用（@Transactional）**：normal_orders.self_delivery_operator_id=0/fee=0/status（RECEIVEORDER→CONFIRMING）回写 + 流程日志。"
+							+ "data 恒 {status:true}。",
+			operationId = "h5app.wxapp.order.cancel.deliverystaff",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "取消配送入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontCancelDeliveryStaffBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"order_id\":\"202612070001\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontCancelDeliveryStaffBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontCancelDeliveryStaffBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={status:true}。失败同 200：嵌入 422（订单号/类型/状态 7 条文案）或**嵌入 403 无权操作该单据**（业务权限 gate）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontCancelDeliveryStaffSuccessEnvelopeDoc.class,
+									OrdersFrontCancelDeliveryStaffBizFailEnvelopeDoc.class,
+									OrdersFrontCancelDeliveryStaffForbidden403EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "状态不可取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前状态不可以取消配送\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "非归属配送员（嵌入 403）",
+											value = "{\"data\":{\"message\":\"无权操作该单据\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。业务权限 403 走 HTTP 200 嵌入（见 200 examples）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/cancel/deliverystaff",
@@ -1751,9 +1849,9 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancelDeliveryStaff(
-			HttpServletRequest request,
-			@RequestParam(name = "order_id", required = false) String orderIdParam,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "order_id", required = false) String orderIdParam,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
