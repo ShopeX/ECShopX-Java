@@ -56,6 +56,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -1410,13 +1412,108 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "拼团订单详情",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 三级回退（claims → H5_COMPANY_ID 属性〔匿名 appid/固定租户/Origin 解析〕→ query company_id），"
+							+ "全缺 → 真实 401 Dingo 401001 固定文案（「无权访问该API,非法访问！」不透出）；禁用 JWT → 401002。**无 body**。"
+							+ "path teamId 必填（团 ID 号字符串；查无 → data=[]）。**归属校验**：活动 company 与请求 company 不符 → 嵌入 422 拼团活动不存在；"
+							+ "活动 goods_id 无效 → 422 拼团活动商品无效。"
+							+ "data 恒 3 键 {team_info（15 键，标量字符串化+status/progress）、activity_info（30 键，items 展示优先回退活动值）、"
+							+ "member_list（{total_count,list}，团员 10 键 join_time DESC LIMIT 99）}。只读无副作用。",
+			operationId = "h5app.wxapp.groupOrders.detail",
+			parameters = {
+				@Parameter(name = "teamId", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "团 ID 号（查无 → data=[]）", example = "T202612100001",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, required = false,
+						description = "匿名公司 ID（仅 claims 与属性全缺时回退读取；正 Long；须与活动 company 一致）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(name = "Authorization", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={team_info,activity_info,member_list} 或 []（teamId 查无）。业务失败同 200：嵌入 422（拼团活动不存在/拼团活动商品无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontGroupOrderDetailSuccessEnvelopeDoc.class,
+									OrdersFrontGroupOrderDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "团详情（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"team_info\":{\"id\":\"1\",\"team_id\":\"T202612100001\",\"company_id\":\"38\",\"act_id\":\"5\","
+															+ "\"head_mid\":\"101\",\"begin_time\":\"1765332000\",\"end_time\":\"1765418400\","
+															+ "\"join_person_num\":\"1\",\"team_status\":\"1\",\"group_goods_type\":\"services\","
+															+ "\"disabled\":false,\"created\":1765332000,\"updated\":1765332000,\"status\":2,\"progress\":2},"
+															+ "\"activity_info\":{\"groups_activity_id\":\"5\",\"company_id\":\"38\",\"act_name\":\"双12拼团\","
+															+ "\"goods_id\":\"501\",\"group_goods_type\":\"services\",\"pics\":[\"https://cdn.example.com/a.jpg\"],"
+															+ "\"act_price\":\"9900\",\"person_num\":2,\"begin_time\":\"1765332000\",\"end_time\":\"1765418400\","
+															+ "\"limit_buy_num\":\"5\",\"limit_time\":24,\"store\":\"100\",\"free_post\":true,\"rig_up\":true,"
+															+ "\"robot\":true,\"share_desc\":\"\",\"disabled\":false,\"created\":1764892800,\"updated\":1764892800,"
+															+ "\"remaining_time\":3600,\"last_seconds\":3600,\"show_status\":\"noend\","
+															+ "\"items\":[{\"item_id\":1001,\"act_price\":9900,\"store\":100,\"item_spec_desc\":\"\",\"item_title\":\"\",\"item_pic\":\"\"}],"
+															+ "\"itemId\":\"501\",\"itemName\":\"示例商品\",\"price\":9900,\"over_time\":3600,\"shop_id\":9,\"status\":2},"
+															+ "\"member_list\":{\"total_count\":1,\"list\":[{\"id\":\"1\",\"team_id\":\"T202612100001\","
+															+ "\"company_id\":\"38\",\"act_id\":\"5\",\"member_id\":\"101\",\"join_time\":\"1765332000\","
+															+ "\"order_id\":\"202612070001\",\"group_goods_type\":\"services\","
+															+ "\"member_info\":{\"headimgurl\":\"https://cdn.example.com/h.jpg\",\"nickname\":\"wx_nick\"},\"disabled\":false}]}}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "teamId 查无（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "活动 company 不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"拼团活动不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 三级回退全缺 → Dingo 固定文案 401001；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/groupOrders/{teamId}",
 			name = "拼团订单详情",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getGroupOrderDetail(
-			HttpServletRequest request, @PathVariable("teamId") String teamId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("teamId") String teamId) {
 		LinkedHashMap<String, Object> authMap;
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {
