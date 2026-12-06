@@ -51,6 +51,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicMixedCatSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -85,6 +89,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -1357,6 +1362,131 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "运费优惠信息",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 三级回退（claims → H5_COMPANY_ID 属性〔匿名 appid/固定租户/Origin 解析〕→ query company_id），全缺 → 真实 401 Dingo 401001 固定文案；"
+							+ "user_id 缺省 0（匿名可预览）。mobile/nickname/appid 三键由 claims 覆写。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_type 缺省 service（17 slug 路由；service 走单品校验 item_id/item_num/mobile 必填；normal 走购物车/fastbuy/offline items；"
+							+ "normal_groups 拼团校验 bargain_id 必填；normal_employee_purchase 员工购链；membercard **直接创建会员卡订单落库**；supplier_order mapper 拒绝）。"
+							+ "receipt_type logistics 计运费（地区不配送 → 422）；ziti 自提；merchant 同城自配 deliveryTimeList；"
+							+ "distributor_id≠0 白名单校验（非本店会员 → 422）。自动选券/积分抵扣/满赠加价购合并/推荐加购（recommend_item_id）全链。"
+							+ "**副作用**：normal 购物车回读失效行回写 is_checked=false；membercard INSERT vip_grade_order+order_associations；其余只读预览（order_id 预生成不落库）。"
+							+ "data 三形态：预览 od（allOf OrdersCheckoutData + wxapp 差量；无 phpTypes 转换，order_type_slug/promotion/items_promotion/max_point_ziti 保留）/ "
+							+ "库存阻断 block / 会员卡订单。失败：嵌入 422（分支文案见 BizFail）/ 嵌入 400（身份证/推荐加购）。",
+			operationId = "h5app.wxapp.getFreightFee",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "结算预览入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema；键集随 order_type 分支）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontFreightFeeBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "normal-cart",
+													summary = "普通单购物车结算",
+													value = "{\"order_type\":\"normal\",\"receipt_type\":\"logistics\",\"distributor_id\":9,\"receiver_name\":\"张三\",\"receiver_mobile\":\"13800000000\",\"receiver_state\":\"上海市\",\"receiver_city\":\"上海市\",\"receiver_district\":\"黄浦区\",\"receiver_address\":\"示例路1号\"}"),
+											@ExampleObject(
+													name = "service",
+													summary = "服务商品单品（默认 order_type）",
+													value = "{\"item_id\":1001,\"item_num\":2}"),
+											@ExampleObject(
+													name = "offline",
+													summary = "离线直购",
+													value = "{\"order_type\":\"normal\",\"cart_type\":\"offline\",\"items\":[{\"item_id\":1001,\"num\":2}],\"receipt_type\":\"ziti\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontFreightFeeBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontFreightFeeBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功三形态：预览 od（含 items/logistics_items/invoice_status 等，键集见嵌套 schema）/ 库存阻断 block / 会员卡订单。"
+								+ "失败同 200：嵌入 422（分支业务文案）或嵌入 400（身份证格式/推荐加购）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontFreightFeeSuccessEnvelopeDoc.class,
+									OrdersFrontFreightFeeBizFailEnvelopeDoc.class,
+									OrdersFrontFreightFeeParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-preview",
+											summary = "预览 od（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"company_id\":38,\"user_id\":101,\"mobile\":\"13800000000\",\"distributor_id\":9,\"shop_id\":0,"
+															+ "\"receipt_type\":\"logistics\",\"order_type\":\"normal\",\"order_class\":\"normal\",\"order_type_slug\":\"normal\","
+															+ "\"is_online_order\":true,\"order_source\":\"member\",\"pay_type\":\"wxpay\",\"pay_channel\":\"wxpay\","
+															+ "\"freight_fee\":500,\"discount_fee\":0,\"member_discount\":0,\"goods_discount\":0,"
+															+ "\"items\":[{\"item_id\":1001,\"num\":2,\"price\":10000,\"item_name\":\"示例商品\",\"total_fee\":20000,"
+															+ "\"item_fee\":20000,\"discount_fee\":0,\"order_item_type\":\"normal\",\"order_id\":\"202612070001\",\"is_logistics\":false}],"
+															+ "\"logistics_items\":[],\"item_fee\":\"20000\",\"total_fee\":20500,\"market_fee\":\"20000\",\"title\":\"示例商品\","
+															+ "\"order_id\":202612070001,\"order_status\":\"NOTPAY\",\"auto_cancel_time\":1765124100,"
+															+ "\"fee_type\":\"CNY\",\"fee_rate\":1.0,\"fee_symbol\":\"￥\",\"merchant_id\":0,\"app_pay_type\":\"07\","
+															+ "\"totalItemNum\":2,\"cost_fee\":0,\"item_fee_new\":20000,\"promotion_discount\":0,"
+															+ "\"point_rule\":{\"name\":\"积分\",\"isOpenMemberPoint\":false,\"isOpenDeductPoint\":false},"
+															+ "\"user_point\":\"100\",\"max_point\":0,\"limit_point\":0,\"is_open_deduct_point\":false,"
+															+ "\"deduct_point_rule\":{\"deduct_proportion_limit\":0,\"deduct_point\":0,\"full_amount\":false},"
+															+ "\"supplier_freight_fee\":{},\"invoice_status\":0}}"),
+									@ExampleObject(
+											name = "success-block",
+											summary = "库存阻断",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"items\":[],\"item_fee\":0,\"total_fee\":0,\"freight_fee\":0,"
+															+ "\"discount_fee\":0,\"store_adjust_block_checkout\":true,"
+															+ "\"store_quantity_adjustments\":[{\"item_id\":1001,\"item_name\":\"示例商品\",\"original_num\":5,\"available_num\":0,\"receipt_type\":\"logistics\"}],"
+															+ "\"store_quantity_adjust_tip\":\"「示例商品」暂无库存\\n确认后将切换为自提\",\"suggested_receipt_type\":\"ziti\","
+															+ "\"invoice_status\":0,\"logistics_items\":[]}}"),
+									@ExampleObject(
+											name = "fail-cart-empty",
+											summary = "购物车为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "身份证格式（嵌入 400）",
+											value = "{\"data\":{\"message\":\"身份证格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 三级回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/getFreightFee",
@@ -1368,7 +1498,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOrderFreightFeeInfo(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> authMap;
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {
