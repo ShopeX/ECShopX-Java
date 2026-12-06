@@ -102,6 +102,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistoryItemR
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1910,12 +1913,106 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "心愿单删除",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**入参特例（不走 merge）**：仅读 article_id 一键——body 含该键即用 body 值（null/空白也占用不回退），否则回退 query article_id。"
+							+ "校验：null/空白串/空数组 → 嵌入 422 删除收藏心愿单出错.（构造携带 errors.article_id=[validation.required]，**全局 DINGO_400 路径不展开 errors**）；"
+							+ "单元素数组/Collection 解包 ≤8 层；多元素/Map/布尔/非数字串 → 嵌入 400 参数有误；数字/数字串 → Long（负数放行）。"
+							+ "服务层：articleId==0 → 嵌入 400 参数有误；否则按 company_id+user_id+article_id 删除 member_article_fav（**幂等**，0 行命中不报错）。"
+							+ "**成功恒 data={status:true}**。副作用：member_article_fav 删除；无异步/第三方。",
+			operationId = "h5app.wxapp.members.articlefav.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "删除入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query article_id；恒 1 键）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontArticleFavDeleteBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body",
+														summary = "文章 ID",
+														value = "{\"article_id\":\"1\"}"),
+												@ExampleObject(
+														name = "body-array",
+														summary = "单元素数组（逐层解包）",
+														value = "{\"article_id\":[1]}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 data={status:true}（幂等）；必填缺失 → {data:{message:删除收藏心愿单出错.,status_code:422}}（errors 不透出）；"
+								+ "参数形态/取值非法 → {data:{message:参数有误,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontArticleFavDeleteSuccessEnvelopeDoc.class,
+													MembersFrontArticleFavDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（幂等）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "article_id 缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除收藏心愿单出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-fail-400",
+											summary = "参数非法（HTTP 仍 200，嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数有误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(
 			value = "/wxapp/member/collect/article",
 			name = "心愿单删除",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteArticleFav(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 		Object v = b.containsKey("article_id") ? b.get("article_id") : request.getParameter("article_id");
 		if (isArticleIdRequiredFailure(v)) {
