@@ -90,6 +90,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetSuccessE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontRegAgreementSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2554,14 +2555,96 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "注册协议",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；匿名可访问但须解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor）：Bearer JWT 有效 → 直接用 claims.company_id（**不检查 disabled**，无效静默降级匿名链）→ "
+							+ "query appid / header authorizer-appid（wx 前缀查微信授权表，否则支付宝小程序 port；查无 → 真实 401）→ "
+							+ "固定系统公司配置（非 SaaS system-companys-id / SaaS 主租户）→ query company_id 正整数 → Origin 域名解析；"
+							+ "全失败 → 真实 401 Dingo 401001（类级 unauthorized=true，原文案不透出）。"
+							+ "query open_id/union_id 仅写入匿名 claims（本端点不消费）；appid 命中微信授权表时可覆写匿名 claims.company_id。"
+							+ "country_code：缺省/空串/0 → zh-CN；其他值原样 lowercase 去横杠拼 Redis 语言键（companyProtocol[_lang]:sha1(companyId)）。"
+							+ "读取 member_register 协议：Redis 空 → 回源 protocol_update_log 最新一条并**回写 Redis（缓存重建副作用）**；"
+							+ "均无 → title 默认 注册协议、type/content 空串。成功 data 恒 {type,title,content} 3 键（content HTML）。无业务失败分支。",
+			operationId = "h5app.wxapp.members.agreement",
+			parameters = {
+				@Parameter(name = "country_code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "语言/国家码（缺省/空串/0 → zh-CN；其他值决定 Redis 语言切片，如 en-US → companyProtocol_enus）",
+						example = "zh-CN", schema = @Schema(type = "string", defaultValue = "zh-CN")),
+				@Parameter(name = "appid", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "授权方 appid（匿名公司解析链第 2 步；wx 前缀查微信授权表，否则支付宝小程序；查无 → 真实 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "authorizer-appid", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						description = "授权方 appid 头（query appid 缺失时的等价通道）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "公司 ID（匿名链第 4 步；正整数生效；appid/固定系统公司优先）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(name = "open_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "微信 open_id（仅写入匿名 claims，本端点不消费）",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "union_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "微信 unionid（仅写入匿名 claims，本端点不消费）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {type,title,content}（无配置时 title=注册协议、type/content 空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontRegAgreementSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有配置（测试同源正文）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"type\":\"member_register\",\"title\":\"注册协议\","
+															+ "\"content\":\"<p>注册协议</p>\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无配置（默认标题）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"type\":\"\",\"title\":\"注册协议\",\"content\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名公司解析链全失败（FrontNoAuthInterceptor 直写；类级 unauthorized=true → Dingo 固定文案）"
+								+ "→ {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/wxapp/member/agreement",
 			name = "注册协议",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getRegAgreementSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		Map<String, Object> data =
