@@ -47,6 +47,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseNumSuccess
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseStatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseStatusParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseStatusSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontReplyRateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontReplyRateBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontReplyRateParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontReplyRateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
@@ -270,6 +274,116 @@ public class WxappTradeRateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "评价回复",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id/user_id≤0 → 真实 401 固定文案。company_id/user_id/unionid 由 claims 覆写。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "rate_id 必填（缺失/空白/非 Long → **嵌入 400** 参数异常）；content 必填非空（→ 400 评论不能为空！）。"
+							+ "**双分支**：operator_id 键存在且非 null → **seller 分支**（UPDATE trade_rate.is_reply=true〔0 行 → 嵌入 422 未查询到更新数据〕"
+							+ "+ role=seller 回复，user_id/unionid=null；operator_id 非 Long → 400 参数异常）；"
+							+ "缺省 → buyer 分支（role=buyer，user_id/unionid=claims，**不更新 is_reply、不校验评价存在性**）。"
+							+ "**副作用（@Transactional）**：INSERT trade_rate_reply；seller 分支 UPDATE trade_rate.is_reply。"
+							+ "data 恒 10 键新建回复行。",
+			operationId = "h5app.wxapp.order.replyRate",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "评价回复入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontReplyRateBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "buyer",
+													summary = "买家回复",
+													value = "{\"rate_id\":1,\"content\":\"感谢支持！\"}"),
+											@ExampleObject(
+													name = "seller",
+													summary = "卖家回复（operator_id 出现）",
+													value = "{\"rate_id\":1,\"content\":\"感谢惠顾\",\"operator_id\":1}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontReplyRateBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontReplyRateBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 10 键新建回复行（role=seller/buyer）。失败同 200：**嵌入 400**（参数异常/评论不能为空！）"
+								+ "或嵌入 422 未查询到更新数据（seller 分支评价查无）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontReplyRateSuccessEnvelopeDoc.class,
+									OrdersFrontReplyRateParam400EnvelopeDoc.class,
+									OrdersFrontReplyRateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-buyer",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_id\":1,\"rate_id\":1,\"company_id\":38,"
+															+ "\"user_id\":101,\"operator_id\":null,\"content\":\"感谢支持！\",\"content_len\":15,"
+															+ "\"role\":\"buyer\",\"created\":1765123200,\"unionid\":\"oX1234567890\"}}"),
+									@ExampleObject(
+											name = "success-seller",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"reply_id\":2,\"rate_id\":1,\"company_id\":38,"
+															+ "\"user_id\":null,\"operator_id\":1,\"content\":\"感谢惠顾\",\"content_len\":12,"
+															+ "\"role\":\"seller\",\"created\":1765123200,\"unionid\":null}}"),
+									@ExampleObject(
+											name = "fail-content",
+											summary = "content 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"评论不能为空！\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-rate",
+											summary = "seller 分支评价查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id/user_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/replyRate",
@@ -281,7 +395,8 @@ public class WxappTradeRateController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> replyRate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
