@@ -16,7 +16,19 @@
 
 package cn.shopex.ecshopx.members.api.front.v1;
 
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAppleCallbackBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.trustlogin.SocialTrustLoginService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,6 +42,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Apple form_post 回调（无 FrontNoAuth；对齐 PHP routes/frontapi/member.php L124–126）。 */
+@Tag(name = "H5-第三方登录", description = "Apple OAuth 回调（members front trustlogin）")
 @RestController("membersFrontV1TrustLoginAppleCallback")
 @RequestMapping("/api/v1/h5app/wxapp/trustlogin/apple")
 public class TrustLoginAppleCallbackController {
@@ -40,14 +53,76 @@ public class TrustLoginAppleCallbackController {
 		this.socialTrustLoginService = socialTrustLoginService;
 	}
 
+	@Operation(
+			summary = "Apple授权回调",
+			description =
+					"鉴权面公开：**类/方法均无 @FrontAuth/@FrontNoAuth**（拦截器不介入，security=[] 文档标注；匿名 Apple form_post 回调）。"
+							+ "GET/POST 双方法同映射；参数 query 与 form 等价（@RequestParam 与 getParameter 双读，query 非空白优先）。"
+							+ "**流程**：h5_host 解析——state 经 Redis getAndDelete（一次性）召回绑定 host，须与 common.h5_base_url 忽略大小写一致；"
+							+ "配置缺失/召回失败 → **真实 500 纯文本 Missing H5_BASE_URL configuration**；"
+							+ "error 非空 → 302 重定向 H5 落地页（携 trustlogin_tag=apple&error[&error_description]）；"
+							+ "code 归一（循环 URL 解码）后空 → **真实 400 纯文本 Missing authorization code**；"
+							+ "否则 → **302 Location: {h5_host}/subpages/auth/auth-social-loading?trustlogin_tag=apple&code=...**（body 空串）。"
+							+ "重定向构建 host 校验失败 → ResourceException 缺少 H5 域名配置 → Advice HTTP 200 嵌入 422。"
+							+ "副作用：Redis state 键消费（getAndDelete）；无写库/第三方调用（code 交换在 H5 后续登录接口）。",
+			operationId = "h5app.wxapp.trustlogin.apple.callback",
+			parameters = {
+				@Parameter(name = "state", in = ParameterIn.QUERY, required = true,
+						description = "OAuth state（Redis 一次性召回绑定 h5_host；缺失/过期 → 500 纯文本）",
+						schema = @Schema(type = "string"), example = "opaque-state"),
+				@Parameter(name = "code", in = ParameterIn.QUERY, required = false,
+						description = "Apple 授权码（error 分支可缺；归一后空 → 400 纯文本；form_post 时可在 form body）",
+						schema = @Schema(type = "string"), example = "auth-code"),
+				@Parameter(name = "error", in = ParameterIn.QUERY, required = false,
+						description = "Apple 错误码（非空 → 302 携 error 落地，不校验 code）",
+						schema = @Schema(type = "string"), example = "user_cancelled_authorize"),
+				@Parameter(name = "error_description", in = ParameterIn.QUERY, required = false,
+						description = "Apple 错误描述（error 分支透传落地页）",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "h5_host", in = ParameterIn.QUERY, required = false,
+						description = "H5 域名（**接收但解析仅按 state Redis 召回**，本参数不直接生效）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "302",
+				description = "重定向 H5 落地页（成功携 code；error 分支携 error[&error_description]）；body 空串。",
+				headers = @Header(
+						name = "Location",
+						description = "{h5_host}/subpages/auth/auth-social-loading?trustlogin_tag=apple&code=...（或 error 形态）",
+						schema = @Schema(type = "string"))),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400 **纯文本**：Missing authorization code（code 归一后空）。",
+				content = @Content(
+						mediaType = "text/plain",
+						schema = @Schema(type = "string"),
+						examples = @ExampleObject(value = "Missing authorization code"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "真实 HTTP 500 **纯文本**：Missing H5_BASE_URL configuration（配置缺失/state 召回失败或不匹配）。",
+				content = @Content(
+						mediaType = "text/plain",
+						schema = @Schema(type = "string"),
+						examples = @ExampleObject(value = "Missing H5_BASE_URL configuration"))),
+		@ApiResponse(
+				responseCode = "200",
+				description = "业务失败（HTTP 200）：重定向构建 host 校验失败 → {data:{message:缺少 H5 域名配置,status_code:422}}（Advice）。",
+				content = @Content(
+						mediaType = "application/json",
+						schema = @Schema(implementation = MembersFrontAppleCallbackBizFailEnvelopeDoc.class),
+						examples = @ExampleObject(
+								value = "{\"data\":{\"message\":\"缺少 H5 域名配置\",\"status_code\":422}}")))
+	})
+	@SecurityRequirements
 	@RequestMapping(value = "/callback", method = {RequestMethod.GET, RequestMethod.POST})
 	public ResponseEntity<String> appleOAuthCallback(
-			HttpServletRequest request,
-			@RequestParam(name = "h5_host", required = false) String queryH5Host,
-			@RequestParam(name = "state", required = false) String state,
-			@RequestParam(name = "code", required = false) String code,
-			@RequestParam(name = "error", required = false) String error,
-			@RequestParam(name = "error_description", required = false) String errorDescription) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "h5_host", required = false) String queryH5Host,
+			@Parameter(hidden = true) @RequestParam(name = "state", required = false) String state,
+			@Parameter(hidden = true) @RequestParam(name = "code", required = false) String code,
+			@Parameter(hidden = true) @RequestParam(name = "error", required = false) String error,
+			@Parameter(hidden = true) @RequestParam(name = "error_description", required = false) String errorDescription) {
 		String bodyState = request.getParameter("state");
 		String bodyCode = request.getParameter("code");
 		String effectiveState = StringUtils.hasText(state) ? state : bodyState;
