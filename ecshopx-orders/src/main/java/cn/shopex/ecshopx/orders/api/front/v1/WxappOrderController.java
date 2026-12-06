@@ -62,6 +62,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderDetailNewBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderDetailNewParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderDetailNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
@@ -758,10 +761,106 @@ public class WxappOrderController {
 		return Collections.emptyList();
 	}
 
+	@Operation(
+			summary = "订单详情新",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "company_id/user_id 取自 claims（company 缺失/≤0 → 嵌入 400 缺少 company_id）。**无 query/body**。"
+							+ "path order_id 前缀路由：**CZ**=充值单摘要（11 键）；**TD**=trade 前缀回查 canonical 订单号；其他按 order_associations → "
+							+ "effectiveOrderType 三管道（normal 系 buildOrderBundle checkaftersales=true detailFrom=front_list / membercard / supplier_order）。"
+							+ "**归属校验**：订单 user_id ≠ claims.user_id → data=[]（不报错）。"
+							+ "主形态 data 恒 12 键摘要 + orderInfo.invoice_record（订单详情 153 键树 allOf 复用 admin 发票行形态，mark_down 优惠已过滤，"
+							+ "+invoice_id/invoice_info/invoice_status/invoice_able/invoice_amount 5 键；无 admin parity 归一/DataPass）。只读无副作用。",
+			operationId = "h5app.wxapp.order_new.detail",
+			parameters = {
+				@Parameter(name = "order_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "订单号（CZ 前缀=充值单；TD 前缀=交易单号回查；空白/\"0\" → 嵌入 400 订单号必填；非 Long → 400 参数错误）",
+						example = "202612070001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功三形态：订单摘要 12 键（含 orderInfo.invoice_record 树）/ CZ 充值摘要 11 键 / []（归属不符）。"
+								+ "失败同 200：嵌入 422（无此类型订单！/添加失败）或嵌入 400（订单号必填/无此订单/参数错误/缺少 company_id/支付单不存在；订单不存在变体嵌入 500）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrderDetailNewSuccessEnvelopeDoc.class,
+									OrdersFrontOrderDetailNewBizFailEnvelopeDoc.class,
+									OrdersFrontOrderDetailNewParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "订单摘要（invoice_record 节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"order_id\":\"202612070001\",\"user_id\":101,\"order_type\":\"normal\",\"pay_type\":\"wxpay\","
+															+ "\"point\":0,\"title\":\"示例商品\",\"total_fee\":20500,\"create_time\":1765123200,"
+															+ "\"payDate\":\"1765124100\",\"tradeId\":\"T202612070001\",\"payStatus\":\"success\","
+															+ "\"orderInfo\":{\"invoice_record\":{\"order_id\":\"202612070001\",\"company_id\":38,\"user_id\":101,"
+															+ "\"order_status\":\"NOTPAY\",\"total_fee\":20500,\"items\":[],\"can_apply_aftersales\":0,"
+															+ "\"invoice_id\":0,\"invoice_info\":{},\"invoice_status\":1,\"invoice_able\":true,\"invoice_amount\":0}}}}"),
+									@ExampleObject(
+											name = "success-recharge",
+											summary = "CZ 充值单摘要",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"CZ202612070001\",\"user_id\":101,"
+															+ "\"order_type\":\"recharge\",\"pay_type\":\"wxpay\",\"point\":0,\"title\":\"充值100.00元\","
+															+ "\"total_fee\":10000,\"create_time\":1765123200,\"payDate\":\"1765124100\","
+															+ "\"tradeId\":\"4200001234202612070001\",\"payStatus\":\"success\"}}"),
+									@ExampleObject(
+											name = "success-not-owner",
+											summary = "归属不符（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "订单不存在（嵌入 500）",
+											value = "{\"data\":{\"message\":\"订单号为202612070001的订单不存在\",\"status_code\":500}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/order_new/{order_id}", name = "订单详情新", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getOrderDetailNew(
-			HttpServletRequest request, @PathVariable("order_id") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("order_id") String orderId) {
 		Map<String, Object> auth = new LinkedHashMap<>();
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
