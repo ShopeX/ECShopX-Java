@@ -34,6 +34,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddBizFailEnvelo
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.port.WxappCartAddPort;
@@ -707,6 +709,90 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "加价购",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims（body 传值无效）。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "仅读 item_id/marketing_id 两键（宽松 Long，非法静默归 0/null，**无参数报错分支**）。"
+							+ "item_id>0 时校验 marketing_gift_items 配置（marketing_id 缺省匹配 IS NULL 行；给定精确匹配；无匹配按 0 存）。"
+							+ "**副作用**：写 Redis plusbuy:sha1(...)（无 TTL）= 勾选 item_id 或 \"0\"（取消）；供购物车列表 plus_buy_activity.plus_item 读取。"
+							+ "data 恒 {status:true}；无业务失败信封。",
+			operationId = "h5app.wxapp.cart.check.plusitem",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "加价购勾选入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontCartCheckPlusItemBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "check",
+													summary = "勾选换购品",
+													value = "{\"item_id\":1003,\"marketing_id\":13}"),
+											@ExampleObject(
+													name = "uncheck",
+													summary = "取消勾选",
+													value = "{\"item_id\":0,\"marketing_id\":13}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontCartCheckPlusItemBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontCartCheckPlusItemBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {status:true}（校验失败也 true，Redis 存 0）；无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/cart/check/plusitem",
 			name = "加价购",
@@ -717,7 +803,8 @@ public class CartController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> checkPlusItem(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
