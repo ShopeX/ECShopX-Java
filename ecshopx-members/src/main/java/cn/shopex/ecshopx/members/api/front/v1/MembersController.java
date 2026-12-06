@@ -63,6 +63,20 @@ import cn.shopex.ecshopx.members.service.admin.AdminMemberRegisterSettingService
 import cn.shopex.ecshopx.members.domain.Members;
 import cn.shopex.ecshopx.members.mapper.MembersMapper;
 import cn.shopex.ecshopx.members.service.wxapp.MemberBarcodeGenerateService;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBarcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBarcode411EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBarcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.members.service.wxapp.WxappGoodsArrivalNoticeSubscribeService;
 import cn.shopex.ecshopx.members.service.wxapp.WxappMemberStatisticalService;
 import cn.shopex.ecshopx.members.service.h5.dto.H5LoginAttemptResult;
@@ -121,6 +135,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-会员", description = "会员资料/会员码/统计/地址等（members front）")
 @RestController("membersFrontV1Members")
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/h5app")
@@ -349,8 +364,87 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "会员码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）。"
+							+ "company 解析：属性 → claims.company_id（均正 Long；全缺 → 真实 401 Dingo 401001 固定文案）；"
+							+ "claims.user_id 空白/非 Long/≤0 → UnauthorizedException「还未授权，请授权手机号」→ unauthorized=true 且 passMessage=false → **真实 401 固定文案**（原文案不透出）。"
+							+ "**无业务入参**。user_card_code 取 claims 优先（归一：String trim/Number 十进制串/Boolean true→1；false/数组/Map/Collection 不可归一），"
+							+ "claims 缺失（null/空白/0/空数组）回退 members 表 user_card_code。"
+							+ "**两处均缺失或不可归一 → 控制器直写 HTTP 200 {data:{message:获取失败！,status_code:411}}（专属嵌入码 411，非异常路径）**。"
+							+ "成功：payload MC_{code} 生成条形码/二维码 PNG Base64（前缀恒 data:image/jpg;base64,），data 2 键；生成异常 → 嵌入 422 会员码生成失败。只读+生成，无写库。",
+			operationId = "h5app.wxapp.members.barcode")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → 标准 ApiResult data={barcode_url,qrcode_url}；会员码缺失 → {data:{message:获取失败！,status_code:411}}；"
+								+ "生成失败 → {data:{message:会员码生成失败,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontBarcodeSuccessEnvelopeDoc.class,
+													MembersFrontBarcode411EnvelopeDoc.class,
+													MembersFrontBarcodeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "生成成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"barcode_url\":\"data:image/jpg;base64,iVBORw0KGgo=\",\"qrcode_url\":\"data:image/jpg;base64,iVBORw0KGgo=\"}}"),
+									@ExampleObject(
+											name = "fail-absent-411",
+											summary = "会员码缺失（专属嵌入 411）",
+											value = "{\"data\":{\"message\":\"获取失败！\",\"status_code\":411}}"),
+									@ExampleObject(
+											name = "fail-generate",
+											summary = "生成失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员码生成失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（「还未授权，请授权手机号」固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（生成异常已转 422）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/barcode", name = "会员码", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<?> getBarcode(HttpServletRequest request) {
+	public ResponseEntity<?> getBarcode(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
