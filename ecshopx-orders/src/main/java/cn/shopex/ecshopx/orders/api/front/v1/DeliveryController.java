@@ -27,6 +27,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDeliveryListsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDeliveryTrackerParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDeliveryTrackerSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappDeliveryInfoService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappDeliveryListsService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -187,13 +189,94 @@ public class DeliveryController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "发货单物流",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims。**无 body**。"
+							+ "query delivery_id **必填**（缺失/空白 → 嵌入 400 缺少发货单id；非数字 → 占位轨迹不报错）。"
+							+ "轨迹来源三分支：顺丰 BSP（corp=SF 且配置开启）→ kuaidi100（corp_source=kuaidi100）→ 快递鸟（**第三方调用**）；AcceptTime 降序。"
+							+ "**归属校验**：claims.user_id 非空且与单据 user_id 不符 → 占位轨迹（不报错）。"
+							+ "占位形态：id 非数字/单据不存在/归属不符/第三方异常 → 单行 {AcceptTime:当前时间,AcceptStation:暂无物流信息}。只读无写库。",
+			operationId = "h5app.wxapp.delivery.trackerpull",
+			parameters = {
+				@Parameter(name = "delivery_id", in = ParameterIn.QUERY, required = true,
+						description = "发货单 ID（**必填**；缺失/空白 → 嵌入 400；非数字 → 占位轨迹）",
+						example = "501", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data=轨迹行数组（恒 2 键 AcceptTime/AcceptStation，降序；未命中/异常 → 单行占位）。参数缺失同 200：嵌入 400。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontDeliveryTrackerSuccessEnvelopeDoc.class,
+									OrdersFrontDeliveryTrackerParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"AcceptTime\":\"2026-12-06 12:00:00\",\"AcceptStation\":\"快件已签收\"},"
+															+ "{\"AcceptTime\":\"2026-12-06 10:00:00\",\"AcceptStation\":\"快件已揽收\"}]}"),
+									@ExampleObject(
+											name = "success-placeholder",
+											summary = "未命中/异常占位",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"AcceptTime\":\"2026-12-07 02:30:00\",\"AcceptStation\":\"暂无物流信息\"}]}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "delivery_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少发货单id\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；物流查询异常已内部捕获为占位轨迹。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/delivery/trackerpull",
 			name = "发货单物流",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<List<LinkedHashMap<String, String>>>> deliveryInfo(
-			HttpServletRequest request,
-			@RequestParam(value = "delivery_id", required = false) String deliveryIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "delivery_id", required = false) String deliveryIdParam) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
