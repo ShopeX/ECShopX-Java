@@ -116,6 +116,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavNumSucce
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavDeleteBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2557,11 +2559,102 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "收藏店铺列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "鉴权合并（同心愿单查询）：全部 query 铺底 → 拦截器 company_id 属性覆写 → claims putAll 覆写；缺 user_id/company_id 键或值 null/空白/非 Long/≤0 → 嵌入 422 获取用户信息失败。"
+							+ "query page（缺省/非法/<1 → 1）、pageSize（缺省/非法/<1 → **100**，无上限）作用于收藏表分页（fav_id 倒序取本页 ids）。"
+							+ "**data 三形态**：本页无收藏 → data=[]；收藏存在但有效店未命中 → {total_count:收藏总数,list:[]}；"
+							+ "命中 → {total_count:有效店数,list}——店铺按本页 ids 顺序输出（仅 is_valid=true），行=formatStoreRow 79 键 + fav_num（全租户被收藏次数）= 80 键；"
+							+ "**mobile/contact/phone 加密原样未解密；无 *_lang 语言键**（requestLang 传入但 port 未使用）。"
+							+ "只读（DB + Redis 自配送配置），无副作用。",
+			operationId = "h5app.wxapp.members.distributionfav.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+						description = "收藏分页页码（整数字符串；缺省/非法/<1 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+						description = "收藏分页每页条数（整数字符串；缺省/非法/<1 → 100；无上限）",
+						schema = @Schema(type = "string", defaultValue = "100"), example = "100")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 四形态：命中 → data={total_count:有效店数,list}（行 80 键；example 节选，完整键集见 MembersFrontDistributionFavRow）；"
+								+ "本页无收藏 → data=[]；有效店未命中 → {total_count:收藏总数,list:[]}；鉴权合并失败 → {data:{message:获取用户信息失败,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontDistributionFavListSuccessEnvelopeDoc.class,
+													MembersFrontArticleFavInfoBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"distributor_id\":1,\"shop_id\":0,\"is_distributor\":false,\"company_id\":1,"
+															+ "\"name\":\"张三店铺\",\"is_valid\":\"true\",\"province\":\"上海市\",\"city\":\"上海市\",\"area\":\"浦东新区\",\"address\":\"世纪大道100号\","
+															+ "\"store_address\":\"上海市浦东新区世纪大道100号\",\"store_name\":\"张三店铺\",\"phone\":\"\",\"rate\":\"\",\"distance_show\":\"\",\"distance_unit\":\"\","
+															+ "\"selfDeliveryRule\":{\"is_open\":false,\"min_amount\":0,\"freight_fee\":0,\"rule\":[{\"selected\":false,\"full\":0,\"freight_fee\":0},{\"selected\":false,\"full\":0,\"freight_fee\":0}]},"
+															+ "\"fav_num\":1}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "本页无收藏（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "success-shop-missing",
+											summary = "收藏存在但有效店未命中（total_count=收藏总数）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":[]}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "鉴权合并失败（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取用户信息失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/distribution",
 			name = "收藏店铺列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Object> getDistributionFavList(HttpServletRequest request) {
+	public ApiResult<Object> getDistributionFavList(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = new LinkedHashMap<>();
 		Enumeration<String> names = request.getParameterNames();
 		while (names.hasMoreElements()) {
