@@ -148,6 +148,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBizFa
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsSubscribeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4758,15 +4759,80 @@ public class MembersController {
 		return ApiResult.ok(Map.of("status", status));
 	}
 
+	@Operation(
+			summary = "是否订阅商品",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401）；**claims.user_id 空值形态（匿名）→ data=[] 不报错**；"
+							+ "非空但非数字 → 401（resolveUserId）。"
+							+ "path item_id **原串参与 Redis key，不做数字校验**；query distributor_id 宽松归一（空白/负数/非数字 → 0）。"
+							+ "source：claims.alipay_user_id 非空 → alipay，否则 wechat。语言 country_code/Accept-Language 仅影响 item_name。"
+							+ "Redis HGET 到货通知 hash（field=user_id）：命中 → data 恒 3 键 {user_id,item_id,item_name}（**全 String**）；未命中 → data=[]。"
+							+ "只读（Redis + 商品名 lookup），无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.item.issubscribe",
+			parameters = {
+				@Parameter(name = "item_id", in = ParameterIn.PATH, required = true,
+						description = "商品 ID（原串参与 Redis key，不校验；仅 ^[1-9]\\d*$ 时解析 item_name）",
+						schema = @Schema(type = "string"), example = "101"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（缺省 0；空白/负数/非数字宽松归 0）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；仅影响 item_name 多语言）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。已订阅 data=3 键对象（全 String）；未订阅/匿名 data=[]。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontIsSubscribeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-subscribed",
+											summary = "已订阅",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":\"99\",\"item_id\":\"101\",\"item_name\":\"口罩\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未订阅/匿名（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写；company_id 解析失败；或 claims.user_id 非空但非数字（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/wxapp/member/item/is_subscribe/{item_id}",
 			name = "是否订阅商品",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> IsSubscribe(
-			HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdParam) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		if (isEmptyUserIdForDistributionFavCheck(claims.get("user_id"))) {
