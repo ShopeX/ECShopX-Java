@@ -109,6 +109,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavListSucc
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavAddParam400EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavInfoRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2228,11 +2231,97 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "心愿单查询",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**query article_id 参数缺失 → 直接 data=[]（先于鉴权合并判定）**。"
+							+ "鉴权合并：全部 query 铺底 → 拦截器 company_id 属性覆写 → claims putAll 覆写；缺 user_id/company_id 键或值空白/非 Long/≤0 → 嵌入 422 获取用户信息失败。"
+							+ "语言：query country_code 优先，其次 Accept-Language（仅影响文章字段语言切片）。"
+							+ "**data 双形态**：article_id 非 Long/≤0、收藏未命中、文章已删除 → data=[]（空数组）；"
+							+ "命中 → 文章详情行 24 固定键（**content 为解码正文**，无运营账号回填/bring 附加键/isPraise）+ 8 个 *_lang 条件键（请求语言有译文才出现）。"
+							+ "只读（DB），无副作用。",
+			operationId = "h5app.wxapp.members.articlefav.info",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.QUERY, required = false,
+						description = "文章 ID（Long 数字串且 >0；**参数缺失/非法/≤0 → data=[] 不报错**）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，非法回落默认 zh-CN；仅影响文章语言切片）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：命中 → data=文章详情行（24 固定键 + 8 *_lang 条件键；example 节选，完整键集见 MembersFrontArticleFavInfoRow）；"
+								+ "缺失/非法/未收藏/文章删除 → data=[]；鉴权合并失败 → {data:{message:获取用户信息失败,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontArticleFavInfoSuccessEnvelopeDoc.class,
+													MembersFrontArticleFavInfoBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"article_id\":1,\"company_id\":1,\"title\":\"示例文章\",\"summary\":\"\",\"content\":\"\","
+															+ "\"sort\":0,\"image_url\":\"\",\"share_image_url\":\"\",\"created\":1700000000,\"updated\":1700000000,\"author\":\"\",\"operator_id\":1,"
+															+ "\"release_status\":true,\"release_time\":1700000000,\"article_type\":\"general\",\"distributor_id\":0,\"head_portrait\":\"\","
+															+ "\"province\":\"\",\"city\":\"\",\"area\":\"\",\"regions\":[],\"regions_id\":[],\"category_id\":1,\"is_ai\":false}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "参数缺失/未收藏/文章删除（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "鉴权合并失败（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取用户信息失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/article/info",
 			name = "心愿单查询",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Object> getArticleFavInfo(HttpServletRequest request) {
+	public ApiResult<Object> getArticleFavInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		if (request.getParameter("article_id") == null) {
 			return ApiResult.ok(Collections.emptyList());
 		}
