@@ -146,6 +146,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBodyD
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4787,13 +4789,79 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "是否新会员",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001；"
+							+ "匿名 appid/authorizer-appid 头/固定租户配置/query company_id/Origin 均可解析）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin；**仅读 mobile 一键**"
+							+ "（trim/整数值 Double 归一 Long 串；无格式校验）。company_id 取拦截器属性（客户端传值无效）。"
+							+ "getInfoByMobile 命中 → is_new=0；未命中/company_id ≤0/mobile 缺失/空白/\"0\" → is_new=1（不查库）。"
+							+ "**成功 data 恒 1 键 {is_new}（Integer 0/1，非 Boolean）**。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.isnew",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "判定入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → is_new=1；恒 1 键）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontIsNewBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "手机号",
+															value = "{\"mobile\":\"13800138000\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {is_new}：1=新会员（未注册/参数缺失）；0=已注册。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontIsNewSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-new",
+											summary = "新会员",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_new\":1}}"),
+									@ExampleObject(
+											name = "success-existing",
+											summary = "已注册",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_new\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member/is_new",
 			name = "是否新会员",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> isNewMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		String mobileNorm = coerceH5MobileInput(merged.get("mobile"));
