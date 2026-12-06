@@ -107,6 +107,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteSu
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavRowDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavAddParam400EnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1889,12 +1891,88 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "心愿单添加",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**唯一入参 path article_id**（无 body/query）：trim 后空白或非 Long 数字串 → 嵌入 400 没有选择收藏的心愿单；"
+							+ "**不校验文章存在性**（0/负数也放行）。"
+							+ "**幂等**：已收藏（company_id+user_id+article_id 命中）返回既有行；未收藏插入 member_article_fav。"
+							+ "**成功 data=收藏行恒 5 键（fav_id/company_id/user_id/article_id/created）**。"
+							+ "副作用：member_article_fav 插入（仅首次）；无异步/第三方。",
+			operationId = "h5app.wxapp.members.articlefav.add",
+			parameters = {
+				@Parameter(name = "article_id", in = ParameterIn.PATH, required = true,
+						description = "文章 ID（Long 数字串；空白/非数字 → 嵌入 400；不校验存在性，0/负数放行）",
+						schema = @Schema(type = "string"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=收藏行 5 键（幂等，已收藏返回既有行）；path 非法 → {data:{message:没有选择收藏的心愿单,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontArticleFavAddSuccessEnvelopeDoc.class,
+													MembersFrontArticleFavAddParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "收藏成功（或已收藏幂等返回）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"fav_id\":1,\"company_id\":1,\"user_id\":99,\"article_id\":1,\"created\":1700000000}}"),
+									@ExampleObject(
+											name = "param-fail-400",
+											summary = "path article_id 非法（HTTP 仍 200，嵌入 400）",
+											value = "{\"data\":{\"message\":\"没有选择收藏的心愿单\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/collect/article/{article_id}",
 			name = "心愿单添加",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> addArticleFav(
-			HttpServletRequest request, @PathVariable("article_id") String articleId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("article_id") String articleId) {
 		String raw = articleId == null ? "" : articleId.trim();
 		if (raw.isEmpty()) {
 			throw new BadRequestException("没有选择收藏的心愿单");
