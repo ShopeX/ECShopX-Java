@@ -162,6 +162,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontRegSettingSuccessE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSmsCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSmsCodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontStatisticalSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -3582,14 +3584,102 @@ public class MembersController {
 		return ApiResult.ok(isFavResponseBody(fav));
 	}
 
+	@Operation(
+			summary = "缺货订阅",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "path item_id：空白 → 嵌入 400 商品ID不能为空；非 ^[1-9]\\d*$ → 400 商品ID格式不正确；"
+							+ "query distributor_id 缺省 0（空白/负数归 0；非整数 → 400 分销商ID格式不正确）。"
+							+ "open_id/wxa_appid 取 claims；claims.alipay_user_id 非空 → source=alipay 且 openId=alipay_user_id，否则 wechat。"
+							+ "**切换语义**：已订阅（subscribe_notice sub_type=goods/sub_status=NO 行）→ 删除取消（不校验商品）；"
+							+ "未订阅 → items 主键校验（未命中 → 嵌入 422 商品不存在）后插入（remarks=多语言商品名快照）；Redis 到货通知 hash 同步切换。"
+							+ "**data 双形态**：订阅后 → 3 键 {user_id,item_id,item_name}（全 String）；取消后 → data=[]。"
+							+ "副作用：subscribe_notice 插入/删除；Redis hash 写入（{open_id,wxa_appid} JSON）/删除。",
+			operationId = "h5app.wxapp.members.items.subscribe",
+			parameters = {
+				@Parameter(name = "item_id", in = ParameterIn.PATH, required = true,
+						description = "商品 SKU ID（^[1-9]\\d*$；空白/格式错 → 400）",
+						schema = @Schema(type = "string"), example = "101"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（缺省 0；空白/负数归 0；非整数 → 400 分销商ID格式不正确）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；决定商品名快照语言）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 多形态：订阅后 data=3 键对象（全 String）；取消后 data=[]；"
+								+ "参数错 → {data:{message,status_code:400}}；商品未命中 → {data:{message:商品不存在,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontItemsSubscribeSuccessEnvelopeDoc.class,
+													MembersFrontItemsSubscribeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-subscribed",
+											summary = "订阅成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":\"99\",\"item_id\":\"101\",\"item_name\":\"口罩\"}}"),
+									@ExampleObject(
+											name = "success-cancelled",
+											summary = "取消订阅（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "商品不存在（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/subscribe/item/{item_id}",
 			name = "缺货订阅",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> itemsSubscribe(
-			HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", defaultValue = "0") String distributorIdParam) {
 		long parsedItemId = parseSubscribeItemId(itemId);
 		int distributorId = parseDistributorIdParam(distributorIdParam);
 
