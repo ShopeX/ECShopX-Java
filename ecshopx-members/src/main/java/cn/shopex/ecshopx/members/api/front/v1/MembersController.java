@@ -145,6 +145,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceGetBizFailE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -3695,14 +3696,86 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "发票列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "query page（键缺省 1；显式空白/非法 → 0）、pageSize（键缺省 20；显式空白/非法/≤0 → **0=不分页全量**）。"
+							+ "members_invoices 按 company_id+user_id 过滤，**is_def 倒序+created 倒序**（默认发票排前）。"
+							+ "**成功 data 恒 {total_count,list}**；行 13 键（MembersFrontInvoiceRow 复用）。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.invoice.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+						description = "页码（键缺省 1；显式空白/非数字 → 0）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+						description = "每页条数（键缺省 20；显式空白/非法/≤0 → 0=不分页返回全量）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={total_count,list}（行 13 键，默认发票排前；无记录 0/[]）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontInvoiceListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"invoices_id\":1,\"company_id\":1,\"user_id\":99,\"invoices_type\":\"personal\","
+															+ "\"name\":\"张三\",\"telephone\":null,\"tax_number\":null,\"business_address\":null,\"bank\":null,\"bank_account\":null,\"is_def\":1,\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无发票",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；如显式非法 page=0 致负 offset DB 异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/invoicelist",
 			name = "发票列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getInvoiceList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeParam) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
