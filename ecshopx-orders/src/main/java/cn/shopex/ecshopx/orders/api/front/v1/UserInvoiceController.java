@@ -27,6 +27,8 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
@@ -306,10 +308,106 @@ public class UserInvoiceController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "发票申请详情",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；claims company_id/user_id 缺失或非数字 → 嵌入 422 参数错误。"
+							+ "入参仅 path id：trim 非空白 + Long.parseLong，空白/非数字/发票查无（id+company_id）→ 嵌入 422 OrdersBundle/Order.invoice_not_found（i18n 键文案）。"
+							+ "**不校验发票 user_id 归属**（按 id+company_id 查询，代码现状）。无 query/body。"
+							+ "编排（与后台订单发票详情共用 OrderInvoiceDetailService.getInvoiceDetail）：发票行 36 列视图 → 会员 mobile/card_code 覆写 → "
+							+ "发票商品行（invoice_id+company_id，id 升序）→ order_id 空白/非数字/订单 bundle 失败/orderInfo 缺失 → 422 OrdersBundle/Order.order_not_found → "
+							+ "行富化 item_id/main_img/item_spec_desc（运费行 shippingFeeLine/shippingFeeLine888 主图换运费图）→ "
+							+ "refundDetail（order_id 空白/\"0\" → []；否则 itemRefundFee/itemsAftersales 按 item_id 聚合，各自空 → []）→ "
+							+ "invoice_status=pending 时重算行 amount/num 并覆写顶层 invoice_amount/refund_fee；非 pending 行/顶层退款恒 0 → "
+							+ "invoices 蓝票/红票各至多 1 条 4 键。"
+							+ "data 恒 41 键（36 列 + user_mobile/refundDetail/refund_fee/invoices/invoice_items；invoice_items 行恒 22 键）。"
+							+ "副作用：无（只读 SELECT；无异步/第三方）。",
+			operationId = "h5app.wxapp.order.invoice.info.get",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "id",
+						required = true,
+						description = "发票申请自增 ID（**必填**；trim 空白/非 Long/查无 → 嵌入 422 OrdersBundle/Order.invoice_not_found）",
+						schema = @Schema(type = "string"),
+						example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 41 键发票详情（invoice_items 行 22 键）。"
+								+ "失败同 200：嵌入 422（参数错误 / OrdersBundle/Order.invoice_not_found / OrdersBundle/Order.order_not_found）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersInvoiceDetailSuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "发票详情（41 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"invoice_apply_bn\":\"I38000000000000010001\","
+															+ "\"user_id\":101,\"company_id\":38,\"order_id\":\"202612070001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"invoice_status\":\"pending\",\"try_times\":0,\"invoice_amount\":20500,"
+															+ "\"user_mobile\":\"13800000000\",\"user_card_code\":\"\",\"refund_fee\":0,\"refundDetail\":[],"
+															+ "\"invoices\":[],\"invoice_items\":[{\"id\":1,\"invoice_id\":1,\"order_id\":\"202612070001\",\"oid\":\"1\","
+															+ "\"item_name\":\"示例商品\",\"item_bn\":\"BN001\",\"num\":2,\"amount\":20500,\"invoice_tax_rate\":\"13%\","
+															+ "\"item_id\":11,\"main_img\":\"https://example.com/item.jpg\",\"item_spec_desc\":\"红色\",\"refund_fee\":0,\"refund_num\":0}]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "发票查无（嵌入 422，i18n 键）",
+											value = "{\"data\":{\"message\":\"OrdersBundle/Order.invoice_not_found\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order",
+											summary = "关联订单缺失（嵌入 422，i18n 键）",
+											value = "{\"data\":{\"message\":\"OrdersBundle/Order.order_not_found\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/info/{id}", name = "发票申请详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getUserInvoiceDetail(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("id") String id) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
