@@ -105,6 +105,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveB
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontArticleFavRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2031,11 +2033,97 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "心愿单列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "query page（缺省/非法/<1 → 1）、pageSize（缺省/非法/<1 → **20**，无上限）作用于收藏表分页（fav_id 倒序取本页 ids）；"
+							+ "语言：query country_code 优先，其次 Accept-Language（仅影响文章字段语言切片）。"
+							+ "**data 双形态**：本页无收藏 → data=[]（空数组）；有收藏 → {total_count,list}——文章按 ids IN 查询（**created 倒序，≤100 行**，不过滤发布状态），"
+							+ "total_count=命中文章数（非收藏总数，已删除文章不计）；行=基础 24 键（content 恒空串）+ isPraise（Redis 点赞 HGET 逐行覆写，恒在）+ 8 个 *_lang 条件键（请求语言有译文才出现）。"
+							+ "只读（DB + Redis HGET），无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.articlefav.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+						description = "收藏分页页码（整数字符串；缺省/非法/<1 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+						description = "收藏分页每页条数（整数字符串；缺省/非法/<1 → 20；无上限）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，非法回落默认 zh-CN；仅影响文章语言切片）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；本页无收藏 data=[]；有收藏 data={total_count,list}（行 25 固定键 + 8 *_lang 条件键；example 节选，完整键集见 MembersFrontArticleFavRow）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontArticleFavListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"article_id\":1,\"company_id\":1,\"title\":\"示例文章\","
+															+ "\"summary\":\"\",\"content\":\"\",\"sort\":0,\"image_url\":\"\",\"share_image_url\":\"\",\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"author\":\"\",\"operator_id\":1,\"release_status\":true,\"release_time\":1700000000,\"article_type\":\"general\",\"distributor_id\":0,"
+															+ "\"head_portrait\":\"\",\"province\":\"\",\"city\":\"\",\"area\":\"\",\"regions\":[],\"regions_id\":[],\"category_id\":1,\"is_ai\":false,\"isPraise\":false}]}}"),
+									@ExampleObject(
+											name = "success-lang",
+											summary = "语言切片（请求 en-CN 有译文：主键覆盖 + *_lang 条件键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"article_id\":1,\"company_id\":1,\"title\":\"Sample article\","
+															+ "\"title_lang\":{\"en-CN\":\"Sample article\"},\"content\":\"\",\"article_type\":\"general\",\"distributor_id\":0,\"regions\":[],\"regions_id\":[],\"is_ai\":false,\"isPraise\":true}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "本页无收藏（data=[] 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/article",
 			name = "心愿单列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Object> getArticleFavList(HttpServletRequest request) {
+	public ApiResult<Object> getArticleFavList(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
