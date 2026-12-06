@@ -84,6 +84,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateBizFai
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1051,12 +1053,94 @@ public class MembersController {
 		return ApiResult.ok(row);
 	}
 
+	@Operation(
+			summary = "删除地址",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。**path 校验先于会话解析**。"
+							+ "path address_id：空白 → 422 删除地址出错.（fieldErrors address_id 不能为空。）；负数 → 必须大于等于 1；"
+							+ "非整数/超 Long → 必须是整数——**fieldErrors 携带但通用 handler 不展开，响应无 errors 键**，message 恒 删除地址出错.。"
+							+ "删除：address_id+company+user 三条件物理 DELETE；删 0 行 → status:false（HTTP 200 软失败）。"
+							+ "成功 data={status:Boolean,address_id:trim 字符串回显}。",
+			operationId = "h5app.wxapp.members.address.delete",
+			parameters = {
+				@Parameter(name = "address_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "地址 ID（正 Long；空白/负数/非整数 → 嵌入 422 删除地址出错.）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功/软失败 → 标准 ApiResult data={status,address_id}；path 校验失败 → {data:{message:删除地址出错.,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontAddressDeleteSuccessEnvelopeDoc.class,
+													MembersFrontAddressDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,\"address_id\":\"1\"}}"),
+									@ExampleObject(
+											name = "soft-fail",
+											summary = "查无/非本人（软失败，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false,\"address_id\":\"999\"}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 非法（嵌入 422，无 errors 键）",
+											value = "{\"data\":{\"message\":\"删除地址出错.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(
 			value = "/wxapp/member/address/{address_id}",
 			name = "删除地址",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteAddress(
-			HttpServletRequest request, @PathVariable("address_id") String addressId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("address_id") String addressId) {
 		String rawId = addressId == null ? "" : addressId.trim();
 		if (rawId.isEmpty()) {
 			throw new ResourceException(
