@@ -56,6 +56,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineBackaccountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherEmptyEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineVoucherSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -2488,14 +2491,105 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "获取凭证",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id/user_id≤0 → 真实 401 固定文案。无 body。"
+							+ "order_id query 必填（缺失/null/空白 → 嵌入 422 订单号缺少！，**先于 claims 数值校验**）。"
+							+ "**本人限定**：订单查无/非本人（order.user_id≠claims.user_id）/凭证行查无/order_id 非 Long → "
+							+ "**成功返回 data=[]**（不报错）。命中 → data=24 键线下付款凭证行（offline_payment 全字段 SNAKE_CASE，"
+							+ "voucher_pic 覆写为解码数组，null/空串/解析失败 → []）。"
+							+ "副作用：无（只读 SELECT；无异步/第三方）。",
+			operationId = "h5app.wxapp.order.offline.get.voucher",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_id",
+						required = true,
+						description = "订单号（**必填**；缺失/null/空白 → 嵌入 422 订单号缺少！；非 Long/查无/非本人 → data=[]）",
+						schema = @Schema(type = "string"),
+						example = "202612070001")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。命中 data=24 键凭证行（voucher_pic 解码数组）；查无/非本人/非 Long data=[]。"
+								+ "失败同 200：嵌入 422 订单号缺少！",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOfflineVoucherSuccessEnvelopeDoc.class,
+									OrdersFrontOfflineVoucherEmptyEnvelopeDoc.class,
+									OrdersFrontOfflineVoucherBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "凭证行（24 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"order_id\":202612070001,\"company_id\":38,"
+															+ "\"user_id\":101,\"shop_id\":0,\"distributor_id\":0,\"total_fee\":20500,\"pay_fee\":20500,"
+															+ "\"check_status\":0,\"bank_account_id\":1,\"bank_account_name\":\"示例科技有限公司\","
+															+ "\"bank_account_no\":\"6222020000000000000\",\"bank_name\":\"中国工商银行\",\"china_ums_no\":\"102100000013\","
+															+ "\"pay_account_name\":\"张三\",\"pay_account_bank\":\"招商银行\",\"pay_account_no\":\"6225880000000000\","
+															+ "\"pay_sn\":\"20261207123456\",\"voucher_pic\":[\"https://example.com/voucher/1.jpg\"],"
+															+ "\"transfer_remark\":\"\",\"operator_name\":null,\"remark\":null,\"create_time\":1765123200,\"update_time\":1765123200}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无/非本人/非 Long（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-orderid",
+											summary = "order_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单号缺少！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id/user_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(
 			value = "/order/offline/get/voucher",
 			name = "获取凭证",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getOfflineVoucher(
-			HttpServletRequest request,
-			@RequestParam(value = "order_id", required = false) String orderIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderIdParam) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
