@@ -34,6 +34,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddBizFailEnvelo
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartBatchNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountBizFailEnvelopeDoc;
@@ -845,6 +849,112 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", rows)));
 	}
 
+	@Operation(
+			summary = "批量数量",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims（body 传值无效）。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "cart 必填数组（缺失/非 List → 嵌入 400 参数非法；空数组 → data=[]）；"
+							+ "每行 cart_id/num 必填（缺失 → 嵌入 400 购物车id必填/购物车商品数量必填）；item_id 可选附加匹配。"
+							+ "num 严格 Int 归一（小数截断/Boolean true→1/字符串前导数字段/Long 钳位）；**负数不更新**返回原行。"
+							+ "**副作用**：逐行 UPDATE orders_cart.num/updated；data=25 键行数组（成功行 num 覆写为入参原值）。"
+							+ "行未命中/更新 0 行 → 嵌入 422 未查询到更新数据。",
+			operationId = "h5app.wxapp.cartupdate.batchnum",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "批量改数量入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontCartBatchNumBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"cart\":[{\"cart_id\":9001,\"num\":3},{\"cart_id\":9002,\"num\":1,\"item_id\":1002}]}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontCartBatchNumBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontCartBatchNumBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=逐行 25 键行数组（成功行 num=入参原值；空 cart → []）。失败同 200：嵌入 422（未查询到更新数据）或嵌入 400（参数缺失/非法）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontCartBatchNumSuccessEnvelopeDoc.class,
+									OrdersFrontCartBatchNumBizFailEnvelopeDoc.class,
+									OrdersFrontCartBatchNumParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "逐行结果（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{"
+															+ "\"cart_id\":9001,\"company_id\":38,\"user_id\":101,\"promoter_user_id\":0,"
+															+ "\"source_type\":\"normal\",\"user_ident\":null,\"shop_type\":\"distributor\",\"shop_id\":9,"
+															+ "\"activity_type\":null,\"activity_id\":null,\"marketing_type\":null,\"marketing_id\":null,"
+															+ "\"item_type\":\"normal\",\"item_id\":1001,\"items_id\":[],\"item_name\":\"示例商品\","
+															+ "\"pics\":\"[\\\"https://cdn.example.com/a.jpg\\\"]\",\"price\":10000,\"num\":3,\"point\":0,"
+															+ "\"wxa_appid\":null,\"is_checked\":true,\"is_plus_buy\":false,"
+															+ "\"created\":1764892800,\"updated\":1765123200}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "cart 空数组",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "行未命中（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "cart_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"购物车id必填\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(
 			value = "/cartupdate/batchnum",
 			name = "批量数量",
@@ -855,7 +965,8 @@ public class CartController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> batchUpdateCartNum(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
