@@ -55,6 +55,7 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineBackaccountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -2351,14 +2352,92 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "线下收款账户",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。company_id 取自 claims。无 body。"
+							+ "country_code 可选（空白/\"0\" → zh-CN，否则原值作语言标签）。"
+							+ "data 恒 2 键 {setting,list}：setting=offline_pay 支付配置（Redis 5 键，pay_name 语言覆盖；未配置 → []）；"
+							+ "list=收款账户全量（is_default DESC + created DESC，行 11 键，is_default 域 Boolean 原样；"
+							+ "bank_account_name/bank_name/remark 多语言切片覆盖；无账户 → []）。"
+							+ "副作用：无（只读 Redis + SELECT；无异步/第三方）。无业务失败信封。",
+			operationId = "h5app.wxapp.order.offline.backaccount",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "country_code",
+						required = false,
+						description = "语言标签（可选；空白/\"0\" → zh-CN；否则原值用于配置语言切片与账户多语言覆盖）",
+						schema = @Schema(type = "string", defaultValue = "zh-CN"),
+						example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {setting,list}（setting 5 键或 []；list 行 11 键或 []）。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontOfflineBackaccountSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"setting\":{\"pay_name\":\"线下支付\",\"pay_tips\":\"\","
+															+ "\"pay_desc\":\"请转账至以下账户\",\"auto_cancel_time\":24,\"is_open\":\"true\"},"
+															+ "\"list\":[{\"id\":1,\"company_id\":38,\"bank_account_name\":\"示例科技有限公司\","
+															+ "\"bank_account_no\":\"6222020000000000000\",\"bank_name\":\"中国工商银行\",\"china_ums_no\":\"102100000013\","
+															+ "\"pic\":\"\",\"remark\":\"\",\"is_default\":true,\"created\":1764500000,\"updated\":1764500000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未配置/无账户（双 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"setting\":[],\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(
 			value = "/order/offline/backaccount",
 			name = "线下收款账户",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOfflineAccount(
-			HttpServletRequest request,
-			@RequestParam(name = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "country_code", required = false) String countryCode) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
