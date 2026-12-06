@@ -91,6 +91,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontRegAgreementSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2780,13 +2783,102 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "绑定会员",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；匿名可访问但须解析 company_id——FrontNoAuthInterceptor 失败直写真实 401 Dingo 401001）。"
+							+ "租户解析：有效 Bearer JWT → claims.company_id；匿名：appid query/authorizer-appid 头 → 微信/支付宝授权方反查 → 固定系统租户配置 → query company_id → Origin 域名；均失败 → 401。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin；**company_id 由拦截器属性覆写（客户端传值无效）**。"
+							+ "**分支**：user_type ∈ apple/google/facebook/line（大小写不敏感）→ 海外社交分支（不查 wechat_users，未注册直接建号+平台关联）；其他/缺省 → 微信分支（company_id+union_id 查 wechat_users，未命中 → 422 用户的微信信息有误！）。"
+							+ "**校验**：username 必填且 ^1[3456789][0-9]{9}$；union_id 必填非空；password 非空须同时满足字母数字与 6–16 位数字双正则（**实际仅 6–16 位纯数字**）；password 缺省 → check_type+vcode 必填，check_type 非空即校验 Redis member-{type}:company{id}:{手机号}（一次性，命中删除）。"
+							+ "已有会员：password 非空须匹配存储密码（微信 422 用户名或密码错误 / 社交 422 账号或密码错误），随后写关联；未注册：微信分支 createMemberForWxappBind（默认等级缺失 → 422 缺少默认等级），社交分支 creatMemberForH5Post。"
+							+ "**成功 data={token:JWT 串}（HS256；claims user_id/company_id/operator_type=user/unionid/openid/is_new(新建1/已有0)/mobile）**；本端点无 token:false 软失败。"
+							+ "业务失败 → HTTP 200 嵌入 422（MembersFrontV1ExceptionAdvice，文案见 MembersFrontBindBizFailEnvelope）。"
+							+ "副作用：绑定/建号事务写库（members/members_info/关联表）；登录协议记录（members_protocol_log，按企业注册/隐私协议逐条插入）；签发 JWT；"
+							+ "新建会员 afterCommit 异步发布建号成功事件（Redis dispatch，携 distributor_id/salesperson_id/member_task_id 等）+ Redis 当日新会员集合；短信验证码命中删除。",
+			operationId = "h5app.wxapp.members.bind",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "绑定入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 校验 422；query 铺底 body 覆盖；company_id 服务端覆写）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontBindBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-sms",
+														summary = "短信验证码绑定（微信分支）",
+														value = "{\"username\":\"13800138000\",\"union_id\":\"union-test\",\"check_type\":\"login\",\"vcode\":\"123456\"}"),
+												@ExampleObject(
+														name = "body-password",
+														summary = "密码绑定（微信分支新建会员）",
+														value = "{\"username\":\"13700137000\",\"union_id\":\"union-pwd\",\"password\":\"12345678\"}"),
+												@ExampleObject(
+														name = "body-social",
+														summary = "海外社交绑定（apple 分支）",
+														value = "{\"username\":\"13800138000\",\"union_id\":\"apple-union-001\",\"user_type\":\"apple\",\"check_type\":\"login\",\"vcode\":\"123456\",\"nickname\":\"小明\",\"avatar\":\"https://cdn.example.com/a.png\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={token:HS256 JWT 串}（is_new 新建 1/已有 0 在 claims 中）。"
+								+ "业务失败：同 200 信封变体 data.status_code=422（手机号必填！/手机号格式有误！/参数有误！/短信验证码必填！/validation.alpha_num/validation.digits_between/"
+								+ "短信验证码错误（社交分支带！）/用户的微信信息有误！/用户名或密码错误（社交：账号或密码错误）/缺少默认等级/未知错误！）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontBindSuccessEnvelopeDoc.class,
+													MembersFrontBindBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "绑定成功（JWT 节选示意）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI5OV9lc3BpZXJfY29tcGFueWlkX2VzcGllcl8xIn0.sig\"}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "业务失败（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"短信验证码错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写 Dingo 信封（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；如 JWT 密钥未配置 IllegalStateException。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member/bind",
 			name = "绑定会员",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<H5LoginResponseData>> bindMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		long cid = parsePositiveLongOrZero(request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID));
 		merged.put("company_id", cid);
