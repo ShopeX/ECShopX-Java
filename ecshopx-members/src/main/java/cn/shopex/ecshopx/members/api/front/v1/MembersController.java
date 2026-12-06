@@ -126,6 +126,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBody
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavTrailingSlash405EnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1519,6 +1520,60 @@ public class MembersController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "收藏商品（路径尾斜杠）",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**无入参、无成功分支**：方法体恒抛 ResourceException(\"405 Method Not Allowed\", 405) → "
+							+ "MembersFrontV1ExceptionAdvice 写出 HTTP 200 {data:{message:405 Method Not Allowed,status_code:405}}。"
+							+ "兼容旧客户端尾斜杠路径的显式拒绝；正确路径为 POST /wxapp/member/collect/item/{item_id}。无副作用。",
+			operationId = "h5app.wxapp.members.itemsfav.add.trailingslash")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200 恒失败：{data:{message:405 Method Not Allowed,status_code:405}}（无成功形态）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontItemsFavTrailingSlash405EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "rejected-405",
+												value = "{\"data\":{\"message\":\"405 Method Not Allowed\",\"status_code\":405}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；本方法恒抛已处理 ResourceException，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/collect/item/",
 			name = "收藏商品（路径尾斜杠）",
