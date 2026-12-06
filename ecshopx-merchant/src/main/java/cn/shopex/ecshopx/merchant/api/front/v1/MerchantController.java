@@ -28,7 +28,18 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontBaseSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.merchant.service.MerchantTypeVisibleListQueryService;
 import cn.shopex.ecshopx.merchant.service.MerchantSettlementApplyDetailQueryService;
 import cn.shopex.ecshopx.merchant.service.wxapp.MerchantSettlementApplyMemberResolveService;
@@ -57,6 +68,7 @@ import org.springframework.web.bind.annotation.RestController;
     resource = DingoResponse.ResourceStyle.DINGO,
     badRequest = DingoResponse.BadRequestStyle.DINGO_400
 )
+@Tag(name = "H5-商户", description = "商家登录/入驻/基础设置（merchant front）")
 @RestController("merchantFrontV1Merchant")
 @RequestMapping("/api/v1/h5app/wxapp/merchant")
 public class MerchantController {
@@ -103,9 +115,61 @@ public class MerchantController {
 		return ResponseEntity.ok(merchantWxappLoginService.loginWxapp(body, request, origin));
 	}
 
+	@Operation(
+			summary = "获取商户基础设置",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 **标准 ApiResult**）。"
+							+ "company_id 取拦截器属性（须 Integer；缺失 → 方法内 UnauthorizedException → 真实 401 {code:401,msg:无权访问该API,非法访问！}——"
+							+ "**类级 DingoResponse unauthorized 缺省 false，原文透出、非 Dingo 信封**）。**无业务入参**。"
+							+ "从全量商户基础设置取 **3 键子集**：display_on_pc（String 缺省 \"false\"）/settled_type（String 数组缺省 []）/content（String 缺省 \"\"）。"
+							+ "只读（配置 + 域名信息），无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.merchant.basesetting")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data 恒 3 键子集。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontBaseSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有配置",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"display_on_pc\":\"true\",\"settled_type\":[\"personal\",\"enterprise\"],\"content\":\"<p>入驻协议</p>\"}}"),
+									@ExampleObject(
+											name = "success-defaults",
+											summary = "无配置（默认值）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"display_on_pc\":\"false\",\"settled_type\":[],\"content\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 **标准 ApiResult（非 Dingo）**：租户解析失败/company_id 属性缺失 → {code:401,msg:原文案}（data 省略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"无权访问该API,非法访问！\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/basesetting", name = "获取商户基础设置")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getBaseSetting(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getBaseSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		Object attr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		if (!(attr instanceof Integer companyId)) {
 			throw new UnauthorizedException("无权访问该API,非法访问！");
