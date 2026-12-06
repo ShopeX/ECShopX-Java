@@ -19,7 +19,7 @@ package cn.shopex.ecshopx.kujiale.api.front.v1.doc;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 仅 OpenAPI 文档；方案基础信息（worksToSnakeMap 24 键 + design_mesh_url 派生 = 25 键）。
+ * 仅 OpenAPI 文档；方案基础信息（worksToSnakeMap 24 键；方案详情端另派生 design_mesh_url = 25 键，viewcount 端仅 24 键无该键）。
  * design_pano_url 在存在 pano_link 且 pic_type 非 0 的图片时被替换（www.kujiale.com → pano53.p.kujiale.com）。
  */
 @Schema(name = "KujialeFrontWorksBasicInfo", description = "方案基础信息 25 键")
@@ -97,6 +97,6 @@ public class KujialeFrontWorksBasicInfoDoc {
 	@Schema(description = "酷家乐创建时间（epoch 秒）", example = "1780848000", nullable = true)
 	public Integer ku_created;
 
-	@Schema(description = "3D 模型展示 URL（恒在；design_pano_url 非空 → https://pano572.p.kujiale.com/design/{design_id}/show，否则空串）", example = "")
+	@Schema(description = "3D 模型展示 URL（**仅方案详情端派生恒在**：design_pano_url 非空 → https://pano572.p.kujiale.com/design/{design_id}/show 否则空串；viewcount 端无本键）", example = "")
 	public String design_mesh_url;
 }

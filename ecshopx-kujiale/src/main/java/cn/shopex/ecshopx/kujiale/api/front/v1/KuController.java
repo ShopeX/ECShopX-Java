@@ -43,6 +43,8 @@ import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesBizFailEnvel
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontProductListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontLikeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontLikeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontViewcountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontViewcountBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -305,10 +307,72 @@ public class KuController {
 				ApiResult.ok(kujialeDesignerWorksDetailService.getDetail(body.getDesignId(), body.getPlanId())));
 	}
 
+	@Operation(
+			summary = "设计师方案浏览量",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；不读 company/claims，匿名直接可访问）。"
+							+ "入参为类型化 @FlexibleBody DTO（design_id/plan_id 必填；body 缺失/空白 → 嵌入 422 参数错误）。"
+							+ "**显式浏览量上报**（@Transactional）：WHERE design_id+plan_id（trim 后）查无 → 嵌入 422 未查询到更新数据"
+							+ "（**区别详情端查无返回空形态**）；命中 → view_count+1 UPDATE。"
+							+ "成功 data=更新后的方案基础行 **24 键**（worksToSnakeMap；**view_count 为 +1 后值**；"
+							+ "**无 design_mesh_url 派生/pano 域名替换**，区别详情端 basicInfo）。"
+							+ "副作用：UPDATE view_count（详情端点也会隐式 +1，本端点为显式上报通道）。",
+			operationId = "h5app.wxapp.kujiale.viewcount")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=24 键基础行（view_count 已 +1，example 节选）；"
+								+ "参数/查无 → {data:{message,status_code:422}}（参数错误/未查询到更新数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													KujialeFrontViewcountSuccessEnvelopeDoc.class,
+													KujialeFrontViewcountBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（节选；view_count=11 为 +1 后值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"design_name\":\"现代简约三居\","
+															+ "\"cover_pic\":\"https://cdn.example.com/cover.jpg\",\"is_origin\":1,\"is_excellent\":1,"
+															+ "\"is_real_excellent\":0,\"is_top\":0,\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"comm_name\":\"某某小区\",\"city\":\"上海\",\"name\":\"张设计\",\"tag_id\":\",1,\","
+															+ "\"design_pano_url\":\"https://www.kujiale.com/pano/D123\",\"user_avatar\":null,\"email\":null,"
+															+ "\"user_name\":\"designer1\",\"user_id\":\"U1\",\"organization_id\":\"O1\","
+															+ "\"created\":1780848000,\"updated\":1780848000,\"view_count\":11,\"like_count\":2,"
+															+ "\"ku_created\":1780848000}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "必填缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "方案查无（嵌入 422，区别详情端空形态）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/kujiale/viewcount", name = "设计师方案浏览量")
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateDesignViewCount(
-			@FlexibleBody KujialeDesginWorkDetailRequest body) {
+			@Parameter(hidden = true) @FlexibleBody KujialeDesginWorkDetailRequest body) {
 		if (body == null
 				|| !StringUtils.hasText(body.getDesignId())
 				|| !StringUtils.hasText(body.getPlanId())) {
