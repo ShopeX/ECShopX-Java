@@ -27,6 +27,14 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateIdleEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
@@ -39,6 +47,14 @@ import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateReplyRateServi
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -54,6 +70,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-评价", description = "H5/wxapp 订单商品评价创建、回复、点赞与查询")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -97,6 +114,117 @@ public class WxappTradeRateController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "用户评价",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id/user_id≤0 → 真实 401 固定文案。company_id/user_id/unionid 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_id 必填（空白 → 嵌入 400 order_id 必填；非 Long → 400 order_id 格式错误；查无 → 嵌入 422 订单不存在）；"
+							+ "rates 必填（数组或数字键 Map〔form 通道 rates[0][item_id] 展开〕，元素 item_id/content/star 必填、pics 可选；"
+							+ "star 须精确整数，0 落 NULL；参数校验失败均 **嵌入 400**）。anonymous 可选宽松布尔。"
+							+ "**幂等语义**：同单同 item 已有评价的行静默跳过；全部跳过 → data={status:0}（不写库）。"
+							+ "pointsmall 订单查积分商城商品表，order_type=pointsmall。"
+							+ "**副作用（@Transactional）**：逐行 INSERT trade_rate + UPDATE normal_orders_items.is_rate=true（非 1 行 → 422 订单商品不存在）；"
+							+ "末尾 UPDATE normal_orders.is_rate=true（非 1 行 → 422 订单不存在）；无异步/第三方。"
+							+ "data=新建评价行数组（每行 19 键）。",
+			operationId = "h5app.wxapp.order.rate.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "用户评价入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontRateCreateBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"order_id\":\"202612070001\",\"anonymous\":false,"
+																+ "\"rates\":[{\"item_id\":1001,\"content\":\"质量很好，物流快\",\"star\":5,"
+																+ "\"pics\":[\"https://example.com/rate/1.jpg\"]}]}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontRateCreateBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontRateCreateBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=新建评价行数组（19 键/行）；全部行重复跳过 data={status:0}。"
+								+ "失败同 200：**嵌入 400**（order_id/rates/元素校验 8 条文案）或嵌入 422（订单/商品/回写/兜底）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRateCreateSuccessEnvelopeDoc.class,
+									OrdersFrontRateCreateIdleEnvelopeDoc.class,
+									OrdersFrontRateCreateParam400EnvelopeDoc.class,
+									OrdersFrontRateCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "新建评价行数组（19 键/行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"rate_id\":1,\"company_id\":38,\"item_id\":1001,"
+															+ "\"goods_id\":501,\"order_id\":\"202612070001\",\"user_id\":101,"
+															+ "\"rate_pic\":\"https://example.com/rate/1.jpg\",\"rate_pic_num\":1,"
+															+ "\"content\":\"质量很好，物流快\",\"content_len\":27,\"is_reply\":0,\"disabled\":0,"
+															+ "\"anonymous\":0,\"star\":5,\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"unionid\":\"oX1234567890\",\"item_spec_desc\":\"红色\",\"order_type\":\"normal\"}]}"),
+									@ExampleObject(
+											name = "success-idle",
+											summary = "全部行重复跳过（status:0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "rates 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"rates 不能为空\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-item",
+											summary = "商品查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id/user_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；事务内异常已被兜底为嵌入 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/rate/create",
@@ -108,7 +236,8 @@ public class WxappTradeRateController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> addRate(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
