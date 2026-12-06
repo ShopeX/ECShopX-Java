@@ -51,6 +51,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelBizFailEn
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicDelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicMixedCatSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontJsPayConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -283,6 +287,105 @@ public class WxappOrderController {
 		this.wxappOrderZitiQrCodeService = wxappOrderZitiQrCodeService;
 	}
 
+	@Operation(
+			summary = "Js支付配置",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。company_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "入参仅 url（可选，缺失 → 空串；trim 后参与 JS-SDK 签名并回显）。"
+							+ "公司须已授权绑定公众号（未绑定 → **嵌入 400** 当前账号未绑定公众号或小程序，请先授权绑定）；"
+							+ "jsapi_ticket Redis 缓存 7000s，未命中调微信 getJsapiTicket（失败 → 嵌入 422 微信接口调用失败）。"
+							+ "**副作用**：Redis 读/写 ticket 缓存 + 条件第三方微信 API；无 DB 写入。"
+							+ "data 恒 8 键 JS-SDK 配置（beta/debug 恒 false、jsApiList 恒 10 项、appId/nonceStr/timestamp/url/signature）。",
+			operationId = "h5app.wxapp.order.jspayconfig",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "Js支付配置入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema；仅 url 可选键）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontJsPayConfigBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"url\":\"https://m.example.com/order/pay?order_id=202612070001\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontJsPayConfigBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontJsPayConfigBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 8 键 JS-SDK 配置。失败同 200：**嵌入 400 未绑定公众号**或嵌入 422 微信接口调用失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontJsPayConfigSuccessEnvelopeDoc.class,
+									OrdersFrontJsPayConfigParam400EnvelopeDoc.class,
+									OrdersFrontJsPayConfigBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"beta\":false,\"debug\":false,"
+															+ "\"jsApiList\":[\"chooseImage\",\"previewImage\",\"checkJsApi\",\"scanQRCode\",\"hideOptionMenu\","
+															+ "\"showOptionMenu\",\"hideMenuItems\",\"showMenuItems\",\"hideAllNonBaseMenuItem\",\"showAllNonBaseMenuItem\"],"
+															+ "\"appId\":\"wx1234567890abcdef\",\"nonceStr\":\"a1B2c3D4e5F6g7H8\",\"timestamp\":1765123200,"
+															+ "\"url\":\"https://m.example.com/order/pay?order_id=202612070001\","
+															+ "\"signature\":\"0f9de62fce790f9a083d5c99e95740ceb90c27ed\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定公众号（嵌入 400）",
+											value = "{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-wechat",
+											summary = "微信 ticket 获取失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"微信接口调用失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/jspayconfig",
@@ -294,7 +397,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getJsPayConfig(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
