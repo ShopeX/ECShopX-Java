@@ -158,6 +158,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordDataD
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontRegSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4685,6 +4686,77 @@ public class MembersController {
 		return wxappMemberCreatMemberFacade.creatMember(merged);
 	}
 
+	@Operation(
+			summary = "会员配置",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401 固定文案）；超 Integer 上限 → 嵌入 400 参数 company_id 错误。"
+							+ "query is_edite_page：非空且非\"0\" → 真值（宽松字符串判定）；**非真值 → data=[]（空数组，不查配置）**。"
+							+ "真值 → espier 会员信息字段配置（config_request_fields，module=会员信息、distributor_id=0、**仅 is_open=true**）："
+							+ "**data=动态键 Map {key_name:entry13键}**（键集租户配置决定，如 birthday/sex/industry/habbit 及自定义 md5 键；entry 见 MembersFrontRegSettingEntry）。"
+							+ "语言 country_code/Accept-Language 决定 label 多语言与 Redis 缓存语言段。"
+							+ "Redis 60s 缓存+防击穿锁（30 次×50ms 重试，超时 → 空 Map）。"
+							+ "**副作用：配置行数与默认不符时自动初始化默认字段（写库）；缓存重建写 Redis**。"
+							+ "失败：validate_condition JSON 解析失败 → 嵌入 422 配置字段数据解析失败。",
+			operationId = "h5app.wxapp.members.regsetting",
+			parameters = {
+				@Parameter(name = "is_edite_page", in = ParameterIn.QUERY, required = false,
+						description = "编辑页标记（非空且非\"0\" → 返回配置 Map；缺省/空/\"0\" → data=[]）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；决定 label 多语言与缓存语言段）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：is_edite_page 真值 → data={key_name:entry13键} 动态键 Map（真实样例）；非真值 → data=[]；"
+								+ "解析失败 → {data:{message:配置字段数据解析失败,status_code:422}}；company_id 超限 → {data:{message:参数 company_id 错误,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontRegSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "编辑页配置（动态键真实样例：birthday/habbit）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"birthday\":{\"name\":\"生日\",\"key\":\"birthday\",\"is_open\":true,\"is_required\":false,\"is_edit\":true,\"is_default\":true,"
+															+ "\"element_type\":\"date\",\"field_type\":3,\"required_message\":\"\",\"validate_message\":\"\",\"range\":{\"start\":\"1900\",\"end\":\"2026\"},\"select\":[],\"checkbox\":[]},"
+															+ "\"habbit\":{\"name\":\"爱好\",\"key\":\"habbit\",\"is_open\":true,\"is_required\":false,\"is_edit\":true,\"is_default\":true,"
+															+ "\"element_type\":\"checkbox\",\"field_type\":5,\"required_message\":\"\",\"validate_message\":\"\",\"range\":[],\"select\":[],"
+															+ "\"checkbox\":[{\"name\":\"运动\",\"ischecked\":false},{\"name\":\"阅读\",\"ischecked\":true}]}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "is_edite_page 非真值（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -4696,8 +4768,8 @@ public class MembersController {
 			name = "会员配置",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> getRegSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "is_edite_page", required = false) String isEditePage) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "is_edite_page", required = false) String isEditePage) {
 		boolean edited = parseH5IsEditePageTruthy(isEditePage);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyIdForUnauthorizedBody(request, claims);
