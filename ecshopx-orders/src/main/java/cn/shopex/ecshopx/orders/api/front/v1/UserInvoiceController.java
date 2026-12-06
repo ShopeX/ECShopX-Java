@@ -37,6 +37,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendBizFail
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceResendSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceSettingBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceUpdateBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
@@ -264,6 +267,121 @@ public class UserInvoiceController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "更新发票申请",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；claims company_id/user_id 缺失或非数字 → 嵌入 422 参数错误。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "**两种分支**：invoice_id+invoice_status 均非 null 且 invoice_status=cancel → 取消分支（行状态已 cancel → 422 发票已取消；"
+							+ "非 pending/fail → 422 发票当前状态不能取消；跳过常规校验，user_id 不被 claims 覆写）；"
+							+ "否则常规更新（invoice_id/invoice_type/company_title 必填，invoice_type 仅 enterprise/individual，"
+							+ "失败文案「发票信息更新失败：」+「；」拼接；user_id 被 claims 覆写）。"
+							+ "invoice_id 本人限定（id+company_id+user_id），查无 → 422 OrdersBundle/Order.invoice_not_found。"
+							+ "订单校验：发票 order_id 首段非 Long/查无 → 422 订单号为{N}的订单不存在；CANCEL（含 NOTPAY 合成取消）→ 422 订单已取消，无法修改发票信息。"
+							+ "**部分更新**：36 列除 id/update_time 外 34 列均可选（仅出现且非 null 的键生效，与后台白名单一致）；数字列非数字 → 422 参数类型错误。"
+							+ "**副作用**：UPDATE order_invoice（白名单键+update_time，0 行 → 422 未查询到更新数据）；"
+							+ "UPDATE normal_orders.invoice_status=生效开票状态（0 行 → 422 订单不存在）；INSERT order_invoice_log（更新发票，operator_type=user，12 键差异日志）。"
+							+ "data=更新后重读发票行（36 列）。",
+			operationId = "h5app.wxapp.order.invoice.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新发票申请入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema；allOf 基底 34 列见 OrdersInvoiceUpdateBody）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontInvoiceUpdateBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "update",
+													summary = "常规更新",
+													value = "{\"invoice_id\":1,\"invoice_type\":\"enterprise\",\"company_title\":\"示例科技有限公司\","
+															+ "\"company_tax_number\":\"91330100MA27X88888\",\"email\":\"user@example.com\"}"),
+											@ExampleObject(
+													name = "cancel",
+													summary = "取消分支",
+													value = "{\"invoice_id\":1,\"invoice_status\":\"cancel\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontInvoiceUpdateBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontInvoiceUpdateBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=更新后发票行（36 列，update_time 本次写入；取消分支 invoice_status=cancel）。"
+								+ "失败同 200：嵌入 422（参数错误/取消状态/常规校验/订单校验/参数类型错误/更新 0 行/日志失败等 11 条文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontInvoiceUpdateSuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceUpdateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新后发票行（36 列，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"invoice_apply_bn\":\"I38000000000000010001\","
+															+ "\"user_id\":101,\"company_id\":38,\"order_id\":\"202612070001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"company_tax_number\":\"91330100MA27X88888\","
+															+ "\"email\":\"user@example.com\",\"invoice_status\":\"pending\",\"try_times\":0,\"invoice_amount\":20500,"
+															+ "\"invoice_method\":\"online\",\"invoice_source\":\"user\",\"is_oms\":0,\"update_time\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-cancel-status",
+											summary = "状态不可取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发票当前状态不能取消\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-validation",
+											summary = "常规校验失败（嵌入 422，多条「；」拼接）",
+											value = "{\"data\":{\"message\":\"发票信息更新失败：发票类型必填；抬头必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-order-cancel",
+											summary = "订单已取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单已取消，无法修改发票信息\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/update",
@@ -275,7 +393,8 @@ public class UserInvoiceController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> updateInvoice(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
