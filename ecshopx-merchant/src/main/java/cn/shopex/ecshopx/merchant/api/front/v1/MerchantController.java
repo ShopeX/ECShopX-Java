@@ -43,6 +43,9 @@ import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetail
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementStepSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementStepBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontTypeListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontTypeListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontMerchantJwtUnauthorizedDingoEnvelopeDoc;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
@@ -352,15 +355,100 @@ public class MerchantController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "商户类型列表",
+			description =
+					"鉴权面：**商户 JWT 过滤器强制**（MerchantWxappJwtAuthenticationFilter 对本 GET 路径显式启用——"
+							+ "**方法级 @FrontNoAuth 不豁免该过滤器**；security=[] 文档标注真实商户 Bearer 要求，见必填 Authorization 参数）。"
+							+ "Bearer 缺失/非法/claims/申请行校验失败 → 真实 401 Dingo 401001。"
+							+ "**page/page_size 必填**（缺失/非法 → 嵌入 422 当前页数为大于0的整数 / 每页数量为1-50的整数）；"
+							+ "parent_id 缺省 0（负数/非整数 → 嵌入 400 无效的 parent_id）；name 模糊过滤；country_code 优先 Accept-Language。"
+							+ "**parent_id=0 时仅返回有可见子类的一级类型**（无子类 → 0/[]）；parent_id>0 直查该父级分页。"
+							+ "**成功 data 恒 {total_count,list}**；行 10 键（name 多语言）。只读，无副作用。",
+			operationId = "h5app.wxapp.merchant.type.list",
+			parameters = {
+				@Parameter(name = "Authorization", in = ParameterIn.HEADER, required = true,
+						description = "Bearer <商户 JWT>（登录端点签发；过滤器校验签名/claims/申请行）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9.example.token"),
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = true,
+						description = "页码（必填正整数；缺失/非法 → 422 当前页数为大于0的整数）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "page_size", in = ParameterIn.QUERY, required = true,
+						description = "每页条数（必填 1–50；缺失/非法/超界 → 422 每页数量为1-50的整数）",
+						schema = @Schema(type = "string"), example = "20"),
+				@Parameter(name = "parent_id", in = ParameterIn.QUERY, required = false,
+						description = "父类型 ID（缺省 0=有可见子类的一级类型；>0 直查该父级；负数/非整数 → 400）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(name = "name", in = ParameterIn.QUERY, required = false,
+						description = "类型名模糊过滤（trim；空白忽略）",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；非法回落默认 zh-CN）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data={total_count,list}（行 10 键）；失败 {data:{message,status_code:422|400}}"
+								+ "（当前页数为大于0的整数/每页数量为1-50的整数/无效的 parent_id）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontTypeListSuccessEnvelopeDoc.class,
+													MerchantFrontTypeListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一级类型（有可见子类）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"id\":1,\"company_id\":1,\"name\":\"餐饮\",\"parent_id\":0,"
+													+ "\"path\":\"0\",\"sort\":0,\"level\":1,\"created\":1700000000,\"updated\":0,\"is_show\":1}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无可见子类（0/[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "分页参数缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前页数为大于0的整数\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：商户 JWT 过滤器直写 Dingo（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontMerchantJwtUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/type/list", name = "商户类型列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getVisibleTypeList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "page_size", required = false) String pageSizeRaw,
-			@RequestParam(value = "parent_id", required = false, defaultValue = "0") String parentIdRaw,
-			@RequestParam(value = "name", required = false) String name,
-			@RequestParam(value = "country_code", required = false) String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "parent_id", required = false, defaultValue = "0") String parentIdRaw,
+			@Parameter(hidden = true) @RequestParam(value = "name", required = false) String name,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false) String countryCode) {
 		Object attr = request.getAttribute(MerchantWxappAuthAttributes.REQUEST_ATTR);
 		if (!(attr instanceof MerchantWxappAuthAttributes auth)) {
 			throw new UnauthorizedException("Unable to authenticate user.");
