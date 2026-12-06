@@ -165,6 +165,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontStatisticalSuccess
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberEditInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -704,9 +707,97 @@ public class MembersController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "更新会员免校验",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin；"
+							+ "**仅透传 username/avatar 两键（containsKey 才更新，无必填、无字段配置校验）**。"
+							+ "members_info 行缺失 → 嵌入 422 用户不存在；更新 0 行 → 422 未查询到更新数据。"
+							+ "**副作用注意：未传 other_params 时该字段被重置为 \"[]\"**；claims.unionid+open_id 齐备时同步 wechat_users（nickname/headimgurl）。"
+							+ "**成功 data=更新后会员行 47 键（getMemberInfo 重读；other_params 空形态归一 []，本路由特有）**。",
+			operationId = "h5app.wxapp.members.memberinfo.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新入参（@FlexibleBody required=false；仅 username/avatar 生效，containsKey 语义）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontMemberinfoUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "微信资料同步（用户名+头像）",
+															value = "{\"username\":\"小明\",\"avatar\":\"https://cdn.example.com/a.png\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=会员行 47 键（example 节选，完整键集见 MembersFrontResetPasswordData）；"
+								+ "失败 → {data:{message:用户不存在|未查询到更新数据,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMemberinfoUpdateSuccessEnvelopeDoc.class,
+													MembersFrontMemberinfoUpdateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":99,\"company_id\":1,\"grade_id\":1,\"mobile\":\"13800138000\",\"region_mobile\":\"13800138000\","
+															+ "\"username\":\"小明\",\"avatar\":\"https://cdn.example.com/a.png\",\"sex\":0,\"other_params\":[],\"requestFields\":[],\"datapassRequestFields\":[],"
+															+ "\"created\":1700000000,\"updated\":1700000001,\"disabled\":false}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "行缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/wxapp/memberinfo", name = "更新会员免校验", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateMemberNotUseValidationConfig(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
