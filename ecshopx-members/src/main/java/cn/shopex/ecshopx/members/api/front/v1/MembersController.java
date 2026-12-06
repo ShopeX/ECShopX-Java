@@ -88,6 +88,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteSucce
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -732,19 +734,128 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "地址列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。**查询恒限登录者本人地址**。"
+							+ "过滤：address_id trim 后空/0/非正整数 → 忽略，正 Long → eq；receipt_type=dada（trim 精确匹配）且 city 非空 → "
+							+ "city 去首尾「市」字后 LIKE 包含匹配（其他 receipt_type 时 city 被忽略）。"
+							+ "越权（ECX-10923）：promoter_user_id 真值且数值=登录者、buy_user_id 真值时，buy_user_id 正 Long 且 ≠登录者 → "
+							+ "嵌入 422 无权访问该数据；其余组合恒查登录者本人（buy_user_id 指向他人不生效也不报错，除非同时满足上述条件）。"
+							+ "分页：page 缺省 1、pageSize 缺省 20；**显式传空/非整数 → 0**（page=0 → offset=-pageSize；pageSize=0 → LIMIT 0 行）→ "
+							+ "list=[] 但 total_count 照常；无上限截断。排序 is_def DESC,updated DESC。"
+							+ "副作用：只读事务；每行 lat/lng 任一非数字 → 入队异步地理编码重算任务（updateAddressLatAndLng job，不阻塞响应）。"
+							+ "成功 data={total_count,list:[17 键地址行]}。",
+			operationId = "h5app.wxapp.members.addresslist",
+			parameters = {
+				@Parameter(name = "address_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "地址 ID 过滤（trim 后空/0/非正整数 → 忽略；正 Long → 精确匹配单条）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(name = "page", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "页码（缺省 1；显式空/非整数 → 0 → offset 负值 → list=[]）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(name = "pageSize", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "每页条数（缺省 20；显式空/非整数 → 0 → LIMIT 0 行 → list=[]；无上限截断）",
+						example = "20", schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(name = "receipt_type", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "收货类型（trim 后恰为 dada 时启用 city LIKE 过滤；其他值无效果）",
+						example = "dada", schema = @Schema(type = "string")),
+				@Parameter(name = "city", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "城市包含匹配（仅 receipt_type=dada 时生效；trim 后去首尾「市」字 → city LIKE）",
+						example = "上海市", schema = @Schema(type = "string")),
+				@Parameter(name = "promoter_user_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "导购用户 ID（真值且数值=登录者时才联动 buy_user_id 越权校验；查询范围不变恒登录者）",
+						example = "101", schema = @Schema(type = "string")),
+				@Parameter(name = "buy_user_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "购买用户 ID（promoter_user_id=登录者且本参数真值时：正 Long 且 ≠登录者 → 嵌入 422 无权访问该数据；"
+								+ "真值=trim 后非空且非 0）",
+						example = "101", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data={total_count,list}；越权 → {data:{message:无权访问该数据,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontAddressListSuccessEnvelopeDoc.class,
+													MembersFrontAddressListBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（1 行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"address_id\":1,"
+															+ "\"company_id\":38,\"user_id\":101,\"username\":\"张三\",\"telephone\":\"13800000000\","
+															+ "\"area\":null,\"province\":\"上海\",\"city\":\"上海市\",\"county\":\"浦东新区\","
+															+ "\"adrdetail\":\"某某路100号\",\"postalCode\":null,\"is_def\":true,\"created\":1780848000,"
+															+ "\"updated\":1780848000,\"third_data\":null,\"lng\":\"121.5\",\"lat\":\"31.2\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无（空列表）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "buy_user_id 指向他人（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/addresslist",
 			name = "地址列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getAddressList(
-			HttpServletRequest request,
-			@RequestParam(value = "address_id", required = false) String addressIdParam,
-			@RequestParam(value = "page", required = false) String pageParam,
-			@RequestParam(value = "pageSize", required = false) String pageSizeParam,
-			@RequestParam(value = "receipt_type", required = false) String receiptTypeParam,
-			@RequestParam(value = "city", required = false) String cityParam,
-			@RequestParam(value = "promoter_user_id", required = false) String promoterUserIdParam,
-			@RequestParam(value = "buy_user_id", required = false) String buyUserIdParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "address_id", required = false) String addressIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageParam,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeParam,
+			@Parameter(hidden = true) @RequestParam(value = "receipt_type", required = false) String receiptTypeParam,
+			@Parameter(hidden = true) @RequestParam(value = "city", required = false) String cityParam,
+			@Parameter(hidden = true) @RequestParam(value = "promoter_user_id", required = false) String promoterUserIdParam,
+			@Parameter(hidden = true) @RequestParam(value = "buy_user_id", required = false) String buyUserIdParam) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long authUserId = resolveUserId(claims);
