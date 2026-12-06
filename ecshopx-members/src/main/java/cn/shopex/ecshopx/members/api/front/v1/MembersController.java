@@ -97,12 +97,15 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindBizFailEnvelop
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSalespersonBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSalespersonSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSalespersonBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistoryListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistoryItemRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressAreaSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -1653,14 +1656,104 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "浏览记录",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**company_id/user_id 合并语义**（本端点特例，允许 0）：claims 键优先（值 null → 401）→ company_id 再请求属性 → query company_id；user_id 再 query user_id；全缺/非数字 → 401（固定 Unable to authenticate user.，原文案不透出）。"
+							+ "query page（缺省/非法/<1 → 1）、pageSize（缺省/非法/<1 → 10，无上限）。"
+							+ "语言：query country_code 优先，其次 Accept-Language 头（CountryCodeLocaleFilter），非法回落配置默认 zh-CN——仅影响 itemData 的 item_name/brief/intro 多语言覆盖。"
+							+ "member_browse_history 按 company_id+user_id 过滤、updated 倒序分页；data 恒 {total_count,list}；行恒 7 键；"
+							+ "itemData=商品行 103 键（toRow 全量 + 多语言覆盖，item_id IN 主键查询不按 company 过滤）或 **[]（商品未命中/已删除）**。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.browsehistory.list",
+			parameters = {
+		@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+				description = "页码（整数字符串；缺省/非法/<1 → 1）",
+				schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+		@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+				description = "每页条数（整数字符串；缺省/非法/<1 → 10；无上限）",
+				schema = @Schema(type = "string", defaultValue = "10"), example = "10"),
+		@Parameter(name = "company_id", in = ParameterIn.QUERY, required = false,
+				description = "公司 ID 回退（claims.company_id 优先，其次拦截器属性，再本参数；允许 0；非数字 → 401）",
+				schema = @Schema(type = "string"), example = "1"),
+		@Parameter(name = "user_id", in = ParameterIn.QUERY, required = false,
+				description = "会员 ID 回退（claims.user_id 优先，再本参数；允许 0；非数字 → 401）",
+				schema = @Schema(type = "string"), example = "99"),
+		@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+				description = "语言标签（优先于 Accept-Language；支持 zh-CN/en-CN/ar-SA/zh-TW/ja-JP/ru-RU，非法回落默认 zh-CN；仅影响商品多语言字段）",
+				schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}；行 7 键，itemData=商品行 103 键（example 节选，完整键集见 MembersFrontBrowseHistoryItemRow）或 []（商品未命中）。无记录 → 0/[]。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontBrowseHistoryListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（itemData 节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"history_id\":1,\"company_id\":1,\"user_id\":99,\"item_id\":101,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"itemData\":{\"item_id\":101,\"goods_id\":11,\"item_name\":\"口罩\",\"price\":10000,"
+															+ "\"store\":100,\"nospec\":true,\"approve_status\":\"onsale\",\"pics\":[],\"type_labels\":[],\"itemId\":101,\"itemName\":\"口罩\",\"company_id\":1,\"companyId\":1}}]}}"),
+									@ExampleObject(
+											name = "success-item-missing",
+											summary = "商品已删除（itemData=[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"history_id\":1,\"company_id\":1,\"user_id\":99,\"item_id\":101,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"itemData\":[]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无浏览记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或 company_id/user_id 合并解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/browse/history/list",
 			name = "浏览记录",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getBrowseHistory(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveBrowseHistoryCompanyId(request, claims);
 		long userId = resolveBrowseHistoryUserId(request, claims);
