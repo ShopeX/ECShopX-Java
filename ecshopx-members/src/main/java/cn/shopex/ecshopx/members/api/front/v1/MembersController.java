@@ -78,6 +78,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberInfoSuccessE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -393,9 +396,123 @@ public class MembersController {
 		return ApiResult.ok(wxappMemberEditInfoService.getMemberEditInfo(companyId, userId, lang));
 	}
 
+	@Operation(
+			summary = "更新会员",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。"
+							+ "@FlexibleBody Map **仅 body**（不合并 query 业务键）；query 独立读 country/province/city/language（wechat 资料补丁）与 isGetWxInfo 兜底。"
+							+ "**脱敏回传剔除**：birthday 含 ****-*-*、address 含 ******、sex 含 * 或 - → 移除；company_id/mobile 强制移除；剔除后空 → 422 请填写数据!。"
+							+ "字段配置 lazy 校验（仅开启+可编辑；文案公司可配 alert_*_message，缺省 请填写该字段/格式不正确）；"
+							+ "自定义字段收进 other_params.custom_data（**动态键=公司字段配置**）+isGetWxInfo。"
+							+ "成功 data=更新后完整会员行 47 键（**未脱敏、含 region_mobile、无 GET 详情端富化键**；schema 为 53 键超集）。"
+							+ "副作用（@Transactional）：**开放平台 member.modify 先远端后本地** → UPDATE members_info → 回读缺失 422 未查询到更新数据 → "
+							+ "**afterCommit 异步 dispatch**（CRM/数云监听器）→ wechat_users 资料补丁（claims unionid+open_id 时 avatar/username + query 四键）→ "
+							+ "OEM 数云 profile 修改 → 大润发 CRM 积分开启时第三方资料同步。",
+			operationId = "h5app.wxapp.members.member.update",
+			parameters = {
+				@Parameter(name = "country", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "国家（wechat_users 资料补丁；claims unionid+open_id 时生效）", schema = @Schema(type = "string")),
+				@Parameter(name = "province", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "省份（同上）", schema = @Schema(type = "string")),
+				@Parameter(name = "city", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "城市（同上）", schema = @Schema(type = "string")),
+				@Parameter(name = "language", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "语言（同上）", schema = @Schema(type = "string")),
+				@Parameter(name = "isGetWxInfo", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "已获取微信信息标记兜底（body 同名键优先；宽松真值）", schema = @Schema(type = "string"))
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新入参（@FlexibleBody 仅 body；14 键至少一项有效；脱敏回传自动剔除）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontMemberUpdateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"username\":\"张三\",\"sex\":1,\"birthday\":\"1990-01-01\",\"address\":\"上海市\",\"email\":\"a@example.com\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=47 键完整行（example 节选）；失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMemberUpdateSuccessEnvelopeDoc.class,
+													MembersFrontMemberUpdateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（节选；未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":101,\"company_id\":38,\"grade_id\":1,"
+															+ "\"mobile\":\"13800000000\",\"region_mobile\":\"86-13800000000\",\"username\":\"张三\","
+															+ "\"sex\":1,\"birthday\":\"1990-01-01\",\"address\":\"上海市\",\"email\":\"a@example.com\","
+															+ "\"requestFields\":{},\"datapassRequestFields\":{\"mobile\":[]},"
+															+ "\"created\":1780848000,\"updated\":1780848001}}"),
+									@ExampleObject(
+											name = "fail-empty",
+											summary = "剔除后空 body（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写数据!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-field",
+											summary = "字段校验（嵌入 422，缺省文案）",
+											value = "{\"data\":{\"message\":\"格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-readback",
+											summary = "回读缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/第三方网络异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/wxapp/member", name = "更新会员", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String acceptLanguage = RequestLangTag.current(langueProperties);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
