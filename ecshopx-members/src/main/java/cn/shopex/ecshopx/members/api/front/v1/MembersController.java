@@ -120,6 +120,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavLis
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavRowDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAddBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2790,13 +2791,81 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "是否收藏店铺",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**软失败恒 200 data={is_fav:false}**：query distributor_id 缺失/空白/非 Long；claims.user_id 空值形态"
+							+ "（null/false/0/空串/\"0\"/空集合/空 Map/空数组）或非数字串——均不报错。"
+							+ "company_id（属性→claims 回退，全缺 → 真实 401）。"
+							+ "member_distribution_fav 按 company_id+user_id+distributor_id LIMIT 1 存在性判定。"
+							+ "**成功 data 恒 1 键 {is_fav}（Boolean）**。只读，无副作用；无嵌入失败分支。",
+			operationId = "h5app.wxapp.members.distributionfav.check",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（Long 数字串；缺失/空白/非数字 → 200 is_fav=false 不报错）",
+						schema = @Schema(type = "string"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {is_fav}：true=已收藏；false=未收藏或软失败（参数缺失/非法、匿名 user_id）。无嵌入失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDistributionFavCheckSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-fav",
+											summary = "已收藏",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_fav\":true}}"),
+									@ExampleObject(
+											name = "success-not-fav",
+											summary = "未收藏/软失败（参数缺失/非法、匿名）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"is_fav\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或 company_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/distribution/check",
 			name = "是否收藏店铺",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> checkDistributionFav(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId) {
 		String rawDist = distributorId == null ? "" : distributorId.trim();
 		if (rawDist.isEmpty()) {
 			return softFalseIsFav();
