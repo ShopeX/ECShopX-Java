@@ -29,6 +29,9 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontBaseSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginBodyDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -107,11 +110,80 @@ public class MerchantController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "商家登录",
+			description =
+					"鉴权面公开：方法无 @FrontAuth/@FrontNoAuth（拦截器不介入，security=[] 文档标注）。"
+							+ "**入参特例（不走 merge）**：mobile/vcode/company_id 3 键 body containsKey 优先（null 也占用）→ query 回退；"
+							+ "Origin 头覆写 origin；company_id 空值形态（null/false/0/\"\"/\"0\"）时经 Origin 域名解析补齐。"
+							+ "校验：企业 ID 不能为空 / 手机号不能为空 / 请输入正确的手机号 / 短信验证码不能为空（均嵌入 422）；"
+							+ "merchant_login 短信码消费（不匹配 → 422 短信验证码错误）。"
+							+ "入驻申请行复用（company_id+mobile）或新建（平台 status=false → 422 平台不支持商户入驻；插入失败 → 422 提交失败，请重试；"
+							+ "新建 audit_status=1/disabled=true/source=h5/agree_agreement=true）。"
+							+ "**成功恒 {data:{token:商户 HS256 JWT}}（无 code/msg 键；sub=merchantaccount_{id}，claims account_id/company_id/mobile/operator_type=user）**。"
+							+ "副作用：merchant_settlement_apply 插入（首次）；短信码消费；签发 JWT。密钥缺失 → 500。",
+			operationId = "h5app.wxapp.merchant.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "登录入参（@FlexibleBody required=false；3 键 body 优先 query 回退；mobile/vcode 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantFrontLoginBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body",
+														summary = "手机号 + 短信码 + 公司",
+														value = "{\"mobile\":\"13800138000\",\"vcode\":\"123456\",\"company_id\":\"1\"}"),
+												@ExampleObject(
+														name = "body-origin",
+														summary = "company_id 缺省（Origin 域名解析补齐）",
+														value = "{\"mobile\":\"13800138000\",\"vcode\":\"123456\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功恒 {data:{token}}（**无 code/msg**）；业务失败 → {data:{message,status_code:422}}"
+								+ "（企业 ID 不能为空/手机号不能为空/请输入正确的手机号/短信验证码不能为空/短信验证码错误/平台不支持商户入驻/提交失败，请重试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontLoginSuccessEnvelopeDoc.class,
+													MerchantFrontLoginBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "登录成功（JWT 节选示意）",
+											value = "{\"data\":{\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZXJjaGFudGFjY291bnRfMSJ9.sig\"}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "短信码错误（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"短信验证码错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；如商户 JWT 密钥缺失 IllegalStateException。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/login", name = "商家登录")
 	public ResponseEntity<Map<String, Object>> login(
-			HttpServletRequest request,
-			@RequestHeader(value = "Origin", required = false) String origin,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestHeader(value = "Origin", required = false) String origin,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		return ResponseEntity.ok(merchantWxappLoginService.loginWxapp(body, request, origin));
 	}
 
