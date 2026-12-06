@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontAuditstatusSucce
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontAuditstatusBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementStepSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementStepBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
@@ -281,9 +283,66 @@ public class MerchantController {
 		return ResponseEntity.ok(ApiResult.ok(subset));
 	}
 
+	@Operation(
+			summary = "商户入驻当前步骤",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（**商城会员 JWT**，沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001）。"
+							+ "claims.company_id/user_id 正 Long；ECX-10617 按 user_id 查/建申请行。**无业务入参**。"
+							+ "步骤判定：未禁用 → 4（**未同意协议时补写 agree_agreement——GET 写副作用**）；有 license_url → 3；"
+							+ "settled_type+类目齐 → 2；否则 1。申请行缺失/跨公司 → 嵌入 422 获取账号信息失败。"
+							+ "**成功 data 恒 1 键 {step}（Integer 1–4）**。",
+			operationId = "h5app.wxapp.merchant.settlementapply.step")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data={step}（1–4）；失败 {data:{message,status_code:422}}（获取账号信息失败/平台不支持商户入驻/提交失败，请重试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontSettlementStepSuccessEnvelopeDoc.class,
+													MerchantFrontSettlementStepBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "当前步骤",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"step\":1}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "申请行缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取账号信息失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：拦截器 JWT 缺失/非法 → Dingo 401001；claims 校验失败 → 标准 ApiResult {code:401,msg:Unable to authenticate user.}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"Unable to authenticate user.\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/settlementapply/step", name = "商户入驻当前步骤")
-	public ResponseEntity<ApiResult<Map<String, Integer>>> getSettlementApplyStep(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Integer>>> getSettlementApplyStep(@Parameter(hidden = true) HttpServletRequest request) {
 		MerchantWxappAuthAttributes auth = resolveMemberSettlementAuth(request);
 		int step =
 				merchantSettlementApplyProgressService.resolveProgressStepWithSideEffects(
