@@ -71,6 +71,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryBodyDo
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryForbidden403EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliverySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -1134,29 +1136,164 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "订单列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案。company_id/user_id 取自 claims。无 body。"
+							+ "**早退**：claims.user_id 宽松 falsy（null/false/0/空串/\"0\"）→ data={list:[],total_count:[]}（total_count 空数组形态）。"
+							+ "order_type 缺省 service（supplier_order/membercard/未注册类型 → 嵌入 422 无此类型订单！）；"
+							+ "非 service 且 order_status 非空 → 排除 NOTPAY；service → order_status=DONE；bargain 强制 order_class=bargain；"
+							+ "否则 order_class 白名单 in（normal/groups/seckill/shopguide/shopadmin/bargain/pointsmall/excard/drug/employee_purchase）。"
+							+ "status 快捷 tab：1/2 待收货、3 已完成自提、4 待自提、5 待付款、6 已付款、7 已完成（is_rate 生效）、8 部分发货。"
+							+ "is_distribution 非空 → 按 claims.mobile 解析归属 distributor_id；distributor_id/self_delivery_operator_id truthy 时**不锁 user_id**（店铺/配送员视角）。"
+							+ "invoice_list 非 0 → 可开票单过滤（DONE/未取消/total_fee>0/开票期限内，行 items 重读未开票行+运费行）。"
+							+ "data 恒 {list,pager,rate_status}：行=后台 OrdersListNormalRow 基底 + wxapp 富化差量（发票 4 键/is_split/item_fee_new/market_fee/"
+							+ "source_name/create_date/offline_pay_check_status/企业购 6 条件键）；**PHP 对齐删 trade 等 10 键**（见 schema 描述）；"
+							+ "service 族行基底 OrdersListServiceRow。pager{count,page_no,page_size}（pageSize 默认 50）。只读无副作用。",
+			operationId = "h5app.wxapp.orders",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；默认 1；≤0/非数字回退 1）", schema = @Schema(type = "integer", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选；默认 50；≤0/非数字回退 50；无上限）", schema = @Schema(type = "integer", defaultValue = "50"), example = "50"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "from", required = false,
+						description = "列表上下文（可选；默认 front_list；影响状态文案渲染）", schema = @Schema(type = "string"), example = "front_list"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_start_begin", required = false,
+						description = "创建时间起（可选；**键存在才生效**；日期 yyyy-MM-dd → 当日 00:00:00，表达式/Unix 秒均可，解析失败忽略）",
+						schema = @Schema(type = "string"), example = "2026-12-01"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_start_end", required = false,
+						description = "创建时间止（可选；随 time_start_begin 键生效；日期 → 当日 23:59:59）",
+						schema = @Schema(type = "string"), example = "2026-12-07"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = false,
+						description = "订单号过滤（可选；trim 非空生效）", schema = @Schema(type = "string"), example = "202612070001"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+						description = "手机号过滤（可选；trim 非空生效）", schema = @Schema(type = "string"), example = "13800000000"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_id", required = false,
+						description = "活动 ID 过滤（可选；映射 act_id）", schema = @Schema(type = "string"), example = "5"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_type", required = false,
+						description = "订单类型（可选；**缺省 service**；supplier_order/membercard/未注册类型 → 嵌入 422 无此类型订单！；bargain 强制 order_class=bargain）",
+						schema = @Schema(type = "string", defaultValue = "service"), example = "normal"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "invoice_list", required = false,
+						description = "可开票单列表（可选；非 0 生效：DONE/未取消/total_fee>0/开票期限内，行 items 重读未开票行）",
+						schema = @Schema(type = "string"), example = "0"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_class", required = false,
+						description = "订单种类（可选；employee_purchase 精确；其余走 10 类白名单 in）", schema = @Schema(type = "string"), example = "normal"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_status", required = false,
+						description = "订单状态（可选；非空时非 service 排除 NOTPAY / service 固定 DONE；status 键存在时被覆盖）",
+						schema = @Schema(type = "string"), example = "DONE"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "delivery_status", required = false,
+						description = "发货状态（可选；truthy 生效；status 键存在时被清除）", schema = @Schema(type = "string"), example = "DONE"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "self_delivery_status", required = false,
+						description = "自配送状态（可选；truthy 生效）", schema = @Schema(type = "string"), example = "DELIVERING"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "self_delivery_operator_id", required = false,
+						description = "自配送员 ID（可选；truthy 生效且**不锁 user_id**——配送员视角）", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "status", required = false,
+						description = "快捷 tab（可选；1/2 待收货、3 已完成自提、4 待自提、5 待付款、6 已付款、7 已完成〔is_rate 生效〕、8 部分发货；其余忽略）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "is_distribution", required = false,
+						description = "分销视角（可选；**非空即生效**：按 claims.mobile 解析归属 distributor_id）", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "店铺 ID（可选；truthy 生效且**不锁 user_id**——店铺视角）", schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "is_rate", required = false,
+						description = "是否已评价（可选；**仅 status=7 时生效**；缺省 0）", schema = @Schema(type = "string"), example = "0")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={list,pager,rate_status}（行=后台基底+wxapp 差量，PHP 对齐删 trade 等 10 键）；"
+								+ "user_id falsy 早退 {list:[],total_count:[]}。失败同 200：嵌入 422 无此类型订单！",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrderListSuccessEnvelopeDoc.class,
+									OrdersFrontOrderListSuccessEnvelopeDoc.OrdersFrontOrderListEarlyEmptyEnvelopeDoc.class,
+									OrdersFrontOrderListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "订单分页（行节选，完整键集见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"order_id\":\"202612070001\",\"company_id\":38,"
+															+ "\"user_id\":101,\"order_class\":\"normal\",\"order_type\":\"normal\",\"order_status\":\"WAIT_BUYER_CONFIRM\","
+															+ "\"delivery_status\":\"DONE\",\"total_fee\":20500,\"freight_fee\":0,\"invoice_info\":[],"
+															+ "\"invoice_amount\":20500,\"invoice_able\":true,\"invoice_id\":0,\"is_split\":false,"
+															+ "\"item_fee_new\":20500,\"source_name\":\"-\",\"create_date\":\"2026-12-07 10:00:00\","
+															+ "\"offline_pay_check_status\":0,\"app_info\":[],\"dada\":[],"
+															+ "\"items\":[{\"item_id\":1001,\"item_name\":\"示例商品\",\"num\":2,\"total_fee\":20500,"
+															+ "\"item_fee_new\":20500,\"market_fee\":23800}]}],"
+															+ "\"pager\":{\"count\":1,\"page_no\":1,\"page_size\":50},\"rate_status\":true}}"),
+									@ExampleObject(
+											name = "success-early-empty",
+											summary = "user_id falsy 早退（total_count 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":[]}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型不支持（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/orders", name = "订单列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getOrderList(
-			HttpServletRequest request,
-			@RequestParam(name = "page", required = false) String page,
-			@RequestParam(name = "pageSize", required = false) String pageSize,
-			@RequestParam(name = "from", required = false) String from,
-			@RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
-			@RequestParam(name = "time_start_end", required = false) String timeStartEnd,
-			@RequestParam(name = "order_id", required = false) String orderId,
-			@RequestParam(name = "mobile", required = false) String mobile,
-			@RequestParam(name = "activity_id", required = false) String activityId,
-			@RequestParam(name = "order_type", required = false) String orderType,
-			@RequestParam(name = "invoice_list", required = false) String invoiceList,
-			@RequestParam(name = "order_class", required = false) String orderClass,
-			@RequestParam(name = "order_status", required = false) String orderStatus,
-			@RequestParam(name = "delivery_status", required = false) String deliveryStatus,
-			@RequestParam(name = "self_delivery_status", required = false) String selfDeliveryStatus,
-			@RequestParam(name = "self_delivery_operator_id", required = false) String selfDeliveryOperatorId,
-			@RequestParam(name = "status", required = false) String status,
-			@RequestParam(name = "is_distribution", required = false) String isDistribution,
-			@RequestParam(name = "distributor_id", required = false) String distributorId,
-			@RequestParam(name = "is_rate", required = false) String isRate) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "page", required = false) String page,
+			@Parameter(hidden = true) @RequestParam(name = "pageSize", required = false) String pageSize,
+			@Parameter(hidden = true) @RequestParam(name = "from", required = false) String from,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_begin", required = false) String timeStartBegin,
+			@Parameter(hidden = true) @RequestParam(name = "time_start_end", required = false) String timeStartEnd,
+			@Parameter(hidden = true) @RequestParam(name = "order_id", required = false) String orderId,
+			@Parameter(hidden = true) @RequestParam(name = "mobile", required = false) String mobile,
+			@Parameter(hidden = true) @RequestParam(name = "activity_id", required = false) String activityId,
+			@Parameter(hidden = true) @RequestParam(name = "order_type", required = false) String orderType,
+			@Parameter(hidden = true) @RequestParam(name = "invoice_list", required = false) String invoiceList,
+			@Parameter(hidden = true) @RequestParam(name = "order_class", required = false) String orderClass,
+			@Parameter(hidden = true) @RequestParam(name = "order_status", required = false) String orderStatus,
+			@Parameter(hidden = true) @RequestParam(name = "delivery_status", required = false) String deliveryStatus,
+			@Parameter(hidden = true) @RequestParam(name = "self_delivery_status", required = false) String selfDeliveryStatus,
+			@Parameter(hidden = true) @RequestParam(name = "self_delivery_operator_id", required = false) String selfDeliveryOperatorId,
+			@Parameter(hidden = true) @RequestParam(name = "status", required = false) String status,
+			@Parameter(hidden = true) @RequestParam(name = "is_distribution", required = false) String isDistribution,
+			@Parameter(hidden = true) @RequestParam(name = "distributor_id", required = false) String distributorId,
+			@Parameter(hidden = true) @RequestParam(name = "is_rate", required = false) String isRate) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
