@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontBaseSettingSucce
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginBodyDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontPasswordResetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontPasswordResetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -398,10 +400,76 @@ public class MerchantController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "重置商户登录密码",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（**商城会员 JWT**，沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 403 Dingo 403001）。"
+							+ "claims.company_id/user_id 必须正 Long（缺失 → 真实 401 **标准 ApiResult** 固定文案——类级 unauthorized 缺省 false）。"
+							+ "**ECX-10617**：按 user_id 查/建入驻申请（无行且平台关闭 → 422 平台不支持商户入驻；自动新建 audit_status=1/disabled=true → 本端点返回 []）。"
+							+ "**body 被接收但忽略（无业务入参）**。"
+							+ "**data 双形态（恒 {data}，无 code/msg）**：申请 audit_status=2 且未禁用 → {mobile,password:**明文新 6 位随机密码**}；"
+							+ "其他审核态/禁用 → data=[]（软失败）。"
+							+ "失败：商户数据不存在/操作员信息不完整/该账号不存在/未查询到更新数据 → 嵌入 422；申请行缺失/跨公司 → 真实 401。"
+							+ "副作用：operators.password bcrypt 更新（主操作员）；可能自动新建入驻申请行。",
+			operationId = "h5app.wxapp.merchant.password.reset")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 {data:{mobile,password}}（明文新密码）；未过审/禁用 {data:[]}；"
+								+ "业务失败 {data:{message,status_code:422}}（平台不支持商户入驻/提交失败，请重试/商户数据不存在/操作员信息不完整/该账号不存在/未查询到更新数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontPasswordResetSuccessEnvelopeDoc.class,
+													MerchantFrontPasswordResetBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重置成功（明文新密码）",
+											value = "{\"data\":{\"mobile\":\"13800138000\",\"password\":\"123456\"}}"),
+									@ExampleObject(
+											name = "success-not-approved",
+											summary = "未过审/禁用（data=[]）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "商户行缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"商户数据不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：拦截器 JWT 缺失/非法 → Dingo 401001；claims/申请行校验失败 → 标准 ApiResult {code:401,msg:Unable to authenticate user.}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"Unable to authenticate user.\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/password/reset", name = "重置商户登录密码")
 	public ResponseEntity<?> resetMerchantPassword(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		MerchantWxappAuthAttributes auth = resolveMemberSettlementAuth(request);
 		Object data = merchantWxappPasswordResetService.reset(auth.companyId(), auth.accountId());
 		return ResponseEntity.ok(Map.of("data", data));
