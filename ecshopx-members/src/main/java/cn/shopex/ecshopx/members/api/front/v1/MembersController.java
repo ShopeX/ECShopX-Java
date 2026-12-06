@@ -170,6 +170,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateSu
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberinfoUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTokenRefreshSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTokenRefresh401NoCodeEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontWhitelistStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -5507,12 +5508,62 @@ public class MembersController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "白名单状态",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401 固定文案）。**无业务入参**。"
+							+ "Redis 白名单配置读 whitelist_status：配置缺失/解析失败/字段缺 → Boolean false；有值原样（Boolean 或字符串 \"true\"）。"
+							+ "**成功 data 恒 1 键 {status}**。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.whitelist.status")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {status}：缺省 false；开启为 true/\"true\"。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontWhitelistStatusSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-off",
+											summary = "未开启/无配置",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "success-on",
+											summary = "已开启",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 读异常已内部吞掉，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/wxapp/whitelist/status",
 			name = "白名单状态",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getWhitelistStatus(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getWhitelistStatus(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyIdForUnauthorizedBody(request, claims);
 		Object status = whitelistSettingRedisService.getWhitelistStatusFieldValue(companyId);
