@@ -23,6 +23,8 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTrustLoginListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTrustLoginParamsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontTrustLoginParamsBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.members.service.admin.AdminTrustLoginListService;
@@ -70,12 +72,96 @@ public class TrustLoginController {
 		this.trustLoginParamsService = trustLoginParamsService;
 	}
 
+	@Operation(
+			summary = "信任登录参数",
+			description =
+					"鉴权面公开：**类级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id 解析：属性 → claims → query company_id 回退（全缺 → 401 固定文案）。"
+							+ "Origin 头作 h5_host（resolveH5Host 恒返回 common.h5_base_url 配置值，Origin 仅比较不生效）。"
+							+ "**data 四形态（version_tag × trustlogin_tag）**：standard+weixin → {config_info:脱敏 5 键行或 [], redirect_url:微信扫码授权 URL}；"
+							+ "touch+weixin → {oauth_url:公众号 snsapi_userinfo URL，拼链不足 → \"\"}（授权方/直连配置均缺 → 422 公众号信息有误！）；"
+							+ "touch+apple/google/facebook/line → {oauth_url:第三方授权 URL}（未开启 → 422 该登录方式未开启；h5 配置空 → 422 缺少 H5 域名配置；apple 携 form_post+state 并写 Redis state→host 绑定）；"
+							+ "其他组合 → []；未知 version_tag → {}。"
+							+ "副作用：配置 merge 回写 Redis；apple state 绑定写 Redis；无第三方网络调用（仅拼 URL）。",
+			operationId = "h5app.wxapp.trustlogin.params",
+			parameters = {
+				@Parameter(name = "trustlogin_tag", in = ParameterIn.QUERY, required = false,
+						description = "登录渠道（缺省 weixin；touch 下支持 apple/google/facebook/line）",
+						schema = @Schema(type = "string", defaultValue = "weixin"), example = "weixin"),
+				@Parameter(name = "version_tag", in = ParameterIn.QUERY, required = false,
+						description = "版本（缺省 standard；枚举 standard/touch；未知 → data={}）",
+						schema = @Schema(type = "string", defaultValue = "standard"), example = "standard"),
+				@Parameter(name = "redirect_url", in = ParameterIn.QUERY, required = false,
+						description = "登录完成回跳地址（standard 拼入扫码 redirect_uri；touch weixin 拼 ?redi_url=）",
+						schema = @Schema(type = "string"), example = "https://h5.example.com/pages/index"),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY, required = false,
+						description = "公司 ID 回退（属性/claims 优先）",
+						schema = @Schema(type = "string"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 多形态：standard+weixin {config_info,redirect_url}；touch {oauth_url}；其他组合 []；未知版本 {}；"
+								+ "业务失败 → {data:{message,status_code:422}}（该登录方式未开启/缺少 H5 域名配置/公众号信息有误！/信任登录配置初始化失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontTrustLoginParamsSuccessEnvelopeDoc.class,
+													MembersFrontTrustLoginParamsBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-standard-weixin",
+											summary = "standard+weixin（扫码）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"config_info\":{\"type\":\"weixin\",\"app_id\":\"wx123\",\"name\":\"微信\",\"status\":\"false\",\"extra_config\":\"\"},"
+													+ "\"redirect_url\":\"https://open.weixin.qq.com/connect/qrconnect?appid=wx123&redirect_uri=https%3A%2F%2Fh5.example.com\"}}"),
+									@ExampleObject(
+											name = "success-touch-apple",
+											summary = "touch+apple（第三方授权）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"oauth_url\":\"https://appleid.apple.com/auth/authorize?client_id=com.example.app&response_type=code&response_mode=form_post\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "其他组合（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "渠道未开启（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"该登录方式未开启\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：拦截器租户解析失败直写，或 company_id 三级回退全缺（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/trustlogin/params", name = "信任登录参数", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getTrustLoginParams(
-			HttpServletRequest request,
-			@RequestParam(name = "trustlogin_tag", required = false, defaultValue = "weixin") String trustloginTag,
-			@RequestParam(name = "version_tag", required = false, defaultValue = "standard") String versionTag,
-			@RequestParam(name = "redirect_url", required = false, defaultValue = "") String redirectUrl) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "trustlogin_tag", required = false, defaultValue = "weixin") String trustloginTag,
+			@Parameter(hidden = true) @RequestParam(name = "version_tag", required = false, defaultValue = "standard") String versionTag,
+			@Parameter(hidden = true) @RequestParam(name = "redirect_url", required = false, defaultValue = "") String redirectUrl) {
 		long companyId = requireCompanyId(request);
 		String origin = request.getHeader("Origin");
 		String h5Host = (origin != null && !origin.isBlank()) ? origin : "";
