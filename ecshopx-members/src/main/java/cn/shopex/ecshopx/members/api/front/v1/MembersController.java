@@ -151,6 +151,10 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewSuccessEnvelo
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsSubscribeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMobileUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMobileUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordDataDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4828,14 +4832,102 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "重置密码",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401）；claims.user_id >0 → 已登录分支（按 user_id 定位，Redis 短信 key 用 **DB 加密 mobile 原串**），"
+							+ "否则匿名分支（按 mobile 加密查重定位）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin；mobile 数值归一。"
+							+ "校验：mobile/password 缺失、密码非字母数字或非 6–16 位 → 嵌入 400；未注册 → 422 该手机号还没有注册；"
+							+ "vcode（forgot_password 场景，一次性）缺失 → 422 验证码必填、不匹配 → 422 短信验证码错误。"
+							+ "**api_from=wechat 时实际存随机 10 位密码**（入参 password 校验仍先行）。"
+							+ "**成功 data=重置后会员行 47 键（getMemberInfo 直出：45 基础键含 region_mobile + requestFields/datapassRequestFields 恒 []；updated 覆写重置时间；无脱敏/富化）**。"
+							+ "副作用：members.password/updated 事务更新；短信码命中删除。",
+			operationId = "h5app.wxapp.members.resetpassword",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "重置入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query；mobile/password/vcode 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontResetPasswordBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body",
+														summary = "手机号 + 新密码 + 短信码",
+														value = "{\"mobile\":\"13800138000\",\"password\":\"abc12345\",\"vcode\":\"123456\"}"),
+												@ExampleObject(
+														name = "body-wechat",
+														summary = "wechat 来源（实际存随机密码）",
+														value = "{\"mobile\":\"13800138000\",\"password\":\"abc12345\",\"vcode\":\"123456\",\"api_from\":\"wechat\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 data=会员行 47 键（example 节选，完整键集见 MembersFrontResetPasswordData）；"
+								+ "参数/密码格式 → {data:{message,status_code:400}}（手机号必填！/密码必填！/密码只能是字母和数字的组合！/密码长度6～16个字符之间！）；"
+								+ "业务失败 → {data:{message,status_code:422}}（该手机号还没有注册/手机号必填/验证码必填/短信验证码错误/更新的用户不存在！）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontResetPasswordSuccessEnvelopeDoc.class,
+													MembersFrontResetPasswordBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "重置成功（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":99,\"company_id\":1,\"grade_id\":1,\"mobile\":\"13800138000\",\"region_mobile\":\"13800138000\","
+															+ "\"mobile_country_code\":\"86\",\"username\":\"\",\"sex\":0,\"have_consume\":false,\"other_params\":[],\"isGetWxInfo\":false,"
+															+ "\"requestFields\":[],\"datapassRequestFields\":[],\"created\":1700000000,\"updated\":1700000001,\"disabled\":false}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "短信码错误（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"短信验证码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-fail-400",
+											summary = "密码格式（HTTP 仍 200，嵌入 400）",
+											value = "{\"data\":{\"message\":\"密码只能是字母和数字的组合！\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member/reset/password",
 			name = "重置密码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> resetMemberPassword(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		merged.put("mobile", coerceH5MobileInput(merged.get("mobile")));
