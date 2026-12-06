@@ -74,6 +74,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginBizFailEnvelo
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -265,15 +266,109 @@ public class MembersController {
 
 	private final LangueProperties langueProperties;
 
+	@Operation(
+			summary = "会员详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性→claims 回退全缺 → 真实 401；**user_id 可选**（匿名 → 无 memberInfo/列表/计数键，仅公共键）。@DataPass 脱敏出口。"
+							+ "query activity_id（缺省 0）/code（邀请码）：命中时员工购亲属判定（is_relative）。"
+							+ "登录命中：memberInfo=基础 44 键（mapMembersTable+toMembersInfoApiMap 去 region_mobile）+9 富化键"
+							+ "（requestFields/datapassRequestFields/is_employee/is_relative/gradeInfo 14 键/nextGradeInfo 17 键或 []/totalConsumption 分/nickname/open_id）；"
+							+ "**数云 enhance 覆写 username/birthday/sex（第三方，失败不影响）**；mobile 与 requestFields.birthday/address/sex 脱敏；"
+							+ "avatar/nickname/username 回退链（claims → wechat_users）；salesPersonList 导购 32 键行前 100；deliveryStaffList 4 键行；"
+							+ "userDiscountCount/deposit（分 Int 截断）/coupon 计数。"
+							+ "公共恒在键：point_open_status/point（关闭或匿名=0）/frozen_point 仅 CRM 覆写/cardInfo 9 键或 {}/vipgrade（四形态或 {is_vip:false}）/"
+							+ "is_open_popularize/is_promoter/is_staff/staff_discount 仅员工/weburl 配置存在时/is_recharge_status。只读+第三方 enhance。",
+			operationId = "h5app.wxapp.members.member.get",
+			parameters = {
+				@Parameter(name = "activity_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "员工购活动 ID（缺省 0=不判定；有效值 → is_relative 活动亲属判定）", example = "0",
+						schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(name = "code", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "邀请码（activity_id 无效时读取；命中 → is_relative 邀请亲属判定）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=聚合（键集随登录态/命中分支；example 登录命中节选）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontMemberInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-member",
+											summary = "登录命中（各层节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"memberInfo\":{\"user_id\":101,\"company_id\":38,\"grade_id\":1,\"mobile\":\"138****0000\","
+															+ "\"username\":\"wx_nick\",\"name\":\"张三\",\"avatar\":\"https://cdn.example.com/a.png\","
+															+ "\"nickname\":\"wx_nick\",\"open_id\":\"oABC\",\"requestFields\":{\"sex\":\"-\"},"
+															+ "\"datapassRequestFields\":{\"mobile\":[]},\"is_employee\":false,\"is_relative\":false,"
+															+ "\"gradeInfo\":{\"grade_id\":1,\"grade_name\":\"普通会员\",\"default_grade\":true},"
+															+ "\"nextGradeInfo\":[],\"totalConsumption\":10000},"
+															+ "\"salesPersonList\":[],\"deliveryStaffList\":{\"total_count\":0,\"list\":[]},"
+															+ "\"userDiscountCount\":3,\"deposit\":0,\"coupon\":2,"
+															+ "\"point_open_status\":true,\"point\":100,"
+															+ "\"cardInfo\":{\"company_id\":38,\"brand_name\":\"某商城\",\"title\":\"会员卡\",\"color\":\"Color010\",\"code_type\":\"1\"},"
+															+ "\"vipgrade\":{\"is_vip\":false},\"is_open_popularize\":false,\"is_promoter\":false,"
+															+ "\"is_staff\":false,\"is_recharge_status\":true}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名（无 memberInfo/列表/计数键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"point_open_status\":true,\"point\":0,"
+															+ "\"cardInfo\":{},\"vipgrade\":{\"is_vip\":false},\"is_open_popularize\":false,"
+															+ "\"is_promoter\":false,\"is_staff\":false,\"is_recharge_status\":true}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（数云 enhance 失败已内部吞掉）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DataPass
 	@GetMapping(
 			value = "/wxapp/member",
 			name = "会员详情",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> getMemberInfo(
-			HttpServletRequest request,
-			@RequestParam(value = "activity_id", defaultValue = "0") String activityId,
-			@RequestParam(value = "code", required = false) String code) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "activity_id", defaultValue = "0") String activityId,
+			@Parameter(hidden = true) @RequestParam(value = "code", required = false) String code) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long authUserId = parseOptionalAuthUserId(claims);
