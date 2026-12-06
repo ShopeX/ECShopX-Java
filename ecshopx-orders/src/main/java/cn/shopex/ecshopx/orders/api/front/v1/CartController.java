@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemBod
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDistributorCartListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDistributorCartListQueryDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDistributorCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.port.WxappCartAddPort;
 import cn.shopex.ecshopx.orders.port.WxappCartListPort;
 import cn.shopex.ecshopx.orders.port.WxappCheckPlusItemPort;
@@ -56,6 +59,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -429,10 +433,145 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "分销商购物车",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT（HS256 验签通过 → 登录 claims）；"
+							+ "匿名公司解析链：appid query/authorizer-appid header（wx 前缀查授权方，非法 → 真实 401 Dingo 401001）→ 固定租户配置 → query company_id → Origin 域名；"
+							+ "全缺 → 真实 401 Dingo 401001（固定文案，「未授权/无权访问该API,非法访问！」不透出）；禁用 JWT → 真实 401 code 401002。"
+							+ "**GET 双通道**：query 与 body 合并（同名键 body 覆盖 query；OAS 3.0 不输出 GET requestBody，body 键按等价 query 表达）。"
+							+ "cart_type 缺省 cart（offline=离线 items 直算不查 DB、匿名可用；fastbuy=Redis 行）；shop_type 缺省 distributor；"
+							+ "isNostores 缺省 2（=1 且未指定店铺时仅平台 shop_id=0 行）；isShopScreen=1 或 shop_id>0 → 精确店铺过滤。"
+							+ "user_id falsy 且非 offline → data=[]。多店循环回读并合并首块 → crossborder_show（配置缺省 0）→ "
+							+ "PostProcessor 补 PHP 缺省键并重算合计（total_fee 字符串；跨境税/加价购/满减回调）。"
+							+ "**GET 写副作用**：失效行回写 cart.is_checked=false。空购物车 → data 仅 {valid_cart:[],invalid_cart:[]}。",
+			operationId = "h5app.wxapp.cart.list",
+			parameters = {
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（缺省回退 distributor_id；0/空白/\"undefined\"/非数字 → 0；>0 精确过滤）",
+						example = "9", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID 回退键（仅 shop_id 未设时读取）", example = "9",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "shop_type", in = ParameterIn.QUERY, required = false,
+						description = "店铺类型（缺省 distributor；仅 distributor/drug/pointsmall，其他有行 → 嵌入 422）",
+						example = "distributor",
+						schema = @Schema(type = "string", defaultValue = "distributor",
+								allowableValues = {"distributor", "drug", "pointsmall"})),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY, required = false,
+						description = "购物车类型（缺省 cart；offline=离线 items 直算（匿名可用）；fastbuy=Redis 立即购买行）",
+						example = "cart", schema = @Schema(type = "string", defaultValue = "cart")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY, required = false,
+						description = "跨境标记（缺省 0；非数字 → 0；=1 行加 iscrossborder=1）",
+						example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "isShopScreen", in = ParameterIn.QUERY, required = false,
+						description = "大屏标记（缺省 0；非数字 → 0；=1 强制按 shop_id 精确过滤）",
+						example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "isNostores", in = ParameterIn.QUERY, required = false,
+						description = "无店铺过滤（缺省 2=全部；非数字 → 0；=1 且未指定店铺/大屏时仅 shop_id=0 平台行）",
+						example = "2", schema = @Schema(type = "integer", defaultValue = "2")),
+				@Parameter(name = "user_device", in = ParameterIn.QUERY, required = false,
+						description = "设备标记（pc 时跳过限时特惠/加价购挂载与 package 子品价）",
+						example = "h5", schema = @Schema(type = "string")),
+				@Parameter(name = "items", in = ParameterIn.QUERY, required = false,
+						description = "离线商品数组（**仅 cart_type=offline**；GET body JSON 数组或 items[0][item_id] 括号折叠；"
+								+ "元素 4 键：item_id 必填 >0、num ≤0 → 1、shop_id ≤0 → 外层 shop_id、is_checked 缺省 true；非 Map 元素跳过）",
+						array = @io.swagger.v3.oas.annotations.media.ArraySchema(
+								schema = @Schema(implementation =
+										OrdersFrontDistributorCartListQueryDoc.OrdersFrontDistributorCartOfflineItemDoc.class)),
+						example = "[{\"item_id\":1001,\"num\":2,\"shop_id\":9,\"is_checked\":true}]"),
+				@Parameter(name = "company_id", in = ParameterIn.QUERY, required = false,
+						description = "匿名公司 ID（仅无 JWT 且无 appid/固定租户时参与解析链；正整数）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(name = "appid", in = ParameterIn.QUERY, required = false,
+						description = "授权方 appid（匿名公司解析首选；wx 前缀查微信授权方，否则支付宝小程序；非法 → 真实 401）",
+						example = "wx123", schema = @Schema(type = "string")),
+				@Parameter(name = "Authorization", in = ParameterIn.HEADER, required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → 登录态购物车；缺失/非法 → 匿名链路）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9..."),
+				@Parameter(name = "authorizer-appid", in = ParameterIn.HEADER, required = false,
+						description = "授权方 appid header（query appid 缺失时回退）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=多店聚合（valid_cart 块含重算合计；有行时 +crossborder_show；空车仅 2 键）或 []（匿名非 offline）。"
+								+ "业务失败也走 HTTP 200：data={message,status_code:422}（类型不能混合/超出限购数量）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontDistributorCartListSuccessEnvelopeDoc.class,
+									OrdersFrontDistributorCartListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "多店聚合（行/块节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"valid_cart\":[{\"shop_id\":9,\"list\":[{"
+															+ "\"cart_id\":9001,\"company_id\":38,\"user_id\":101,\"item_id\":1001,"
+															+ "\"item_name\":\"示例商品\",\"pics\":\"https://cdn.example.com/a.jpg\","
+															+ "\"price\":10000,\"num\":2,\"is_checked\":true,\"shop_type\":\"distributor\",\"shop_id\":9,"
+															+ "\"approve_status\":\"onsale\",\"store\":100,\"type\":\"0\",\"total_fee\":\"20000\"}],"
+															+ "\"shop_name\":\"示例门店\",\"is_ziti\":true,\"is_delivery\":true,"
+															+ "\"cart_total_price\":20000,\"item_fee\":20000,\"discount_fee\":0,\"member_discount\":0,"
+															+ "\"cart_total_num\":2,\"cart_total_count\":1,\"total_fee\":\"20000\","
+															+ "\"used_activity\":[],\"used_activity_ids\":[],\"activity_grouping\":[],"
+															+ "\"gift_activity\":[],\"plus_buy_activity\":[],"
+															+ "\"vipgrade_guide_title\":{\"guide_title_desc\":\"\"}}],"
+															+ "\"invalid_cart\":[],\"crossborder_show\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空购物车（仅 2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"valid_cart\":[],\"invalid_cart\":[]}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名非 offline（[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "shop_type 不支持（HTTP 仍 200）",
+											value = "{\"data\":{\"message\":\"购物车商品类型不能混合\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或方法内 company 全缺 → Dingo 固定文案 401001；"
+								+ "携带禁用 JWT（拦截器 enrich 链）→ code 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/cart/list", name = "分销商购物车")
 	public ResponseEntity<ApiResult<Object>> getDistributorCartList(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> auth = resolveFrontNoAuthClaims(request);
 		long companyId = longVal(auth.get("company_id"));
 		if (companyId <= 0L) {
