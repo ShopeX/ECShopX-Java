@@ -121,6 +121,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavRow
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -2762,13 +2763,85 @@ public class MembersController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "收藏店铺数",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "company_id（属性→claims 回退，全缺 → 401）。"
+							+ "**双分支**：query distributor_id 有效（trim 非空且非\"0\"）→ 按 company_id+distributor_id 计数"
+							+ "（该店铺**全租户被收藏次数**，不要求 user_id；非 Long → total_count=0 不报错）；"
+							+ "否则 → 按 company_id+user_id 当前用户收藏总数（claims.user_id 缺失/非法 → 401）。"
+							+ "**成功 data 恒 1 键 {total_count}（Long）**。只读，无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.distributionfav.num",
+			parameters = {
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（有效值 → 该店铺全租户被收藏次数分支；缺失/空白/\"0\" → 当前用户收藏总数分支；非数字 → 0）",
+						schema = @Schema(type = "string"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data={total_count}（双分支语义见 description；无记录 0）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDistributionFavNumSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-user",
+											summary = "当前用户收藏总数（无 distributor_id）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-shop",
+											summary = "店铺被收藏次数（distributor_id=1）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":5}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "无记录/非数字 distributor_id",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写；company_id 解析失败；或用户分支 claims.user_id 缺失/非法（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/distribution/num",
 			name = "收藏店铺数",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getDistributionFavNum(
-			HttpServletRequest request,
-			@RequestParam(value = "distributor_id", required = false) String distributorId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorId) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long total;
