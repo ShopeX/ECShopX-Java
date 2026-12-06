@@ -81,6 +81,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateBizFai
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -762,12 +765,112 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "添加地址",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。@FlexibleBody Map **仅 body**。"
+							+ "6 必填键正则校验（姓名/省/市/区县 ^[a-z0-9A-Z\\u4e00-\\u9fa5]+$；手机号 ^1[3456789][0-9]{9}$；详细地址非空）→ 各自 422 文案；"
+							+ "is_def 仅 Boolean/0/1/字符串 0/1（其他 → 422 默认地址开启错误）；地址数 ≥20 → 422 最多添加20个地址。"
+							+ "promoter_user_id=登录者且 buy_user_id 真值时：buy_user_id≠登录者 → 422 无权访问该数据（**写入者恒登录者**）。"
+							+ "副作用：**第三方地理编码**（city+adrdetail → lat/lng，失败空串）→ 事务 INSERT members_address"
+							+ "（**首条强制 is_def=1**；设默认先 UPDATE 清其他默认，清 0 行 → 422 未查询到更新数据）。"
+							+ "成功 data=新地址行 17 键。",
+			operationId = "h5app.wxapp.members.address.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "添加地址入参（@FlexibleBody 仅 body；6 必填 + 5 可选）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontAddressCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															value = "{\"username\":\"张三\",\"telephone\":\"13800000000\",\"province\":\"上海\",\"city\":\"上海市\",\"county\":\"浦东新区\",\"adrdetail\":\"某某路100号\",\"is_def\":1}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 → 标准 ApiResult data=17 键新地址行；校验失败 → {data:{message,status_code:422}}（10 文案见 BizFail schema）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontAddressCreateSuccessEnvelopeDoc.class,
+													MembersFrontAddressCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "创建成功（首条默认）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"address_id\":1,\"company_id\":38,\"user_id\":101,"
+															+ "\"username\":\"张三\",\"telephone\":\"13800000000\",\"area\":null,\"province\":\"上海\","
+															+ "\"city\":\"上海市\",\"county\":\"浦东新区\",\"adrdetail\":\"某某路100号\",\"postalCode\":null,"
+															+ "\"is_def\":true,\"created\":1780848000,\"updated\":1780848000,\"third_data\":null,"
+															+ "\"lng\":\"121.5\",\"lat\":\"31.2\"}}"),
+									@ExampleObject(
+											name = "fail-name",
+											summary = "姓名格式（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请填写正确的收货人姓名\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit",
+											summary = "超 20 条（嵌入 422）",
+											value = "{\"data\":{\"message\":\"最多添加20个地址\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-isdef",
+											summary = "is_def 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"默认地址开启错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/地理编码网络异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/address",
 			name = "添加地址",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> createAddress(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 
 		String username = trimToNull(b.get("username"));
