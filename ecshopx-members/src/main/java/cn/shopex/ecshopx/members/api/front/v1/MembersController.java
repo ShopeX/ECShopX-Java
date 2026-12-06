@@ -164,6 +164,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSmsCodeBizFailEnve
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontStatisticalSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsSubscribeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberEditInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -472,11 +473,88 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "会员编辑信息",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**无业务入参**；语言 country_code/Accept-Language 决定配置 label 多语言。"
+							+ "**data 恒 2 键 {info,registerSetting}**：info=members_info 19 键基础行（username 解密；未命中 → []；"
+							+ "配置开启且值非空的键 JSON 解码；habbit 归一选中项名数组；other_params 空形态 \"[]\"）；"
+							+ "registerSetting=espier 字段配置归一动态键 Map（entry 4 键+checkbox/select 条件 items；**配置空兜底 username 必填项**）。"
+							+ "副作用：配置缓存重建/行数不符自动初始化（同会员配置端点）；info 本身只读。"
+							+ "失败：company_id 超 Integer → 嵌入 400 参数 company_id 错误；配置解析失败 → 嵌入 422 配置字段数据解析失败。",
+			operationId = "h5app.wxapp.members.editinfo",
+			parameters = {
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；决定配置 label 多语言）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={info,registerSetting}（info 19 键或 []；registerSetting 动态键 Map 真实样例；完整键集见嵌套 schema）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontMemberEditInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（info 节选 + username 兜底配置）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"info\":{\"user_id\":99,\"company_id\":1,\"username\":\"小明\",\"name\":null,\"avatar\":null,"
+															+ "\"sex\":0,\"birthday\":null,\"address\":null,\"email\":null,\"industry\":null,\"income\":null,\"edu_background\":null,\"habbit\":null,"
+															+ "\"created\":1700000000,\"updated\":1700000000,\"have_consume\":false,\"other_params\":\"[]\",\"dm_member_id\":null,\"dm_card_no\":null},"
+															+ "\"registerSetting\":{\"username\":{\"name\":\"姓名\",\"element_type\":\"input\",\"is_open\":true,\"is_required\":true}}}}"),
+									@ExampleObject(
+											name = "success-no-info",
+											summary = "members_info 未命中（info=[]）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"info\":[],"
+															+ "\"registerSetting\":{\"username\":{\"name\":\"姓名\",\"element_type\":\"input\",\"is_open\":true,\"is_required\":true}}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/memberinfo",
 			name = "会员编辑信息",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getMemberEditInfo(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getMemberEditInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
