@@ -122,6 +122,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAdd
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavCheckSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavNumSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1605,12 +1608,111 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删除收藏商品",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**入参特例（不走 merge）**：is_empty body 键优先（null 也占用）→ query 回退；双缺/null → 嵌入 422（validation.required）；"
+							+ "**必须字符串 true/false（忽略大小写）**，Boolean/数字/其他串 → 嵌入 422（validation.in）。失败文案恒 删除收藏商品出错.（errors 不透出）。"
+							+ "is_empty=true → 删除当前用户全部收藏（忽略 item_ids）；false → item_ids 必填，来源优先级："
+							+ "query item_ids[]（多值/单值）→ query item_ids → body item_ids → **item_ids[0..n] 索引键**（索引升序，query 优先 body 补）；"
+							+ "叶子归一 Long/原串（非数字串原样 SQL 绑定，不命中不报错）；缺失/全空 → 嵌入 422（validation.required_if）。"
+							+ "**成功 data={status:删除行数 Integer}（0 行命中也成功）**。副作用：member_items_fav 删除；无异步/第三方。",
+			operationId = "h5app.wxapp.members.itemsfav.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "删除入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query；is_empty 必填字符串 true/false；索引键样例 {\"is_empty\":\"false\",\"item_ids[0]\":\"101\"}）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontItemsFavDeleteBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-ids",
+														summary = "按 ID 集删除",
+														value = "{\"is_empty\":\"false\",\"item_ids\":[101,102]}"),
+												@ExampleObject(
+														name = "body-indexed",
+														summary = "索引键形态（item_ids[0..n]）",
+														value = "{\"is_empty\":\"false\",\"item_ids[0]\":\"101\",\"item_ids[1]\":\"102\"}"),
+												@ExampleObject(
+														name = "body-empty-all",
+														summary = "清空全部收藏",
+														value = "{\"is_empty\":\"true\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data={status:删除行数 Integer}（0 行命中也成功）；"
+								+ "is_empty/item_ids 校验失败 → {data:{message:删除收藏商品出错.,status_code:422}}（errors 不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontItemsFavDeleteSuccessEnvelopeDoc.class,
+													MembersFrontItemsFavDeleteBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除 2 行",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":2}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "0 行命中（仍成功）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":0}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "校验失败（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"删除收藏商品出错.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(
 			value = "/wxapp/member/collect/item",
 			name = "删除收藏商品",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteItemsFav(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 		Object isEmptyRaw = b.containsKey("is_empty") ? b.get("is_empty") : request.getParameter("is_empty");
 		if (isEmptyRaw == null
