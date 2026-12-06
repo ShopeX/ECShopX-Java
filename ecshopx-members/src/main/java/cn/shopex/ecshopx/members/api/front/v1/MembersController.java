@@ -135,6 +135,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneSucces
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontImageVcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontImageVcodeParam400EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceCreateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -3701,12 +3704,105 @@ public class MembersController {
 		return ApiResult.ok(memberInvoiceListService.getInvoiceList(companyId, userId, page, pageSize));
 	}
 
+	@Operation(
+			summary = "添加发票",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**入参特例（不走 merge，仅读 body）**：invoices_type 枚举 personal/corporate（其他 → 422 请选择抬头类型）；name 必填；"
+							+ "corporate 时 telephone/tax_number/business_address/bank/bank_account 全必填（telephone **无格式校验**）；"
+							+ "is_def 归一 Boolean/0/1/\"0\"/\"1\"（其他 → 422 默认地址开启错误）。"
+							+ "**首张发票强制 is_def=1；置 1 时旧默认全部清 0（事务内）**。"
+							+ "**成功 data=发票行恒 13 键（is_def 输出 Integer 0/1）**。副作用：members_invoices 插入/旧默认更新；无异步/第三方。",
+			operationId = "h5app.wxapp.members.invoice.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "添加发票入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → invoices_type 缺 → 422；仅读 body，query 不参与）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontInvoiceCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-personal",
+														summary = "个人抬头",
+														value = "{\"invoices_type\":\"personal\",\"name\":\"张三\",\"is_def\":\"1\"}"),
+												@ExampleObject(
+														name = "body-corporate",
+														summary = "企业抬头（5 键全必填）",
+														value = "{\"invoices_type\":\"corporate\",\"name\":\"某某公司\",\"telephone\":\"13800000000\",\"tax_number\":\"91310000MA1FL0000X\","
+																+ "\"business_address\":\"世纪大道100号\",\"bank\":\"某某银行\",\"bank_account\":\"6222000000000000\",\"is_def\":1}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=发票行 13 键；校验失败 → {data:{message,status_code:422}}"
+								+ "（请选择抬头类型/请填写发票抬头/请填写正确的手机号/请填写税号/请填写详细地址/请填写银行/请填写银行账号/默认地址开启错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontInvoiceCreateSuccessEnvelopeDoc.class,
+													MembersFrontInvoiceCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "添加成功（首张强制默认）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"invoices_id\":1,\"company_id\":1,\"user_id\":99,\"invoices_type\":\"personal\",\"name\":\"张三\","
+															+ "\"telephone\":null,\"tax_number\":null,\"business_address\":null,\"bank\":null,\"bank_account\":null,\"is_def\":1,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "抬头类型缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"请选择抬头类型\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/invoice",
 			name = "添加发票",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> createInvoice(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 
 		String invoicesType = trimToNull(b.get("invoices_type"));
