@@ -40,6 +40,7 @@ import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontTagsListSuccessEnv
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontDesignerPicSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontCitiesBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.kujiale.api.front.v1.doc.KujialeFrontProductListSuccessEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -317,12 +318,90 @@ public class KuController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "获取渲染图商品列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；不读 claims，匿名直接可访问）。"
+							+ "pic_id 可选（未传 → 无关联 → goods_list=[]、pic_info=[]）；**company_id 可选 Long**（未传 → approved 商品匹配恒失败 → goods_list=[]，不报错；非数值 → 框架 400）。"
+							+ "链路：pic_id → goods_rel.obs_brand_good_id → designer_goods.brand_good_code → items（item_bn+company_id+audit_status=approved）→ "
+							+ "goods 详情门面 getDetailForH5Kujiale（**与 goods 详情同源载荷**，allOf GoodsItemsDetailRow；"
+							+ "合成 jwt 仅 company → 店铺 merge 分支恒不触发；operate_source=supplier 且 page_from 空 → supplier 核心（补 cross_border_tax=0），否则 platform 核心；"
+							+ "attribute_ids CSV/多值 → item_params_list/item_spec_list；platform → tagList；**无 wxapp 后置活动/cur 等覆盖键**）。"
+							+ "**单行降级**：详情异常/null/含 status_code → 该元素置 []（不中断整表；门面异常统一转 商品详情数据不完整 被捕获）。"
+							+ "pic_info=渲染图 12 键（pano_link 非空时 www.kujiale.com → pano53.p.kujiale.com 替换）；查无 → []。"
+							+ "透传 query：distributor_id（本路径 merge 不触发，仅 attribute 富化用）/operate_source/page_from/attribute_ids。只读。",
+			operationId = "h5app.wxapp.kujiale.productlist",
+			parameters = {
+				@Parameter(name = "pic_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "渲染图 ID（可选；未传/查无 → goods_list=[]、pic_info=[]）", example = "PIC1",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "company_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "公司 ID（可选 Long；未传 → 商品匹配恒失败 goods_list=[]；非数值 → 框架 400）", example = "38",
+						schema = @Schema(type = "integer", format = "int64")),
+				@Parameter(name = "operate_source", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "详情来源（缺省 platform；supplier 且 page_from 空 → supplier 核心）", example = "platform",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "page_from", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "页面来源（非空时抑制 supplier 分支）", schema = @Schema(type = "string")),
+				@Parameter(name = "attribute_ids", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "属性 ID（CSV 或重复参数多值；触发 item_params_list/item_spec_list 富化）", example = "1,2",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						description = "店铺 ID（本路径店铺 merge 恒不触发；仅 attribute 富化透传）", example = "0",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={goods_list,pic_info}（goods_list 元素双形态：详情对象或 []；example 节选）。无关联/未传 → 两键空形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = KujialeFrontProductListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（详情行节选 + 单行降级 []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"goods_list\":["
+															+ "{\"item_id\":6938,\"goods_id\":500,\"item_name\":\"北欧沙发\",\"price\":9900,\"store\":10,"
+															+ "\"type\":\"0\",\"company_id\":38,\"item_bn\":\"BN-6938\",\"data_source\":\"\","
+															+ "\"type_labels\":[],\"spec_items\":[],\"spec_pics\":\"\",\"brand_id\":3,\"goods_brand\":\"某品牌\","
+															+ "\"brand_logo\":\"\",\"attribute_ids\":[],\"attr_values_custom\":{},\"item_spec_desc\":\"\","
+															+ "\"spec_images\":[],\"item_category\":[12],\"item_category_info\":[],\"intro\":\"\","
+															+ "\"distributor_sale_status\":true,\"item_total_store\":10,\"item_total_sales\":0,"
+															+ "\"distributor_info\":{},\"origincountry_name\":\"\",\"origincountry_img_url\":\"\","
+															+ "\"templates_name\":\"\",\"tagList\":[]},[]],"
+															+ "\"pic_info\":{\"id\":1,\"pic_id\":\"PIC1\",\"pic_type\":\"1\",\"pic_detail_type\":1,"
+															+ "\"room_name\":\"客厅\",\"img\":\"https://cdn.example.com/pic.jpg\","
+															+ "\"pano_link\":\"https://pano53.p.kujiale.com/pano/D123\",\"design_id\":\"D123\",\"plan_id\":\"P456\","
+															+ "\"level\":\"1\",\"created\":1780848000,\"updated\":1780848000}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未传/查无（两键空形态）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"goods_list\":[],\"pic_info\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态（详情门面异常已单行降级）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/kujiale/getProductList", name = "获取渲染图商品列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getProductListByPicId(
-			HttpServletRequest request,
-			@RequestParam(value = "pic_id", required = false) String picId,
-			@RequestParam(value = "company_id", required = false) Long companyId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "pic_id", required = false) String picId,
+			@Parameter(hidden = true) @RequestParam(value = "company_id", required = false) Long companyId) {
 		Map<String, Object> data =
 				kujialeH5ProductListByPicIdService.build(picId, companyId, request);
 		return ResponseEntity.ok(ApiResult.ok(data));
