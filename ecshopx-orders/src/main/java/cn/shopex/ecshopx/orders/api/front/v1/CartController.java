@@ -36,6 +36,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddParam400Envel
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartAddSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCheckPlusItemSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontDistributorCartListBizFailEnvelopeDoc;
@@ -805,8 +808,111 @@ public class CartController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", Boolean.TRUE)));
 	}
 
+	@Operation(
+			summary = "购物车数量",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims。**无 body**。"
+							+ "query shop_type **必填**（缺失/空白 → 嵌入 400 参数非法；非 distributor/drug/pointsmall → 嵌入 422 购物车商品类型不能混合）。"
+							+ "聚合 COUNT(*)/SUM(num)，排除失效行（cart_type=cart 按 DB 校验 approve_status；fastbuy 读 Redis；其他值不校验直接聚合）。"
+							+ "isShopScreen≠0 或 shop_id>0 → 精确店铺过滤；promoter_user_id/buy_user_id 读取透传但过滤层未使用。"
+							+ "**GET 写副作用**：失效行回写 cart.is_checked=false。data 恒 {cart_count,item_count}。",
+			operationId = "h5app.wxapp.cartcount",
+			parameters = {
+				@Parameter(name = "shop_type", in = ParameterIn.QUERY, required = true,
+						description = "店铺类型（**必填**；distributor/drug/pointsmall；缺失 → 嵌入 400；其他 → 嵌入 422）",
+						example = "distributor",
+						schema = @Schema(type = "string", allowableValues = {"distributor", "drug", "pointsmall"})),
+				@Parameter(name = "shop_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（缺省回退 distributor_id；0/空白/\"undefined\"/非数字 → 0=全部店铺；>0 精确过滤）",
+						example = "9", schema = @Schema(type = "string")),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID 回退键（仅 shop_id 未设时读取）", example = "9",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "cart_type", in = ParameterIn.QUERY, required = false,
+						description = "购物车类型（缺省 cart=按 DB 校验失效行；fastbuy=Redis 行校验；其他值不校验直接聚合）",
+						example = "cart", schema = @Schema(type = "string", defaultValue = "cart")),
+				@Parameter(name = "iscrossborder", in = ParameterIn.QUERY, required = false,
+						description = "跨境标记（缺省 0；非数字 → 0；透传行组装）",
+						example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "isShopScreen", in = ParameterIn.QUERY, required = false,
+						description = "大屏标记（缺省 0；非数字 → 0；≠0 强制按 shop_id 精确过滤）",
+						example = "0", schema = @Schema(type = "integer", defaultValue = "0")),
+				@Parameter(name = "promoter_user_id", in = ParameterIn.QUERY, required = false,
+						description = "推广人 ID（宽松 Long；读取透传，当前过滤层未使用）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(name = "buy_user_id", in = ParameterIn.QUERY, required = false,
+						description = "购买人 ID（宽松 Long；读取透传，当前过滤层未使用）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={cart_count,item_count}（排除失效行）。失败同 200：嵌入 400（shop_type 缺失）或嵌入 422（类型不能混合）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontCartCountSuccessEnvelopeDoc.class,
+									OrdersFrontCartCountBizFailEnvelopeDoc.class,
+									OrdersFrontCartCountParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_count\":1,\"item_count\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空购物车",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"cart_count\":0,\"item_count\":0}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "shop_type 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数非法\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "shop_type 不支持（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车商品类型不能混合\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/cartcount", name = "购物车数量")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getCartItemCount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getCartItemCount(@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
