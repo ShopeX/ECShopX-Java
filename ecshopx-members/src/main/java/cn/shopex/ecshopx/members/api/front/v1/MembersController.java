@@ -133,6 +133,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddBizFail
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDecryptPhoneBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontImageVcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontImageVcodeParam400EnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -4199,13 +4201,87 @@ public class MembersController {
 	}
 
 	@FrontNoAuth
+	@Operation(
+			summary = "图片码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）。"
+							+ "query type（缺省 sign；枚举 sign/forgot_password/login/update/merchant_login，其他 → 嵌入 400 图片验证码类型错误）。"
+							+ "生成 4 位字符图片码：token=MD5 随机熵，答案写 Redis（TTL 300s，**答案不返回**），PNG 渲染。"
+							+ "**成功 data 恒 2 键 {imageToken,imageData}（驼峰键；imageData 为 data:image/png;base64 URI）**。"
+							+ "副作用：Redis 图片码写入（校验命中删除一次性）。",
+			operationId = "h5app.wxapp.members.imagevcode",
+			parameters = {
+				@Parameter(name = "type", in = ParameterIn.QUERY, required = false,
+						description = "验证码场景（缺省 sign；枚举 sign/forgot_password/login/update/merchant_login；其他 → 400）",
+						schema = @Schema(type = "string", defaultValue = "sign"), example = "sign")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data={imageToken,imageData}；type 非法 → {data:{message:图片验证码类型错误,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontImageVcodeSuccessEnvelopeDoc.class,
+													MembersFrontImageVcodeParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "图片码生成（base64 节选示意）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"imageToken\":\"5d41402abc4b2a76b9719d911017c592\",\"imageData\":\"data:image/png;base64,iVBORw0KGgo=\"}}"),
+									@ExampleObject(
+											name = "param-fail-400",
+											summary = "type 非法（HTTP 仍 200，嵌入 400）",
+											value = "{\"data\":{\"message\":\"图片验证码类型错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或 company_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/image/code",
 			name = "图片码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, String>> getImageVcode(
-			HttpServletRequest request,
-			@RequestParam(value = "type", required = false) String typeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "type", required = false) String typeRaw) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String type =
