@@ -1,0 +1,130 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.orders.api.front.v1.WxappTradeRateController;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseCheckService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseNumService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRatePraiseStatusService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateReplyListService;
+import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateReplyRateService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 评价详情（GET /api/v1/h5app/wxapp/order/rate/detail/{rate_id}）：live /v3/api-docs/front 校验
+ * 公开面 security=[]（@FrontNoAuth）、path rate_id 必填 + 匿名链 4 可选参数、无 requestBody、
+ * data 双形态（24 键详情 / 查无 5 键兜底）、200 oneOf 成功/兜底/嵌入 400、401（401001/401002）/500、无 403。
+ */
+@SpringBootTest(
+		classes = OrdersFrontRatePraiseStatusSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class OrdersFrontRatePraiseStatusSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		WxappTradeRateController ordersFrontV1WxappTradeRate() {
+			return new WxappTradeRateController(
+					Mockito.mock(WxappTradeRateAddRateService.class),
+					Mockito.mock(WxappTradeRateDetailService.class),
+					Mockito.mock(WxappTradeRateListService.class),
+					Mockito.mock(WxappTradeRatePraiseService.class),
+					Mockito.mock(WxappTradeRatePraiseCheckService.class),
+					Mockito.mock(WxappTradeRatePraiseNumService.class),
+					Mockito.mock(WxappTradeRatePraiseStatusService.class),
+					Mockito.mock(WxappTradeRateReplyRateService.class),
+					Mockito.mock(WxappTradeRateReplyListService.class),
+					new ObjectMapper());
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void ordersFrontRatePraiseStatusOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/h5app/wxapp/order/ratePraise/status").path("get");
+		assertFalse(op.isMissingNode(), "GET operation 应存在");
+		assertEquals("h5app.wxapp.order.ratePraise.status", op.path("operationId").asText());
+		assertEquals("点赞状态", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("H5-评价"));
+
+		JsonNode security = op.path("security");
+		assertTrue(security.isArray() && security.size() == 1, "分组默认 FrontToken");
+		assertTrue(security.get(0).has("FrontToken"));
+
+		JsonNode params = op.path("parameters");
+		assertEquals(1, params.size(), "仅 rate_ids");
+		assertEquals("rate_ids", params.get(0).path("name").asText());
+		assertEquals("query", params.get(0).path("in").asText());
+		assertTrue(params.get(0).path("required").asBoolean());
+		assertTrue(op.path("requestBody").isMissingNode(), "GET 无 requestBody");
+
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(1, schemas.path("OrdersFrontRatePraiseStatusData").path("properties").size(), "data 恒 list 1 键");
+		assertTrue(schemas.path("OrdersFrontRatePraiseStatusData").path("properties").path("list")
+				.path("example").toString().contains("praise_status"), "动态键真实样例");
+		assertEquals(2, schemas.path("OrdersFrontRatePraiseStatusParam400Data").path("properties").size());
+		assertEquals(2, schemas.path("OrdersFrontRatePraiseStatusBizFailData").path("properties").size());
+
+		JsonNode oneOf200 =
+				op.path("responses").path("200").path("content").path("application/json")
+						.path("schema").path("oneOf");
+		assertEquals(3, oneOf200.size());
+		assertTrue(oneOf200.toString().contains("OrdersFrontRatePraiseStatusSuccessEnvelope"));
+		assertTrue(oneOf200.toString().contains("OrdersFrontRatePraiseStatusParam400Envelope"));
+		assertTrue(oneOf200.toString().contains("OrdersFrontRatePraiseStatusBizFailEnvelope"));
+
+		assertTrue(op.path("responses").path("401").path("content").path("application/json")
+				.path("schema").toString().contains("EspierFrontUnauthorizedDingoEnvelope"));
+		assertTrue(op.path("responses").path("403").path("content").path("application/json")
+				.path("schema").toString().contains("EspierFrontDisabled403Envelope"));
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("responses").path("422").isMissingNode(), "无真实 422（嵌入 200）");
+
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+}
