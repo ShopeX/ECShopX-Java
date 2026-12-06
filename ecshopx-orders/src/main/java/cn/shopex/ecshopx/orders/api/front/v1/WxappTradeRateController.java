@@ -35,6 +35,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateIdleEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
@@ -518,13 +520,127 @@ public class WxappTradeRateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "评价详情",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 解析：claims → H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），全缺/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
+							+ "path rate_id 必填（空白/非 Long → **嵌入 400** 评价id参数异常）。无 query/body 业务入参。"
+							+ "data 恒 23 键：评价行 19 键（item_spec_desc 同键去重；is_reply/disabled/anonymous 布尔）+ avatar/username（微信信息，昵称>4 码点脱敏前 4+***）"
+							+ "+ praise_num（Redis ratePraise）+ reply_count（回复计数）；star 可 null。"
+							+ "**查无兜底**：selectById 查无 → data 恒 5 键 {avatar:\"\",username:\"\",praise_num:0,reply_count:0,item_spec_desc:\"\"}"
+							+ "（selectById 不带 company_id 条件，跨租户可读——代码现状）。"
+							+ "副作用：无（只读 SELECT + Redis 读 + 会员微信信息读）。",
+			operationId = "h5app.wxapp.order.rate.detail",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "rate_id",
+						required = true,
+						description = "评价自增 ID（**必填**；空白/非 Long → 嵌入 400 评价id参数异常；查无 → 5 键兜底）",
+						schema = @Schema(type = "string"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "appid",
+						required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "authorizer-appid",
+						required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "company_id",
+						required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；再回退 Origin 域名）",
+						schema = @Schema(type = "string"),
+						example = "38"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "Authorization",
+						required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"),
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。命中 data 恒 23 键评价详情；查无 data 恒 5 键空值兜底。失败同 200：**嵌入 400** 评价id参数异常。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRateDetailSuccessEnvelopeDoc.class,
+									OrdersFrontRateDetailSuccessEnvelopeDoc.OrdersFrontRateDetailEmptyEnvelopeDoc.class,
+									OrdersFrontRateDetailParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "评价详情（23 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rate_id\":1,\"company_id\":38,\"item_id\":1001,"
+															+ "\"goods_id\":501,\"order_id\":\"202612070001\",\"user_id\":101,"
+															+ "\"rate_pic\":\"https://example.com/rate/1.jpg\",\"rate_pic_num\":1,"
+															+ "\"content\":\"质量很好，物流快\",\"content_len\":27,\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"unionid\":\"oX1234567890\",\"item_spec_desc\":\"红色\",\"order_type\":\"normal\","
+															+ "\"is_reply\":false,\"disabled\":false,\"anonymous\":false,\"star\":5,"
+															+ "\"avatar\":\"https://cdn.example.com/h.jpg\",\"username\":\"微信用户***\",\"praise_num\":3,\"reply_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无兜底（5 键空值）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"avatar\":\"\",\"username\":\"\",\"praise_num\":0,\"reply_count\":0,\"item_spec_desc\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "rate_id 非 Long（嵌入 400）",
+											value = "{\"data\":{\"message\":\"评价id参数异常\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/rate/detail/{rate_id}",
 			name = "评价详情",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRateDetail(
-			HttpServletRequest request, @PathVariable("rate_id") String rateId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateId) {
 		if (rateId == null || rateId.isBlank()) {
 			throw new BadRequestException("评价id参数异常");
 		}
