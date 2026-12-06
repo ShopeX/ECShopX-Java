@@ -86,6 +86,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateSucce
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1009,12 +1011,97 @@ public class MembersController {
 						normalizedIsDef));
 	}
 
+	@Operation(
+			summary = "地址详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 全缺/claims.user_id 缺陷 → 真实 401 固定文案。**path 校验先于会话解析**。"
+							+ "path address_id：空白/负数/非整数 → 422 查询地址详情出错.（fieldErrors 携带但通用 handler 不展开，无 errors 键）。"
+							+ "查询：address_id+company+user selectOne；**查无/非本人 → data=[]（HTTP 200 空形态非错误）**；命中 → 17 键地址行。只读。",
+			operationId = "h5app.wxapp.members.address.get",
+			parameters = {
+				@Parameter(name = "address_id", in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, required = true,
+						description = "地址 ID（正 Long；空白/负数/非整数 → 嵌入 422 查询地址详情出错.）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：命中 → 标准 ApiResult data=17 键行；查无 → data=[]；path 校验失败 → {data:{message:查询地址详情出错.,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontAddressGetSuccessEnvelopeDoc.class,
+													MembersFrontAddressGetBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"address_id\":1,\"company_id\":38,\"user_id\":101,"
+															+ "\"username\":\"张三\",\"telephone\":\"13800000000\",\"area\":null,\"province\":\"上海\","
+															+ "\"city\":\"上海市\",\"county\":\"浦东新区\",\"adrdetail\":\"某某路100号\",\"postalCode\":null,"
+															+ "\"is_def\":true,\"created\":1780848000,\"updated\":1780848000,\"third_data\":null,"
+															+ "\"lng\":\"121.5\",\"lat\":\"31.2\"}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "查无/非本人（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 非法（嵌入 422，无 errors 键）",
+											value = "{\"data\":{\"message\":\"查询地址详情出错.\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/address/{address_id}",
 			name = "地址详情",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> getAddress(
-			HttpServletRequest request, @PathVariable("address_id") String addressId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("address_id") String addressId) {
 		String rawId = addressId == null ? "" : addressId.trim();
 		if (rawId.isEmpty()) {
 			throw new ResourceException(
