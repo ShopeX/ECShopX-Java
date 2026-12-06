@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailCodeBizFailEn
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetRequestBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetRequestSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailPasswordResetRequestBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -544,13 +547,88 @@ public class MemberEmailFrontController {
 	/**
 	 * C5 — 重置密码请求：发送含 token 的链接（防枚举，统一文案）。
 	 */
+	@Operation(
+			summary = "重置密码请求",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001，body/query company_id 可兜底）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin。"
+							+ "租户解析同邮箱激活（claims → 属性 → body/query company_id >0 覆盖优先）。"
+							+ "email 必填（trim+小写归一，InternetAddress 校验，非法 → 嵌入 422 邮箱格式不正确）。"
+							+ "**防枚举**：邮箱未注册、reset_base_url/common.h5_base_url 全空、邮件未配置、链接协议非法、SMTP 失败等"
+							+ "发送链路 RuntimeException 一律吞掉仅告警——响应恒统一文案，不暴露会员存在性。"
+							+ "**成功 data={message:若邮箱已注册，您将收到重置邮件}（恒 1 键）**。"
+							+ "副作用（仅已注册时）：旧未用 reset token 作废+新 token 入库（TTL 缺省 1200s）；SMTP 第三方发送。",
+			operationId = "h5app.wxapp.members.email.password.resetrequest",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "请求入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query；email 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontEmailPasswordResetRequestBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "邮箱 + 可选重置页 base",
+															value = "{\"email\":\"user@example.com\",\"reset_base_url\":\"https://h5.example.com\",\"company_id\":\"1\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功（含防枚举吞错）data={message:若邮箱已注册，您将收到重置邮件}；"
+								+ "租户缺失/邮箱格式非法 → {data:{message,status_code:422}}（仅 2 条文案，发送链路错误不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontEmailPasswordResetRequestSuccessEnvelopeDoc.class,
+													MembersFrontEmailPasswordResetRequestBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "统一文案（防枚举）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"若邮箱已注册，您将收到重置邮件\"}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "邮箱格式非法（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"邮箱格式不正确\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001；body company_id 可兜底避免）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；发送链路 RuntimeException 已被防枚举吞掉，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member/email/password/reset-request",
 			name = "重置密码请求",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> requestMemberPasswordResetEmail(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
