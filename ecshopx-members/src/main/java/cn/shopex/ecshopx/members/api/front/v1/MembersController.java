@@ -125,6 +125,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDistributionFavNum
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1566,15 +1567,103 @@ public class MembersController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "商品收藏列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "query page（缺省/非法/<1 → 1）、pageSize（缺省/非法/<1 → **100**，无上限）、distributor_id（有效非\"0\"且 Long → 富化上下文与行回填；非法忽略）。"
+							+ "语言：query country_code 优先，其次 Accept-Language（传入商品富化）。"
+							+ "member_items_fav 按 company_id+user_id fav_id 倒序分页；data 恒 {total_count:收藏总数,list}；"
+							+ "行=**收藏快照 11 固定键** + 富化条件键 distributor_id/market_price/price（商品命中时；price 优先级 activity_price>member_price>price）。"
+							+ "**商品已删除行仍在**（仅快照键）。只读（DB + 商品富化 lookup），无副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.itemsfav.list",
+			parameters = {
+				@Parameter(name = "page", in = ParameterIn.QUERY, required = false,
+						description = "页码（整数字符串；缺省/非法/<1 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(name = "pageSize", in = ParameterIn.QUERY, required = false,
+						description = "每页条数（整数字符串；缺省/非法/<1 → 100；无上限）",
+						schema = @Schema(type = "string", defaultValue = "100"), example = "100"),
+				@Parameter(name = "distributor_id", in = ParameterIn.QUERY, required = false,
+						description = "店铺 ID（有效非\"0\"且 Long → 富化上下文；行 distributor_id 无值时回填；非法忽略）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(name = "country_code", in = ParameterIn.QUERY, required = false,
+						description = "语言标签（优先于 Accept-Language；非法回落默认 zh-CN；传入商品富化）",
+						schema = @Schema(type = "string"), example = "zh-CN")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}；行 11 快照键 + 富化条件键（example 节选，完整键集见 MembersFrontItemsFavListRow）。无记录 → 0/[]。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontItemsFavListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（商品富化含 price/market_price/distributor_id）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"fav_id\":1,\"company_id\":1,\"user_id\":99,\"item_id\":101,"
+															+ "\"item_name\":\"口罩\",\"item_image\":\"\",\"item_price\":10000,\"item_type\":\"normal\",\"point\":0,\"created\":1700000000,\"updated\":1700000000,"
+															+ "\"distributor_id\":0,\"market_price\":12000,\"price\":10000}]}}"),
+									@ExampleObject(
+											name = "success-item-deleted",
+											summary = "商品已删除（仅快照键，无富化键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{\"fav_id\":1,\"company_id\":1,\"user_id\":99,\"item_id\":101,"
+															+ "\"item_name\":\"口罩\",\"item_image\":\"\",\"item_price\":10000,\"item_type\":\"normal\",\"point\":0,\"created\":1700000000,\"updated\":1700000000}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无收藏",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/wxapp/member/collect/item",
 			name = "商品收藏列表",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getItemsFavList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false) String pageRaw,
-			@RequestParam(value = "pageSize", required = false) String pageSizeRaw,
-			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false) String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false) String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
