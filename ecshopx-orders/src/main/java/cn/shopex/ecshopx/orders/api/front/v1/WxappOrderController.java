@@ -72,6 +72,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderBindBizFailEnve
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderBindBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderBindParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderBindSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCancelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
@@ -1230,6 +1234,121 @@ public class WxappOrderController {
 	 * matching the same post-commit dispatch contract as the admin full-cancel flow. Non-{@code PENDING} shipment
 	 * uses partial cancellation and does not follow that full-cancel contract.
 	 */
+	@Operation(
+			summary = "取消订单",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案。company_id/user_id/mobile/chief_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_id 必填（空白 → 嵌入 400 订单号必填；非 Long → 400 订单号格式错误）。"
+							+ "**身份 gate**：本人（cancel_from=buyer）或团长（claims.chief_id 匹配 community rel，cancel_from=chief），否则 422 订单数据异常；"
+							+ "仅 normal 实体单；拼团未完成（WAIT_GROUPS_SUCCESS+groups）不可取消。"
+							+ "other_reason 非空覆盖 cancel_reason；已支付整单取消原因必填。"
+							+ "**双路由**：delivery_status=PENDING → 整单取消（data=取消单 21 键；NOTPAY 关单+积分回退；PAYED 建待审核取消单+退款 dispatch）；"
+							+ "否则部分发货取消（data=售后结果 7 键；auto_aftersales 自动审核仅退款）。"
+							+ "**副作用（重）**：cancel_orders/售后单 INSERT、订单/行状态回写、积分回退、退款/ERP/流程日志/通知异步 dispatch。",
+			operationId = "h5app.wxapp.order.cancel",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "取消订单入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontOrderCancelBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "notpay",
+													summary = "未支付直接取消",
+													value = "{\"order_id\":\"202612070001\"}"),
+											@ExampleObject(
+													name = "payed",
+													summary = "已支付取消（原因必填）",
+													value = "{\"order_id\":\"202612070001\",\"cancel_reason\":\"不想要了\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontOrderCancelBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontOrderCancelBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功双形态：整单取消=取消单行 21 键上限 / 部分取消=售后结果恒 7 键。"
+								+ "失败同 200：嵌入 422（gate/整单/部分三段文案）或嵌入 400（订单号必填/格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrderCancelSuccessEnvelopeDoc.class,
+									OrdersFrontOrderCancelBizFailEnvelopeDoc.class,
+									OrdersFrontOrderCancelParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-full",
+											summary = "整单取消（已支付待审核）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"cancel_id\":\"1\",\"order_id\":\"202612070001\","
+															+ "\"company_id\":\"38\",\"shop_id\":0,\"user_id\":\"101\",\"distributor_id\":\"9\","
+															+ "\"order_type\":\"normal\",\"total_fee\":\"20500\",\"progress\":0,\"cancel_from\":\"buyer\","
+															+ "\"cancel_reason\":\"不想要了\",\"shop_reject_reason\":null,\"refund_status\":\"WAIT_CHECK\","
+															+ "\"create_time\":1765123200,\"update_time\":1765123200,\"fee_type\":\"CNY\",\"fee_rate\":1,"
+															+ "\"fee_symbol\":\"￥\",\"point\":0,\"pay_type\":\"wxpay\",\"supplier_id\":0}}"),
+									@ExampleObject(
+											name = "success-partial",
+											summary = "部分发货取消（售后结果）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"aftersales_bn\":202612070002,\"company_id\":38,"
+															+ "\"order_id\":202612070001,\"user_id\":101,\"refund_fee\":10000,\"refund_point\":0,\"supplier_id\":0}}"),
+									@ExampleObject(
+											name = "fail-shipped",
+											summary = "已发货不可取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已发货订单不能取消\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "order_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"订单号必填\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/cancel",
@@ -1241,7 +1360,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancelOrder(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
