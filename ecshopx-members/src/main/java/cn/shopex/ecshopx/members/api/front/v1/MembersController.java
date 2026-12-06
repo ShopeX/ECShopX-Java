@@ -127,6 +127,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteSucc
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavTrailingSlash405EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontItemsFavAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1582,15 +1585,120 @@ public class MembersController {
 		throw new ResourceException("405 Method Not Allowed", 405);
 	}
 
+	@Operation(
+			summary = "收藏商品",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "入参：path item_id（trim 空白 → 嵌入 400 没有选择收藏的商品；非 Long → 嵌入 422 商品不存在）；"
+							+ "item_type query 非空白优先 → body → 缺省 normal（pointsmall=积分商城）。"
+							+ "**上限**：当前用户收藏数 ≥100 → 嵌入 422 最多可以收藏100个商品（先于幂等判定）。"
+							+ "**幂等**：已收藏返回既有行；未收藏按 SKU 快照插入（normal 查 items / pointsmall 查 pointsmall_items，主键未命中 → 嵌入 422 商品不存在；"
+							+ "首图=pics 首元素，多规格取首个 item_spec 规格图；point 仅 pointsmall 取快照值）。"
+							+ "**成功 data=收藏行恒 11 键快照**。"
+							+ "副作用：member_items_fav 插入（仅首次）；会员任务 favorite 完成回调（同步事务，进行中任务规则匹配 → tryComplete，已完成后跳过）。",
+			operationId = "h5app.wxapp.members.itemsfav.add",
+			parameters = {
+				@Parameter(name = "item_id", in = ParameterIn.PATH, required = true,
+						description = "商品 SKU ID（Long 数字串；空白 → 400；非数字/商品未命中 → 422 商品不存在）",
+						schema = @Schema(type = "string"), example = "101"),
+				@Parameter(name = "item_type", in = ParameterIn.QUERY, required = false,
+						description = "商品类型（非空白优先于 body item_type；缺省 normal；pointsmall=积分商城）",
+						schema = @Schema(type = "string", defaultValue = "normal"), example = "normal")
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "body 入参（@FlexibleBody required=false；仅读 item_type，query 优先）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontItemsFavAddBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-normal",
+														summary = "普通商品（可省略 body）",
+														value = "{\"item_type\":\"normal\"}"),
+												@ExampleObject(
+														name = "body-pointsmall",
+														summary = "积分商城商品",
+														value = "{\"item_type\":\"pointsmall\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 data=收藏行 11 键快照（幂等）；path 空白 → {data:{message:没有选择收藏的商品,status_code:400}}；"
+								+ "非数字/商品未命中/上限 → {data:{message:商品不存在|最多可以收藏100个商品,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontItemsFavAddSuccessEnvelopeDoc.class,
+													MembersFrontItemsFavAddBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "收藏成功（或已收藏幂等返回）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"fav_id\":1,\"company_id\":1,\"user_id\":99,\"item_id\":101,"
+															+ "\"item_name\":\"口罩\",\"item_image\":\"\",\"item_price\":10000,\"item_type\":\"normal\",\"point\":0,\"created\":1700000000,\"updated\":1700000000}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "商品不存在（HTTP 仍 200，嵌入 422；另文案：最多可以收藏100个商品）",
+											value = "{\"data\":{\"message\":\"商品不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "biz-fail-400",
+											summary = "path 空白（HTTP 仍 200，嵌入 400）",
+											value = "{\"data\":{\"message\":\"没有选择收藏的商品\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/collect/item/{item_id}",
 			name = "收藏商品",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> addItemsFav(
-			HttpServletRequest request,
-			@PathVariable("item_id") String itemId,
-			@RequestParam(value = "item_type", required = false) String itemTypeQuery,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("item_id") String itemId,
+			@Parameter(hidden = true) @RequestParam(value = "item_type", required = false) String itemTypeQuery,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		String raw = itemId == null ? "" : itemId.trim();
 		if (raw.isEmpty()) {
 			throw new BadRequestException("没有选择收藏的商品");
