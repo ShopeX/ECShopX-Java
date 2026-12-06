@@ -73,6 +73,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryParam4
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliverySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrdersCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrdersCountTwoKeyEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -1435,11 +1437,91 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "订单权益统计",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案。company_id/user_id 取自 claims。无 body。"
+							+ "order_type 可选（**键缺省 → service**；键存在空串也按空串处理）。"
+							+ "**data 键数随类型变化**：service → 4 键 {rightsLogTotal,rightsTotal,orderTotal,couponTotal}；"
+							+ "其余 → 2 键 {orderTotal,couponTotal}。orderTotal=已完成订单计数（order_type 非空白非 \"0\" 加类型过滤）；"
+							+ "couponTotal=有效卡券计数。**user_id falsy → 4 键全 0**。只读无副作用；无业务失败信封。",
+			operationId = "h5app.wxapp.orders.count",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "order_type",
+						required = false,
+						description = "订单类型（可选；**键缺省 → service**〔含权益计数〕；其余值仅订单/卡券计数；空白/\"0\" 不加类型过滤）",
+						schema = @Schema(type = "string"),
+						example = "service")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。service → data 4 键；其余 order_type → 2 键；user_id falsy → 4 键全 0。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrdersCountSuccessEnvelopeDoc.class,
+									OrdersFrontOrdersCountTwoKeyEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-service",
+											summary = "service（4 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rightsLogTotal\":3,\"rightsTotal\":2,\"orderTotal\":5,\"couponTotal\":1}}"),
+									@ExampleObject(
+											name = "success-normal",
+											summary = "非 service（2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"orderTotal\":5,\"couponTotal\":1}}"),
+									@ExampleObject(
+											name = "success-zero",
+											summary = "user_id falsy（4 键全 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"rightsLogTotal\":0,\"rightsTotal\":0,\"orderTotal\":0,\"couponTotal\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/orders/count", name = "订单权益统计", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> countOrderAndRightsLog(
-			HttpServletRequest request,
-			@RequestParam(name = "order_type", required = false) String orderType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(name = "order_type", required = false) String orderType) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
