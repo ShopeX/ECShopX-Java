@@ -58,6 +58,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeSuccessEnv
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontGroupOrderDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -281,6 +285,127 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "创建订单支付",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id/mobile/nickname/appid 三键由 claims 覆写；"
+							+ "source_from（wxapp/aliapp/pc/h5/unknow）与 client_ip（X-Forwarded-For 首段）服务端解析。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_type 缺省 service（17 slug；membercard 直接创建会员卡订单；supplier_order mapper 拒绝）；pay_type 缺省 wxpay；"
+							+ "receipt_type **缺省 logistics**（normal/normal_pointsmall 收件人姓名/手机/省市区/地址必填校验，地址禁 emoji）。"
+							+ "创单校验链同 getFreightFee（isCheck=true）；epidemic_register_info JSON 校验后 INSERT 登记；work_userid 解析 salesman_id。"
+							+ "**副作用（重）**：订单/订单行/trade INSERT、库存/积分/预充点扣减、拼团/员工购扩展、疫情登记 INSERT、"
+							+ "**第三方支付调用**（微信 V2 统一下单、支付宝 SDK、Adapay/BSPay/汇付 SDK、抖盟国际）、流程日志/支付提醒异步 dispatch。"
+							+ "data=支付通道拉起参数（形态随 pay_type：JSAPI 6 键/H5 mweb_url/Native code_url/APP 7 键/支付宝 payment 表单或 orderString/"
+							+ "本地支付 pay_status=true/offline_pay/paypal 回显/adapay/bspay 通道 Map）+ 恒 trade_info/team_id/order_created；"
+							+ "adapay/bspay 命中缓存 payment_params 直接回放。失败：嵌入 422（创单+支付段文案）/ 嵌入 400（身份证/疫情登记/pay_channel/付款码等）。",
+			operationId = "h5app.wxapp.order.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "创建订单支付入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema；创单键+支付通道键）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontOrderCreateBodyDoc.class),
+										examples = {
+											@ExampleObject(
+													name = "normal-wxpay",
+													summary = "普通单微信支付",
+													value = "{\"order_type\":\"normal\",\"pay_type\":\"wxpay\",\"receipt_type\":\"logistics\",\"distributor_id\":9,\"receiver_name\":\"张三\",\"receiver_mobile\":\"13800000000\",\"receiver_state\":\"上海市\",\"receiver_city\":\"上海市\",\"receiver_district\":\"黄浦区\",\"receiver_address\":\"示例路1号\"}"),
+											@ExampleObject(
+													name = "offline-point",
+													summary = "离线直购积分支付",
+													value = "{\"order_type\":\"normal\",\"cart_type\":\"offline\",\"items\":[{\"item_id\":1001,\"num\":2}],\"receipt_type\":\"ziti\",\"pay_type\":\"point\",\"point_use\":200}"),
+											@ExampleObject(
+													name = "service",
+													summary = "服务商品（默认 order_type）",
+													value = "{\"item_id\":1001,\"item_num\":2,\"pay_type\":\"wxpay\"}")
+										}),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontOrderCreateBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontOrderCreateBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=支付拉起参数（形态随 pay_type，见嵌套 schema）+ trade_info/team_id/order_created。"
+								+ "失败同 200：嵌入 422（创单/支付业务文案）或嵌入 400（身份证/疫情登记/pay_channel/付款码/推荐加购）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontOrderCreateSuccessEnvelopeDoc.class,
+									OrdersFrontOrderCreateBizFailEnvelopeDoc.class,
+									OrdersFrontOrderCreateParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-jsapi",
+											summary = "微信小程序/JSAPI 拉起",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"appId\":\"wx123\",\"timeStamp\":\"1765123200\",\"nonceStr\":\"abc\","
+															+ "\"package\":\"prepay_id=wx202612070001\",\"signType\":\"MD5\",\"paySign\":\"SIGN\","
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"T202612070001\",\"trade_source_type\":\"normal\"},"
+															+ "\"team_id\":null,\"order_created\":1765123200}}"),
+									@ExampleObject(
+											name = "success-local",
+											summary = "本地支付完结（point/deposit/零元单）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_status\":true,"
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"T202612070001\",\"trade_source_type\":\"normal\"},"
+															+ "\"team_id\":null,\"order_created\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-pay-config",
+											summary = "支付配置缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不支持支付服务，请联系商家\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-adapay-channel",
+											summary = "adapay 缺 pay_channel（嵌入 400）",
+											value = "{\"data\":{\"message\":\"adapay支付方式  pay_channel必传\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order",
@@ -292,7 +417,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createOrder(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
