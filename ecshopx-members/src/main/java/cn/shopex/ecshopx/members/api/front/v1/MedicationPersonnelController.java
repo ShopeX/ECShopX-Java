@@ -29,6 +29,20 @@ import cn.shopex.ecshopx.members.service.MedicationPersonnelDeleteService;
 import cn.shopex.ecshopx.members.service.MedicationPersonnelDetailService;
 import cn.shopex.ecshopx.members.service.MedicationPersonnelListService;
 import cn.shopex.ecshopx.members.service.MedicationPersonnelUpdateService;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMedicationParam400EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.Map;
@@ -50,6 +64,7 @@ import org.springframework.web.bind.annotation.RestController;
 		unauthorized = true,
 		notFound = false)
 @FrontAuth
+@Tag(name = "H5-用药人", description = "用药人档案增删改查（members medication personnel front）")
 @RestController("membersFrontV1MedicationPersonnel")
 @RequestMapping("/api/v1/h5app")
 @RequiredArgsConstructor
@@ -176,13 +191,90 @@ public class MedicationPersonnelController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "用药人删除",
+			description =
+					"鉴权面 front：类级 @FrontAuth（拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims 均缺 → 真实 401 Dingo 401001；claims.user_id 空白/非 Long/≤0 →「还未授权，请授权手机号」→ 真实 401 固定文案。"
+							+ "query id 必填（缺失/空白/≤0 → BadRequest → 类级 DINGO_400 → **嵌入 400 缺少参数**；"
+							+ "**非 Long 字面量 → 直接 success:true 软跳过不删除**，源码行为）。"
+							+ "删除（@Transactional）：medication_personnel WHERE id+company_id+user_id 物理 DELETE（**删 0 行仍 success:true**）。"
+							+ "成功恒 data={success:true}。",
+			operationId = "h5app.wxapp.members.medicationpersonnel.delete",
+			parameters = {
+				@Parameter(name = "id", in = ParameterIn.QUERY, required = true,
+						description = "用药人记录 ID（必填正 Long；缺失/空白/≤0 → 嵌入 400 缺少参数；非 Long → success:true 软跳过）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功/软跳过 → 标准 ApiResult data={success:true}；参数缺失/≤0 → {data:{message:缺少参数,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMedicationDeleteSuccessEnvelopeDoc.class,
+													MembersFrontMedicationParam400EnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "删除成功（含软跳过/删 0 行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "id 缺失/≤0（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少参数\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺/claims.user_id 缺陷（固定文案化）"
+								+ "→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(
 			value = "/wxapp/medicationPersonnel",
 			name = "用药人删除",
 			produces = org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> deleteMedicationPersonnel(
-			HttpServletRequest request,
-			@RequestParam(value = "id", required = false) String idParam) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "id", required = false) String idParam) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
