@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailActivateBizFa
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailActivationResendBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailActivationResendSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailActivationResendBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailCodeBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontEmailCodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
@@ -103,13 +106,100 @@ public class MemberEmailFrontController {
 	/**
 	 * C1 — 发邮箱验证码（purpose=login）或激活链接邮件（purpose=activate）。
 	 */
+	@Operation(
+			summary = "会员邮箱验证码/激活邮件",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；拦截器租户解析失败 → 真实 401 Dingo 401001，body/query company_id 可兜底）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin。"
+							+ "租户解析同邮箱激活（claims → 属性 → body/query company_id >0 覆盖优先）。"
+							+ "**purpose 双分支**：activate=激活链接邮件（email 须已注册未激活；图形码 sign 场景；activation_base_url 三级回退）；"
+							+ "login=6 位登录验证码邮件（InternetAddress 校验；图形码 login 场景；验证码 Redis TTL 缺省 600s，**明文不返回**）；"
+							+ "其他/缺失 → 嵌入 422 邮箱验证码用途无效。图形码 token/yzm 必填（一次性）。"
+							+ "频控：冷却 login 60s / activate 缺省 90s + 邮箱/IP/设备日限（X-Forwarded-For 首段 / X-Client-Device-Id 头）；"
+							+ "**冷却文案不映射**（原样 发送过于频繁，请稍后再试，区别重发端点）。"
+							+ "**成功 data={message}（恒 1 键，文案随 purpose：激活邮件已发送，请查收 / 验证码已发送）**。"
+							+ "副作用：图形码消费；activate 旧 token 作废+新 token 入库；SMTP 第三方发送；Redis 验证码/冷却/日限。",
+			operationId = "h5app.wxapp.members.email.code",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "发送入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query；purpose/email/token/yzm 必填）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontEmailCodeBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-login",
+														summary = "登录验证码邮件",
+														value = "{\"purpose\":\"login\",\"email\":\"user@example.com\",\"token\":\"img-token\",\"yzm\":\"a1b2\"}"),
+												@ExampleObject(
+														name = "body-activate",
+														summary = "激活链接邮件",
+														value = "{\"purpose\":\"activate\",\"email\":\"user@example.com\",\"token\":\"img-token\",\"yzm\":\"a1b2\",\"company_id\":\"1\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data={message}（文案随 purpose）；业务失败 → {data:{message,status_code:422}}"
+								+ "（租户缺失/邮箱验证码用途无效/无法发送激活邮件，请确认邮箱已注册且尚未激活/邮箱格式不正确/图片验证码错误/"
+								+ "发送过于频繁，请稍后再试/该邮箱今日发送次数已达上限/请求过于频繁，请稍后再试/请配置激活页基础地址（activation_base_url）/店铺邮件未配置，无法发送/邮件发送失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontEmailCodeSuccessEnvelopeDoc.class,
+													MembersFrontEmailCodeBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-login",
+											summary = "登录验证码已发送",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"验证码已发送\"}}"),
+									@ExampleObject(
+											name = "success-activate",
+											summary = "激活邮件已发送",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"message\":\"激活邮件已发送，请查收\"}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "冷却期内（HTTP 仍 200，嵌入 422，文案不映射）",
+											value = "{\"data\":{\"message\":\"发送过于频繁，请稍后再试\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description = "真实 HTTP 401：FrontNoAuthInterceptor 租户解析失败直写（固定 Unable to authenticate user. / 401001；body company_id 可兜底避免）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member/email/code",
 			name = "会员邮箱验证码/激活邮件",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> sendCode(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
