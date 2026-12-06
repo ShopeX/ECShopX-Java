@@ -155,6 +155,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordBodyD
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontResetPasswordDataDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontSalespersonUvBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -3652,12 +3655,96 @@ public class MembersController {
 		return ApiResult.ok(wxappBindSalespersonService.bindSalesperson(companyId, userId, unionid, mobile, workUserid));
 	}
 
+	@Operation(
+			summary = "导购UV",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）；unionid 取自 claims（缺省空串）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → Origin 头覆写 origin；**仅读 work_userid 一键**"
+							+ "（缺失 → 嵌入 422 导购员工编号不能为空）。"
+							+ "营销中心签名 POST salesperson.unique.visito（payload gu_user_id=work_userid/unionid）；"
+							+ "**第三方失败（配置缺失/网络/非 200）静默吞掉，不影响响应**。"
+							+ "**成功恒 data={status:true}**。副作用：第三方营销中心同步调用；无写库/异步。",
+			operationId = "h5app.wxapp.members.salesperson.uv",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "上报入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → work_userid 缺 → 422；恒 1 键）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontSalespersonUvBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "导购企微员工编号",
+															value = "{\"work_userid\":\"ZhangSan\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功恒 data={status:true}（第三方失败静默）；work_userid 缺失 → {data:{message:导购员工编号不能为空,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontSalespersonUvSuccessEnvelopeDoc.class,
+													MembersFrontSalespersonUvBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "上报成功（或第三方失败静默）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "work_userid 缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"导购员工编号不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或 company_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；第三方异常已吞掉，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/salesperson/uniquevisito",
 			name = "导购UV",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> salespersonUniqueVisito(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		String workUserid = trimToNull(merged.get("work_userid"));
