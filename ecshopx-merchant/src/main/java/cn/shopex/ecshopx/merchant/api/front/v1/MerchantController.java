@@ -34,6 +34,10 @@ import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginSuccessEnve
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontLoginBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontPasswordResetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontPasswordResetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementSaveBodyDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementSaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementSaveBizFailEnvelopeDoc;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -362,12 +366,103 @@ public class MerchantController {
 		}
 	}
 
+	@Operation(
+			summary = "保存商户入驻信息",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（**商城会员 JWT**，沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001）。"
+							+ "claims.company_id/user_id 正 Long；ECX-10617 按 user_id 查/建申请行（平台关闭 → 422 平台不支持商户入驻）。"
+							+ "合并：query/form 铺底 → JSON body 覆盖（无 Origin 覆写）。"
+							+ "**path step 三分支**：1=入驻类型+类目（settled_type 须平台白名单；类目 goods port 校验）；"
+							+ "2=执照/法人/联系人/银行 15 键（18 位校验、查重、主操作员手机号占用检查；legal_cert_id/card_id_mask/bank_mobile 加密存储）；"
+							+ "3=submit 确认（disabled=false；审核失败态回置审核中）。"
+							+ "前置：已过审不可改（422）；平台关闭（422）；step 超进度（422 入驻信息填写步骤错误）；审核中态 step1/2 保存置 disabled=true。"
+							+ "**成功恒 {data:{status:true}}（无 code/msg）**。副作用：申请行按 step 字段集更新；进度解析副作用；可能自动新建申请行。",
+			operationId = "h5app.wxapp.merchant.settlementapply.save",
+			parameters = {
+				@Parameter(name = "step", in = ParameterIn.PATH, required = true,
+						description = "入驻步骤（1 类型类目 / 2 执照银行 / 3 提交审核；其他或超进度 → 422 入驻信息填写步骤错误）",
+						schema = @Schema(type = "string"), example = "1")
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "入驻入参（@FlexibleBody required=false；按 step 分支键集见 schema；query 铺底 body 覆盖）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MerchantFrontSettlementSaveBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-step1",
+														summary = "步骤 1：类型+类目",
+														value = "{\"settled_type\":\"enterprise\",\"main_category_selection\":[{\"category_id\":1,\"level\":3}]}"),
+												@ExampleObject(
+														name = "body-step2",
+														summary = "步骤 2：执照+银行（对公）",
+														value = "{\"license_registered_address\":\"世纪大道100号\",\"license_legal_representative\":\"张三\",\"merchant_name\":\"某某商户\","
+																+ "\"social_credit_code_id\":\"91310000MA1FL0000X\",\"contact_name\":\"张三\",\"contact_mobile\":\"13800138000\","
+																+ "\"legal_cert_id\":\"310101199001011234\",\"license_url\":\"https://cdn.example.com/l.png\","
+																+ "\"legal_certid_front_url\":\"https://cdn.example.com/f.png\",\"legal_cert_id_back_url\":\"https://cdn.example.com/b.png\","
+																+ "\"bank_acct_type\":\"1\",\"card_id_mask\":\"6222000000000000\",\"bank_name\":\"某某银行\"}"),
+												@ExampleObject(
+														name = "body-step3",
+														summary = "步骤 3：确认提交",
+														value = "{\"submit\":true}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功恒 {data:{status:true}}；失败 {data:{message,status_code:422}}（按 step 分支文案族穷尽见 MerchantFrontSettlementSaveBizFailEnvelope 类注释）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontSettlementSaveSuccessEnvelopeDoc.class,
+													MerchantFrontSettlementSaveBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "保存成功",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "步骤错误（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"入驻信息填写步骤错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：拦截器 JWT 缺失/非法 → Dingo 401001；claims 校验失败 → 标准 ApiResult {code:401,msg:Unable to authenticate user.}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"Unable to authenticate user.\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/settlementapply/{step}", name = "保存商户入驻信息")
 	public ResponseEntity<Map<String, Object>> saveSettlementApply(
-			HttpServletRequest request,
-			@PathVariable("step") String step,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("step") String step,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> queryOrForm = FlexibleHttpServletParameterMap.toObjectMap(request);
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>(queryOrForm);
 		if (body != null) {
