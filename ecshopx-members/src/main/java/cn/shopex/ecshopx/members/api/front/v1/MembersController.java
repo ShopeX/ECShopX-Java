@@ -91,6 +91,7 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressGetBizFailE
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressAreaSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -2599,6 +2600,49 @@ public class MembersController {
 		return ResponseEntity.ok(ApiResult.ok(new H5LoginResponseData(token)));
 	}
 
+	@Operation(
+			summary = "地区json",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；**方法无参数**，不读 company/claims，匿名直接可访问）。"
+							+ "读取 classpath static/district.json（**仓库静态资源**，34 省节点三层树：省/市 {value,label,children}，区县 {value,label}）原样透传；"
+							+ "文件缺失/解析失败 → data=[]（不抛错）。**data 直接为省节点数组**。只读静态资源，无 DB/副作用；无业务失败分支。",
+			operationId = "h5app.wxapp.members.addressarea")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult **data=省节点数组**（三层树；example 北京节选；资源缺失 → []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontAddressAreaSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（北京节选，真实资源值）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"value\":\"110000\",\"label\":\"北京市\","
+															+ "\"children\":[{\"value\":\"110100\",\"label\":\"北京市\","
+															+ "\"children\":[{\"value\":\"110101\",\"label\":\"东城区\"},{\"value\":\"110102\",\"label\":\"西城区\"}]}]}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "资源缺失/解析失败（空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；读取异常已内部吞掉，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/wxapp/member/addressarea",
