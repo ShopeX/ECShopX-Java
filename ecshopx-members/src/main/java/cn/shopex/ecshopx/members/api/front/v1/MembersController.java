@@ -68,6 +68,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBarcode411Envelope
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBarcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontLoginBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -76,6 +79,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.shopex.ecshopx.members.service.wxapp.WxappGoodsArrivalNoticeSubscribeService;
 import cn.shopex.ecshopx.members.service.wxapp.WxappMemberStatisticalService;
@@ -1824,11 +1828,110 @@ public class MembersController {
 								appid, code, encryptedData, iv)));
 	}
 
+	@Operation(
+			summary = "C端登录",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；匿名可访问但须解析 company_id——拦截器链失败直写真实 401 Dingo 401001）。"
+							+ "@FlexibleBody Map：query/form 首值铺底 → JSON body 覆盖 → **Origin 头覆写 origin**；"
+							+ "credentials.company_id 缺失时由 Origin 域名解析补齐。"
+							+ "**auth_type 缺省 local**（可选 local/wxapp/oauth/wx_offiaccount/pc_wxqrcode/aliapp/social_oauth；未知 → UNKNOWN 策略恒软失败）。"
+							+ "local：username（手机号或邮箱自动识别）+check_type（缺省 password；mobile 短信/email_otp 邮箱验证码；其他 → 422 验证类型有误！）；"
+							+ "auto_register 真值 → 未注册自动建号；**silent 真值且未注册 → 仍签发 token（claims.user_id null、is_new=1）**；"
+							+ "silent 假 → 422 手机号码未注册，请注册后登陆。"
+							+ "wxapp：appid/code/iv/encryptedData（第三方 code2Session/解密）；aliapp：code；oauth/wx_offiaccount/social_oauth 各自 resolver。"
+							+ "**成功 data={token:JWT 串}（HS256）；凭据被拒（resolver 空）→ data={token:false}（HTTP 200 软失败，Boolean）**；"
+							+ "策略校验失败 → 嵌入 422（文案见 MembersFrontLoginBizFailEnvelope）。"
+							+ "副作用：签发 JWT + 登录协议记录（accepted_protocols）；local auto_register 建号；wxapp 第三方调用。",
+			operationId = "h5app.wxapp.members.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "登录入参（@FlexibleBody；auth_type 分支键集；query 铺底 body 覆盖、Origin 覆写 origin）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontLoginBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-local-password",
+														summary = "手机号密码（缺省 auth_type=local）",
+														value = "{\"username\":\"13800000000\",\"password\":\"secret123\"}"),
+												@ExampleObject(
+														name = "body-local-sms",
+														summary = "短信验证码登录",
+														value = "{\"auth_type\":\"local\",\"username\":\"13800000000\",\"check_type\":\"mobile\",\"vcode\":\"123456\"}"),
+												@ExampleObject(
+														name = "body-wxapp",
+														summary = "小程序授权登录",
+														value = "{\"auth_type\":\"wxapp\",\"appid\":\"wx1234567890abcdef\",\"code\":\"081abc\",\"iv\":\"abcIV\",\"encryptedData\":\"encData\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：成功 → data={token:JWT}；凭据被拒 → data={token:false}（软失败）；策略失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontLoginSuccessEnvelopeDoc.class,
+													MembersFrontLoginBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "登录成功（JWT）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMDEifQ.sig\"}}"),
+									@ExampleObject(
+											name = "soft-fail",
+											summary = "凭据被拒（token=false 布尔，仍 200）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":false}}"),
+									@ExampleObject(
+											name = "fail-password",
+											summary = "密码错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户名或密码错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少企业信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-registered",
+											summary = "未注册且非 silent（嵌入 422）",
+											value = "{\"data\":{\"message\":\"手机号码未注册，请注册后登陆\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器公司解析全失败直写；unauthorized=true → Dingo）：{data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；JWT 签名配置缺失（IllegalStateException）/DB/第三方网络异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/login", name = "C端登录")
 	public ResponseEntity<ApiResult<H5LoginResponseData>> login(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> credentials = h5LoginRequestAssembler.merge(request, body);
 		H5LoginAttemptResult r = h5LoginOrchestrator.attempt(credentials);
 		if (r.success()) {
