@@ -42,6 +42,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateListSuccessEnvel
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseCheckBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseCheckSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseNumBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseNumSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
@@ -642,13 +644,110 @@ public class WxappTradeRateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "点赞数量",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 解析：claims → H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），全缺/≤0 → 真实 401 Dingo 401001 固定文案（「无权访问该API,非法访问！」不透出）；禁用 JWT → 401002。"
+							+ "path rate_id 必填（空白/\"0\" → 嵌入 422 参数错误；非 Long/负数 → 422 评价不存在）。"
+							+ "data 恒 {count}：Redis ratePraise[rate_id]，缺失/空白/\"0\"/非数字 → 0。"
+							+ "**不校验评价存在性**（仅查 Redis）。副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.order.rate.praise.num",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "rate_id",
+						required = true,
+						description = "评价自增 ID（**必填**；空白/\"0\" → 422 参数错误；非 Long/负数 → 422 评价不存在）",
+						schema = @Schema(type = "string"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "appid",
+						required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "authorizer-appid",
+						required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"),
+						example = "wx1234567890"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "company_id",
+						required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；再回退 Origin 域名）",
+						schema = @Schema(type = "string"),
+						example = "38"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+						name = "Authorization",
+						required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"),
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功 data 恒 {count}（缺失 → 0）。失败同 200：嵌入 422（参数错误 / 评价不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRatePraiseNumSuccessEnvelopeDoc.class,
+									OrdersFrontRatePraiseNumBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":3}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "rate_id 非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评价不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 company 回退全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(
 			value = "/rate/praise/num/{rate_id}",
 			name = "点赞数量",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Integer>>> ratePraiseNum(
-			HttpServletRequest request, @PathVariable("rate_id") String rateIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateIdRaw) {
 		Map<String, Object> auth = resolveFrontNoAuthClaims(request);
 		long companyId = longVal(auth.get("company_id"));
 		if (companyId <= 0L) {
