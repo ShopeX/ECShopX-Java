@@ -149,6 +149,8 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceListSuccess
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsNewSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontIsSubscribeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMobileUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMobileUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -632,16 +634,114 @@ public class MembersController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "更新手机",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**入参全部 query（PUT 无 body 通道）**：new_mobile 须 ^1[3456789][0-9]{9}$；smsCode 与 Redis member-update:company{id}:{new_mobile} 精确匹配"
+							+ "（update 场景发送端，一次性）；old_mobile/old_region_mobile/old_country_code 仅写操作日志 oldData（不参与校验）；"
+							+ "new_region_mobile/new_country_code 原样写库（null → 空串）。"
+							+ "**校验顺序**：30 天冷却（Redis updateMemberMobileCD）→ 新号格式 → 短信码 → 会员存在 → 新号加密查重（**含本人同号也拒绝**）。"
+							+ "**成功 data=更新后会员行 29 键（mapMembersTable，mobile 覆写明文新号）**。"
+							+ "副作用：members 手机三字段+updated 更新；member_operate_log 插入（新旧号 JSON）；Redis 30 天冷却键（缺省 2592000s）。",
+			operationId = "h5app.wxapp.members.mobile.update",
+			parameters = {
+				@Parameter(name = "new_mobile", in = ParameterIn.QUERY, required = true,
+						description = "新手机号（^1[3456789][0-9]{9}$，否则 422 请输入合法的手机号；加密查重命中 → 422 用户手机号已经存在）",
+						schema = @Schema(type = "string"), example = "13900139000"),
+				@Parameter(name = "smsCode", in = ParameterIn.QUERY, required = true,
+						description = "短信验证码（update 场景发送；Redis member-update:company{id}:{new_mobile} 精确匹配，否则 422 短信验证码错误）",
+						schema = @Schema(type = "string"), example = "123456"),
+				@Parameter(name = "new_region_mobile", in = ParameterIn.QUERY, required = false,
+						description = "新带区号手机号（原样写库；null → 空串）",
+						schema = @Schema(type = "string"), example = "13900139000"),
+				@Parameter(name = "new_country_code", in = ParameterIn.QUERY, required = false,
+						description = "新手机国家码（原样写库；null → 空串）",
+						schema = @Schema(type = "string"), example = "86"),
+				@Parameter(name = "old_mobile", in = ParameterIn.QUERY, required = false,
+						description = "旧手机号（仅写操作日志 oldData，不参与校验）",
+						schema = @Schema(type = "string"), example = "13800138000"),
+				@Parameter(name = "old_region_mobile", in = ParameterIn.QUERY, required = false,
+						description = "旧带区号手机号（仅写操作日志）",
+						schema = @Schema(type = "string")),
+				@Parameter(name = "old_country_code", in = ParameterIn.QUERY, required = false,
+						description = "旧手机国家码（仅写操作日志）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=会员行 29 键（mobile 明文新号；example 节选，完整键集见 MembersFrontMemberCreateResult）；"
+								+ "失败 → {data:{message,status_code:422}}（手机号每30天只可修改一次/请输入合法的手机号/短信验证码错误/更新的用户不存在！/用户手机号已经存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMobileUpdateSuccessEnvelopeDoc.class,
+													MembersFrontMobileUpdateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（行节选真实键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":99,\"company_id\":1,\"grade_id\":1,\"mobile\":\"13900139000\",\"region_mobile\":\"13900139000\","
+															+ "\"mobile_country_code\":\"86\",\"user_card_code\":\"\",\"inviter_id\":0,\"source_from\":\"default\",\"created\":1700000000,\"updated\":1700000001,"
+															+ "\"disabled\":false,\"reg_distributor\":0,\"op_distributor\":0}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "冷却期内（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"手机号每30天只可修改一次\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/wxapp/member/mobile", name = "更新手机", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateMemberMobile(
-			HttpServletRequest request,
-			@RequestParam(value = "old_mobile", required = false) String oldMobile,
-			@RequestParam(value = "old_region_mobile", required = false) String oldRegionMobile,
-			@RequestParam(value = "old_country_code", required = false) String oldCountryCode,
-			@RequestParam(value = "new_mobile", required = false) String newMobile,
-			@RequestParam(value = "new_region_mobile", required = false) String newRegionMobile,
-			@RequestParam(value = "new_country_code", required = false) String newCountryCode,
-			@RequestParam(value = "smsCode", required = false) String smsCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "old_mobile", required = false) String oldMobile,
+			@Parameter(hidden = true) @RequestParam(value = "old_region_mobile", required = false) String oldRegionMobile,
+			@Parameter(hidden = true) @RequestParam(value = "old_country_code", required = false) String oldCountryCode,
+			@Parameter(hidden = true) @RequestParam(value = "new_mobile", required = false) String newMobile,
+			@Parameter(hidden = true) @RequestParam(value = "new_region_mobile", required = false) String newRegionMobile,
+			@Parameter(hidden = true) @RequestParam(value = "new_country_code", required = false) String newCountryCode,
+			@Parameter(hidden = true) @RequestParam(value = "smsCode", required = false) String smsCode) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = resolveUserId(claims);
