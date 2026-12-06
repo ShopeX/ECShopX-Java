@@ -142,6 +142,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceDeleteSucce
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceGetSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceGetBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontInvoiceUpdateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -3864,14 +3867,112 @@ public class MembersController {
 		return ApiResult.ok(result);
 	}
 
+	@Operation(
+			summary = "修改发票",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "path invoice_id：BigDecimal 整数校验（null/空白/小数/<1/非数字/溢出 → 422 缺少发票信息id）。"
+							+ "**入参特例（不走 merge，仅读 body）**：invoices_type/name 必填；corporate 5 键全必填全覆盖；"
+							+ "**personal 5 键 containsKey 才更新（可显式 null 清空，未传保持原值）**；is_def containsKey 且非 null 才处理。"
+							+ "**is_def 宽松等于 1（true/1/1.0/\"1\"/\"1.0\"）→ 先清当前用户全部默认（含本行，事务内）再置本行**；非 0/1 归一形态 → 422 默认地址开启错误。"
+							+ "行不存在/更新 0 行/重读为空 → 422 未查询到更新数据。"
+							+ "**成功 data=更新后发票行 13 键（selectById 重读）**。副作用：members_invoices 更新（updated=now）；无异步/第三方。",
+			operationId = "h5app.wxapp.members.invoice.update",
+			parameters = {
+				@Parameter(name = "invoice_id", in = ParameterIn.PATH, required = true,
+						description = "发票 ID（正整数；小数/<1/非数字 → 422 缺少发票信息id）",
+						schema = @Schema(type = "string"), example = "1")
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "修改入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → invoices_type 缺 → 422；仅读 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontInvoiceUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-personal-partial",
+														summary = "个人抬头部分更新（未传键保持原值）",
+														value = "{\"invoices_type\":\"personal\",\"name\":\"李四\"}"),
+												@ExampleObject(
+														name = "body-corporate",
+														summary = "企业抬头全覆盖 + 置默认",
+														value = "{\"invoices_type\":\"corporate\",\"name\":\"某某公司\",\"telephone\":\"13800000000\",\"tax_number\":\"91310000MA1FL0000X\","
+																+ "\"business_address\":\"世纪大道100号\",\"bank\":\"某某银行\",\"bank_account\":\"6222000000000000\",\"is_def\":\"1\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=更新后发票行 13 键；校验/更新失败 → {data:{message,status_code:422}}"
+								+ "（缺少发票信息id/请选择抬头类型/请填写发票抬头/请填写正确的手机号/请填写税号/请填写详细地址/请填写银行/请填写银行账号/默认地址开启错误/未查询到更新数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontInvoiceUpdateSuccessEnvelopeDoc.class,
+													MembersFrontInvoiceUpdateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新成功（重读行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"invoices_id\":1,\"company_id\":1,\"user_id\":99,\"invoices_type\":\"personal\",\"name\":\"李四\","
+															+ "\"telephone\":null,\"tax_number\":null,\"business_address\":null,\"bank\":null,\"bank_account\":null,\"is_def\":1,\"created\":1700000000,\"updated\":1700000001}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "行不存在（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(
 			value = "/wxapp/member/invoice/{invoice_id}",
 			name = "修改发票",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> updateInvoice(
-			HttpServletRequest request,
-			@PathVariable("invoice_id") String invoiceId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("invoice_id") String invoiceId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long invoicesId = parseInvoiceIdForUpdate(invoiceId);
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 
