@@ -80,6 +80,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffB
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffForbidden403EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontCancelDeliveryStaffSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontConfirmReceiptBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontConfirmReceiptBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontConfirmReceiptForbidden403EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontConfirmReceiptSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderNewParam400EnvelopeDoc;
@@ -1385,6 +1389,105 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "确认收货",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。company_id/user_id 取自 claims。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "order_id 必填（null/空白/\"0\" → 嵌入 422 订单号必填；非 Long → 422 订单号格式错误）。"
+							+ "**本人 gate**：非本人 → **嵌入 403 订单数据异常**（ForbiddenException DINGO 路径，HTTP 仍 200）。"
+							+ "校验链：仅 normal 实体单 → WAIT_BUYER_CONFIRM → 已发货（DONE/PARTAIL）→ 未取消 → 无售后中行。"
+							+ "**副作用（事务）**：normal_orders/order_associations/供应商子单 DONE 回写 + auto_close_aftersales_time；"
+							+ "afterCommit：流程日志「订单完成」、银联分账（chinaums）、赠送积分、佣金结算、分润计划关闭。"
+							+ "data=确认后订单行（toServiceOrderData 基础 126 键；order_id String/company_id Long 覆写；order_status=DONE）。",
+			operationId = "h5app.wxapp.order.confirmReceipt",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "确认收货入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontConfirmReceiptBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"order_id\":\"202612070001\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontConfirmReceiptBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontConfirmReceiptBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=确认后订单行（126 键，order_status=DONE）。"
+								+ "失败同 200：嵌入 422（订单号/状态/售后 8 条文案）或**嵌入 403 订单数据异常**（非本人）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontConfirmReceiptSuccessEnvelopeDoc.class,
+									OrdersFrontConfirmReceiptBizFailEnvelopeDoc.class,
+									OrdersFrontConfirmReceiptForbidden403EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "确认后订单行（节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"order_id\":\"202612070001\",\"company_id\":38,"
+															+ "\"user_id\":101,\"title\":\"示例商品\",\"order_status\":\"DONE\",\"delivery_status\":\"DONE\","
+															+ "\"total_fee\":20500,\"end_time\":1765123200,\"order_auto_close_aftersales_time\":1765728000}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "状态不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有需要完成的订单!\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "非本人（嵌入 403）",
+											value = "{\"data\":{\"message\":\"订单数据异常\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。业务权限 403 走 HTTP 200 嵌入（见 200 examples）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/confirmReceipt",
@@ -1396,7 +1499,8 @@ public class WxappOrderController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> confirmReceipt(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
