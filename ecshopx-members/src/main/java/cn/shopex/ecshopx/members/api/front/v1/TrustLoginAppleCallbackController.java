@@ -57,7 +57,7 @@ public class TrustLoginAppleCallbackController {
 			summary = "Apple授权回调",
 			description =
 					"鉴权面公开：**类/方法均无 @FrontAuth/@FrontNoAuth**（拦截器不介入，security=[] 文档标注；匿名 Apple form_post 回调）。"
-							+ "GET/POST 双方法同映射；参数 query 与 form 等价（@RequestParam 与 getParameter 双读，query 非空白优先）。"
+							+ "**GET/POST 双方法同映射同契约**（POST 为 Apple response_mode=form_post 主通道，参数在 application/x-www-form-urlencoded body；springdoc 仅输出 GET operation，POST 见 x-method-alias）；参数 query 与 form 等价（@RequestParam 与 getParameter 双读，query 非空白优先）。"
 							+ "**流程**：h5_host 解析——state 经 Redis getAndDelete（一次性）召回绑定 host，须与 common.h5_base_url 忽略大小写一致；"
 							+ "配置缺失/召回失败 → **真实 500 纯文本 Missing H5_BASE_URL configuration**；"
 							+ "error 非空 → 302 重定向 H5 落地页（携 trustlogin_tag=apple&error[&error_description]）；"
@@ -66,6 +66,9 @@ public class TrustLoginAppleCallbackController {
 							+ "重定向构建 host 校验失败 → ResourceException 缺少 H5 域名配置 → Advice HTTP 200 嵌入 422。"
 							+ "副作用：Redis state 键消费（getAndDelete）；无写库/第三方调用（code 交换在 H5 后续登录接口）。",
 			operationId = "h5app.wxapp.trustlogin.apple.callback",
+			extensions = @io.swagger.v3.oas.annotations.extensions.Extension(
+					properties = @io.swagger.v3.oas.annotations.extensions.ExtensionProperty(
+							name = "x-method-alias", value = "POST（Apple form_post 同映射同契约，springdoc 单 operation 输出）")),
 			parameters = {
 				@Parameter(name = "state", in = ParameterIn.QUERY, required = true,
 						description = "OAuth state（Redis 一次性召回绑定 h5_host；缺失/过期 → 500 纯文本）",

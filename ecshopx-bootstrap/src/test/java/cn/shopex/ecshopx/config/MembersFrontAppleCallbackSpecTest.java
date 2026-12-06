@@ -91,5 +91,6 @@ class MembersFrontAppleCallbackSpecTest {
 		JsonNode schemas = root.path("components").path("schemas");
 		assertEquals(2, schemas.path("MembersFrontAppleCallbackBizFailData").path("properties").size());
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+		assertFalse(op.path("x-method-alias").isMissingNode(), "POST 别名扩展应存在（form_post 同契约）");
 	}
 }
