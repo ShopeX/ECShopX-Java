@@ -28,7 +28,9 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.admin.v1.doc.OrdersInvoiceListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontInvoiceApplyBizFail500EnvelopeDoc;
@@ -288,9 +290,117 @@ public class UserInvoiceController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "发票申请列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；claims company_id/user_id 缺失或非数字 → 嵌入 422 参数错误。"
+							+ "查询范围强制 company_id+user_id（仅本人申请），ORDER BY id DESC，MyBatis-Plus 分页；"
+							+ "可选过滤仅 regionauth_id（键存在即生效，空串亦参与比较；数字精确/非数字字符串比较）。"
+							+ "page 默认 1（<1/非数字回退 1）；page_size 默认 10（<1/非数字回退 10，上限 200）。"
+							+ "data 恒 2 键 {list,total_count}：total_count=过滤后全量计数；list 元素恒 41 键"
+							+ "（36 列 + invoice_items/regionauth_name/user_mobile/distributor_name/order_holder，user_card_code 会员行覆写；"
+							+ "invoice_items 行 19 键；distributor_name：店铺名/0 或空白→自营/其余→-；order_holder 取首个可解析订单行）。"
+							+ "空页 {list:[],total_count:0}。行结构与后台订单发票列表共用 OrdersInvoiceListData。"
+							+ "副作用：无（只读 SELECT；无异步/第三方）。",
+			operationId = "h5app.wxapp.order.invoice.list",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "page",
+						required = false,
+						description = "页码（可选；默认 1；<1/非数字回退 1）",
+						schema = @Schema(type = "integer", defaultValue = "1"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "page_size",
+						required = false,
+						description = "每页条数（可选；默认 10；<1/非数字回退 10；上限 200）",
+						schema = @Schema(type = "integer", defaultValue = "10", maximum = "200"),
+						example = "10"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "regionauth_id",
+						required = false,
+						description = "区域授权 ID 过滤（可选；**键存在即生效**，空串亦参与比较；数字精确匹配，非数字按字符串比较）",
+						schema = @Schema(type = "string"),
+						example = "0")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 {list,total_count}（list 元素 41 键，invoice_items 行 19 键）。"
+								+ "失败同 200：嵌入 422 参数错误（claims company_id/user_id 缺失或非数字）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersInvoiceListSuccessEnvelopeDoc.class,
+									OrdersFrontInvoiceListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "本人申请列表（41 键行，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{\"id\":1,\"invoice_apply_bn\":\"I38000000000000010001\","
+															+ "\"user_id\":101,\"company_id\":38,\"order_id\":\"202612070001\",\"invoice_type\":\"enterprise\","
+															+ "\"company_title\":\"示例科技有限公司\",\"invoice_status\":\"pending\",\"invoice_amount\":20500,"
+															+ "\"user_mobile\":\"13800000000\",\"user_card_code\":\"\",\"regionauth_name\":\"\",\"distributor_name\":\"自营\","
+															+ "\"order_holder\":\"张三\",\"invoice_items\":[{\"id\":1,\"invoice_id\":1,\"order_id\":\"202612070001\","
+															+ "\"item_name\":\"示例商品\",\"item_bn\":\"BN001\",\"num\":2,\"amount\":20500,\"invoice_tax_rate\":\"13%\"}]}],"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空页",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-params",
+											summary = "claims 异常（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/list", name = "发票申请列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getUserInvoiceList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getUserInvoiceList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
