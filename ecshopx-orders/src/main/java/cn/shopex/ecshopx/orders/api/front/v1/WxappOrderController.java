@@ -44,6 +44,10 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontEpidemicInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.epidemic.OrderEpidemicRegisterFrontDelService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUpdateVoucherService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOfflinePaymentUploadVoucherService;
@@ -71,6 +75,14 @@ import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOrderParamMergeSupport;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOrderTrackerPullService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOrderZitiQrCodeResult;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappOrderZitiQrCodeService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -113,6 +125,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * mvn -pl ecshopx-orders -Dtest=AdminOrderUpdateDeliveryMerchantBranchOrderProcessLogDispatchPublishProbeTest,AdminOrderUpdateDeliveryMerchantBranchOrderProcessLogDispatchAsyncConsumeTest,AdminOrderUpdateDeliveryCourierBranchOrderProcessLogDispatchPublishProbeTest,AdminOrderUpdateDeliveryCourierBranchOrderProcessLogDispatchAsyncConsumeTest test
  * </pre>
  */
+@Tag(name = "H5-订单", description = "H5/小程序订单（创建、列表、详情、取消、收货、疫情登记、线下支付凭证等）")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -288,9 +301,77 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "疫情登记信息",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id/user_id≤0 → 真实 401 固定文案（「未登录」不透出）。company_id/user_id 取自 claims。**无入参、无 body**。"
+							+ "order_epidemic_register 按 company+user+is_use=1 计数；list=**首页 5 条**（id 降序，17 键行；"
+							+ "name/mobile/cert_id **解密明文**，无 @DataPass 脱敏）。只读无副作用；无业务失败分支。data 恒 {total_count,list}。",
+			operationId = "h5app.wxapp.epidemic.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data={total_count（is_use=1 总数）,list（首页 5 条 17 键行，空 [])}；无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = OrdersFrontEpidemicInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":["
+															+ "{\"id\":1,\"order_id\":8001,\"user_id\":101,\"company_id\":38,\"distributor_id\":9,"
+															+ "\"name\":\"张三\",\"mobile\":\"13800000000\",\"cert_id\":\"310101199001011234\","
+															+ "\"temperature\":\"36.5\",\"job\":null,\"symptom\":null,\"symptom_des\":null,"
+															+ "\"is_risk_area\":0,\"is_use\":1,\"order_time\":1764892800,"
+															+ "\"created\":1764892800,\"updated\":1764892800}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无登记",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id/user_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/epidemic/info", name = "疫情登记信息", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicRegisterInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> epidemicRegisterInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
