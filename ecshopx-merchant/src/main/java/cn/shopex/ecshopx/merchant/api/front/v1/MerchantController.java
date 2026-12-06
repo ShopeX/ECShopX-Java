@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementSaveSu
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementSaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontAuditstatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontAuditstatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontSettlementDetailBizFailEnvelopeDoc;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import cn.shopex.ecshopx.merchant.api.front.v1.doc.MerchantFrontUnauthorizedPlainEnvelopeDoc;
 import cn.shopex.ecshopx.merchant.service.MerchantBaseSettingQueryService;
@@ -477,9 +479,71 @@ public class MerchantController {
 		return ResponseEntity.ok(Map.of("data", Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "商户入驻详情",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（**商城会员 JWT**，沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001）。"
+							+ "claims.company_id/user_id 正 Long；ECX-10617 按 user_id 查/建申请行。**无业务入参**；语言 country_code/Accept-Language 影响类目名。"
+							+ "**成功 data=详情行恒 30 键**（27 基础 + 类目富化 3 键 main_category_selection[含 name/parent_id/path]/main_category_names/main_category_resolved_level3_ids）；"
+							+ "**legal_cert_id/card_id_mask/bank_mobile 解密明文返回**；mobile=contact_mobile 同值。"
+							+ "申请行缺失 → 嵌入 422 入驻申请查询失败。只读；会员通道可能自动新建申请行（写副作用）。",
+			operationId = "h5app.wxapp.merchant.settlementapply.detail")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 双形态：成功 data=详情行 30 键（example 节选，完整键集见 MerchantFrontSettlementDetailRow）；"
+								+ "失败 {data:{message,status_code:422}}（入驻申请查询失败/平台不支持商户入驻/提交失败，请重试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MerchantFrontSettlementDetailSuccessEnvelopeDoc.class,
+													MerchantFrontSettlementDetailBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情（节选真实键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":1,\"company_id\":1,\"mobile\":\"13800138000\",\"contact_mobile\":\"13800138000\","
+													+ "\"contact_name\":\"张三\",\"is_agree_agreement\":true,\"settled_type\":\"enterprise\",\"merchant_name\":\"某某商户\","
+													+ "\"audit_status\":\"1\",\"audit_memo\":null,\"source\":\"h5\",\"audit_goods\":true,\"disabled\":true,\"created\":1700000000,\"updated\":null,"
+													+ "\"main_category_selection\":[{\"category_id\":1,\"level\":3,\"name\":\"食品\",\"parent_id\":0,\"path\":\"0-1\"}],"
+													+ "\"main_category_names\":[\"食品\"],\"main_category_resolved_level3_ids\":[1]}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "申请行缺失（HTTP 仍 200，嵌入 422）",
+											value = "{\"data\":{\"message\":\"入驻申请查询失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401 双形态：拦截器 JWT 缺失/非法 → Dingo 401001；claims 校验失败 → 标准 ApiResult {code:401,msg:Unable to authenticate user.}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MerchantFrontUnauthorizedPlainEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"Unable to authenticate user.\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(type = "object"),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/settlementapply/detail", name = "商户入驻详情")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getSettlementApplyDetail(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getSettlementApplyDetail(@Parameter(hidden = true) HttpServletRequest request) {
 		MerchantWxappAuthAttributes auth = resolveMemberSettlementAuth(request);
 		Map<String, Object> data =
 				merchantSettlementApplyDetailQueryService.getDetail(
