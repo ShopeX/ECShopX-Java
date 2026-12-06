@@ -29,6 +29,9 @@ import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentRechargeEnvelopeDoc;
@@ -80,9 +83,135 @@ public class WxappPaymentController {
 		this.objectMapper = objectMapper;
 	}
 
+	@Operation(
+			summary = "获取支付参数",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（覆盖类级 FrontNoAuth；分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；claims 属性全缺/company_id≤0 → 真实 401 固定文案。无 body（GET query）。"
+							+ "**双分支**：order_id 非空白非 \"0\" → 订单分支（assoc 查无 → 422 当前订单不存在；状态非 NOTPAY/PART_PAYMENT → 422 当前订单不需要支付）；"
+							+ "否则消费支付分支（poiid+shop_id 必填 → 400 请选择消费门店；total_fee>0 → 400 请输入正确的消费金额；isDiscount=true 会员折扣）。"
+							+ "pay_type 仅 wxpay/hfpay/deposit（→ 400 请选择支付方式）；open_id/wxapp_appid claims 别名回退 + 会员微信关联回查，"
+							+ "仍缺 → 400 缺少会员open_id或者小程序appid参数；distributor_id truthy 校验店铺有效（→ 422 您所选的店铺已关闭）并解析快诊门店。"
+							+ "**副作用**：deposit 预存款扣减/交易创建；wxpay/hfpay 第三方统一下单；本入口不回写订单 pay_type。"
+							+ "data=通道支付参数（OrdersPaymentData 并集；wxpay/hfpay JSAPI 键 + trade_info 3 键；deposit pay_status=true；**无 order_info 覆写**）。",
+			operationId = "h5app.wxapp.payment.config",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = false,
+						description = "订单号（可选；非空白非 \"0\" → 订单分支；否则消费支付分支需 poiid/shop_id/total_fee）",
+						schema = @Schema(type = "string"), example = "202612070001"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_type", required = true,
+						description = "支付通道（**必填**；仅 wxpay/hfpay/deposit，lowercase；其余 → 嵌入 400 请选择支付方式）",
+						schema = @Schema(type = "string", allowableValues = {"wxpay", "hfpay", "deposit"}), example = "wxpay"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "member_card_code", required = false,
+						description = "会员卡号（可选；优先于 user_card_code 覆写 auth.user_card_code）",
+						schema = @Schema(type = "string"), example = ""),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_card_code", required = false,
+						description = "用户卡号（可选；member_card_code 空白时读取）",
+						schema = @Schema(type = "string"), example = ""),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "poiid", required = false,
+						description = "消费门店 poi（**消费支付分支必填**；空白 → 400 请选择消费门店）",
+						schema = @Schema(type = "string"), example = "POI001"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shop_id", required = false,
+						description = "门店 ID（**消费支付分支必填**；空白 → 400 请选择消费门店；distributor 快诊门店可覆写）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "total_fee", required = false,
+						description = "消费金额（分；**消费支付分支必填 >0**；≤0/非数字 → 400 请输入正确的消费金额）",
+						schema = @Schema(type = "string"), example = "9900"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "店铺 ID（可选；truthy → 校验 is_valid=true，查无 → 422 您所选的店铺已关闭；快诊门店 ID 覆写 shop_id）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "coupon_code", required = false,
+						description = "优惠券码（可选；透传 coupon_code）", schema = @Schema(type = "string"), example = ""),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "return_url", required = false,
+						description = "支付完成回跳地址（可选；透传）", schema = @Schema(type = "string"), example = "https://m.example.com/pay/result"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "body", required = false,
+						description = "消费支付描述（可选；**仅消费支付分支**；detail 空白时回退本值）", schema = @Schema(type = "string"), example = "门店消费"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "detail", required = false,
+						description = "消费支付详情（可选；仅消费支付分支；空白回退 body）", schema = @Schema(type = "string"), example = ""),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "client_ip", required = false,
+						description = "客户端 IP（可选；空白回退 spbill_create_ip）", schema = @Schema(type = "string"), example = "1.2.3.4"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "spbill_create_ip", required = false,
+						description = "客户端 IP 回退键（可选）", schema = @Schema(type = "string"), example = "1.2.3.4")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=通道支付参数（wxpay/hfpay JSAPI + trade_info；deposit pay_status=true）。"
+								+ "失败同 200：**嵌入 400**（门店/金额/open_id/支付方式）或嵌入 422（订单/店铺/通道系列）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontPaymentConfigSuccessEnvelopeDoc.class,
+									OrdersFrontPaymentConfigParam400EnvelopeDoc.class,
+									OrdersFrontPaymentConfigBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-wxpay",
+											summary = "wxpay JSAPI 拉起",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"wxpay\",\"appId\":\"wx1234567890\","
+															+ "\"timeStamp\":\"1765123200\",\"nonceStr\":\"5K8264ILTKCH16CQ2502SI8ZNMTM67VS\","
+															+ "\"package\":\"prepay_id=wx201410272009395522657a690389285100\",\"signType\":\"MD5\","
+															+ "\"paySign\":\"C380BEC2BFD727A4B6845133519F3AD6\","
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"202612070001T1\",\"trade_source_type\":\"normal_normal\"}}}"),
+									@ExampleObject(
+											name = "success-deposit",
+											summary = "deposit 本地完结",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"deposit\",\"pay_status\":true,"
+															+ "\"trade_info\":{\"order_id\":\"202612070001\",\"trade_id\":\"202612070001T1\",\"trade_source_type\":\"normal_normal\"}}}"),
+									@ExampleObject(
+											name = "fail-paytype",
+											summary = "支付方式非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"请选择支付方式\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-order",
+											summary = "订单状态不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前订单不需要支付\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/payment/config", name = "获取支付参数")
-	public ResponseEntity<ApiResult<Map<String, Object>>> doPayment(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> doPayment(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> query = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		Map<String, Object> result = wxappPaymentService.doPayment(request, query);
 		return ResponseEntity.ok(ApiResult.ok(result));
