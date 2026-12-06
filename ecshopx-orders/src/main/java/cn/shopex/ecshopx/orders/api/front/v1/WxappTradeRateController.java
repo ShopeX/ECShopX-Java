@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailParam400En
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateListParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRatePraiseSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateAddRateService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.WxappTradeRateListService;
@@ -295,13 +297,103 @@ public class WxappTradeRateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "评价点赞",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺 → 真实 401 固定文案；user_id/company_id 优先 claims，≤0 时回退 query 同名键，仍≤0 → 嵌入 422 参数错误。"
+							+ "path rate_id 必填（空白/\"0\" → 422 参数错误；非 Long/负数 → 422 评价不存在；company_id+rate_id 查无 → 422 评价不存在）。"
+							+ "**切换语义**：已赞 → 取消赞（Redis ratePraise -1 + ratePraiseUser 删除）；未赞 → +1 并记用户时间戳；"
+							+ "计数超 Integer.MAX_VALUE → 422 参数错误。data 恒 {count}（切换后总数）。"
+							+ "**副作用（GET 有写）**：Redis Hash ratePraise ±1、ratePraiseUser:{company}:{rate} 记录/删除；无 DB 写入。",
+			operationId = "h5app.wxapp.order.rate.praise",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "rate_id",
+						required = true,
+						description = "评价自增 ID（**必填**；空白/\"0\" → 422 参数错误；非 Long/负数/查无 → 422 评价不存在）",
+						schema = @Schema(type = "string"),
+						example = "1"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "user_id",
+						required = false,
+						description = "用户 ID 回退（可选；仅 claims.user_id≤0 时读取；正 Long）",
+						schema = @Schema(type = "string"),
+						example = "101"),
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						name = "company_id",
+						required = false,
+						description = "公司 ID 回退（可选；仅 claims.company_id≤0 时读取；正 Long）",
+						schema = @Schema(type = "string"),
+						example = "38")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功 data 恒 {count}（切换后点赞总数）。失败同 200：嵌入 422（参数错误 / 评价不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRatePraiseSuccessEnvelopeDoc.class,
+									OrdersFrontRatePraiseBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"count\":4}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "评价查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评价不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 属性全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(
 			value = "/rate/praise/{rate_id}",
 			name = "评价点赞",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Integer>>> ratePraise(
-			HttpServletRequest request, @PathVariable("rate_id") String rateIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("rate_id") String rateIdRaw) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
