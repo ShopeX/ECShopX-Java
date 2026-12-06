@@ -99,6 +99,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSalespersonSuc
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBindSalespersonBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistoryListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistoryItemRowDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontBrowseHistorySaveBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBodyDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontAddressUpdateBizFailEnvelopeDoc;
@@ -1764,12 +1767,101 @@ public class MembersController {
 				memberBrowseHistoryListService.getBrowseHistory(companyId, userId, page, pageSize, languageTag));
 	}
 
+	@Operation(
+			summary = "保存浏览",
+			description =
+					"鉴权面 front：类级 @FrontAuth（沿用分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "方法内 company_id（属性→claims 回退，全缺 → 401）与 user_id（claims.user_id 必须 >0，否则 401，固定文案不透出）。"
+							+ "**入参特例（不走 merge）**：仅读 item_id 一键——body 优先（trimToNull），缺失/空白回退同名 query；双缺 → 嵌入 422 参数错误 + errors.item_id=[validation.required]。"
+							+ "宽松解析：trim 后非 ^[1-9]\\d*$ → 归 0；item_id ≤0 或商品主键未命中（findByItemId）→ **200 data.status=false（软失败，无 msg）**。"
+							+ "命中：按 default_item_id 归一查重（同商品历史行 → updated 刷新；无行 → 插入，item_id 存请求原值）。"
+							+ "**成功 data={status:true}；未记录 data={status:false}（写库异常吞掉同样 false）**。"
+							+ "副作用：member_browse_history 插入/updated 刷新；Redis memberHistory:c:{cid}:u:{uid}:sum INCR（≤1 按 DB 计数回填，异常不阻断）。",
+			operationId = "h5app.wxapp.members.browsehistory.save",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "保存入参（@FlexibleBody required=false，空体/非法 JSON 吞为 null → 回退 query item_id；恒 1 键）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontBrowseHistorySaveBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "body",
+															summary = "商品 SKU ID",
+															value = "{\"item_id\":\"101\"}"))))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：已记录 data={status:true}；未记录软失败 data={status:false}（item_id 归 0/商品不存在/写库失败）；"
+								+ "item_id 双缺 → {data:{message:参数错误,status_code:422,errors:{item_id:[validation.required]}}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontBrowseHistorySaveSuccessEnvelopeDoc.class,
+													MembersFrontBrowseHistorySaveBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "soft-fail",
+											summary = "未记录（商品不存在/非法 item_id）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "biz-fail-422",
+											summary = "item_id 双缺（HTTP 仍 200，嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422,\"errors\":{\"item_id\":[\"validation.required\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuthInterceptor JWT 缺失/非法直写，或方法内 company_id/user_id 解析失败（固定 Unable to authenticate user. / 401001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "真实 HTTP 403：FrontAuthInterceptor claims.disabled 真值直写（该账号已被禁用. / 403001）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；写库 RuntimeException 已在服务内吞为 status=false，此形态罕见。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(
 			value = "/wxapp/member/browse/history/save",
 			name = "保存浏览",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> saveBrowseHistory(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Collections.emptyMap() : body;
 		Object fromBody = b.get("item_id");
 		String fromQuery = request.getParameter("item_id");
