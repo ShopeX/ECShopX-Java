@@ -75,6 +75,9 @@ import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBodyDo
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateBodyDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.members.api.front.v1.doc.MembersFrontMemberCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -1800,13 +1803,111 @@ public class MembersController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "注册会员",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth**（security=[]；匿名可访问但拦截器须解析 company_id，失败直写真实 401 Dingo 401001）。"
+							+ "@FlexibleBody Map：query 铺底 → body 覆盖 → Origin 覆写 → **company_id 拦截器属性覆写** → claims putIfAbsent 补 12 键；user_name→username 别名。"
+							+ "必填：mobile（^1[3456789][0-9]{9}$）/user_type；h5 手机注册分支（api_from=h5app 且 auth_type≠wxapp）另必填 password/vcode"
+							+ "（**服务端短信验证码校验分支已注释停用**，vcode 非空即过）；手机号被占用（非导入会员）→ 422。"
+							+ "wxapp 分支：unionid/open_id 至少一且 wechat_users 命中（否则 422 请确认您的信息是否正确）；inviter 回退链 uid→puid→wechat_users.inviter_id。"
+							+ "白名单开启且不在名单 → 422 whitelist_tips。"
+							+ "**data 双形态**：h5 手机注册 → 注册后自动登录 {token:JWT 或 false}；其余 → 注册结果会员行 29 键。"
+							+ "副作用（@Transactional）：INSERT/复用 members+members_info+wechat 关联；默认等级（缺 → 422 缺少默认等级）；随机会员卡号；密码 bcrypt；h5 分支签发 JWT。",
+			operationId = "h5app.wxapp.members.member.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "注册入参（@FlexibleBody；36 键；mobile/user_type 必填，h5 分支另需 password/vcode）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = MembersFrontMemberCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-h5-phone",
+														summary = "h5 手机号注册（注册后自动登录）",
+														value = "{\"mobile\":\"13800000000\",\"user_type\":\"member\",\"password\":\"secret123\",\"vcode\":\"123456\"}"),
+												@ExampleObject(
+														name = "body-wxapp",
+														summary = "微信标识注册",
+														value = "{\"mobile\":\"13800000000\",\"user_type\":\"member\",\"auth_type\":\"wxapp\",\"unionid\":\"uABC\",\"open_id\":\"oABC\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200 三形态：h5 注册成功 → data={token:JWT}；登录被拒 → data={token:false}；wxapp 等 → data=会员行 29 键（example 节选）；"
+								+ "校验失败 → {data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema =
+										@Schema(
+												oneOf = {
+													MembersFrontMemberCreateSuccessEnvelopeDoc.class,
+													MembersFrontMemberCreateBizFailEnvelopeDoc.class
+												}),
+								examples = {
+									@ExampleObject(
+											name = "success-h5-token",
+											summary = "h5 注册+自动登录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMDEifQ.sig\"}}"),
+									@ExampleObject(
+											name = "success-wxapp-row",
+											summary = "wxapp 注册（会员行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":101,\"company_id\":38,\"grade_id\":1,"
+															+ "\"mobile\":\"13800000000\",\"region_mobile\":null,\"user_card_code\":\"ABCD2345EFGH\","
+															+ "\"inviter_id\":0,\"source_from\":\"default\",\"source_id\":\"0\",\"monitor_id\":\"0\","
+															+ "\"created\":1780848000,\"updated\":1780848000,\"disabled\":false}}"),
+									@ExampleObject(
+											name = "fail-occupied",
+											summary = "手机号被占用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该手机号已被占用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-mobile",
+											summary = "手机号格式（嵌入 422）",
+											value = "{\"data\":{\"message\":\"手机号格式不正确\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-whitelist",
+											summary = "白名单拦截（嵌入 422）",
+											value = "{\"data\":{\"message\":\"登录失败，手机号不在白名单内！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（FrontNoAuth 拦截器公司解析全失败直写；unauthorized=true → Dingo）：{data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = MembersFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(
 			value = "/wxapp/member",
 			name = "注册会员",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> creatMember(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged =
 				h5LoginRequestAssembler.merge(request, body == null ? Collections.emptyMap() : body);
 		long cid = parsePositiveLongOrZero(request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID));
