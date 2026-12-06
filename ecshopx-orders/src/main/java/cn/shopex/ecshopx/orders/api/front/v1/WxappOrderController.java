@@ -66,6 +66,11 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUploadVoucher
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUploadVoucherBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUploadVoucherParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOfflineUploadVoucherSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryForbidden403EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliveryParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontUpdateDeliverySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -2024,6 +2029,125 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "更新自配送",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。company_id/operator_type=admin 覆写，operator_id=claims.user_id。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；consumes JSON / multipart / x-www-form-urlencoded 三通道等价。"
+							+ "delivery_corp/delivery_code 必填（缺失 → 嵌入 422，**先于门禁**）。path delivery_id 定位发货单。"
+							+ "**门禁**（AccessGuard.assertAuthorizedForDeliveryId）：发货单查无 → 422 发货单不存在；"
+							+ "订单 receipt_type=merchant 且会员为归属自配送员，否则 → **嵌入 403 无权操作该单据**（HTTP 仍 200）。"
+							+ "**仅 merchant 分支可达**：self_delivery_status 必填（枚举 PACKAGED/DELIVERING/DONE/CONFIRMING 大小写敏感，"
+							+ "失败 → **嵌入 400**）；CONFIRMING 清零配送员与费用；DONE 写送达时间；fee=0 且配送员>0 计费回写（失败 → 422）。"
+							+ "**副作用（@Transactional）**：UPDATE orders_normal_orders（状态/费用/配送员/送达时间/update_time，非 1 行 → 422 未查询到更新数据）；"
+							+ "流程日志（已打包/配送中/商品已送达/取消配送，operator_type=admin）。"
+							+ "data=**更新前**发货单 17 键视图（merchant 分支不改发货单行）。",
+			operationId = "h5app.wxapp.order.updateDelivery",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "delivery_id",
+						required = true,
+						description = "发货单主键（**必填**；空白/查无（id+company_id）/order_id 无效 → 嵌入 422 发货单不存在）",
+						schema = @Schema(type = "string"),
+						example = "1")
+			},
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "更新自配送入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontUpdateDeliveryBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"delivery_corp\":\"SF\",\"delivery_code\":\"SF1234567890\","
+																+ "\"self_delivery_status\":\"DELIVERING\",\"self_delivery_operator_id\":1,"
+																+ "\"delivery_remark\":\"配送中\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontUpdateDeliveryBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontUpdateDeliveryBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data=更新前发货单 17 键视图。失败同 200：嵌入 422（必填/发货单/订单/计费/回写）、"
+								+ "**嵌入 400**（状态/配送员校验）或**嵌入 403 无权操作该单据**（门禁）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontUpdateDeliverySuccessEnvelopeDoc.class,
+									OrdersFrontUpdateDeliveryParam400EnvelopeDoc.class,
+									OrdersFrontUpdateDeliveryBizFailEnvelopeDoc.class,
+									OrdersFrontUpdateDeliveryForbidden403EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "更新前发货单视图（17 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"orders_delivery_id\":1,\"company_id\":38,\"supplier_id\":0,"
+															+ "\"order_id\":202612070001,\"user_id\":101,\"delivery_corp\":\"SF\",\"delivery_corp_name\":\"顺丰\","
+															+ "\"delivery_code\":\"20261207#_1\",\"delivery_time\":1765123200,\"package_type\":\"batch\","
+															+ "\"created\":1765123200,\"updated\":1765123200,\"self_delivery_operator_id\":1,"
+															+ "\"delivery_remark\":\"已打包\",\"delivery_pics\":\"[]\"}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "状态非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"自配送状态无效\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-delivery",
+											summary = "发货单查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发货单不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "非归属配送员（嵌入 403）",
+											value = "{\"data\":{\"message\":\"无权操作该单据\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。业务权限 403 走 HTTP 200 嵌入（见 200 examples）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(
 			value = "/order/updateDelivery/{delivery_id}",
@@ -2039,9 +2163,9 @@ public class WxappOrderController {
 	 *           method authorizes via {@link WxappFrontSelfDeliveryMutationService} then delegates.
 	 */
 	public ResponseEntity<ApiResult<Map<String, Object>>> updateDelivery(
-			HttpServletRequest request,
-			@PathVariable("delivery_id") String deliveryId,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("delivery_id") String deliveryId,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
