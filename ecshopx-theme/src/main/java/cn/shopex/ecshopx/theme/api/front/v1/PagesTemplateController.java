@@ -27,6 +27,10 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.distribution.service.DistributorRepositoryGetInfoSimpleService;
 import cn.shopex.ecshopx.tdkset.service.TdkGivenSaveService;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontShopDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateSetGetInfoService;
@@ -35,6 +39,16 @@ import cn.shopex.ecshopx.theme.service.dto.PagesTemplateFrontDetailQuery;
 import cn.shopex.ecshopx.theme.service.dto.PagesTemplateFrontShopDetailQuery;
 import cn.shopex.ecshopx.theme.service.dto.PagesTemplateWidgetItemsQuery;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +61,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-页面模板", description = "H5/wxapp 页面装修模板详情、组件商品与门店模板")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -66,9 +81,132 @@ public class PagesTemplateController {
 	private final TdkGivenSaveService tdkGivenSaveService;
 	private final PagesTemplateWidgetItemsService pagesTemplateWidgetItemsService;
 
+	@Operation(
+			summary = "模板详情",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）；claims 有 user_id 时用于会员标签过滤与会员价。"
+							+ "**company 上下文必需**：H5_COMPANY_ID 缺失/非数字/≤0 → 嵌入 400「缺少company_id」。无 body。"
+							+ "**template_name 必填**（缺省/空白 → 嵌入 422「缺少模板展示类型」）；"
+							+ "**distributor_id 不传视为 0，但传了空白或非整数 → 嵌入 400「缺少门店id」**。"
+							+ "regionauth_id / pages_template_id / e_activity_id 宽松解析（非数字 → 0）；"
+							+ "weapp_setting_id / goods_grid_tab_id 非数字 → 视为未传；"
+							+ "page 缺省 1、page_size 缺省 50（非数字取缺省，<1 归 1）；version 缺省 v1.0.2；weapp_pages 缺省 index。"
+							+ "**模板解析**：pages_template_id>0 时直接按该 ID 查（查无 → 嵌入 422「模版ID错误」）；"
+							+ "否则按公司 index_type 与门店是否虚拟决定走平台模板池（regionauth_id + distributor_id=0）"
+							+ "还是门店模板（distributor_id=请求值），均要求 status=1、未删除；查无 → data=[]。"
+							+ "**data 双形态**：公司无设置行或 index_type 为 0/null → **空数组 []**；"
+							+ "否则对象 **list/config 恒在**，**tab_bar / tab_bar_lang 为条件键**"
+							+ "（非默认语种命中语言分表时 tab_bar 用分表值并追加 tab_bar_lang）。"
+							+ "组件按 weapp_setting.sort_by → id 升序，恒限定 page_name=index；"
+							+ "params 解码非对象 → 嵌入 422「装修配置格式无效」；"
+							+ "**config 只收 params 同时含 name 与 base 的组件的深拷贝**（coupon 组件补 data、过滤 voucher_package）。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.pagestemplate.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "模板展示类型（**必填**，trim 后精确匹配 weapp_setting.template_name；缺省 → 嵌入 422）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（**不传 → 0**；传空白/非整数 → 嵌入 400「缺少门店id」；>0 且非虚拟门店时走门店模板）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "regionauth_id", required = false,
+						description = "区域 ID（缺省 0；非数字宽松归 0；平台模板池按其精确匹配）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "weapp_pages", required = false,
+						description = "页面标识（缺省 index；平台池/门店模板各有 DB 值映射）",
+						example = "index", schema = @Schema(type = "string", defaultValue = "index")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "version", required = false,
+						description = "装修版本（缺省 v1.0.2；空白同样回落 v1.0.2）",
+						example = "v1.0.2", schema = @Schema(type = "string", defaultValue = "v1.0.2")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "商品分页页码（缺省 1；非数字取缺省；<1 归 1；作用于 goodsScroll/goodsGrid/goodsGridTab）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "商品分页条数（缺省 50；非数字取缺省；<1 归 1）",
+						example = "50", schema = @Schema(type = "string", defaultValue = "50")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "weapp_setting_id", required = false,
+						description = "装修配置行 ID（>0 时只取该组件；**goodsGridTab 同时进入单 tab 过滤模式**；非数字视为未传）",
+						example = "5001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "goods_grid_tab_id", required = false,
+						description = "goodsGridTab 的 tab 标识（**仅在 weapp_setting_id>0 时生效**：只保留键等于本值的 tab）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pages_template_id", required = false,
+						description = "模板 ID（缺省 0；>0 时直接按该 ID 查，查无 → 嵌入 422「模版ID错误」）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "e_activity_id", required = false,
+						description = "员工购活动 ID（缺省 0；>0 时用活动价覆盖商品 activity_price）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为对象（list/config + 条件 tab_bar/tab_bar_lang）或空数组 []。"
+								+ "参数失败同 200：data.status_code=400 或 422；业务失败同 200：data.status_code=422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPagesTemplateDetailSuccessEnvelopeDoc.class,
+									ThemeFrontPagesTemplateDetailBadRequestEnvelopeDoc.class,
+									ThemeFrontPagesTemplateDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "goodsScroll 组件（list 与 config 同序）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"tab_bar\":\"{\\\"list\\\":[{\\\"text\\\":\\\"首页\\\","
+															+ "\\\"pagePath\\\":\\\"/pages/index\\\"}]}\",\"list\":[{"
+															+ "\"id\":5001,\"template_name\":\"default\",\"company_id\":38,"
+															+ "\"name\":\"goodsScroll\",\"page_name\":\"index\",\"params\":{"
+															+ "\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐商品\"},"
+															+ "\"user_id\":102,\"distributor_id\":0,\"e_activity_id\":0,"
+															+ "\"more\":false,\"data\":[{\"goods_id\":3001,\"item_id\":4001,"
+															+ "\"price\":9900,\"imgUrl\":\"https://cdn.example.com/g/1.jpg\","
+															+ "\"title\":\"示例商品\",\"brand\":\"示例品牌\",\"nospec\":false,"
+															+ "\"special_type\":\"normal\",\"member_price\":9000,"
+															+ "\"market_price\":12900,\"act_price\":null,\"vip_price\":null,"
+															+ "\"svip_price\":null,\"promotion_activity\":[],"
+															+ "\"promotionActivity\":[],\"cross_border_tax\":0,"
+															+ "\"cross_border_tax_rate\":0,\"distributor_id\":0}]}}],"
+															+ "\"config\":[{\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐商品\"},"
+															+ "\"user_id\":102,\"distributor_id\":0,\"e_activity_id\":0,"
+															+ "\"more\":false,\"data\":[]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无模板设置 / index_type=0 / 查无模板（**空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-template-name",
+											summary = "template_name 缺省（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少模板展示类型\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-distributor-id",
+											summary = "distributor_id 传了非整数（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少门店id\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-template-id",
+											summary = "pages_template_id 查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"模版ID错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/detail", name = "模板详情")
 	public ApiResult<Object> detail(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "distributor_id", required = false) String distributorIdParam,
 			@RequestParam(name = "regionauth_id", required = false, defaultValue = "0") String regionauthIdParam,
 			@RequestParam(name = "weapp_pages", required = false, defaultValue = "index") String weappPages,

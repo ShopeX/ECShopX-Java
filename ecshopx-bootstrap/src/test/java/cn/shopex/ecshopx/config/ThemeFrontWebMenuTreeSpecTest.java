@@ -10,10 +10,18 @@ import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
 import cn.shopex.ecshopx.theme.api.front.v1.MemberCenterShareController;
 import cn.shopex.ecshopx.theme.api.front.v1.OpenScreenAdController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
+import cn.shopex.ecshopx.theme.api.front.v1.PagesTemplateController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
 import cn.shopex.ecshopx.theme.service.MemberCenterShareSetService;
 import cn.shopex.ecshopx.theme.service.OpenScreenAdWxappGetInfoService;
+import cn.shopex.ecshopx.common.config.LangueProperties;
+import cn.shopex.ecshopx.distribution.service.DistributorRepositoryGetInfoSimpleService;
+import cn.shopex.ecshopx.tdkset.service.TdkGivenSaveService;
 import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
+import cn.shopex.ecshopx.theme.service.PagesTemplateFrontDetailService;
+import cn.shopex.ecshopx.theme.service.PagesTemplateFrontShopDetailService;
+import cn.shopex.ecshopx.theme.service.PagesTemplateSetGetInfoService;
+import cn.shopex.ecshopx.theme.service.PagesTemplateWidgetItemsService;
 import cn.shopex.ecshopx.theme.service.WebMenuFrontReadService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -67,6 +75,18 @@ class ThemeFrontWebMenuTreeSpecTest {
 		@Bean
 		OpenScreenAdController themeFrontV1OpenScreenAd() {
 			return new OpenScreenAdController(Mockito.mock(OpenScreenAdWxappGetInfoService.class));
+		}
+
+		@Bean
+		PagesTemplateController themeFrontV1PagesTemplate() {
+			return new PagesTemplateController(
+					Mockito.mock(PagesTemplateSetGetInfoService.class),
+					Mockito.mock(PagesTemplateFrontDetailService.class),
+					Mockito.mock(PagesTemplateFrontShopDetailService.class),
+					Mockito.mock(DistributorRepositoryGetInfoSimpleService.class),
+					new LangueProperties(),
+					Mockito.mock(TdkGivenSaveService.class),
+					Mockito.mock(PagesTemplateWidgetItemsService.class));
 		}
 
 		@Bean
@@ -282,6 +302,80 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertTrue(osOp.path("responses").path("422").isMissingNode());
 		assertTrue(osOp.path("description").asText().contains("按 id 倒序取最新一条"));
 		assertFalse(osOp.toString().contains("additionalProp"));
+
+		// 同 bundle 的模板详情（2011）：data 双形态 + 动态 params 容器 + 组件/商品/标签子 schema
+		JsonNode ptOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/detail").path("get");
+		assertFalse(ptOp.isMissingNode(), "模板详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.detail", ptOp.path("operationId").asText());
+		assertEquals("模板详情", ptOp.path("summary").asText());
+		assertTrue(ptOp.path("tags").toString().contains("H5-页面模板"));
+		assertEquals(0, ptOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ptOp.path("requestBody").isMissingNode());
+
+		Set<String> ptQuery = new LinkedHashSet<>();
+		Set<String> ptRequired = new LinkedHashSet<>();
+		for (JsonNode p : ptOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			ptQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				ptRequired.add(p.path("name").asText());
+			}
+			switch (p.path("name").asText()) {
+				case "page" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "page_size" -> assertEquals("50", p.path("schema").path("default").asText());
+				case "version" -> assertEquals("v1.0.2", p.path("schema").path("default").asText());
+				case "weapp_pages" -> assertEquals("index", p.path("schema").path("default").asText());
+				default -> { }
+			}
+		}
+		assertEquals(
+				Set.of("template_name", "distributor_id", "regionauth_id", "weapp_pages", "version",
+						"page", "page_size", "weapp_setting_id", "goods_grid_tab_id", "pages_template_id",
+						"e_activity_id"),
+				ptQuery);
+		assertEquals(Set.of("template_name"), ptRequired);
+
+		JsonNode ptData = schemas.path("ThemeFrontPagesTemplateDetailSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals(2, ptData.path("oneOf").size(), "对象 或 空数组");
+		Set<String> ptDataKeys = new LinkedHashSet<>(
+				fieldNames(schemas.path("ThemeFrontPagesTemplateDetailData").path("properties")));
+		ptDataKeys.removeIf(k -> k.startsWith("_") && k.endsWith("Shape"));
+		assertEquals(Set.of("tab_bar", "tab_bar_lang", "list", "config"), ptDataKeys,
+				"其余 _*Shape 为 schema 注册占位，非响应键");
+		assertEquals(
+				Set.of("id", "template_name", "company_id", "name", "page_name", "params"),
+				fieldNames(schemas.path("ThemeFrontPagesTemplateComponent").path("properties")));
+		JsonNode ptParams = schemas.path("ThemeFrontPagesTemplateParams").path("properties");
+		assertTrue(ptParams.has("user_id") && ptParams.has("distributor_id") && ptParams.has("e_activity_id"));
+		assertTrue(ptParams.has("more") && ptParams.has("data") && ptParams.has("list"));
+		assertTrue(ptParams.has("seletedTags") && ptParams.has("voucher_package"));
+		assertEquals(18, schemas.path("ThemeFrontPagesTemplateGoodsDatum").path("properties").size());
+		assertEquals(
+				5, schemas.path("ThemeFrontPagesTemplateShopDatum").path("properties").size());
+		assertEquals(
+				Set.of("id", "name", "logo", "items"),
+				fieldNames(schemas.path("ThemeFrontPagesTemplateStoreDatum").path("properties")));
+		assertEquals(
+				Set.of("more", "goodsList"),
+				fieldNames(schemas.path("ThemeFrontPagesTemplateGridTab").path("properties")));
+		assertEquals(10, schemas.path("ThemeFrontPagesTemplateDistributorTag").path("properties").size());
+		assertEquals(13, schemas.path("ThemeFrontPagesTemplateItemsTag").path("properties").size());
+		assertEquals(
+				2, schemas.path("ThemeFrontPagesTemplateDetailBizFailData").path("properties").size());
+		assertEquals(
+				3,
+				schemas.path("ThemeFrontPagesTemplateDetailBadRequestData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode ptOk = ptOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, ptOk.path("schema").path("oneOf").size());
+		assertEquals(5, ptOk.path("examples").size());
+		assertTrue(ptOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertTrue(ptOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ptOp.path("responses").path("500").isMissingNode());
+		assertTrue(ptOp.path("description").asText().contains("config 只收 params 同时含 name 与 base"));
+		assertFalse(ptOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
