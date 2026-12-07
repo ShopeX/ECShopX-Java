@@ -401,6 +401,45 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(qOp.path("description").asText().contains("副作用（GET 但有写 Redis）"));
 		assertTrue(qOp.path("description").asText().contains("实际字节为 PNG"));
 		assertFalse(qOp.toString().contains("additionalProp"));
+
+		// 同控制器的签到校验（1990）
+		JsonNode vOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/signinValid").path("post");
+		assertFalse(vOp.isMissingNode(), "签到校验 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.signinvalid", vOp.path("operationId").asText());
+		assertEquals("签到校验", vOp.path("summary").asText());
+		assertTrue(vOp.path("security").isArray());
+		assertEquals(0, vOp.path("security").size());
+
+		JsonNode vRb = vOp.path("requestBody");
+		assertFalse(vRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(vRb.path("content")));
+		assertEquals(
+				Set.of("token"),
+				fieldNames(schemas.path("SalespersonFrontSigninValidBody").path("properties")));
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontSigninValidSuccessEnvelope").path("properties")));
+		JsonNode vData = schemas.path("SalespersonFrontSigninValidData").path("properties");
+		assertEquals(Set.of("status", "msg", "salesperson", "distributor"), fieldNames(vData));
+		assertEquals(8, vData.path("status").path("enum").size());
+		assertEquals(8, vData.path("msg").path("enum").size());
+		assertEquals(2, vData.path("salesperson").path("oneOf").size());
+		assertEquals(2, vData.path("distributor").path("oneOf").size());
+		assertEquals(27, schemas.path("SalespersonFrontSigninValidSalesperson").path("properties").size());
+		assertEquals(
+				Set.of("message", "errors", "status_code"),
+				fieldNames(schemas.path("SalespersonFrontSigninValidParamFailData").path("properties")));
+
+		JsonNode vOk = vOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, vOk.path("schema").path("oneOf").size());
+		assertEquals(5, vOk.path("examples").size());
+		assertFalse(vOp.path("responses").path("401").isMissingNode());
+		assertFalse(vOp.path("responses").path("500").isMissingNode());
+		assertTrue(vOp.path("responses").path("400").isMissingNode(), "参数失败为 422");
+		assertTrue(vOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(vOp.path("description").asText().contains("status=2 时另加"));
+		assertFalse(vOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

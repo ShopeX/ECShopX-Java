@@ -53,6 +53,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth40
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeFieldFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonBaInfoUpdateService;
@@ -1114,6 +1117,114 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "签到校验",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)；其他 CT → 只用 body。"
+							+ "**只读 token 一个键**（门店签到码返回的 access_token）：缺失/空白 → "
+							+ "**控制器直接构造** 嵌入 422「参数错误.」带 errors.token=validation.required。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无外层 code/msg**；"
+							+ "**data 自带 status/msg**：0 等待扫码 / 1 扫描成功 / 2 签到成功 / 3 取消确认 / "
+							+ "4 验证过期（now>exp 且载荷仍为 0）/ 5 二维码信息出错（Redis 无值/JSON 非法/status 或 exp 非整数/未知值）/ "
+							+ "6 签退成功 / 7 验证错误。"
+							+ "**status=2 时另加 salesperson（导购对象或 []）与 distributor（店铺行或 []）**。"
+							+ "副作用：无（只读 Redis salesperson:signin:{token} + 只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.signinvalid",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "签到校验入参（token 单键；JSON CT 下 body 覆盖同名 query，非 JSON CT 只认 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontSigninValidBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-token",
+														value = "{\"token\":\"Ab3xY9kZq1w2\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "token", required = false,
+						description = "签到令牌的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**）",
+						example = "Ab3xY9kZq1w2", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{status,msg[,salesperson,distributor]}}（无外层 code/msg）**。"
+								+ "参数失败同 200：{data:{message,errors,status_code:422}}（参数错误.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontSigninValidSuccessEnvelopeDoc.class,
+									SalespersonFrontSigninValidParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-waiting",
+											summary = "等待扫码",
+											value = "{\"data\":{\"status\":0,\"msg\":\"等待扫码\"}}"),
+									@ExampleObject(
+											name = "success-signed-in",
+											summary = "签到成功：另加 salesperson 与 distributor",
+											value = "{\"data\":{\"status\":2,\"msg\":\"签到成功\","
+													+ "\"salesperson\":{\"salesperson_id\":\"301\",\"name\":\"张导购\","
+													+ "\"created_time\":1764806400,\"company_id\":\"38\","
+													+ "\"shop_ids\":[],\"distributor_ids\":[12],\"distributor_id\":\"12\"},"
+													+ "\"distributor\":{\"distributor_id\":12,\"name\":\"示例店铺\"}}}"),
+									@ExampleObject(
+											name = "success-expired",
+											summary = "令牌过期",
+											value = "{\"data\":{\"status\":4,\"msg\":\"验证过期\"}}"),
+									@ExampleObject(
+											name = "success-nothing",
+											summary = "Redis 无值或载荷非法",
+											value = "{\"data\":{\"status\":5,\"msg\":\"二维码信息出错\"}}"),
+									@ExampleObject(
+											name = "fail-token",
+											summary = "token 缺失（嵌入 422，带 errors）",
+											value = "{\"data\":{\"message\":\"参数错误.\","
+													+ "\"errors\":{\"token\":[\"validation.required\"]},\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis/DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -1122,7 +1233,8 @@ public class SalespersonController {
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/salesperson/signinValid", name = "签到校验")
 	public ResponseEntity<Map<String, Object>> validSignin(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Object tokenRaw = merged.get("token");
 		if (tokenRaw == null || !StringUtils.hasText(String.valueOf(tokenRaw).trim())) {
