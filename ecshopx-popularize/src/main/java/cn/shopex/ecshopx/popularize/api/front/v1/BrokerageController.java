@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokeragePointCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
@@ -335,8 +336,86 @@ public class BrokerageController {
 				popularizeH5BrokerageCountReadService.brokerageCount(companyId, userId, distributorId));
 	}
 
+	@Operation(
+			summary = "积分佣金",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 均非正，或 claims.user_id 非正 → 真实 401（固定英文文案）。**无入参**（无 query/body 业务键）。"
+							+ "查询（只读）：popularize_brokerage_statistics 的 point_total（无行/null → 0）"
+							+ "+ popularize_brokerage 中 commission_type=point 的行，按 source=order|order_team × is_close 分四桶累加 rebate_point"
+							+ "（字符串列，非数字/空白 → 0；**其他 source 的行被丢弃**）。"
+							+ "data 恒 9 键（**snake_case，与 /promoter/brokerage/count 的 camelCase 相反**）；"
+							+ "**grand_point_total / order_total / order_team_total 为字符串**（bcaddInt → Long.toString），其余 6 键为整数；"
+							+ "**rebate_point 服务写死 0**。单位为积分。副作用：无；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.brokerage.point_count")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 9 键（3 个合计键为字符串，6 个为整数；无数据时全 0）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontBrokeragePointCountSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有积分佣金",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"grand_point_total\":\"1500\","
+															+ "\"point_total\":2000,\"rebate_point\":0,\"order_no_close_rebate\":300,"
+															+ "\"order_close_rebate\":1200,\"order_total\":\"1500\","
+															+ "\"order_team_no_close_rebate\":200,\"order_team_close_rebate\":300,"
+															+ "\"order_team_total\":\"500\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无统计行/无积分佣金（全 0，合计键仍为字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"grand_point_total\":\"0\","
+															+ "\"point_total\":0,\"rebate_point\":0,\"order_no_close_rebate\":0,"
+															+ "\"order_close_rebate\":0,\"order_total\":\"0\","
+															+ "\"order_team_no_close_rebate\":0,\"order_team_close_rebate\":0,"
+															+ "\"order_team_total\":\"0\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/brokerage/point_count", name = "积分佣金", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> brokeragePointCount(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> brokeragePointCount(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = parsePositiveLongOrZero(claims.get("user_id"));
