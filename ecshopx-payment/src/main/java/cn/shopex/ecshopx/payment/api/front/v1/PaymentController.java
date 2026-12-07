@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultParam4
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontGetSettingParam400EnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontGetSettingSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontHfpayVersionStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.service.AlipayH5SyncReturnService;
 import cn.shopex.ecshopx.payment.service.admin.HfpayVersionStatusService;
 import cn.shopex.ecshopx.payment.service.admin.PaymentSettingInputResolver;
@@ -316,6 +317,54 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(list));
 	}
 
+	@Operation(
+			summary = "汇付状态",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认）。**方法体不读 claims/租户配置**——"
+							+ "仅返回全局环境开关 ecshopx.payment.hfpay-is-open（缺省 false；1/true/yes/on 忽略大小写 → true）。"
+							+ "FrontNoAuth 拦截器匿名公司解析失败仍可能直写真实 401（401001）；禁用 JWT → 401002。"
+							+ "无入参。data 恒 {hfpay_version_status}。副作用：无。",
+			operationId = "h5app.wxapp.trade.payment.hfpayversionstatus")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {hfpay_version_status}（布尔）。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PaymentFrontHfpayVersionStatusSuccessEnvelopeDoc.class),
+								examples = @ExampleObject(
+										name = "success",
+										value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"hfpay_version_status\":false}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@GetMapping(value = "/payment/hfpayversionstatus", name = "汇付状态")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getHfpayVersionStatus() {
 		return ResponseEntity.ok(ApiResult.ok(hfpayVersionStatusService.getHfpayVersionStatus()));
