@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnv
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultParam400EnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontGetSettingParam400EnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontGetSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.service.AlipayH5SyncReturnService;
 import cn.shopex.ecshopx.payment.service.admin.HfpayVersionStatusService;
 import cn.shopex.ecshopx.payment.service.admin.PaymentSettingInputResolver;
@@ -180,11 +182,98 @@ public class PaymentController {
 		return data;
 	}
 
+	@Operation(
+			summary = "支付配置",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 取 H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），缺失/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
+							+ "pay_type **仅支持 offline_pay**（其余含缺失 → **嵌入 400** 暂时不支持 {pay_type}）；"
+							+ "country_code 可选（缺省/空白 → zh-CN，语言切片）。"
+							+ "**data 双形态**：配置对象 5 键（pay_name 语言覆盖，复用后台 PaymentSettingOfflineData）或 **[] 空数组**（未配置）。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.trade.payment.get_setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pay_type", required = true,
+						description = "支付类型（**必填 offline_pay**；其余含缺失 → 嵌入 400 暂时不支持 {pay_type}）",
+						schema = @Schema(type = "string", allowableValues = {"offline_pay"}), example = "offline_pay"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（可选；缺省/空白 → zh-CN；配置语言切片与 pay_name 覆盖）",
+						schema = @Schema(type = "string", defaultValue = "zh-CN"), example = "zh-CN"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；再回退 Origin 域名）",
+						schema = @Schema(type = "string"), example = "38"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Authorization", required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data：offline_pay 配置 5 键或 []（未配置）。失败同 200：**嵌入 400** 暂时不支持 {pay_type}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PaymentFrontGetSettingSuccessEnvelopeDoc.class,
+									PaymentFrontGetSettingSuccessEnvelopeDoc.PaymentFrontGetSettingEmptyEnvelopeDoc.class,
+									PaymentFrontGetSettingParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_name\":\"线下支付\",\"pay_tips\":\"\","
+													+ "\"pay_desc\":\"请转账至以下账户\",\"auto_cancel_time\":24,\"is_open\":\"true\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未配置（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型不支持（嵌入 400）",
+											value = "{\"data\":{\"message\":\"暂时不支持 wxpay\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 H5_COMPANY_ID 缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@GetMapping(value = "/payment/get_setting", name = "支付配置")
 	public ResponseEntity<ApiResult<Object>> getPaymentSetting(
-			HttpServletRequest request,
-			@RequestParam(value = "pay_type", required = false) String payType,
-			@RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "pay_type", required = false) String payType,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCode) {
 		Object rawCompany = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;
 		if (rawCompany instanceof Number) {
