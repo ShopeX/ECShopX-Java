@@ -28,6 +28,11 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.QywxSalespersonAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonBaInfoUpdateService;
@@ -40,6 +45,14 @@ import cn.shopex.ecshopx.salesperson.service.UserSalespersonRelationshipReadServ
 import cn.shopex.ecshopx.salesperson.service.dto.BindUserSalespersonRelationshipOutcome;
 import cn.shopex.ecshopx.salesperson.web.ShopSalespersonFrontRequestMerge;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +65,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-导购员", description = "H5/wxapp 导购员绑定、信息、投诉与签到")
 @RestController("salespersonBaFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class SalespersonController {
@@ -110,6 +124,108 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "获取导购员信息",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。**无入参**（不读 query/body）。"
+							+ "**claims 里取不到有效 user_id → 嵌入 400「导购更新用户信息错误」**（不是 401）："
+							+ "属性非 Map、user_id 缺失、≤0、空白、字面 \"0\" 或非数字。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**没有 code/msg**。"
+							+ "**data 键数随分支变化**：未绑定导购（work_wechat_rel 无 is_bind=true 行）→ **只有 is_show=0**；"
+							+ "已绑定但导购查无（salesperson_type=shopping_guide 且 is_valid=true）→ is_show/distributor([])/is_friend 三键；"
+							+ "正常 → 再加导购详情 25 键与条件 store_type/store_name/shop_code。"
+							+ "**is_show = distributor 非空 ? 1 : 0**；is_friend 取绑定关系。"
+							+ "**distributor_id 无关联店铺时为布尔 false**（不是 null/0），有时为字符串；"
+							+ "distributor 为店铺行对象（toApiRow 73 基础键）或空数组 []。"
+							+ "name/mobile **解密后输出**；salesperson_id/company_id/user_id **均为字符串**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.info")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）**，未绑定时 data 只有 is_show=0。"
+								+ "失败同 200：{data:{message,status_code:400}}（导购更新用户信息错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontMemberInfoSuccessEnvelopeDoc.class,
+									SalespersonFrontMemberInfoParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"is_show\":1,\"salesperson_id\":\"301\",\"name\":\"张导购\","
+															+ "\"mobile\":\"13800000000\",\"created_time\":\"2026-12-01 10:00:00\","
+															+ "\"salesperson_type\":\"shopping_guide\",\"company_id\":\"38\","
+															+ "\"user_id\":\"102\",\"child_count\":0,\"is_valid\":\"true\","
+															+ "\"shop_id\":\"12\",\"shop_name\":\"示例门店\",\"number\":\"S001\","
+															+ "\"friend_count\":12,\"avatar\":\"https://cdn.example.com/a.jpg\","
+															+ "\"work_userid\":\"zhangsan\",\"work_configid\":\"cfg1\","
+															+ "\"work_qrcode_configid\":\"qr1\",\"role\":\"guide\","
+															+ "\"salesperson_job\":\"高级导购\",\"employee_status\":1,"
+															+ "\"created\":1764806400,\"updated\":1764806400,"
+															+ "\"work_clear_userid\":\"zhangsan\",\"store_type\":\"distributor\","
+															+ "\"shop_ids\":[],\"distributor_ids\":[12],\"distributor_id\":\"12\","
+															+ "\"store_name\":\"示例店铺\",\"shop_code\":\"SH001\","
+															+ "\"distributor\":{\"distributor_id\":12,\"name\":\"示例店铺\"},"
+															+ "\"is_friend\":1}}"),
+									@ExampleObject(
+											name = "success-unbound",
+											summary = "未绑定导购：data 只有 is_show=0",
+											value = "{\"data\":{\"is_show\":0}}"),
+									@ExampleObject(
+											name = "success-no-store",
+											summary = "已绑定但无关联店铺：distributor_id 为布尔 false，distributor 为 []",
+											value =
+													"{\"data\":{\"is_show\":0,\"salesperson_id\":\"301\",\"name\":\"张导购\","
+															+ "\"company_id\":\"38\",\"shop_ids\":[],\"distributor_ids\":[],"
+															+ "\"distributor_id\":false,\"distributor\":[],\"is_friend\":0}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "claims 无有效 user_id（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购更新用户信息错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -117,7 +233,8 @@ public class SalespersonController {
 			notFound = false)
 	@FrontAuth
 	@GetMapping(value = "/wxapp/salesperson", name = "获取导购员信息")
-	public ResponseEntity<Map<String, Object>> getSalespersonInfo(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getSalespersonInfo(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long userId = parseMemberUserIdFromRequest(request);
 		Map<String, Object> data = memberH5SalespersonInfoService.getSalespersonInfo(userId);
 		return ResponseEntity.ok(Map.of("data", data));
