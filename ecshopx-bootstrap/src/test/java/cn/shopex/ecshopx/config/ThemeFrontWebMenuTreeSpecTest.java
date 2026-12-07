@@ -10,6 +10,7 @@ import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
 import cn.shopex.ecshopx.theme.api.front.v1.MemberCenterShareController;
 import cn.shopex.ecshopx.theme.api.front.v1.OpenScreenAdController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
+import cn.shopex.ecshopx.theme.api.front.v1.PagesSideBarController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesTemplateController;
 import cn.shopex.ecshopx.theme.api.front.v1.PcTemplateController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
@@ -19,6 +20,7 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.distribution.service.DistributorRepositoryGetInfoSimpleService;
 import cn.shopex.ecshopx.tdkset.service.TdkGivenSaveService;
 import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
+import cn.shopex.ecshopx.theme.service.PagesSideBarWxappSidebarInfoService;
 import cn.shopex.ecshopx.theme.service.PcLoginPageSettingGetService;
 import cn.shopex.ecshopx.theme.service.PcTemplateGetDecorationContentService;
 import cn.shopex.ecshopx.theme.service.PcTemplateGetHeaderOrFooterService;
@@ -79,6 +81,11 @@ class ThemeFrontWebMenuTreeSpecTest {
 		@Bean
 		OpenScreenAdController themeFrontV1OpenScreenAd() {
 			return new OpenScreenAdController(Mockito.mock(OpenScreenAdWxappGetInfoService.class));
+		}
+
+		@Bean
+		PagesSideBarController themeFrontV1PagesSideBar() {
+			return new PagesSideBarController(Mockito.mock(PagesSideBarWxappSidebarInfoService.class));
 		}
 
 		@Bean
@@ -675,6 +682,48 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(lpOp.path("responses").path("500").isMissingNode());
 		assertTrue(lpOp.path("description").asText().contains("不读 query company_id"));
 		assertFalse(lpOp.toString().contains("additionalProp"));
+
+		// 同 bundle 的侧边栏设置（2019）：pages 原值不拆数组，page_type 缺失为 key 字面量 422
+		JsonNode sbOp = root.path("paths").path("/api/v1/h5app/wxapp/sidebar/info").path("get");
+		assertFalse(sbOp.isMissingNode(), "侧边栏设置 GET operation 应存在");
+		assertEquals("h5app.wxapp.sidebar.info", sbOp.path("operationId").asText());
+		assertEquals("侧边栏设置", sbOp.path("summary").asText());
+		assertTrue(sbOp.path("tags").toString().contains("H5-侧边栏"));
+		assertEquals(0, sbOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(sbOp.path("requestBody").isMissingNode());
+
+		Set<String> sbQuery = new LinkedHashSet<>();
+		Set<String> sbRequired = new LinkedHashSet<>();
+		for (JsonNode p : sbOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			sbQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				sbRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("page_type", "regionauth_id"), sbQuery);
+		assertEquals(Set.of("page_type"), sbRequired);
+
+		JsonNode sbData = schemas.path("ThemeFrontSideBarInfoSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, sbData.path("oneOf").size(), "配置对象 或 空数组");
+		JsonNode sbRow = schemas.path("ThemeFrontSideBarInfoData").path("properties");
+		assertEquals(9, sbRow.size());
+		assertEquals("string", sbRow.path("pages").path("type").asText(), "本端点 pages 不拆数组");
+		assertEquals("boolean", sbRow.path("disabled").path("type").asText());
+		assertEquals(
+				"validation.required",
+				schemas.path("ThemeFrontSideBarInfoBizFailData").path("properties")
+						.path("message").path("example").asText());
+
+		JsonNode sbOk = sbOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, sbOk.path("schema").path("oneOf").size());
+		assertEquals(3, sbOk.path("examples").size());
+		assertTrue(sbOp.path("responses").path("400").isMissingNode(), "badRequest=NONE 且不抛 BadRequest");
+		assertTrue(sbOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(sbOp.path("responses").path("401").isMissingNode());
+		assertFalse(sbOp.path("responses").path("500").isMissingNode());
+		assertTrue(sbOp.path("description").asText().contains("先于 company 校验"));
+		assertFalse(sbOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
