@@ -32,6 +32,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageLis
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokeragePointCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
 import cn.shopex.ecshopx.popularize.service.BrokerageShareQrcodeService;
 import cn.shopex.ecshopx.popularize.service.PopularizeH5BrokerageCountReadService;
@@ -851,8 +853,104 @@ public class BrokerageController {
 		}
 	}
 
+	@Operation(
+			summary = "提现列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 均非正，或 claims.user_id 空白/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**page 与 pageSize 均为必填**（无 @RequestParam，直接读 query）："
+							+ "page 缺失/空白/非整数/<1 → 嵌入 422「分页参数错误」；"
+							+ "pageSize 缺失/空白/非整数/<1/>50 → 嵌入 422「每页最多查询50条数据」（**上限 50**）。"
+							+ "查询：popularize_cash_withdrawal 按 company_id + user_id（字符串列）created DESC 分页，仅本人记录。"
+							+ "data 恒 2 键 {total_count,list}（**无 admin 端的 count 汇总块**）；行 14 键，"
+							+ "**mobile 解密后原样返回不脱敏**，pay_account/account_name 亦不脱敏；"
+							+ "created_date 按 Asia/Shanghai 格式化。副作用：无（只读 SELECT + 解密）。",
+			operationId = "h5app.wxapp.promoter.cash_withdrawal",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**；整数且 ≥1，否则嵌入 422「分页参数错误」）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+						description = "每页条数（**必填**；整数 1–50，否则嵌入 422「每页最多查询50条数据」）",
+						schema = @Schema(type = "string", minimum = "1", maximum = "50"), example = "10")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 14 键；无记录 → list=[]）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}（分页参数错误 / 每页最多查询50条数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontCashWithdrawalListSuccessEnvelopeDoc.class,
+									PopularizeFrontCashWithdrawalListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有提现记录（mobile 未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":501,\"company_id\":38,\"user_id\":\"102\","
+															+ "\"pay_account\":\"oABC1234567890\",\"account_name\":\"张三\","
+															+ "\"mobile\":\"13800000000\",\"money\":1000,\"status\":\"apply\","
+															+ "\"remarks\":null,\"pay_type\":\"wechat\",\"wxa_appid\":\"wx1234567890abcdef\","
+															+ "\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"created_date\":\"2026-12-07 20:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无提现记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 缺失/超过 50（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每页最多查询50条数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 空白或非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/解密异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/cash_withdrawal", name = "提现列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getCashWithdrawalList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getCashWithdrawalList(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String promoterUserIdStr = Objects.toString(claims.get("user_id"), "").trim();
