@@ -91,36 +91,6 @@ public class WxappStandardDistributorSkuListReplaceService {
 		for (Map<String, Object> row : list) {
 			row.remove("is_total_store");
 		}
-		dropNonSellableRowsForStandardStoreList(params, list);
-	}
-
-	/**
-	 * ES 召回可能滞后于门店 {@code goods_can_sale}；水合+门店价替换后剔除不可售行，与 DB 列表口径对齐。
-	 * {@code total_count} 仍以 ES 为准，仅当前页列表项过滤。
-	 */
-	public void dropNonSellableRowsForStandardStoreList(Map<String, Object> params, List<Map<String, Object>> list) {
-		if (list == null || list.isEmpty()) {
-			return;
-		}
-		if (!Boolean.TRUE.equals(params.get("is_can_sale"))) {
-			return;
-		}
-		list.removeIf(WxappStandardDistributorSkuListReplaceService::shouldDropFromStandardStoreItemList);
-	}
-
-	private static boolean shouldDropFromStandardStoreItemList(Map<String, Object> row) {
-		if (row == null) {
-			return false;
-		}
-		if (Boolean.FALSE.equals(row.get("goods_can_sale"))) {
-			return true;
-		}
-		Object status = row.get("approve_status");
-		if (status == null) {
-			return false;
-		}
-		String s = status.toString().trim();
-		return !"onsale".equals(s) && !"only_show".equals(s);
 	}
 
 	private static long resolvePrimaryDistributorIdFromParams(Object dist) {
