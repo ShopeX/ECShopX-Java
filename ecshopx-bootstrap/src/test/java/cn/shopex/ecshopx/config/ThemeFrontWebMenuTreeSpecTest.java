@@ -603,6 +603,52 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(pcOp.path("responses").path("500").isMissingNode());
 		assertTrue(pcOp.path("description").asText().contains("非数字 → 直接返回 data=[]"));
 		assertFalse(pcOp.toString().contains("additionalProp"));
+
+		// 同控制器的 PC 模板内容（2017）：data 恒 3 键，空态 id 为数字 0
+		JsonNode ptcOp = root.path("paths").path("/api/v1/h5app/wxapp/pctemplate/getTemplateContent").path("get");
+		assertFalse(ptcOp.isMissingNode(), "PC 模板内容 GET operation 应存在");
+		assertEquals("h5app.wxapp.pctemplate.gettemplatecontent", ptcOp.path("operationId").asText());
+		assertEquals("PC模板内容", ptcOp.path("summary").asText());
+		assertEquals(0, ptcOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ptcOp.path("requestBody").isMissingNode());
+
+		Set<String> ptcQuery = new LinkedHashSet<>();
+		for (JsonNode p : ptcOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			ptcQuery.add(p.path("name").asText());
+			if ("page_type".equals(p.path("name").asText())) {
+				assertEquals("home", p.path("schema").path("default").asText());
+				assertEquals(5, p.path("schema").path("enum").size());
+			}
+		}
+		assertEquals(
+				Set.of("page_type", "theme_pc_template_id", "page_id", "distributor_id", "company_id", "country_code"),
+				ptcQuery);
+
+		assertEquals(
+				Set.of("id", "name", "config"),
+				fieldNames(schemas.path("ThemeFrontPcTemplateContentData").path("properties")));
+		assertEquals(
+				2,
+				schemas.path("ThemeFrontPcTemplateContentData").path("properties").path("id").path("oneOf").size(),
+				"命中字符串 / 空态数字 0");
+		assertEquals(
+				"string",
+				schemas.path("ThemeFrontPcTemplateContentData").path("properties").path("config").path("type").asText());
+		assertEquals(
+				3,
+				schemas.path("ThemeFrontPcTemplateContentBadRequestData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode ptcOk = ptcOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ptcOk.path("schema").path("oneOf").size());
+		assertEquals(4, ptcOk.path("examples").size());
+		assertTrue(ptcOp.path("responses").path("422").isMissingNode(), "DINGO_422 为嵌入形态");
+		assertFalse(ptcOp.path("responses").path("500").isMissingNode());
+		assertTrue(ptcOp.path("description").asText().contains("前台 GET 从不写库"));
+		assertTrue(ptcOp.path("description").asText().contains("ECX_SP_WEB_DECORATION_DSL_V1"));
+		assertFalse(ptcOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

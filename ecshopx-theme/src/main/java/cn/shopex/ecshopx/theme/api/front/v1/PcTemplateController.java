@@ -25,6 +25,8 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcTemplateContentBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcTemplateContentSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.theme.service.PcLoginPageSettingGetService;
 import cn.shopex.ecshopx.theme.service.PcTemplateGetDecorationContentService;
@@ -169,9 +171,99 @@ public class PcTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "PC模板内容",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。无 body。"
+							+ "**company_id 显式传入优先**（空白/非数字/≤0 → 嵌入 422「缺少company_id」）；"
+							+ "未传则取 claims.company_id（缺失/非数字/<1 → 422），无 claims 同样 422。"
+							+ "**page_type 缺省 home，白名单 home/header/footer/custom/product_list**，"
+							+ "其余 → 嵌入 422「缺少或错误的page_type」；**custom 时 page_id 必填**"
+							+ "（空或 \"0\" → 嵌入 422「缺少page_id」）。distributor_id 非数字/负数宽松归 0。"
+							+ "类级 badRequest=DINGO_422，参数错误一律 **HTTP 200 嵌入 422**。"
+							+ "**模板选择**：显式 theme_pc_template_id 优先（非正整数 → 空态）；"
+							+ "否则 custom 用 page_id 当模板 ID；否则按 page_type（**home 映射为 index**）+ status=1 "
+							+ "+ distributor_id 匹配未删除模板，按模板 ID 升序取一条。"
+							+ "header/footer 走内容表 name 精确匹配。内容行优先取 **params 含 DSL 标记 "
+							+ "ECX_SP_WEB_DECORATION_DSL_V1** 的一行，否则取最小内容 ID。"
+							+ "**成功为标准 ApiResult，data 恒 3 键 {id,name,config}**："
+							+ "**id 命中为字符串、空态为数字 0**；config 为 params 文本经存储 URL 归一后的字符串。"
+							+ "**空态 {id:0,name:\"\",config:\"\"}**：模板/内容查无、ID 非正整数、header|footer 查无。"
+							+ "**前台 GET 从不写库**（seedIfMissing=false，与后管编辑器不同）。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.pctemplate.gettemplatecontent",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_type", required = false,
+						description = "页面类型（缺省 home；白名单外 → 嵌入 422；home 在库内按 index 匹配）",
+						example = "home",
+						schema = @Schema(type = "string", defaultValue = "home",
+								allowableValues = {"home", "header", "footer", "custom", "product_list"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "theme_pc_template_id", required = false,
+						description = "模板 ID（**优先于 page_type 匹配**；非正整数 → 空态 data）",
+						example = "101", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_id", required = false,
+						description = "自定义页 ID（**page_type=custom 时必填**，空或 \"0\" → 嵌入 422；作为模板 ID 使用）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（非数字/负数宽松归 0；仅在按 page_type 匹配时参与筛选）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（**显式传入优先于 claims**；空白/非数字/≤0 → 嵌入 422）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（内容 name/params 的语言分表覆盖；缺省取默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 3 键（空态 id=0、name/config 空串）。"
+								+ "参数失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPcTemplateContentSuccessEnvelopeDoc.class,
+									ThemeFrontPcTemplateContentBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中装修内容（id 为字符串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":\"3001\","
+															+ "\"name\":\"\",\"config\":\"{\\\"marker\\\":"
+															+ "\\\"ECX_SP_WEB_DECORATION_DSL_V1\\\",\\\"components\\\":[]}\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "模板/内容查无（**id 为数字 0**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":0,\"name\":\"\",\"config\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-page-type",
+											summary = "page_type 不在白名单（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少或错误的page_type\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page-id",
+											summary = "custom 缺 page_id（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少page_id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/getTemplateContent", name = "PC模板内容")
 	public ApiResult<Map<String, Object>> getTemplateContent(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "theme_pc_template_id", required = false) String themePcTemplateId,
 			@RequestParam(value = "page_type", required = false) String pageType,
 			@RequestParam(value = "page_id", required = false) String pageId,
