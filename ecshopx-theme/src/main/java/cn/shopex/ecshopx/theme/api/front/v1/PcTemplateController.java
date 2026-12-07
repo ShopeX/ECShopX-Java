@@ -23,6 +23,8 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcLoginPageSettingBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcLoginPageSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcTemplateContentBadRequestEnvelopeDoc;
@@ -290,8 +292,67 @@ public class PcTemplateController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "PC登录页设置",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。**无 query、无 body**。"
+							+ "**company 只取 claims.company_id，其次 H5_COMPANY_ID 属性**"
+							+ "（**本端点不读 query company_id**，与同控制器另两个方法不同）；"
+							+ "缺失/空白/非数字/<1 → 嵌入 422「缺少company_id」（类级 badRequest=DINGO_422，HTTP 仍 200）。"
+							+ "数据源 **Redis pc_login_page:{company_id}**：键缺失/空串/字面 \"0\"/非法 JSON → 四键空串默认值。"
+							+ "**成功为标准 ApiResult，data 恒 4 键 {logo, logo_light, logo_dark, background}**；"
+							+ "归一：logo_light/logo_dark 为空回落 logo，logo 为空回落 logo_light，null 一律空串。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.pctemplate.loginpage.setting")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 4 键（未配置时全空串）。"
+								+ "参数失败同 200：{data:{message:\"缺少company_id\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPcLoginPageSettingSuccessEnvelopeDoc.class,
+									ThemeFrontPcLoginPageSettingBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已配置登录页",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"logo\":\"https://cdn.example.com/logo.png\","
+															+ "\"logo_light\":\"https://cdn.example.com/logo-light.png\","
+															+ "\"logo_dark\":\"https://cdn.example.com/logo-dark.png\","
+															+ "\"background\":\"https://cdn.example.com/login-bg.jpg\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置 / 键为 \"0\" / 非法 JSON（四键空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"logo\":\"\","
+															+ "\"logo_light\":\"\",\"logo_dark\":\"\",\"background\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-no-company",
+											summary = "无 company 上下文（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少company_id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/loginPage/setting", name = "PC登录页设置")
-	public ApiResult<Object> getLoginPageSetting(HttpServletRequest request) {
+	public ApiResult<Object> getLoginPageSetting(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = resolveCompanyIdForLoginPageSetting(request);
 		Map<String, Object> data = pcLoginPageSettingGetService.getLoginPageSetting(companyId);
 		if (data != null && data.isEmpty()) {

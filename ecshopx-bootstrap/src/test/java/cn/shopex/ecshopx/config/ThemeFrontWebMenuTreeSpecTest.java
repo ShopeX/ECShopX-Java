@@ -649,6 +649,32 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertTrue(ptcOp.path("description").asText().contains("前台 GET 从不写库"));
 		assertTrue(ptcOp.path("description").asText().contains("ECX_SP_WEB_DECORATION_DSL_V1"));
 		assertFalse(ptcOp.toString().contains("additionalProp"));
+
+		// 同控制器的 PC 登录页设置（2018）：无入参，data 恒 4 键
+		JsonNode lpOp = root.path("paths").path("/api/v1/h5app/wxapp/pctemplate/loginPage/setting").path("get");
+		assertFalse(lpOp.isMissingNode(), "PC 登录页设置 GET operation 应存在");
+		assertEquals("h5app.wxapp.pctemplate.loginpage.setting", lpOp.path("operationId").asText());
+		assertEquals("PC登录页设置", lpOp.path("summary").asText());
+		assertEquals(0, lpOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(lpOp.path("requestBody").isMissingNode());
+		assertTrue(lpOp.path("parameters").isMissingNode() || lpOp.path("parameters").size() == 0, "无入参");
+
+		assertEquals(
+				Set.of("logo", "logo_light", "logo_dark", "background"),
+				fieldNames(schemas.path("ThemeFrontPcLoginPageSettingData").path("properties")));
+		assertTrue(schemas.path("ThemeFrontPcLoginPageSettingData").path("properties")
+				.path("logo").path("description").asText().contains("回落 logo_light"));
+		assertEquals(
+				Set.of("message", "status_code"),
+				fieldNames(schemas.path("ThemeFrontPcLoginPageSettingBadRequestData").path("properties")));
+
+		JsonNode lpOk = lpOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, lpOk.path("schema").path("oneOf").size());
+		assertEquals(3, lpOk.path("examples").size());
+		assertTrue(lpOp.path("responses").path("422").isMissingNode(), "DINGO_422 为嵌入形态");
+		assertFalse(lpOp.path("responses").path("500").isMissingNode());
+		assertTrue(lpOp.path("description").asText().contains("不读 query company_id"));
+		assertFalse(lpOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
