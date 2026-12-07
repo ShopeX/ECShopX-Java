@@ -51,6 +51,7 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodePngBiz
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodePngParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogBodyDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontRelGoodsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontDeleteRelGoodsBodyDoc;
@@ -1446,10 +1447,89 @@ public class PromoterController {
 				.body(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "关联商品列表",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor）：Bearer H5 JWT（不检查 disabled，无效静默降级匿名）→ query appid / header authorizer-appid"
+							+ "（有值但查不到公司 → 401）→ 固定系统公司（默认 system-companys-id=1）→ query company_id → Origin 域名；"
+							+ "全失败 → 真实 401 Dingo 401001（固定英文文案）。无 body。"
+							+ "**user_id 决定查询对象**：非 null/非空串/非字面 \"0\" 且能解析为正 long → 用该值；否则回退 claims.user_id（匿名时为 0 → 结果为 []）。"
+							+ "goods_id 可选（trim 后正 long 才生效，否则忽略该过滤条件）。"
+							+ "page 缺省 1、pageSize 缺省 20（空白/非整数/≤0 → 回落缺省，**不报错、无上限**）。"
+							+ "查询：popularize_promoter_goods 基线计数 ≤0 → 直接 []；否则 LEFT JOIN items 分页取 goods_id，"
+							+ "**公司配置 goods 非「全部商品」模式时追加 items.rebate=1 过滤**；ORDER BY pg.id ASC；"
+							+ "**分页后再 LinkedHashSet 去重保序**（单页实际条数可能少于 pageSize）。"
+							+ "data 恒 1 键 {goods_id:[Long]}（**无 total_count、无商品详情**）。副作用：无（只读）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.relgoods",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；缺省 1；空白/非整数/≤0 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选；缺省 20；空白/非整数/≤0 → 20；**无上限**）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "查询对象会员 ID（可选；非空且非 \"0\" 且解析为正 long 时生效，否则回退 claims.user_id）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "goods_id", required = false,
+						description = "商品 ID 过滤（可选；trim 后为正 long 才生效，否则不加该条件）",
+						example = "1001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值但查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {goods_id:[商品 ID]}（无关联/匿名无 user_id → []）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontRelGoodsListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"goods_id\":[1001,1002]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无关联商品 / 匿名无 user_id",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"goods_id\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败（或 appid 查不到公司）直写，或方法内 company 属性/claims/query 均非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/promoter/relgoods", name = "关联商品列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoterGoods(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", required = false) String page,
 			@RequestParam(value = "pageSize", required = false) String pageSize,
 			@RequestParam(value = "user_id", required = false) String userId,
