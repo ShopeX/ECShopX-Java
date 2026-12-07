@@ -140,6 +140,39 @@ class RedisDispatchDriverTest {
     }
 
     @Test
+    void retryWithDelayUsesDelayedZSetWithoutReadyPush() {
+        StringRedisTemplate redis = Mockito.mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ListOperations<String, String> listOps = Mockito.mock(ListOperations.class);
+        @SuppressWarnings("unchecked")
+        ZSetOperations<String, String> zsetOps = Mockito.mock(ZSetOperations.class);
+        Mockito.when(redis.opsForList()).thenReturn(listOps);
+        Mockito.when(redis.opsForZSet()).thenReturn(zsetOps);
+        RedisDispatchMessageCodec codec =
+                new RedisDispatchMessageCodec(new ObjectMapper().registerModule(new JavaTimeModule()));
+        RedisDispatchDriver driver =
+                new RedisDispatchDriver(redis, codec, "dispatch:ready:", null, "dispatch:test-delayed");
+        DispatchMessage message = new DispatchMessage(
+                DispatchMessageType.EVENT,
+                DispatchMode.ASYNC,
+                DispatchDriverType.REDIS,
+                "event:test",
+                Map.of("id", 2),
+                "sms",
+                Duration.ofSeconds(3),
+                RetryPolicy.platformDefault(),
+                Instant.parse("2026-05-02T00:00:00Z"),
+                "trace-2",
+                "listener:sms",
+                2);
+
+        driver.retry(message);
+
+        verify(zsetOps).add(eq("dispatch:test-delayed"), anyString(), Mockito.anyDouble());
+        verify(listOps, never()).rightPush(anyString(), anyString());
+    }
+
+    @Test
     void failRoutesMessageToDeadQueue() {
         StringRedisTemplate redis = Mockito.mock(StringRedisTemplate.class);
         ListOperations<String, String> ops = Mockito.mock(ListOperations.class);

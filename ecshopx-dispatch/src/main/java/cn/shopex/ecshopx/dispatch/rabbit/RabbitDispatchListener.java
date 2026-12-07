@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.dispatch.rabbit;
 
+import cn.shopex.ecshopx.dispatch.DispatchConsumeOutcome;
 import cn.shopex.ecshopx.dispatch.DispatchConsumerRuntime;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,10 @@ public class RabbitDispatchListener {
 
     @RabbitListener(queues = "${dispatch.rabbit.queue:dispatch}")
     public void onMessage(byte[] payload) {
-        runtime.consume(converter.fromBytes(payload), 1);
+        DispatchConsumeOutcome outcome = runtime.consume(converter.fromBytes(payload), 1);
+        if (outcome == DispatchConsumeOutcome.RETRY) {
+            // Preserve broker requeue semantics for Rabbit; attempt persistence is Redis-only this task.
+            throw new IllegalStateException("dispatch message retry required");
+        }
     }
 }

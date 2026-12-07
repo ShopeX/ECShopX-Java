@@ -86,24 +86,16 @@ public class RedisDispatchDriver implements AsyncDispatchDriver {
 
 	@Override
 	public void ack(DispatchMessage message) {
-		if (stateRecorder != null) {
-			stateRecorder.recordAck(message, 1);
-		}
+		// Queue ack is implicit after successful consume; state is recorded by DispatchConsumerRuntime.
 	}
 
 	@Override
 	public void retry(DispatchMessage message) {
-		if (stateRecorder != null) {
-			stateRecorder.recordRetry(message, 1);
-		}
 		enqueue(message);
 	}
 
 	@Override
 	public void fail(DispatchMessage message) {
-		if (stateRecorder != null) {
-			stateRecorder.recordFail(message, 1);
-		}
 		redis.opsForList()
 				.rightPush(
 						deadQueuePrefix

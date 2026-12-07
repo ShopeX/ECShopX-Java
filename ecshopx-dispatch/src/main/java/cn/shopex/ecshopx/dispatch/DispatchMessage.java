@@ -31,4 +31,71 @@ public record DispatchMessage(
         RetryPolicy retryPolicy,
         Instant occurredAt,
         String traceId,
-        String listenerName) {}
+        String listenerName,
+        int attempt) {
+
+    public DispatchMessage {
+        if (attempt < 1) {
+            attempt = 1;
+        }
+    }
+
+    public DispatchMessage(
+            DispatchMessageType messageType,
+            DispatchMode dispatchMode,
+            DispatchDriverType driverType,
+            String messageName,
+            Map<String, Object> payload,
+            String queue,
+            Duration delay,
+            RetryPolicy retryPolicy,
+            Instant occurredAt,
+            String traceId,
+            String listenerName) {
+        this(
+                messageType,
+                dispatchMode,
+                driverType,
+                messageName,
+                payload,
+                queue,
+                delay,
+                retryPolicy,
+                occurredAt,
+                traceId,
+                listenerName,
+                1);
+    }
+
+    public DispatchMessage withAttempt(int attempt) {
+        return new DispatchMessage(
+                messageType,
+                dispatchMode,
+                driverType,
+                messageName,
+                payload,
+                queue,
+                delay,
+                retryPolicy,
+                occurredAt,
+                traceId,
+                listenerName,
+                attempt);
+    }
+
+    public DispatchMessage withDelay(Duration delay) {
+        return new DispatchMessage(
+                messageType,
+                dispatchMode,
+                driverType,
+                messageName,
+                payload,
+                queue,
+                delay,
+                retryPolicy,
+                occurredAt,
+                traceId,
+                listenerName,
+                attempt);
+    }
+}

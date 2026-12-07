@@ -16,7 +16,10 @@
 
 package cn.shopex.ecshopx.dispatch.redis;
 
+import cn.shopex.ecshopx.dispatch.DispatchConsumeOutcome;
 import cn.shopex.ecshopx.dispatch.DispatchConsumerRuntime;
+import cn.shopex.ecshopx.dispatch.DispatchMessage;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +33,7 @@ public class RedisDispatchListener {
     private final StringRedisTemplate redis;
     private final RedisDispatchMessageCodec codec;
     private final DispatchConsumerRuntime runtime;
+    private final RedisDispatchDriver driver;
     private final String readyQueuePrefix;
     private final int slowQueueBatchSize;
 
@@ -38,43 +42,65 @@ public class RedisDispatchListener {
             @Qualifier("dispatchBusStringRedisTemplate") StringRedisTemplate redis,
             RedisDispatchMessageCodec codec,
             DispatchConsumerRuntime runtime,
+            RedisDispatchDriver driver,
             @Value("${dispatch.redis.slow.batch-size:20}") int slowQueueBatchSize) {
-        this(redis, codec, runtime, "dispatch:", slowQueueBatchSize);
+        this(redis, codec, runtime, driver, "dispatch:", slowQueueBatchSize);
     }
 
-    public RedisDispatchListener(StringRedisTemplate redis, RedisDispatchMessageCodec codec,
-            DispatchConsumerRuntime runtime, String readyQueuePrefix) {
-        this(redis, codec, runtime, readyQueuePrefix, 20);
+    public RedisDispatchListener(
+            StringRedisTemplate redis,
+            RedisDispatchMessageCodec codec,
+            DispatchConsumerRuntime runtime,
+            RedisDispatchDriver driver,
+            String readyQueuePrefix) {
+        this(redis, codec, runtime, driver, readyQueuePrefix, 20);
     }
 
-    public RedisDispatchListener(StringRedisTemplate redis, RedisDispatchMessageCodec codec,
-            DispatchConsumerRuntime runtime, String readyQueuePrefix, int slowQueueBatchSize) {
+    public RedisDispatchListener(
+            StringRedisTemplate redis,
+            RedisDispatchMessageCodec codec,
+            DispatchConsumerRuntime runtime,
+            RedisDispatchDriver driver,
+            String readyQueuePrefix,
+            int slowQueueBatchSize) {
         this.redis = redis;
         this.codec = codec;
         this.runtime = runtime;
+        this.driver = driver;
         this.readyQueuePrefix = readyQueuePrefix;
         this.slowQueueBatchSize = slowQueueBatchSize;
     }
 
     @Scheduled(fixedDelayString = "${dispatch.redis.poll-delay-ms:1000}")
     public void poll() {
-        String payload = redis.opsForList().leftPop(readyQueuePrefix + "default");
-        if (payload != null) {
-            runtime.consume(codec.decode(payload), 1);
-        }
+        deliverOnce(readyQueuePrefix + "default");
         for (int i = 0; i < slowQueueBatchSize; i++) {
-            String slowPayload = redis.opsForList().leftPop(readyQueuePrefix + "slow");
-            if (slowPayload == null) {
+            if (!deliverOnce(readyQueuePrefix + "slow")) {
                 break;
             }
-            runtime.consume(codec.decode(slowPayload), 1);
         }
         for (int i = 0; i < slowQueueBatchSize; i++) {
-            String smsPayload = redis.opsForList().leftPop(readyQueuePrefix + "sms");
-            if (smsPayload == null) {
+            if (!deliverOnce(readyQueuePrefix + "sms")) {
                 break;
             }
-            runtime.consume(codec.decode(smsPayload), 1);
         }
+    }
+
+    private boolean deliverOnce(String queueKey) {
+        String payload = redis.opsForList().leftPop(queueKey);
+        if (payload == null) {
+            return false;
+        }
+        DispatchMessage message = codec.decode(payload);
+        int attempt = message.attempt();
+        DispatchConsumeOutcome outcome = runtime.consume(message, attempt);
+        if (outcome == DispatchConsumeOutcome.RETRY) {
+            Duration nextDelay =
+                    message.retryPolicy() == null ? null : message.retryPolicy().nextDelay();
+            driver.retry(message.withAttempt(attempt + 1).withDelay(nextDelay));
+        } else if (outcome == DispatchConsumeOutcome.FAIL) {
+            driver.fail(message);
+        }
+        return true;
     }
 }

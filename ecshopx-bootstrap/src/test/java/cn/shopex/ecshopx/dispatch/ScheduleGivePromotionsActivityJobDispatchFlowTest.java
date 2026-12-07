@@ -1,7 +1,6 @@
 package cn.shopex.ecshopx.dispatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -152,7 +151,8 @@ class ScheduleGivePromotionsActivityJobDispatchFlowTest {
 				mock(FailedJobRecorder.class),
 				mock(DispatchStructuredLogger.class),
 				new InMemoryDispatchConsumerStateRecorder());
-		assertThrows(RuntimeException.class, () -> runtime.consume(msg, 1));
+		assertEquals(
+				cn.shopex.ecshopx.dispatch.DispatchConsumeOutcome.RETRY, runtime.consume(msg, 1));
 
 		verify(mockSvc)
 				.executeScheduleGive(

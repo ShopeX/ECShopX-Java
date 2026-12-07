@@ -112,6 +112,7 @@ public class DispatchFacade {
                 template.retryPolicy(),
                 template.occurredAt(),
                 template.traceId(),
-                listenerName);
+                listenerName,
+                template.attempt());
     }
 }

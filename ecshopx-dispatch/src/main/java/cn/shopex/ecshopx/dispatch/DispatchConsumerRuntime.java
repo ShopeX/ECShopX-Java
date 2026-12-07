@@ -34,7 +34,7 @@ public class DispatchConsumerRuntime {
         this.stateRecorder = stateRecorder;
     }
 
-    public void consume(DispatchMessage message, int currentAttempt) {
+    public DispatchConsumeOutcome consume(DispatchMessage message, int currentAttempt) {
         try {
             if (message.messageType() == DispatchMessageType.JOB) {
                 registry.jobHandler(message.messageName()).handle(message.payload());
@@ -47,15 +47,16 @@ public class DispatchConsumerRuntime {
                         .onEvent(message.payload());
             }
             stateRecorder.recordAck(message, currentAttempt);
+            return DispatchConsumeOutcome.ACK;
         } catch (RuntimeException e) {
             if (!retryDecider.shouldRetry(message, currentAttempt)) {
                 structuredLogger.format("failed", message, currentAttempt, e);
                 failedJobRecorder.recordFailure(message, currentAttempt, message.traceId(), e);
                 stateRecorder.recordFail(message, currentAttempt);
-                return;
+                return DispatchConsumeOutcome.FAIL;
             }
             stateRecorder.recordRetry(message, currentAttempt);
-            throw e;
+            return DispatchConsumeOutcome.RETRY;
         }
     }
 }

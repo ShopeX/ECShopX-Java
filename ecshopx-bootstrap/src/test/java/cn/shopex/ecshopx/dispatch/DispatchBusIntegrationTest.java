@@ -81,8 +81,12 @@ class DispatchBusIntegrationTest {
         ListOperations<String, String> listOperations = mock(ListOperations.class);
         when(redis.opsForList()).thenReturn(listOperations);
         RedisDispatchMessageCodec redisCodec = new RedisDispatchMessageCodec(objectMapper);
-        RedisDispatchListener redisListener = new RedisDispatchListener(redis, redisCodec, runtime, "dispatch:");
+        RedisDispatchDriver redisDriver = mock(RedisDispatchDriver.class);
+        RedisDispatchListener redisListener =
+                new RedisDispatchListener(redis, redisCodec, runtime, redisDriver, "dispatch:");
         when(listOperations.leftPop("dispatch:default")).thenReturn(redisCodec.encode(message));
+        when(runtime.consume(ArgumentMatchers.any(), ArgumentMatchers.eq(1)))
+                .thenReturn(cn.shopex.ecshopx.dispatch.DispatchConsumeOutcome.ACK);
 
         redisListener.poll();
 
