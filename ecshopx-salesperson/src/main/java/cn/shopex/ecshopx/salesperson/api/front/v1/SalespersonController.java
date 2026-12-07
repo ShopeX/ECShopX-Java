@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaints
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontNologinInfoParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontNologinInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
@@ -874,6 +876,100 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "导购员信息免登",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[]；匿名可访问）。无 body。"
+							+ "**salesperson_id 必填**：无有效值（缺失/空白/字面 \"0\"）或取前导数字后 ≤0 → "
+							+ "嵌入 **422**「请输入导购员id」（控制器直接构造响应，不抛异常）。"
+							+ "**导购查无（type=shopping_guide 且 is_valid=true）不报错**，返回 **data 只有 distributor=[]**。"
+							+ "**与登录版 GET /wxapp/salesperson 的差异**：本端点**不输出 is_show 与 is_friend**；"
+							+ "正常形态为导购详情 23 键 + shop_ids/distributor_ids/distributor_id + 条件 store_type/store_name/shop_code + distributor（上限 30 键）。"
+							+ "**distributor_id 无关联店铺时为布尔 false**，有时为字符串；"
+							+ "distributor 为店铺行对象（toApiRow 73 基础键）或空数组 []。"
+							+ "name/mobile **解密后输出**；salesperson_id/company_id/user_id **均为字符串**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.nologin",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = true,
+						description = "导购员 ID（**必填**；缺失/空白/\"0\"/前导数字 ≤0 → 嵌入 422「请输入导购员id」）",
+						example = "301", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析；本方法不读取其业务值）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；排在固定系统公司配置之后、Origin 域名之前）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）** —— 正常为导购详情（上限 30 键），"
+								+ "**查无时只有 distributor=[]**。失败同 200：{data:{message,status_code:422}}（请输入导购员id）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontNologinInfoSuccessEnvelopeDoc.class,
+									SalespersonFrontNologinInfoParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"salesperson_id\":\"301\",\"name\":\"张导购\","
+															+ "\"mobile\":\"13800000000\",\"created_time\":\"2026-12-01 10:00:00\","
+															+ "\"salesperson_type\":\"shopping_guide\",\"company_id\":\"38\","
+															+ "\"user_id\":\"102\",\"child_count\":0,\"is_valid\":\"true\","
+															+ "\"shop_id\":\"12\",\"shop_name\":\"示例门店\",\"number\":\"S001\","
+															+ "\"friend_count\":12,\"avatar\":\"https://cdn.example.com/a.jpg\","
+															+ "\"work_userid\":\"zhangsan\",\"work_configid\":\"cfg1\","
+															+ "\"work_qrcode_configid\":\"qr1\",\"role\":\"guide\","
+															+ "\"salesperson_job\":\"高级导购\",\"employee_status\":1,"
+															+ "\"created\":1764806400,\"updated\":1764806400,"
+															+ "\"work_clear_userid\":\"zhangsan\",\"store_type\":\"distributor\","
+															+ "\"shop_ids\":[],\"distributor_ids\":[12],\"distributor_id\":\"12\","
+															+ "\"store_name\":\"示例店铺\",\"shop_code\":\"SH001\","
+															+ "\"distributor\":{\"distributor_id\":12,\"name\":\"示例店铺\"}}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "导购查无：data 只有 distributor=[]",
+											value = "{\"data\":{\"distributor\":[]}}"),
+									@ExampleObject(
+											name = "fail-salesperson-id",
+											summary = "salesperson_id 缺失或 ≤0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请输入导购员id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析链全失败直写 → 类级 unauthorized=true → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,

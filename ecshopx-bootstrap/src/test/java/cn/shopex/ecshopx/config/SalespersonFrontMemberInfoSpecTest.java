@@ -311,6 +311,51 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(clOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(clOp.path("description").asText().contains("无上限校验"));
 		assertFalse(clOp.toString().contains("additionalProp"));
+
+		// 同控制器的免登导购信息（1985）：@FrontNoAuth → security=[]
+		JsonNode nlOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/nologin").path("get");
+		assertFalse(nlOp.isMissingNode(), "免登导购信息 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.nologin", nlOp.path("operationId").asText());
+		assertEquals("导购员信息免登", nlOp.path("summary").asText());
+		assertTrue(nlOp.path("security").isArray());
+		assertEquals(0, nlOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(nlOp.path("requestBody").isMissingNode());
+
+		Set<String> nlQuery = new LinkedHashSet<>();
+		Set<String> nlRequired = new LinkedHashSet<>();
+		for (JsonNode p : nlOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText())) {
+				nlQuery.add(p.path("name").asText());
+				if (p.path("required").asBoolean()) {
+					nlRequired.add(p.path("name").asText());
+				}
+			}
+		}
+		assertEquals(Set.of("salesperson_id", "appid", "company_id"), nlQuery);
+		assertEquals(Set.of("salesperson_id"), nlRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontNologinInfoSuccessEnvelope").path("properties")));
+		JsonNode nlData = schemas.path("SalespersonFrontNologinInfoData").path("properties");
+		assertEquals(30, nlData.size());
+		assertFalse(nlData.has("is_show"), "免登版不输出 is_show");
+		assertFalse(nlData.has("is_friend"), "免登版不输出 is_friend");
+		assertTrue(nlData.has("distributor"));
+		assertEquals(2, nlData.path("distributor_id").path("oneOf").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontNologinInfoParamFailData").path("properties").size());
+
+		JsonNode nlOk = nlOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, nlOk.path("schema").path("oneOf").size());
+		assertEquals(3, nlOk.path("examples").size());
+		assertFalse(nlOp.path("responses").path("401").isMissingNode());
+		assertFalse(nlOp.path("responses").path("500").isMissingNode());
+		assertTrue(nlOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(nlOp.path("responses").path("400").isMissingNode(), "本端点无 400");
+		assertTrue(nlOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(nlOp.path("description").asText().contains("不输出 is_show 与 is_friend"));
+		assertFalse(nlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
