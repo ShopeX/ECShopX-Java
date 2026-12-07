@@ -108,6 +108,31 @@ class PromotionsFrontUserSignSpecTest {
 		assertTrue(op.path("description").asText().contains("不带 company_id"));
 		assertTrue(op.path("description").asText().contains("任何失败都回滚签到记录"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的签到周列表（1967）：与 POST /sign 同实现，GET 但写库
+		JsonNode weeklyOp = root.path("paths").path("/api/v1/h5app/wxapp/sign/weekly/list").path("get");
+		assertFalse(weeklyOp.isMissingNode(), "签到周列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.sign.weekly.list", weeklyOp.path("operationId").asText());
+		assertEquals("签到周列表", weeklyOp.path("summary").asText());
+		assertTrue(weeklyOp.path("security").get(0).has("FrontToken"));
+		assertTrue(weeklyOp.path("parameters").isMissingNode() || weeklyOp.path("parameters").isEmpty());
+		assertTrue(weeklyOp.path("requestBody").isMissingNode());
+		assertTrue(weeklyOp.path("description").asText().contains("不是只读接口"));
+		assertTrue(weeklyOp.path("description").asText().contains("副作用（GET 但有写"));
+
+		JsonNode weeklyOk = weeklyOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(4, weeklyOk.path("schema").path("oneOf").size());
+		assertTrue(weeklyOk.path("schema").path("oneOf").toString()
+				.contains("PromotionsFrontUserSignRewardedSuccessEnvelope"), "复用签到成功信封");
+		assertTrue(weeklyOk.path("schema").path("oneOf").toString()
+				.contains("PromotionsFrontUserSignNoRuleSuccessEnvelope"));
+		assertEquals(4, weeklyOk.path("examples").size());
+		assertFalse(weeklyOp.path("responses").path("401").isMissingNode());
+		assertFalse(weeklyOp.path("responses").path("403").isMissingNode());
+		assertFalse(weeklyOp.path("responses").path("500").isMissingNode());
+		assertTrue(weeklyOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(weeklyOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(weeklyOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
