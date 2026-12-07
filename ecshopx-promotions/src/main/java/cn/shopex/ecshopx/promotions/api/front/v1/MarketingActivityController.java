@@ -30,10 +30,23 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
 import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityItemListService;
 import cn.shopex.ecshopx.promotions.service.PlusPriceBuyItemListService;
 import cn.shopex.ecshopx.promotions.service.SkuValidMarketingActivityService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,6 +61,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-营销活动", description = "H5/wxapp 满促活动与商品列表")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -134,9 +148,110 @@ public class MarketingActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "满促商品",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor）：Bearer H5 JWT（不检查 disabled）→ appid/authorizer-appid → 固定系统公司 → query company_id → Origin；"
+							+ "全失败或 company 属性非正 → 真实 401 Dingo 401001（固定英文文案）。**不校验 claims.user_id**（匿名时为 0，参与人群匹配）。无 body。"
+							+ "**marketing_id 必填语义**：缺失/空白/首字符非数字或 +/-/解析失败/≤0 → 嵌入 422「活动已失效」；"
+							+ "活动行查无 → 同文案；**人群不匹配 → 422「您不在该活动适用人群内」**。"
+							+ "page/pageSize 宽松解析（前导数字，Math.max(1,…)，失败回落 1/20，**无上限**）。"
+							+ "**分支**：use_bound=0/null → 全店商品分页，data 另加 newFilter/select_tags_list/brand_list；"
+							+ "否则按关联 item_type 走 tag（**不分页**）/brand/category 或 normal 分页。"
+							+ "随后统一按 item_id 取 SKU 行（**内部固定第 1 页、上限 2000**，item_id DESC）并合并活动字段。"
+							+ "data：total_count/list/activity（活动缺失 → **[]**）+ 控制器追加 **cur**（默认币种，无行 → {}）。"
+							+ "行含 SKU 基础键 + 规格/类型标签/药品条件键 + 活动字段（is_show/status 写死 true，company_id 被活动值覆盖为字符串）。"
+							+ "副作用：无写库（默认币种读取可能触发币种初始化）。",
+			operationId = "h5app.wxapp.promotion.fullpromotion.getitemlist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "marketing_id", required = true,
+						description = "满促活动 ID（**必填语义**；前导数字解析为正 long，否则嵌入 422「活动已失效」）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；缺省 1；前导数字解析后 Math.max(1,…)，失败回落 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选；缺省 20；解析同上，**无上限**；tag 分支不分页）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）", example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list,activity,cur}（全店分支另加 newFilter/select_tags_list/brand_list）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}（活动已失效 / 您不在该活动适用人群内）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontMarketingItemListSuccessEnvelopeDoc.class,
+									PromotionsFrontMarketingItemListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-fullstore",
+											summary = "全店分支（含 newFilter/select_tags_list/brand_list；行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"item_id\":1001,\"company_id\":\"38\",\"item_name\":\"示例商品\","
+															+ "\"approve_status\":\"onsale\",\"store\":100,\"price\":9900,"
+															+ "\"pics\":[\"https://cdn.example.com/1.jpg\"],\"market_price\":19900,"
+															+ "\"item_type\":\"normal\",\"nospec\":true,\"goods_id\":2001,"
+															+ "\"brand_logo\":\"\",\"distributor_id\":0,\"logistics_store\":0,"
+															+ "\"item_spec\":[],\"item_spec_desc\":\"\",\"type_labels\":[],"
+															+ "\"medicine_data\":{},\"marketing_id\":\"12\",\"marketing_type\":\"full_discount\","
+															+ "\"promotion_tag\":\"满减\",\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"is_show\":true,\"item_brief\":\"示例商品\",\"status\":true}],"
+															+ "\"activity\":{\"marketing_id\":\"12\",\"marketing_type\":\"full_discount\","
+															+ "\"use_bound\":0,\"status\":\"ongoing\",\"last_seconds\":86400,\"company_id\":\"38\"},"
+															+ "\"newFilter\":{\"company_id\":\"38\",\"distributor_id\":0},"
+															+ "\"select_tags_list\":[],\"brand_list\":{\"total_count\":0,\"list\":[]},"
+															+ "\"cur\":{\"id\":1,\"company_id\":38,\"currency\":\"CNY\",\"title\":\"中国人民币\","
+															+ "\"symbol\":\"￥\",\"rate\":1,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "fail-expired",
+											summary = "marketing_id 缺失/活动不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动已失效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-crowd",
+											summary = "不在适用人群（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您不在该活动适用人群内\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或 company 属性非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/fullpromotion/getitemlist", name = "满促商品", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getMarketingActivityItemsList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "marketing_id", required = false) String marketingIdRaw,
 			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
 			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
