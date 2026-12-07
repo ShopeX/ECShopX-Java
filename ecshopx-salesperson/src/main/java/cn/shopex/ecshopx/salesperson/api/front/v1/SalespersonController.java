@@ -50,6 +50,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfo
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontNologinInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontNologinInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeFieldFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonBaInfoUpdateService;
@@ -990,6 +993,109 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "门店签到码",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。无 body。"
+							+ "**type 与 distributor_id 均必填**：任一空白 → 嵌入 **422**「参数错误.」"
+							+ "**带 errors**（validation.required，两者都缺则两键都有）；"
+							+ "**type 只接受 signin / signout**，其他值 → 422「参数错误.」errors.type=validation.in。"
+							+ "**type=signout 时 salesperson_id 也必填**（空白或 \"0\" → 嵌入 422「导购员id必填」，无 errors）；"
+							+ "signin 时 salesperson_id 可缺省（载荷内记 0）。"
+							+ "**注意 embedded 422 覆盖方法级 DINGO_400 的默认 400**，故本端点失败均为 422。"
+							+ "**data 恒 2 键 base64Image / access_token**；二维码内容 "
+							+ "**pages/index?type=…&cid={company_id}&t={token}**（120×120，margin 0），"
+							+ "**data URL 前缀写死 image/jpg，实际字节为 PNG**。"
+							+ "**副作用（GET 但有写 Redis）**：自增 salesperson:signin:times:{nowSec}（TTL 60s）→ "
+							+ "Hashids(nowSec,12) 生成 token；写 salesperson:signin:{token} 载荷"
+							+ "（exp/time/status/distributor_id/salesperson_id），**默认 TTL 3720s、exp=now+120s**，"
+							+ "配置 ecshopx.salesperson.pc-wxcode-login-seconds 为正整数时两者同取该值。"
+							+ "二维码生成失败 → 嵌入 422「二维码生成失败」。",
+			operationId = "h5app.wxapp.salesperson.signinqrcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "type", required = true,
+						description = "签到类型（**必填，仅 signin / signout**；缺失 → errors.type=validation.required；"
+								+ "其他值 → errors.type=validation.in，均为嵌入 422「参数错误.」）",
+						example = "signin", schema = @Schema(type = "string", allowableValues = {"signin", "signout"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = true,
+						description = "店铺 ID（**必填**；空白 → 嵌入 422「参数错误.」errors.distributor_id=validation.required）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = false,
+						description = "导购员 ID（**type=signout 时必填**，空白或 \"0\" → 嵌入 422「导购员id必填」；signin 可缺省，载荷记 0）",
+						example = "301", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）；**同时作为二维码 cid 参数**",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{base64Image,access_token}}（无 code/msg）**。"
+								+ "失败同 200：{data:{message[,errors],status_code:422}} —— "
+								+ "参数错误.（带 errors）、导购员id必填、二维码生成失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontSigninQrcodeSuccessEnvelopeDoc.class,
+									SalespersonFrontSigninQrcodeFieldFailEnvelopeDoc.class,
+									SalespersonFrontSigninQrcodeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"base64Image\":\"data:image/jpg;base64,iVBORw0KGgo=\","
+													+ "\"access_token\":\"Ab3xY9kZq1w2\"}}"),
+									@ExampleObject(
+											name = "fail-type-in",
+											summary = "type 非 signin/signout（嵌入 422，带 errors）",
+											value = "{\"data\":{\"message\":\"参数错误.\","
+													+ "\"errors\":{\"type\":[\"validation.in\"]},\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-required-both",
+											summary = "type 与 distributor_id 都缺（嵌入 422，两键 errors）",
+											value = "{\"data\":{\"message\":\"参数错误.\","
+													+ "\"errors\":{\"type\":[\"validation.required\"],"
+													+ "\"distributor_id\":[\"validation.required\"]},\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-signout-salesperson",
+											summary = "signout 未带导购员 ID（嵌入 422，无 errors）",
+											value = "{\"data\":{\"message\":\"导购员id必填\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 异常等未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -998,7 +1104,7 @@ public class SalespersonController {
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/salesperson/signinQrcode", name = "门店签到码")
 	public ResponseEntity<Map<String, Object>> getSigninQrcode(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "type", required = false) String type,
 			@RequestParam(value = "distributor_id", required = false) String distributorId,
 			@RequestParam(value = "salesperson_id", required = false) String salespersonId) {

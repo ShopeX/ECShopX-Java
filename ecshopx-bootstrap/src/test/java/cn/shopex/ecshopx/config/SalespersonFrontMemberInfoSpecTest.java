@@ -356,6 +356,51 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(nlOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(nlOp.path("description").asText().contains("不输出 is_show 与 is_friend"));
 		assertFalse(nlOp.toString().contains("additionalProp"));
+
+		// 同控制器的门店签到码（1989）
+		JsonNode qOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/signinQrcode").path("get");
+		assertFalse(qOp.isMissingNode(), "门店签到码 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.signinqrcode", qOp.path("operationId").asText());
+		assertEquals("门店签到码", qOp.path("summary").asText());
+		assertTrue(qOp.path("security").isArray());
+		assertEquals(0, qOp.path("security").size());
+		assertTrue(qOp.path("requestBody").isMissingNode());
+
+		Set<String> qRequired = new LinkedHashSet<>();
+		String typeEnumSize = null;
+		for (JsonNode p : qOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText()) && p.path("required").asBoolean()) {
+				qRequired.add(p.path("name").asText());
+			}
+			if ("type".equals(p.path("name").asText())) {
+				typeEnumSize = String.valueOf(p.path("schema").path("enum").size());
+			}
+		}
+		assertEquals(Set.of("type", "distributor_id"), qRequired);
+		assertEquals("2", typeEnumSize, "type 仅 signin/signout");
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontSigninQrcodeSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("base64Image", "access_token"),
+				fieldNames(schemas.path("SalespersonFrontSigninQrcodeData").path("properties")));
+		assertEquals(
+				Set.of("message", "errors", "status_code"),
+				fieldNames(schemas.path("SalespersonFrontSigninQrcodeFieldFailData").path("properties")));
+		assertEquals(
+				2, schemas.path("SalespersonFrontSigninQrcodeBizFailData").path("properties").size());
+
+		JsonNode qOk = qOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, qOk.path("schema").path("oneOf").size());
+		assertEquals(4, qOk.path("examples").size());
+		assertFalse(qOp.path("responses").path("401").isMissingNode());
+		assertFalse(qOp.path("responses").path("500").isMissingNode());
+		assertTrue(qOp.path("responses").path("400").isMissingNode(), "全部失败为 422");
+		assertTrue(qOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(qOp.path("description").asText().contains("副作用（GET 但有写 Redis）"));
+		assertTrue(qOp.path("description").asText().contains("实际字节为 PNG"));
+		assertFalse(qOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
