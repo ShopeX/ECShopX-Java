@@ -178,6 +178,45 @@ class WsugcFrontFollowerCreateSpecTest {
 		assertFalse(flOp.path("responses").path("500").isMissingNode());
 		assertTrue(flOp.path("description").asText().contains("不取 claims 公司"));
 		assertFalse(flOp.toString().contains("additionalProp"));
+
+		// 同控制器的粉丝统计（2051）：data 9 键，userInfo/draft_post 多形态
+		JsonNode fsOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/follower/stat").path("get");
+		assertFalse(fsOp.isMissingNode(), "粉丝统计 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.follower.stat", fsOp.path("operationId").asText());
+		assertEquals("粉丝统计", fsOp.path("summary").asText());
+		assertTrue(fsOp.path("security").get(0).has("FrontToken"));
+		assertTrue(fsOp.path("requestBody").isMissingNode());
+		assertEquals(1, fsOp.path("parameters").size());
+		assertEquals("user_id", fsOp.path("parameters").get(0).path("name").asText());
+
+		JsonNode fsData = schemas.path("WsugcFrontFollowerStatData").path("properties");
+		assertEquals(9, fsData.size());
+		assertEquals(
+				Set.of("followers", "idols", "likes", "userInfo", "post_all_nums", "unread_nums",
+						"mutal_follow", "follow_status", "draft_post"),
+				fieldNames(fsData));
+		assertEquals(2, fsData.path("userInfo").path("oneOf").size(), "资料对象 或 []");
+		assertEquals(3, fsData.path("draft_post").path("oneOf").size(), "草稿 / 空包装 / []");
+		assertEquals(
+				Set.of("nickname", "user_id", "headimgurl", "unionid"),
+				fieldNames(schemas.path("WsugcFrontFollowerStatUserInfo").path("properties")));
+		assertEquals(
+				Set.of("post_id", "title", "cover"),
+				fieldNames(schemas.path("WsugcFrontFollowerStatDraftPost").path("properties")));
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("WsugcFrontFollowerStatDraftEmpty").path("properties")));
+
+		JsonNode fsOk = fsOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, fsOk.path("schema").path("oneOf").size());
+		assertEquals(4, fsOk.path("examples").size());
+		assertTrue(fsOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(fsOp.path("responses").path("401").isMissingNode());
+		assertFalse(fsOp.path("responses").path("403").isMissingNode());
+		assertFalse(fsOp.path("responses").path("500").isMissingNode());
+		assertTrue(fsOp.path("parameters").get(0).path("description").asText()
+				.contains("只有等于 JWT 会员时才返回草稿信息"));
+		assertFalse(fsOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

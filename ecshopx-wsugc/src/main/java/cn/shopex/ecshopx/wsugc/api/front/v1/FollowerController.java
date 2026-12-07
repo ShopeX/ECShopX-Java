@@ -30,6 +30,8 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateFailEnve
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerStatBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerStatSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.follower.FrontUgcFollowerCreateService;
@@ -488,8 +490,110 @@ public class FollowerController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "粉丝统计",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。无 body。"
+							+ "**JWT 会员必需**（≤0 → 嵌入 422「会员id不能为空！」）；company_id 取 claims（≤0 归 1）。"
+							+ "**统计主体**：query user_id 非空且非 \"0\" → 用其值（解析失败回落 JWT 会员）；否则用 JWT 会员。"
+							+ "**成功为标准 ApiResult，data 恒 9 键**：followers/idols/likes/userInfo/post_all_nums/"
+							+ "unread_nums/**mutal_follow（原拼写）**/follow_status/draft_post。"
+							+ "**userInfo 双形态**：资料缺失或白名单键全缺 → **[]**；否则仅 nickname/user_id/headimgurl/unionid 中存在的键。"
+							+ "**draft_post 三形态**：query user_id 缺失/空/非正/不等于 JWT 会员 → **[]**；"
+							+ "命中且有草稿 → {post_id,title,cover}；命中但无草稿 → {total_count,list:[]}。"
+							+ "follow_status **Redis 关注哈希优先，回落 DB**；likes 统计该用户未删除笔记收到的有效点赞。"
+							+ "副作用：无（只读 SELECT + Redis + 会员微信资料）。",
+			operationId = "h5app.wxapp.ugc.follower.stat",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "统计主体会员 ID（非空且非 \"0\" 时生效；否则用 JWT 会员；"
+								+ "**只有等于 JWT 会员时才返回草稿信息**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 9 键。"
+								+ "失败同 200：{data:{message:\"会员id不能为空！\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontFollowerStatSuccessEnvelopeDoc.class,
+									WsugcFrontFollowerStatBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-self",
+											summary = "看自己主页（user_id=JWT 会员，含最新草稿）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"followers\":12,"
+															+ "\"idols\":8,\"likes\":36,\"userInfo\":{\"nickname\":\"张三\","
+															+ "\"user_id\":102,\"headimgurl\":\"\",\"unionid\":\"oU1\"},"
+															+ "\"post_all_nums\":5,\"unread_nums\":2,\"mutal_follow\":0,"
+															+ "\"follow_status\":0,\"draft_post\":{\"post_id\":8010,"
+															+ "\"title\":\"未完成的笔记\",\"cover\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-other",
+											summary = "看他人主页（draft_post 恒 []，userInfo 可能为 []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"followers\":3,"
+															+ "\"idols\":1,\"likes\":4,\"userInfo\":[],"
+															+ "\"post_all_nums\":2,\"unread_nums\":0,\"mutal_follow\":1,"
+															+ "\"follow_status\":1,\"draft_post\":[]}}"),
+									@ExampleObject(
+											name = "success-no-draft",
+											summary = "看自己但无草稿（draft_post 为包装对象）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"draft_post\":"
+															+ "{\"total_count\":0,\"list\":[]}}}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "claims 无有效会员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员id不能为空！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/ugc/follower/stat", name = "粉丝统计")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getFollowerStat(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getFollowerStat(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
