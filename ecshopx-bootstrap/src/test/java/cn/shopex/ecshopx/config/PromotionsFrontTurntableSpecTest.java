@@ -333,6 +333,35 @@ class PromotionsFrontTurntableSpecTest {
 		assertTrue(cfgOp.path("responses").path("500").isMissingNode(), "方法体不抛异常");
 		assertTrue(cfgOp.path("description").asText().contains("占位实现"));
 		assertFalse(cfgOp.toString().contains("additionalProp"));
+
+		// promotiontest 兼容入口（1965）：与 /promotion/getLuckyDrawData 同实现、同响应 schema
+		JsonNode testOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotiontest/turntableconfig").path("get");
+		assertFalse(testOp.isMissingNode(), "promotiontest GET operation 应存在");
+		assertEquals("h5app.wxapp.promotiontest.turntableconfig", testOp.path("operationId").asText());
+		assertEquals("获取大转盘活动数据（promotiontest）", testOp.path("summary").asText());
+		assertTrue(testOp.path("security").isArray());
+		assertEquals(0, testOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(testOp.path("requestBody").isMissingNode());
+		assertEquals(1, testOp.path("parameters").size());
+		assertEquals("id", testOp.path("parameters").get(0).path("name").asText());
+		assertTrue(testOp.path("parameters").get(0).path("required").asBoolean(), "id 必填语义");
+		assertTrue(testOp.path("description").asText().contains("完全同一实现"));
+
+		JsonNode testOneOf = testOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf");
+		assertEquals(3, testOneOf.size());
+		assertTrue(testOneOf.toString().contains("PromotionsFrontLuckyDrawDataSuccessEnvelope"), "复用活动数据信封");
+		assertTrue(testOneOf.toString().contains("PromotionsFrontLuckyDrawDataParamFailEnvelope"));
+		assertTrue(testOneOf.toString().contains("PromotionsFrontLuckyDrawDataBizFailEnvelope"));
+		assertEquals(4, testOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertFalse(testOp.path("responses").path("401").isMissingNode());
+		assertFalse(testOp.path("responses").path("500").isMissingNode());
+		assertTrue(testOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(testOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(testOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(testOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
