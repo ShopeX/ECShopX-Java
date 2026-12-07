@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostCreateSuccessEnvel
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
@@ -53,6 +54,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import java.util.ArrayList;
@@ -577,10 +579,87 @@ public class PostController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "笔记详情免登",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "但 **company 上下文必需**：H5_COMPANY_ID 属性须为正整数（Integer/Long），否则 **真实 401**。"
+							+ "**JWT 可选**：有有效 user_id 时作为访客 ID 计算互动状态，无则按匿名（各状态 0）。"
+							+ "**post_id 解析**：缺省 → 查 post_id IS NULL；空串 → 查 0；数字 → 精确；"
+							+ "**非数字 → 原样参与 SQL 比较**（通常查无）。查无 → post_info=null。"
+							+ "**成功为标准 ApiResult，data 恒 1 键 post_info，三形态**：null；"
+							+ "命中但 post_id 无有效值 → **原始 42 键**；否则详情形态："
+							+ "语言覆盖、**移除非 null 的 mobile/ip**、topics/badges 展开对象数组并保留 *_origin、"
+							+ "goods 展开商品详情数组、追加 user_id_auth/userInfo/created_text/status_text/"
+							+ "like_status/favorite_status/follow_status/favorite_nums；"
+							+ "**ai_verify_time/manual_verify_time 转字符串（0 → \"0\"）**；"
+							+ "**空的 ai_refuse_reason/manual_refuse_reason 及其 _lang 被移除**。"
+							+ "副作用：无（只读 SELECT/Redis + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.post.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（缺省 → 查 post_id IS NULL；空串 → 查 0；非数字原样 SQL 比较；查无 → null）",
+						example = "8001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult，data.post_info 为详情对象 / 原始行 / null。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontPostDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "详情形态（节选关键字段）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_info\":{"
+															+ "\"post_id\":8001,\"user_id\":102,\"title\":\"示例笔记\","
+															+ "\"status\":1,\"status_text\":\"审核通过\","
+															+ "\"created\":1765123200,\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"topics\":[{\"topic_id\":3,\"topic_name\":\"穿搭\","
+															+ "\"status\":1,\"created\":1764892800}],\"topics_origin\":\"3\","
+															+ "\"userInfo\":{\"nickname\":\"张三\",\"user_id\":102},"
+															+ "\"user_id_auth\":102,\"like_status\":0,\"favorite_status\":0,"
+															+ "\"follow_status\":0,\"favorite_nums\":2,"
+															+ "\"ai_verify_time\":\"0\",\"manual_verify_time\":\"0\"}}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "查无（post_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"post_info\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：**company 上下文缺失或非正整数** → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**与会员登录无关**（匿名可访问）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/post/detail", name = "笔记详情免登")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPostDetail(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "post_id", required = false) String postId) {
 		Object cidAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;

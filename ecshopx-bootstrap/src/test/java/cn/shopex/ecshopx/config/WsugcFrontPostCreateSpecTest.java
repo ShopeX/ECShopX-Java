@@ -176,6 +176,38 @@ class WsugcFrontPostCreateSpecTest {
 		assertTrue(pdOp.path("description").asText().contains("不校验影响行数"));
 		assertTrue(pdOp.path("description").asText().contains("查不到的 ID 被忽略"));
 		assertFalse(pdOp.toString().contains("additionalProp"));
+
+		// 同控制器的笔记详情免登（2058）：security=[]，post_info 三形态
+		JsonNode ptOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/detail").path("get");
+		assertFalse(ptOp.isMissingNode(), "笔记详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.detail", ptOp.path("operationId").asText());
+		assertEquals("笔记详情免登", ptOp.path("summary").asText());
+		assertEquals(0, ptOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(ptOp.path("requestBody").isMissingNode());
+		assertEquals(1, ptOp.path("parameters").size());
+		assertEquals("post_id", ptOp.path("parameters").get(0).path("name").asText());
+
+		assertEquals(
+				Set.of("post_info"),
+				fieldNames(schemas.path("WsugcFrontPostDetailData").path("properties")));
+		JsonNode pi = schemas.path("WsugcFrontPostDetailData").path("properties").path("post_info");
+		assertEquals(2, pi.path("oneOf").size(), "详情形态 或 原始行（另有 null）");
+		JsonNode info = schemas.path("WsugcFrontPostDetailInfo").path("properties");
+		assertFalse(info.has("mobile"), "详情形态移除 mobile");
+		assertFalse(info.has("ip"), "详情形态移除 ip");
+		assertTrue(info.has("topics_origin") && info.has("badges_origin"));
+		assertTrue(info.has("user_id_auth") && info.has("favorite_nums"));
+		assertEquals("string", info.path("ai_verify_time").path("type").asText(), "审核时间转字符串");
+		assertTrue(info.path("ai_refuse_reason").path("description").asText().contains("被移除"));
+
+		JsonNode ptOk = ptOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(ptOk.path("schema").path("$ref").asText().endsWith("WsugcFrontPostDetailSuccessEnvelope"));
+		assertEquals(2, ptOk.path("examples").size());
+		assertFalse(ptOp.path("responses").path("401").isMissingNode(), "company 缺失为真实 401");
+		assertTrue(ptOp.path("responses").path("403").isMissingNode(), "免登不校验禁用");
+		assertFalse(ptOp.path("responses").path("500").isMissingNode());
+		assertTrue(ptOp.path("description").asText().contains("非数字 → 原样参与 SQL 比较"));
+		assertFalse(ptOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
