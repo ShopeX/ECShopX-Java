@@ -143,6 +143,67 @@ class SelfserviceFrontSelfformDateListSpecTest {
 		assertTrue(op.path("description").asText().contains("claims 无有效 user_id"));
 		assertTrue(op.path("description").asText().contains("settingPhysical:"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的自助表单分析（2003）
+		JsonNode saOp = root.path("paths").path("/api/v1/h5app/wxapp/selfform/statisticalAnalysis").path("get");
+		assertFalse(saOp.isMissingNode(), "自助表单分析 GET operation 应存在");
+		assertEquals("h5app.wxapp.selfform.statisticalanalysis", saOp.path("operationId").asText());
+		assertEquals("自助表单分析", saOp.path("summary").asText());
+		assertTrue(saOp.path("security").get(0).has("FrontToken"));
+		assertTrue(saOp.path("requestBody").isMissingNode());
+
+		Set<String> saQuery = new LinkedHashSet<>();
+		for (JsonNode p : saOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			saQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "days" -> assertEquals("5", p.path("schema").path("default").asText());
+				case "form_type" -> assertEquals("physical", p.path("schema").path("default").asText());
+				case "timeChoosed" -> assertTrue(p.path("description").asText().contains("undefined"));
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("days", "timeChoosed", "form_type", "shop_id"), saQuery);
+
+		assertEquals(
+				Set.of("list", "keyindex"),
+				fieldNames(schemas.path("SelfserviceFrontSelfformStatisticalAnalysisData").path("properties")));
+		JsonNode saRow = schemas.path("SelfserviceFrontSelfformStatisticalAnalysisRow").path("properties");
+		assertEquals(
+				Set.of("fieldname", "fieldkey", "fieldvalue", "thisweek", "lastweek"), fieldNames(saRow));
+		assertEquals("array", saRow.path("fieldvalue").path("type").asText());
+		assertEquals("number", saRow.path("fieldvalue").path("items").path("type").asText());
+		assertEquals("double", saRow.path("fieldvalue").path("items").path("format").asText());
+		assertTrue(
+				saRow.path("fieldvalue").path("description").asText().contains("未出现的下标为 null"),
+				"缺失下标为 null 须在描述中说明");
+		assertTrue(saRow.path("thisweek").path("description").asText().contains("条件键"));
+		assertTrue(saRow.path("lastweek").path("description").asText().contains("条件键"));
+		assertEquals(
+				"#/components/schemas/SelfserviceFrontSelfformStatisticalAnalysisRow",
+				schemas.path("SelfserviceFrontSelfformStatisticalAnalysisData").path("properties")
+						.path("keyindex").path("items").path("$ref").asText());
+
+		JsonNode saBad = schemas.path("SelfserviceFrontSelfformStatisticalAnalysisBadRequestData")
+				.path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(saBad));
+		assertEquals(3, saBad.path("message").path("enum").size());
+		assertEquals(
+				2,
+				schemas.path("SelfserviceFrontSelfformStatisticalAnalysisBizFailData").path("properties").size());
+
+		JsonNode saOk = saOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, saOk.path("schema").path("oneOf").size());
+		assertEquals(5, saOk.path("examples").size());
+		assertTrue(saOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertTrue(saOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(saOp.path("responses").path("401").isMissingNode());
+		assertFalse(saOp.path("responses").path("403").isMissingNode());
+		assertFalse(saOp.path("responses").path("500").isMissingNode());
+		assertTrue(saOp.path("description").asText().contains("绝不信任 query"));
+		assertTrue(saOp.path("description").asText().contains("仍占用记录下标"));
+		assertFalse(saOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

@@ -26,6 +26,9 @@ import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelReco
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformStatisticalAnalysisBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformStatisticalAnalysisBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformStatisticalAnalysisSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.UserDailyRecordDateListService;
 import cn.shopex.ecshopx.selfservice.service.UserDailyRecordPersonalRecordService;
@@ -78,14 +81,140 @@ public class FormTemplateController {
 		this.messageSource = messageSource;
 	}
 
+	@Operation(
+			summary = "自助表单分析",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body。"
+							+ "**user_id 恒取认证 claims，绝不信任 query**（ECX-10852）；"
+							+ "claims 无有效 user_id → 直接返回 {list:[],keyindex:[]}（不校验 days 上限）。"
+							+ "**days 缺省/空白/\"0\" → 5**；非整数 → 嵌入 400「days 格式不正确」；"
+							+ "**>10 → 嵌入 422「只能获取10天以内的统计数据」**；负数不报错（落到 limit=0）。"
+							+ "**timeChoosed 为 yyyyMMdd 截止日**：缺省/空白 → 今天（**JVM 默认时区**），"
+							+ "字面 \"undefined\" 同样取今天；其余值长度≠8/非整数/非法日期 → 嵌入 400「timeChoosed 格式不正确」。"
+							+ "**shop_id** 空白或 0 → 不筛门店；非整数 → 嵌入 400「shop_id 格式不正确」。"
+							+ "**form_type 缺省 physical，且必须恰为 \"physical\"**，否则 temp_id=0 → 直接空结果；"
+							+ "temp_id 取自 Redis settingPhysical:{companyId}（缺失/非数字 → 0，同样空结果）。"
+							+ "查询按 company_id + user_id + temp_id + record_date ≤ 截止日（可选 shop_id），"
+							+ "record_date 倒序、id 倒序取前 days 条。"
+							+ "**data 恒 2 键 {list, keyindex}**，元素同构：fieldname/fieldkey/fieldvalue 恒有，"
+							+ "**thisweek（下标 0）/lastweek（下标 1）为条件键**；"
+							+ "fieldvalue 为稠密数组，**该字段未出现的记录下标为 null**；"
+							+ "keyindex 是 list 的子集（form_data 行 key_index 松散真值：true/非 0 数字/非空非 \"0\" 字符串）。"
+							+ "数值宽松解析（字符串 trim 后 parseDouble，失败 → 0.0）；"
+							+ "form_data 空/非法 JSON/非数组的记录跳过但**仍占用记录下标**。"
+							+ "副作用：无（只读 SELECT + Redis 读）。",
+			operationId = "h5app.wxapp.selfform.statisticalanalysis",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "days", required = false,
+						description = "统计天数（**缺省/空白/\"0\" → 5；上限 10**，超出 → 嵌入 422；非整数 → 嵌入 400）",
+						example = "5", schema = @Schema(type = "string", defaultValue = "5")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "timeChoosed", required = false,
+						description = "截止日 yyyyMMdd（**缺省/空白/字面 \"undefined\" → 今天，JVM 默认时区**；"
+								+ "其余值须为 8 位合法日期，否则嵌入 400）",
+						example = "20261207", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "form_type", required = false,
+						description = "表单类型（**缺省 physical；仅 \"physical\" 会读体检模板设置**，其他值 → temp_id=0 → 空结果）",
+						example = "physical", schema = @Schema(type = "string", defaultValue = "physical")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shop_id", required = false,
+						description = "门店 ID（**空白或 0 → 不筛门店**；非整数 → 嵌入 400「shop_id 格式不正确」）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,keyindex}。"
+								+ "参数失败同 200：data.status_code=400；days>10 同 200：data.status_code=422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontSelfformStatisticalAnalysisSuccessEnvelopeDoc.class,
+									SelfserviceFrontSelfformStatisticalAnalysisBadRequestEnvelopeDoc.class,
+									SelfserviceFrontSelfformStatisticalAnalysisBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "两个字段：weight 两条记录都有；height 仅最新记录有（无 lastweek）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":["
+															+ "{\"fieldname\":\"体重\",\"fieldkey\":\"weight\","
+															+ "\"fieldvalue\":[62.5,63.0],\"thisweek\":62.5,\"lastweek\":63.0},"
+															+ "{\"fieldname\":\"身高\",\"fieldkey\":\"height\","
+															+ "\"fieldvalue\":[175.0],\"thisweek\":175.0}],\"keyindex\":["
+															+ "{\"fieldname\":\"体重\",\"fieldkey\":\"weight\","
+															+ "\"fieldvalue\":[62.5,63.0],\"thisweek\":62.5,\"lastweek\":63.0}]}}"),
+									@ExampleObject(
+											name = "success-sparse",
+											summary = "字段只在次新记录出现：fieldvalue[0]=null，且无 thisweek",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":["
+															+ "{\"fieldname\":\"血压\",\"fieldkey\":\"pressure\","
+															+ "\"fieldvalue\":[null,120.0],\"lastweek\":120.0}],\"keyindex\":[]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未登录 / temp_id=0 / 无记录 / form_data 全不可解析",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"keyindex\":[]}}"),
+									@ExampleObject(
+											name = "fail-days-limit",
+											summary = "days>10（嵌入 422）",
+											value = "{\"data\":{\"message\":\"只能获取10天以内的统计数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-time-choosed",
+											summary = "timeChoosed 非 8 位合法日期（嵌入 400）",
+											value = "{\"data\":{\"message\":\"timeChoosed 格式不正确\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**方法体自身不抛 401**（无 user_id 走空结果）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/selfform/statisticalAnalysis", name = "自助表单分析")
 	public ResponseEntity<ApiResult<Map<String, Object>>> statisticalAnalysis(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "days", required = false) String daysRaw,
 			@RequestParam(value = "timeChoosed", required = false) String timeChoosed,
 			@RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
 			@RequestParam(value = "shop_id", required = false) String shopIdRaw,
-			Locale locale) {
+			@Parameter(hidden = true) Locale locale) {
 		int size = parseDaysPageSize(daysRaw);
 		// Uses JVM default time zone for calendar-day grouping when no explicit TZ is configured.
 		int todayYmdInt =
