@@ -98,7 +98,7 @@ public class DistributorItemsUpdateOrchestratorImpl implements DistributorItemsU
 				if (!inventoryOnly) {
 					dispatchShuyunProductSync(companyId, parsed.distributorIds(), itemList);
 				}
-				if (patch.price().isPresent()) {
+				if (shouldScheduleSearchIndexUpsert(patch)) {
 					scheduleSearchIndexUpsertForRows(companyId, itemList);
 				}
 			}
@@ -266,6 +266,12 @@ public class DistributorItemsUpdateOrchestratorImpl implements DistributorItemsU
 				throw new ResourceException("确认商品总部销售状态");
 			}
 		}
+	}
+
+	private static boolean shouldScheduleSearchIndexUpsert(DistributorItemsUpdateColumnPatch patch) {
+		return patch.price().isPresent()
+				|| patch.isCanSale().isPresent()
+				|| patch.isTotalStore().isPresent();
 	}
 
 	private void scheduleSearchIndexUpsertForRows(long companyId, List<DistributorItems> itemList) {

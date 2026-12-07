@@ -46,7 +46,10 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 		row.put("price", 10000);
 		row.put("store", 3);
 		row.put("is_total_store", true);
-		List<Map<String, Object>> list = List.of(row);
+		List<Map<String, Object>> list = new java.util.ArrayList<>();
+		list.add(row);
+		row.put("goods_can_sale", true);
+		row.put("approve_status", "onsale");
 
 		// ECX-11188/F-235：规则感知合并可售（未命中覆盖规则 → 全局，池库存 3）
 		when(onlineRuleInventoryService.mergedSellableBatch(
@@ -73,5 +76,29 @@ class WxappStandardDistributorSkuListReplaceServiceTest {
 
 		verify(salespersonCartDistributorSkuReplaceService, org.mockito.Mockito.never()).apply(org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList());
+	}
+
+	@Test
+	void dropNonSellableRowsForStandardStoreList_removesDelistedAndInstockRows() {
+		LinkedHashMap<String, Object> params = new LinkedHashMap<>();
+		params.put("is_can_sale", Boolean.TRUE);
+		LinkedHashMap<String, Object> delisted = new LinkedHashMap<>();
+		delisted.put("item_id", 1L);
+		delisted.put("goods_can_sale", false);
+		delisted.put("approve_status", "onsale");
+		LinkedHashMap<String, Object> instock = new LinkedHashMap<>();
+		instock.put("item_id", 2L);
+		instock.put("goods_can_sale", true);
+		instock.put("approve_status", "instock");
+		LinkedHashMap<String, Object> sellable = new LinkedHashMap<>();
+		sellable.put("item_id", 3L);
+		sellable.put("goods_can_sale", true);
+		sellable.put("approve_status", "onsale");
+		List<Map<String, Object>> list =
+				new java.util.ArrayList<>(List.of(delisted, instock, sellable));
+
+		service.dropNonSellableRowsForStandardStoreList(params, list);
+
+		assertThat(list).extracting(r -> r.get("item_id")).containsExactly(3L);
 	}
 }

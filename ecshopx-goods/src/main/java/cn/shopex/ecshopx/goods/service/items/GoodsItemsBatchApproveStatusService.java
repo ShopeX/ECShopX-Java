@@ -25,6 +25,7 @@ import cn.shopex.ecshopx.goods.domain.ItemsMedicine;
 import cn.shopex.ecshopx.goods.repository.ItemsListQueryRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsMedicineRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -33,10 +34,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -50,6 +53,7 @@ public class GoodsItemsBatchApproveStatusService {
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final CompanysPharmaIndustrySettingReadService companysPharmaIndustrySettingReadService;
 	private final ItemBatchEditStatusEventJobEnqueuePort itemBatchEditStatusEventJobEnqueuePort;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 	private final ObjectMapper objectMapper;
 
 	public GoodsItemsBatchApproveStatusService(GoodsItemsBatchStatusQueryParamsService goodsItemsBatchStatusQueryParamsService,
@@ -59,6 +63,7 @@ public class GoodsItemsBatchApproveStatusService {
 			SupplierItemsRepository supplierItemsRepository,
 			CompanysPharmaIndustrySettingReadService companysPharmaIndustrySettingReadService,
 			ItemBatchEditStatusEventJobEnqueuePort itemBatchEditStatusEventJobEnqueuePort,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout,
 			ObjectMapper objectMapper) {
 		this.goodsItemsBatchStatusQueryParamsService = goodsItemsBatchStatusQueryParamsService;
 		this.itemsListQueryRepository = itemsListQueryRepository;
@@ -67,6 +72,7 @@ public class GoodsItemsBatchApproveStatusService {
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.companysPharmaIndustrySettingReadService = companysPharmaIndustrySettingReadService;
 		this.itemBatchEditStatusEventJobEnqueuePort = itemBatchEditStatusEventJobEnqueuePort;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 		this.objectMapper = objectMapper;
 	}
 
@@ -223,6 +229,32 @@ public class GoodsItemsBatchApproveStatusService {
 			long goodsId = parseLongGoodsId(row.get("goods_id"));
 			itemsRepository.updateApproveStatusByCompanyAndGoodsId(companyId, goodsId, statusString);
 			itemBatchEditStatusEventJobEnqueuePort.enqueueAfterApproveStatusUpdate(companyId, goodsId, statusString);
+			scheduleSearchIndexForGoods(companyId, goodsId);
+		}
+	}
+
+	private void scheduleSearchIndexForGoods(long companyId, long goodsId) {
+		if (goodsId <= 0L) {
+			return;
+		}
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus == null || skus.isEmpty()) {
+			return;
+		}
+		Set<Long> defaultItemIds = new LinkedHashSet<>();
+		for (Items sku : skus) {
+			if (sku == null) {
+				continue;
+			}
+			long defaultItemId = sku.getDefaultItemId() != null && sku.getDefaultItemId() > 0L
+					? sku.getDefaultItemId()
+					: sku.getItemId() != null ? sku.getItemId() : 0L;
+			if (defaultItemId > 0L) {
+				defaultItemIds.add(defaultItemId);
+			}
+		}
+		for (long defaultItemId : defaultItemIds) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
 		}
 	}
 
