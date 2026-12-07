@@ -22,9 +22,22 @@ import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontSelfformDateListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.UserDailyRecordDateListService;
 import cn.shopex.ecshopx.selfservice.service.UserDailyRecordPersonalRecordService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -41,6 +54,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-自助表单", description = "H5/wxapp 自助表单（体检等）记录日期与统计分析")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -101,9 +115,116 @@ public class FormTemplateController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "自助表单日期列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body。"
+							+ "**claims 无有效 user_id → 直接返回 {list:[],total_count:0}**（不解析分页、不查库，不报错）。"
+							+ "**page 缺省 1**（解析后 ≤0 归 1）、**pageSize 缺省 100**；"
+							+ "**pageSize ≤0 表示不分页**（SQL 不带 LIMIT，返回全部日期）；"
+							+ "page/pageSize 非整数 → BadRequestException，类级 badRequest=DINGO_400 → "
+							+ "**HTTP 仍 200** 的 {data:{message:\"page 格式不正确\"/\"pageSize 格式不正确\",status_code:400}}（无 code 键）。"
+							+ "**form_type 缺省 physical，且必须恰为 \"physical\"**（区分大小写）；"
+							+ "其余取值使 temp_id=0，等价于查 temp_id=0 的记录。"
+							+ "temp_id 来自 Redis settingPhysical:{companyId} 的 temp_id（缺失/非数字/解析失败 → 0）。"
+							+ "查询恒按 company_id + temp_id + 认证 user_id 过滤，按 record_date 去重倒序。"
+							+ "**data 恒 2 键 {list, total_count}**；total_count 为 **long** 去重日期数；"
+							+ "list 元素恒 2 键 {record_date(yyyyMMdd 整数), record_date_str(yyyy-MM-dd)}；"
+							+ "脏数据无法按 yyyyMMdd 解析 → 嵌入 422「record_date 数据异常」。"
+							+ "副作用：无（只读 SELECT + Redis 读）。",
+			operationId = "h5app.wxapp.selfform.physical.datelist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "form_type", required = false,
+						description = "表单类型（**缺省 physical；仅 \"physical\" 会读体检模板设置**，其他值使 temp_id=0）",
+						example = "physical", schema = @Schema(type = "string", defaultValue = "physical")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**缺省 1**；解析后 ≤0 归 1；非整数 → 嵌入 400「page 格式不正确」）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**缺省 100；≤0 表示不分页返回全部**；非整数 → 嵌入 400「pageSize 格式不正确」）",
+						example = "100", schema = @Schema(type = "string", defaultValue = "100"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,total_count}。"
+								+ "参数失败同 200：data.status_code=400；业务失败同 200：data.status_code=422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontSelfformDateListSuccessEnvelopeDoc.class,
+									SelfserviceFrontSelfformDateListBadRequestEnvelopeDoc.class,
+									SelfserviceFrontSelfformDateListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "两天记录（倒序）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":["
+															+ "{\"record_date\":20261207,\"record_date_str\":\"2026-12-07\"},"
+															+ "{\"record_date\":20261206,\"record_date_str\":\"2026-12-06\"}],"
+															+ "\"total_count\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录 / claims 无 user_id / 分页越界",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 非整数（嵌入 400）",
+											value = "{\"data\":{\"message\":\"page 格式不正确\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-record-date",
+											summary = "库内日期脏数据（嵌入 422）",
+											value = "{\"data\":{\"message\":\"record_date 数据异常\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**方法体自身不抛 401**（无 user_id 走空列表）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/selfform/physical/datelist", name = "自助表单日期列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRecordDateList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "form_type", required = false, defaultValue = "physical") String formType,
 			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
 			@RequestParam(value = "pageSize", required = false, defaultValue = "100") String pageSizeRaw) {
