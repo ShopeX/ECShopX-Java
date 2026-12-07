@@ -26,9 +26,23 @@ import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonRelationshipContinuityService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonSubtaskPostService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonTaskShareService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -39,6 +53,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-导购任务", description = "H5/wxapp 导购分享任务、子任务提交与关系延续埋点")
 @RestController("salespersonFrontV1SalespersonTask")
 @RequestMapping("/api/v1/h5app")
 public class SalespersonTaskController {
@@ -107,6 +122,113 @@ public class SalespersonTaskController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "关系延续埋点",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。"
+							+ "**双通道无条件合并**：先 toObjectMap(request)（query/form）再 putAll(body)，"
+							+ "**body 覆盖同名 query**（不按 Content-Type 分叉）。"
+							+ "**event_type / event_id / user_type / user_id 四键必填**："
+							+ "任一为 null、空串或字面 \"0\" → 嵌入 **400**「参数不正确」；"
+							+ "**判定不 trim，纯空白串视为有效**。"
+							+ "**其余入参键原样透传进 Job payload**（服务端只追加 company_id）。"
+							+ "**data 恒 1 键 status=true**，**仅表示 Job 已派发，不代表业务处理结果**。"
+							+ "**副作用**：派发关系延续 Job —— **local profile 同步执行，其余走 Redis 异步 slow 队列**；"
+							+ "本请求内不写业务库。",
+			operationId = "h5app.wxapp.salesperson.relationshipcontinuity",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "埋点入参（4 个必填键 + 任意透传键；JSON / form / multipart 均可，**body 覆盖同名 query**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(
+													implementation = SalespersonFrontRelationshipContinuityBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-minimal",
+														value = "{\"event_type\":\"view\",\"event_id\":\"12\","
+																+ "\"user_type\":\"member\",\"user_id\":\"102\"}"),
+												@ExampleObject(
+														name = "body-with-extra",
+														summary = "附带透传键（原样进入 Job payload）",
+														value = "{\"event_type\":\"share\",\"event_id\":\"12\","
+																+ "\"user_type\":\"member\",\"user_id\":\"102\","
+																+ "\"salesperson_id\":\"301\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "event_type", required = false,
+						description = "事件类型的等价 query 通道（**body 同名键优先**）",
+						example = "view", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "event_id", required = false,
+						description = "事件 ID 的等价 query 通道（body 优先）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_type", required = false,
+						description = "用户类型的等价 query 通道（body 优先）",
+						example = "member", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "用户 ID 的等价 query 通道（body 优先）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析；本方法不读取其业务值）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）；**注意服务端会用解析结果覆盖 payload 的 company_id**",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true}（仅表示已派发）。"
+								+ "失败同 200：{data:{message,status_code:400}}（参数不正确）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontRelationshipContinuitySuccessEnvelopeDoc.class,
+									SalespersonFrontRelationshipContinuityParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-params",
+											summary = "四个必填键任一缺失/为 \"0\"（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数不正确\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；派发失败等未捕获异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -115,8 +237,8 @@ public class SalespersonTaskController {
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/salesperson/relationshipcontinuity", name = "关系延续埋点")
 	public ResponseEntity<ApiResult<Map<String, Object>>> relationshipContinuity(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		LinkedHashMap<String, Object> input = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
