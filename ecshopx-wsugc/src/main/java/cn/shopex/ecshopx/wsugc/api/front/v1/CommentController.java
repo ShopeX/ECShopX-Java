@@ -27,6 +27,9 @@ import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
@@ -375,11 +378,117 @@ public class CommentController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "删除评论",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "user_id/company_id 取自 claims（≤0 → 嵌入 422「会员id不能为空！」；"
+							+ "**local profile 下允许 body user_id 兜底，company_id 固定 1**）。"
+							+ "**comment_id 键必须存在且解析为正整数**，否则 422「评论id不能为空！」。"
+							+ "**只能删自己的评论**：按 (user_id, company_id, comment_id, disabled=false) 查，"
+							+ "查无或回读为空 → 422「评论不存在或已删除」；UPDATE 影响 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data = 软删后回读的评论行恒 23 键**"
+							+ "（与发表评论同构但**无 message 键**，**disabled 恒 1**，updated 为删除时间）。"
+							+ "**副作用**：UPDATE comment.disabled=true + updated；减少 Redis 评论计数（软删，不物理删除）。",
+			operationId = "h5app.wxapp.ugc.comment.delete",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "删除入参（comment_id；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontCommentDeleteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "comment-delete",
+															value = "{\"comment_id\":9001}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "comment_id", required = false,
+						description = "评论 ID（**JSON 请求下被 body 同名键覆盖**；必填语义，须为正整数）",
+						example = "9001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 23 键（disabled=1）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontCommentDeleteSuccessEnvelopeDoc.class,
+									WsugcFrontCommentDeleteBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "软删成功（disabled=1）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"comment_id\":\"9001\","
+															+ "\"post_id\":8001,\"user_id\":\"102\",\"parent_comment_id\":0,"
+															+ "\"reply_comment_id\":0,\"reply_user_id\":\"101\","
+															+ "\"content\":\"写得真好\",\"likes\":\"0\",\"ip\":\"203.0.113.9\","
+															+ "\"province\":null,\"city\":null,\"district\":null,"
+															+ "\"p_order\":\"0\",\"status\":1,\"enable\":\"1\",\"disabled\":1,"
+															+ "\"company_id\":\"38\",\"created\":1765123200,"
+															+ "\"updated\":1765209600,\"ai_verify_time\":null,"
+															+ "\"manual_verify_time\":null,\"ai_refuse_reason\":null,"
+															+ "\"manual_refuse_reason\":null}}"),
+									@ExampleObject(
+											name = "fail-comment-id",
+											summary = "comment_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评论id不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-owned",
+											summary = "非本人评论 / 已删除（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评论不存在或已删除\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/comment/delete", name = "删除评论")
 	public ResponseEntity<ApiResult<Map<String, Object>>> deleteComment(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {

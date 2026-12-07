@@ -151,6 +151,42 @@ class WsugcFrontPullfeedSpecTest {
 		assertTrue(ccOp.path("description").asText().contains("body 覆盖同名 query/form"));
 		assertTrue(ccOp.path("description").asText().contains("msg_sec_check"));
 		assertFalse(ccOp.toString().contains("additionalProp"));
+
+		// 同控制器的删除评论（2046）：软删，data 23 键无 message
+		JsonNode cdOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/comment/delete").path("post");
+		assertFalse(cdOp.isMissingNode(), "删除评论 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.comment.delete", cdOp.path("operationId").asText());
+		assertEquals("删除评论", cdOp.path("summary").asText());
+		assertTrue(cdOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode cdRb = cdOp.path("requestBody");
+		assertFalse(cdRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(cdRb.path("content")));
+		assertEquals(
+				Set.of("comment_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontCommentDeleteBody").path("properties")));
+		assertEquals(1, cdOp.path("parameters").size());
+		assertEquals("comment_id", cdOp.path("parameters").get(0).path("name").asText());
+
+		JsonNode cdData = schemas.path("WsugcFrontCommentDeleteData").path("properties");
+		assertEquals(23, cdData.size(), "23 列，无 message");
+		assertFalse(cdData.has("message"));
+		assertTrue(cdData.path("disabled").path("description").asText().contains("恒 1"));
+		assertEquals(
+				4,
+				schemas.path("WsugcFrontCommentDeleteBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode cdOk = cdOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, cdOk.path("schema").path("oneOf").size());
+		assertEquals(3, cdOk.path("examples").size());
+		assertTrue(cdOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(cdOp.path("responses").path("401").isMissingNode());
+		assertFalse(cdOp.path("responses").path("403").isMissingNode());
+		assertFalse(cdOp.path("responses").path("500").isMissingNode());
+		assertTrue(cdOp.path("description").asText().contains("只能删自己的评论"));
+		assertTrue(cdOp.path("description").asText().contains("软删"));
+		assertFalse(cdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
