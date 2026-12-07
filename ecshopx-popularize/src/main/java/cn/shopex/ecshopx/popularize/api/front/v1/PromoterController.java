@@ -29,8 +29,14 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.companys.service.wxshops.WxShopsBaseInfoService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.members.domain.Members;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterNullEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeSettingSaveService;
 import cn.shopex.ecshopx.popularize.service.PromoterChangePromoterService;
 import cn.shopex.ecshopx.popularize.service.PromoterFrontChildrenPromoterListService;
@@ -45,6 +51,14 @@ import cn.shopex.ecshopx.popularize.service.PromoterRelGoodsService;
 import cn.shopex.ecshopx.popularize.service.PromoterUpdateInfoService;
 import cn.shopex.ecshopx.popularize.support.PopularizeQueryFlagTruthy;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,6 +79,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-推广员", description = "H5/wxapp 推广员信息、下级列表、商品与二维码")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -427,13 +442,110 @@ public class PromoterController {
 		return !"0".equals(t);
 	}
 
+	@Operation(
+			summary = "下级推广员",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims.user_id 缺失/非 Long/≤0 → 真实 401 固定文案（「还未授权，请授权手机号」不透出）。无 body。"
+							+ "page 默认 1、pageSize 默认 20（非整数/<1 → **嵌入 400** 参数错误）；"
+							+ "promoter_mobile 可选（按手机号查会员过滤；查无 → 空结果）；"
+							+ "**buy_type=buy/not_buy → data=null 省略**（仅 {code,msg}，服务照常执行——代码现状）。"
+							+ "查询：pid=本人推广员 ID/is_promoter=1/disabled=0，created DESC 内存分页；本人非推广员 → 空结果。"
+							+ "data 恒 {total_count,list}（行 22 基础键 + 条件 identity_name〔数云 OEM〕；"
+							+ "**username/nickname 姓名脱敏、mobile/pmobile/region_mobile 手机脱敏**）。只读无副作用。",
+			operationId = "h5app.wxapp.childrenpromoter.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；默认 1；非整数/<1 → 嵌入 400 参数错误）",
+						schema = @Schema(type = "integer", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选；默认 20；非整数/<1 → 400；无上限）",
+						schema = @Schema(type = "integer", defaultValue = "20"), example = "20"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "promoter_mobile", required = false,
+						description = "下级手机号过滤（可选；查会员映射 user_id；查无 → {total_count:0,list:[]}）",
+						schema = @Schema(type = "string"), example = "13800000000"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "buy_type", required = false,
+						description = "购买过滤（可选；**=buy/not_buy → data=null 省略**，仅 {code,msg}；其余值忽略）",
+						schema = @Schema(type = "string"), example = "")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={total_count,list}（行脱敏）；buy_type=buy/not_buy → 仅 {code,msg}。"
+								+ "失败同 200：**嵌入 400** 参数错误。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontChildrenPromoterListSuccessEnvelopeDoc.class,
+									PopularizeFrontChildrenPromoterNullEnvelopeDoc.class,
+									PopularizeFrontChildrenPromoterListParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "下级推广员分页（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":5,\"list\":[{\"relationship_depth\":1,"
+															+ "\"promoter_id\":2,\"id\":2,\"company_id\":38,\"user_id\":102,\"pid\":1,\"grade_level\":1,"
+															+ "\"shop_status\":1,\"is_promoter\":1,\"disabled\":0,\"is_buy\":1,\"created\":1765123200,"
+															+ "\"pmobile\":\"138****0000\",\"children_count\":0,\"bind_date\":\"2026-12-07\","
+															+ "\"mobile\":\"139****0000\",\"username\":\"*四\",\"region_mobile\":\"\",\"nickname\":\"**昵称\","
+															+ "\"headimgurl\":\"https://cdn.example.com/h.jpg\",\"promoter_grade_name\":\"初级推广员\","
+															+ "\"is_open_promoter_grade\":\"true\"}]}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "buy_type=buy/not_buy（data 省略）",
+											value = "{\"code\":200,\"msg\":\"success\"}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "分页非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims.user_id 缺失/非法/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/childrenpromoter/list", name = "下级推广员", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getChildrenpromoterList(
-			HttpServletRequest request,
-			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
-			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
-			@RequestParam(value = "promoter_mobile", required = false) String promoterMobile,
-			@RequestParam(value = "buy_type", required = false) String buyType) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
+			@Parameter(hidden = true) @RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
+			@Parameter(hidden = true) @RequestParam(value = "promoter_mobile", required = false) String promoterMobile,
+			@Parameter(hidden = true) @RequestParam(value = "buy_type", required = false) String buyType) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String userIdStr = Objects.toString(claims.get("user_id"), "").trim();
