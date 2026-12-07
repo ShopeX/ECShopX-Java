@@ -23,6 +23,11 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCanRightsParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCanRightsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.service.ReservationCreateService;
 import cn.shopex.ecshopx.reservation.service.ReservationDateDayQueryService;
 import cn.shopex.ecshopx.reservation.service.ReservationWxappGetRecordCountService;
@@ -32,6 +37,15 @@ import cn.shopex.ecshopx.reservation.service.ReservationWxappLimitCheckService;
 import cn.shopex.ecshopx.reservation.service.WxappCanReservationRightsParamValidator;
 import cn.shopex.ecshopx.reservation.service.WxappCanReservationRightsQueryService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -47,6 +61,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "小程序-预约", description = "wxapp 预约项目、时段与预约记录（x-wxapp-session 鉴权）")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400)
@@ -355,9 +370,130 @@ public class ReservationController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("total_count", totalCount)));
 	}
 
+	@Operation(
+			summary = "获取可用预约项目",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链上的 WxappMemberSessionAuthenticationFilter），"
+							+ "**不是 Authorization Bearer FrontToken**，故本操作 security=[]。"
+							+ "缺请求头 → **HTTP 200** 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → **HTTP 200** 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}。"
+							+ "过滤器放行后请求属性仍非 Map（防御分支）→ **真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}"
+							+ "（类级 @DingoResponse 未设 unauthorized，默认 false）。无 body。"
+							+ "**page 与 pageSize 均必填**：缺失/空白、非整数、超 int 范围、<1，或 pageSize>100 → "
+							+ "嵌入 **422**「获取权益列表出错.」（校验器收集的字段级 errors **未附加到异常，响应无 errors 键**）。"
+							+ "查询 orders_rights：company_id（+ 可解析的 user_id）+ **status='valid'** + "
+							+ "**start_time≤now<end_time**，**end_time ASC** 分页。"
+							+ "**data 恒 1 键 list，无 total_count**（端口的 totalCount 被丢弃）。"
+							+ "**分页后再过滤**：剔除 is_valid=false 与 can_reservation 非真的行；"
+							+ "限次卡（is_not_limit_num=2）剩余为 0 或 total_num≤已预约数时置 is_valid=false 并剔除 —— "
+							+ "因此 list 可能短于 pageSize 甚至为空。已预约数**只统计前 100 条** reservation_record"
+							+ "（status ∈ system/success/not_to_shop/to_the_shop）。"
+							+ "行 18 键 + 条件 label_id/label_name（label_infos 首元素）；"
+							+ "**can_reservation 为数值 1/0**、**order_id 为字符串**、**mobile 为解密后明文**、"
+							+ "**不限次时 total_surplus_num=-1**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "wxapp.can.reservation.rights.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**；整数 ≥1，否则嵌入 422「获取权益列表出错.」）",
+						example = "1", schema = @Schema(type = "string", minimum = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+						description = "每页条数（**必填**；整数 1–100，否则嵌入 422「获取权益列表出错.」）",
+						example = "20", schema = @Schema(type = "string", minimum = "1", maximum = "100"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {list}（行 18 键 + 条件 label_id/label_name）。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "422（获取权益列表出错.〔分页参数非法〕）、"
+								+ "400（缺少请求头 x-wxapp-session.）、401（Unable to authenticate wxapp user.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontCanRightsSuccessEnvelopeDoc.class,
+									ReservationFrontCanRightsParamFailEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"rights_id\":501,\"user_id\":102,\"company_id\":38,"
+															+ "\"can_reservation\":1,\"rights_name\":\"理疗次卡\","
+															+ "\"rights_subname\":\"10 次装\",\"rights_from\":\"order\","
+															+ "\"mobile\":\"13800000000\",\"total_num\":10,\"total_consum_num\":3,"
+															+ "\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"order_id\":\"202311010001\","
+															+ "\"label_infos\":[{\"label_id\":1,\"label_name\":\"示例标签\"}],"
+															+ "\"status\":\"valid\",\"is_not_limit_num\":2,\"is_valid\":true,"
+															+ "\"total_surplus_num\":7,\"label_id\":1,\"label_name\":\"示例标签\"}]}}"),
+									@ExampleObject(
+											name = "success-unlimited",
+											summary = "不限次权益（total_surplus_num=-1，无标签故无 label_id/label_name）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"rights_id\":502,\"user_id\":102,\"company_id\":38,"
+															+ "\"can_reservation\":1,\"rights_name\":\"年卡\",\"rights_subname\":\"\","
+															+ "\"rights_from\":\"order\",\"mobile\":\"\",\"total_num\":0,"
+															+ "\"total_consum_num\":0,\"start_time\":1765296000,"
+															+ "\"end_time\":1765555200,\"order_id\":\"\",\"label_infos\":null,"
+															+ "\"status\":\"valid\",\"is_not_limit_num\":1,\"is_valid\":true,"
+															+ "\"total_surplus_num\":-1}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无权益或全部被分页后过滤剔除",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-page-params",
+											summary = "page/pageSize 缺失或越界（嵌入 422，无 errors）",
+											value = "{\"data\":{\"message\":\"获取权益列表出错.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-session-invalid",
+											summary = "session 无效（嵌入 401）",
+											value = "{\"data\":{\"message\":\"Unable to authenticate wxapp user.\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：过滤器放行后请求属性非 Map → "
+								+ "UnauthorizedException(\"未登录\")；类级 @DingoResponse 未设 unauthorized（默认 false）→ "
+								+ "{code:401,msg:\"未登录\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/can/reservation/rights", name = "获取可用预约项目")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCanReservationRights(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", required = false) String page,
 			@RequestParam(value = "pageSize", required = false) String pageSize) {
 		WxappCanReservationRightsParamValidator.ValidatedPageParams p =

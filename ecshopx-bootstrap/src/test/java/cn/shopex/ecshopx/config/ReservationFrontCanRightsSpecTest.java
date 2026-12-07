@@ -1,0 +1,154 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.reservation.api.front.v1.ReservationController;
+import cn.shopex.ecshopx.reservation.service.ReservationCreateService;
+import cn.shopex.ecshopx.reservation.service.ReservationDateDayQueryService;
+import cn.shopex.ecshopx.reservation.service.ReservationWxappGetRecordCountService;
+import cn.shopex.ecshopx.reservation.service.ReservationWxappLimitCheckService;
+import cn.shopex.ecshopx.reservation.service.ReservationWxappRecordListQueryService;
+import cn.shopex.ecshopx.reservation.service.ReservationWxappTimelistQueryService;
+import cn.shopex.ecshopx.reservation.service.WxappCanReservationRightsParamValidator;
+import cn.shopex.ecshopx.reservation.service.WxappCanReservationRightsQueryService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 获取可用预约项目（GET /api/v1/wxapp/can/reservation/rights）：live /v3/api-docs/front 校验
+ * x-wxapp-session 鉴权 → security=[]（非分组默认 FrontToken）、必填 header + page/pageSize、
+ * data 恒 1 键 list（无 total_count）、行 20 键、真实 401 为标准 ApiResult、嵌入 400/401/422。
+ */
+@SpringBootTest(
+		classes = ReservationFrontCanRightsSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class ReservationFrontCanRightsSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		ReservationController reservationWxappFrontV1() {
+			return new ReservationController(
+					Mockito.mock(ReservationCreateService.class),
+					Mockito.mock(ReservationWxappLimitCheckService.class),
+					Mockito.mock(WxappCanReservationRightsParamValidator.class),
+					Mockito.mock(WxappCanReservationRightsQueryService.class),
+					Mockito.mock(ReservationDateDayQueryService.class),
+					Mockito.mock(ReservationWxappGetRecordCountService.class),
+					Mockito.mock(ReservationWxappRecordListQueryService.class),
+					Mockito.mock(ReservationWxappTimelistQueryService.class));
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void reservationFrontCanRightsOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/wxapp/can/reservation/rights").path("get");
+		assertFalse(op.isMissingNode(), "可用预约项目 GET operation 应存在");
+		assertEquals("wxapp.can.reservation.rights.list", op.path("operationId").asText());
+		assertEquals("获取可用预约项目", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("小程序-预约"));
+
+		assertTrue(op.path("security").isArray());
+		assertEquals(0, op.path("security").size(), "x-wxapp-session 非分组默认 → security=[]");
+		assertTrue(op.path("requestBody").isMissingNode(), "GET 无 requestBody");
+
+		Set<String> query = new LinkedHashSet<>();
+		Set<String> header = new LinkedHashSet<>();
+		for (JsonNode p : op.path("parameters")) {
+			assertTrue(p.path("required").asBoolean(), "header 与分页参数均必填");
+			("header".equals(p.path("in").asText()) ? header : query).add(p.path("name").asText());
+		}
+		assertEquals(Set.of("page", "pageSize"), query);
+		assertEquals(Set.of("x-wxapp-session"), header);
+
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(
+				Set.of("list"),
+				fieldNames(schemas.path("ReservationFrontCanRightsData").path("properties")),
+				"data 恒 1 键，无 total_count");
+		JsonNode row = schemas.path("ReservationFrontCanRightsRow").path("properties");
+		assertEquals(20, row.size(), "18 固定键 + 条件 label_id/label_name");
+		assertEquals("integer", row.path("can_reservation").path("type").asText(), "数值 1/0 非布尔");
+		assertEquals("string", row.path("order_id").path("type").asText(), "order_id 字符串化");
+		assertTrue(row.path("total_surplus_num").path("description").asText().contains("-1"));
+		assertTrue(row.path("mobile").path("description").asText().contains("解密"));
+		assertTrue(row.path("label_id").path("description").asText().contains("条件键"));
+		assertEquals(2, schemas.path("ReservationFrontCanRightsLabel").path("properties").size());
+		assertEquals(
+				2, schemas.path("ReservationFrontCanRightsParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("ReservationFrontWxappSessionFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("ReservationFrontWxappSessionFailData").path("properties")
+						.path("status_code").path("enum").size(), "400/401 两种");
+		assertEquals(
+				Set.of("code", "msg"),
+				fieldNames(schemas.path("ReservationFrontUnauthorized401Envelope").path("properties")),
+				"真实 401 为标准 ApiResult");
+
+		JsonNode ok = op.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, ok.path("schema").path("oneOf").size());
+		assertEquals(6, ok.path("examples").size());
+		assertTrue(op.path("responses").path("401").path("content").path("application/json")
+				.path("schema").toString().contains("ReservationFrontUnauthorized401Envelope"));
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(op.path("responses").path("403").isMissingNode(), "无 @FrontAuth 禁用校验");
+		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(op.path("description").asText().contains("分页后再过滤"));
+		assertTrue(op.path("description").asText().contains("无 total_count"));
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
+	}
+}
