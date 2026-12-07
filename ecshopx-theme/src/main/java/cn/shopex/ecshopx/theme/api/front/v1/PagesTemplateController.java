@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBad
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateSetInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateShopDetailFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateShopDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkSuccessEnvelopeDoc;
@@ -272,9 +274,102 @@ public class PagesTemplateController {
 		return ResponseEntity.ok(body);
 	}
 
+	@Operation(
+			summary = "店铺模板详情",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问；claims 有 user_id 时用于会员标签过滤）。"
+							+ "**company 上下文必需**（缺失/非数字/≤0 → 嵌入 400「缺少company_id」）。无 body。"
+							+ "**distributor_id 宽松解析**：缺省/空白/非数字/<1 一律归 0 → 门店查无 → 嵌入 422「当前店铺不存在」；"
+							+ "门店 is_valid 非字符串 \"true\" → 嵌入 422「当前店铺已失效」；"
+							+ "**template_name 缺省/空白 → 嵌入 400「缺少模板展示类型」（注意 /detail 同情形是 422）**。"
+							+ "weapp_pages 缺省 index，**index 在库内按 distributor_index 匹配**；version 缺省 v1.0.2。"
+							+ "模板解析：先门店模板（distributor_id=请求值），查无回落平台模板"
+							+ "（regionauth_id 取门店行的区域、distributor_id=0），均要求 status=1 且未删除。"
+							+ "**与 /detail 的差异**：无模板或模板 ID≤0 → **data={list:\"\",config:\"\"}（空字符串）**；"
+							+ "**config 为 params 原引用且不经 templateFilter**；组件走无分页重载"
+							+ "（user_id/distributor_id/e_activity_id 恒 0、page=1、page_size=int 上限），"
+							+ "**不做 templateHandler**；tab_bar 取设置行主表值（null → 空串），"
+							+ "**无语言分表覆盖、无 tab_bar_lang**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.pagestemplate.shopdetail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（**必填语义**：缺省/空白/非数字/<1 归 0 → 嵌入 422「当前店铺不存在」）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "模板展示类型（**必填**；缺省/空白 → 嵌入 400「缺少模板展示类型」）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "weapp_pages", required = false,
+						description = "页面标识（缺省 index；**index 在库内映射为 distributor_index**）",
+						example = "index", schema = @Schema(type = "string", defaultValue = "index")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "version", required = false,
+						description = "装修版本（缺省 v1.0.2；空白同样回落 v1.0.2）",
+						example = "v1.0.2", schema = @Schema(type = "string", defaultValue = "v1.0.2")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（组件 params 的语言分表覆盖；缺省取默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 含 list/config（+条件 tab_bar）；"
+								+ "无模板时 list/config 为空字符串。失败同 200：data.status_code=422 或 400。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPagesTemplateShopDetailSuccessEnvelopeDoc.class,
+									ThemeFrontPagesTemplateShopDetailFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "门店模板命中（组件 user_id/distributor_id 恒 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"tab_bar\":\"{\\\"list\\\":[]}\",\"list\":[{"
+															+ "\"id\":5002,\"template_name\":\"default\",\"company_id\":38,"
+															+ "\"name\":\"goodsGrid\",\"page_name\":\"index\",\"params\":{"
+															+ "\"name\":\"goodsGrid\",\"base\":{\"title\":\"门店商品\"},"
+															+ "\"user_id\":0,\"distributor_id\":0,\"e_activity_id\":0,"
+															+ "\"more\":false,\"data\":[]}}],\"config\":[{"
+															+ "\"name\":\"goodsGrid\",\"base\":{\"title\":\"门店商品\"},"
+															+ "\"user_id\":0,\"distributor_id\":0,\"e_activity_id\":0,"
+															+ "\"more\":false,\"data\":[]}]}}"),
+									@ExampleObject(
+											name = "success-no-template",
+											summary = "无模板：**list/config 为空字符串**（不是 []）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":\"\",\"config\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-shop-not-found",
+											summary = "distributor_id 缺省或查无门店（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前店铺不存在\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-shop-invalid",
+											summary = "门店已失效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前店铺已失效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-template-name",
+											summary = "template_name 缺省（**嵌入 400**）",
+											value = "{\"data\":{\"message\":\"缺少模板展示类型\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/shopDetail", name = "店铺模板详情")
 	public ApiResult<Map<String, Object>> shopDetail(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "distributor_id", required = false) String distributorIdParam,
 			@RequestParam(name = "weapp_pages", required = false, defaultValue = "index") String weappPages,
 			@RequestParam(name = "template_name", required = false) String templateName,

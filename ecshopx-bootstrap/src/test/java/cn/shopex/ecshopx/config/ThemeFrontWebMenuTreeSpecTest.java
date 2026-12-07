@@ -448,6 +448,53 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(siOp2.path("responses").path("500").isMissingNode());
 		assertTrue(siOp2.path("description").asText().contains("pages_template_id=0"));
 		assertFalse(siOp2.toString().contains("additionalProp"));
+
+		// 同控制器的店铺模板详情（2014）：无模板时 list/config 为空字符串
+		JsonNode sdOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/shopDetail").path("get");
+		assertFalse(sdOp.isMissingNode(), "店铺模板详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.shopdetail", sdOp.path("operationId").asText());
+		assertEquals("店铺模板详情", sdOp.path("summary").asText());
+		assertEquals(0, sdOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(sdOp.path("requestBody").isMissingNode());
+
+		Set<String> sdQuery = new LinkedHashSet<>();
+		Set<String> sdRequired = new LinkedHashSet<>();
+		for (JsonNode p : sdOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			sdQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				sdRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(
+				Set.of("distributor_id", "template_name", "weapp_pages", "version", "country_code"), sdQuery);
+		assertEquals(Set.of("template_name"), sdRequired);
+
+		JsonNode sdData = schemas.path("ThemeFrontPagesTemplateShopDetailData").path("properties");
+		assertEquals(Set.of("tab_bar", "list", "config"), fieldNames(sdData));
+		assertFalse(sdData.has("tab_bar_lang"), "本端点无语言分表覆盖");
+		assertEquals(2, sdData.path("list").path("oneOf").size(), "组件数组 或 空字符串");
+		assertEquals("string", sdData.path("list").path("oneOf").get(1).path("type").asText());
+		assertEquals(
+				"#/components/schemas/ThemeFrontPagesTemplateComponent",
+				sdData.path("list").path("oneOf").get(0).path("items").path("$ref").asText());
+		assertEquals(
+				"#/components/schemas/ThemeFrontPagesTemplateParams",
+				sdData.path("config").path("oneOf").get(0).path("items").path("$ref").asText(),
+				"config 元素是 params 而非组件行");
+		JsonNode sdFail = schemas.path("ThemeFrontPagesTemplateShopDetailFailData").path("properties");
+		assertEquals(5, sdFail.path("message").path("enum").size());
+		assertEquals(2, sdFail.path("status_code").path("enum").size());
+
+		JsonNode sdOk = sdOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, sdOk.path("schema").path("oneOf").size());
+		assertEquals(5, sdOk.path("examples").size());
+		assertTrue(sdOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(sdOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(sdOp.path("responses").path("500").isMissingNode());
+		assertTrue(sdOp.path("description").asText().contains("distributor_index"));
+		assertTrue(sdOp.path("description").asText().contains("config 为 params 原引用"));
+		assertFalse(sdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
