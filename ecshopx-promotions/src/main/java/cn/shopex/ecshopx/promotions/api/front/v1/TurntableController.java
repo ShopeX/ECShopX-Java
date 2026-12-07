@@ -29,10 +29,24 @@ import cn.shopex.ecshopx.promotions.domain.turntable.TurntableErrorCodes;
 import cn.shopex.ecshopx.promotions.domain.turntable.TurntableErrorMessages;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontDrawResultService;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontJoinTurntableService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontLuckyDrawActInfoService;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontLuckyDrawLogService;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,6 +62,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-大转盘", description = "H5/wxapp 大转盘活动数据、配置与抽奖记录")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -85,10 +100,105 @@ public class TurntableController {
 		return ResponseEntity.ok().build();
 	}
 
+	@Operation(
+			summary = "获取大转盘活动数据",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问）。"
+							+ "**company_id 取自 claims.company_id，≤0 时回退积分账户 point_member.company_id**；仍 ≤0 → 嵌入 422。"
+							+ "**不校验 claims.user_id**（匿名 userId=0 时 user_info 为 []）。无 body。"
+							+ "**id 必填语义**：缺失/空白/字面 \"0\" → 嵌入 **400**「错误，活动id必传」；非 long → 嵌入 400「活动ID格式错误」；"
+							+ "按 id+company_id 查无活动 → 嵌入 422「错误，活动不存在或id错误」。"
+							+ "data 恒 18 键：status=notstart/online/expire；**limit=0 表示不限**（remain_* 为 null、limit_*_unlimited=true）；"
+							+ "剩余次数按 turntable_log 有效记录统计（当日按公司业务时区自然日）；"
+							+ "**prize_data 已脱敏**（剔除 probability/prize_probability/dailyStock/daily_stock/stock，snake_case 与 camelCase 别名成对输出）；"
+							+ "activity_name/intro 按请求语言多语言覆盖；**user_info 在无积分账户时为空数组 []**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.promotion.getLuckyDrawData",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = true,
+						description = "大转盘活动 ID（**必填语义**；缺失/空白/\"0\" → 嵌入 400「错误，活动id必传」；非 long → 400「活动ID格式错误」）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 18 键。失败同 200：{data:{message,status_code}} —— "
+								+ "400（错误，活动id必传 / 活动ID格式错误）、422（错误，活动不存在或id错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontLuckyDrawDataSuccessEnvelopeDoc.class,
+									PromotionsFrontLuckyDrawDataParamFailEnvelopeDoc.class,
+									PromotionsFrontLuckyDrawDataBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":12,\"company_id\":38,"
+															+ "\"begin_time\":1765296000,\"end_time\":1765555200,\"cost_value\":10,"
+															+ "\"activity_type\":\"wheel\",\"activity_name\":\"双十一大转盘\","
+															+ "\"activity_template_config\":\"{}\",\"intro\":\"每人每天 3 次\","
+															+ "\"limit_total\":0,\"limit_day\":3,\"status\":\"online\","
+															+ "\"remain_total\":null,\"remain_day\":2,\"limit_total_unlimited\":true,"
+															+ "\"limit_day_unlimited\":false,\"prize_data\":[{\"prize_id\":\"1\","
+															+ "\"prizeId\":\"1\",\"sort\":1,\"sector_index\":0,\"name\":\"10 积分\","
+															+ "\"prize_title\":\"10 积分\",\"type\":\"point\",\"prize_type\":\"point\","
+															+ "\"value\":10,\"prize_value\":10,\"backgroundColor\":\"#FFCC00\"}],"
+															+ "\"user_info\":{\"user_id\":102,\"company_id\":38,\"point\":1000}}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名/无积分账户（user_info 为空数组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":12,\"company_id\":38,"
+															+ "\"begin_time\":1765296000,\"end_time\":1765555200,\"cost_value\":10,"
+															+ "\"activity_type\":\"wheel\",\"activity_name\":\"双十一大转盘\","
+															+ "\"activity_template_config\":null,\"intro\":null,"
+															+ "\"limit_total\":0,\"limit_day\":0,\"status\":\"online\","
+															+ "\"remain_total\":null,\"remain_day\":null,\"limit_total_unlimited\":true,"
+															+ "\"limit_day_unlimited\":true,\"prize_data\":[],\"user_info\":[]}}"),
+									@ExampleObject(
+											name = "fail-id-required",
+											summary = "id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"错误，活动id必传\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"错误，活动不存在或id错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuthInterceptor 公司解析链全失败直写 → 类级 unauthorized=true → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(path = "/promotion/getLuckyDrawData", name = "获取大转盘活动数据", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLuckyDrawData(
-			HttpServletRequest request, @RequestParam(value = "id", required = false) String id) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestParam(value = "id", required = false) String id) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long userId = parseAuthUserIdFromClaims(claims);
 		long companyId = parseCompanyIdFromClaims(claims);
