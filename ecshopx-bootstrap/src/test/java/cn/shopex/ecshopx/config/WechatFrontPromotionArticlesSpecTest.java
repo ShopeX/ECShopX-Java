@@ -460,6 +460,49 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ntOp.path("responses").path("500").isMissingNode());
 		assertTrue(ntOp.path("description").asText().contains("短路空态先于 company 校验"));
 		assertFalse(ntOp.toString().contains("additionalProp"));
+
+		// 同控制器的公众号 OAuth openid（2030）：未绑定为嵌入 400，其余 422
+		JsonNode ooOp = root.path("paths").path("/api/v1/h5app/wxapp/oauth/getopenid").path("get");
+		assertFalse(ooOp.isMissingNode(), "公众号 OAuth openid GET operation 应存在");
+		assertEquals("h5app.wxapp.oauth.getopenid", ooOp.path("operationId").asText());
+		assertEquals("获取openid", ooOp.path("summary").asText());
+		assertEquals(0, ooOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ooOp.path("requestBody").isMissingNode());
+
+		Set<String> ooQuery = new LinkedHashSet<>();
+		Set<String> ooRequired = new LinkedHashSet<>();
+		for (JsonNode p : ooOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			ooQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				ooRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("code", "company_id"), ooQuery);
+		assertEquals(Set.of("code"), ooRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontOauthOpenIdBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				Set.of("open_id"),
+				fieldNames(schemas.path("WechatFrontOauthOpenIdData").path("properties")));
+		JsonNode ooFail = schemas.path("WechatFrontOauthOpenIdFailData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(ooFail));
+		assertEquals(5, ooFail.path("message").path("enum").size());
+		assertEquals(2, ooFail.path("status_code").path("enum").size());
+		assertTrue(ooFail.path("message").path("description").asText().contains("微信 errmsg"));
+
+		JsonNode ooOk = ooOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ooOk.path("schema").path("oneOf").size());
+		assertEquals(4, ooOk.path("examples").size());
+		assertTrue(ooOp.path("responses").path("400").isMissingNode(), "未绑定为嵌入 400");
+		assertTrue(ooOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ooOp.path("responses").path("401").isMissingNode());
+		assertFalse(ooOp.path("responses").path("500").isMissingNode());
+		assertTrue(ooOp.path("description").asText().contains("sns/oauth2/access_token"));
+		assertFalse(ooOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

@@ -47,6 +47,8 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidBody
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontMemberCenterSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontNewTemplateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -265,9 +267,92 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "获取openid",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "**code 为 null/空串/字面 \"0\" → 嵌入 422「缺少参数」**（在 company 解析之后）。"
+							+ "流程：getWoaApp(companyId, weixin, touch) 取公众号上下文 → 调微信 sns/oauth2/access_token"
+							+ "（第三方平台模式带 component）换 openid。"
+							+ "**未绑定公众号**（getWoaApp 抛「公众号信息有误！」）→ 转 BadRequest → **嵌入 400**"
+							+ "「当前账号未绑定公众号或小程序，请先授权绑定」；"
+							+ "其余公众号配置错误 → 嵌入 422「公众号信息有误！」；"
+							+ "微信非 2xx/网络异常 → 422「微信接口调用失败」；"
+							+ "无 openid 且微信无 errmsg → 422「该账号不在店务应用可见范围内」；"
+							+ "**errcode≠0 且 errmsg 非空时原样透传微信文案**（同为 422）。"
+							+ "**响应为裸 {\"data\":{\"open_id\":...}}，无 code/msg**，成功时 open_id 恒非空。"
+							+ "**副作用**：调用微信 OAuth 接口（外部 HTTP GET）。",
+			operationId = "h5app.wxapp.oauth.getopenid",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "code", required = true,
+						description = "公众号 OAuth 回调 code（**必填语义**；null/空串/\"0\" → 嵌入 422「缺少参数」）",
+						example = "081Kj0Ga1rXXXX0FkJGa1XXXXX1Kj0Gx", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{open_id}}**。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontOauthOpenIdBodyDoc.class,
+									WechatFrontOauthOpenIdFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"open_id\":\"oABC1234567890\"}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "code 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少参数\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定公众号（**嵌入 400**）",
+											value =
+													"{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\","
+															+ "\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-not-visible",
+											summary = "无 openid 且微信无 errmsg（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该账号不在店务应用可见范围内\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/oauth/getopenid", name = "获取openid")
 	public ResponseEntity<Map<String, Object>> getOpenId(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "code", required = false) String code) {
 		long companyId = requireCompanyId(request);
 		String openId = wxappOAuthGetOpenIdService.getOpenId(companyId, code);
