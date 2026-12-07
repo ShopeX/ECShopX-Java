@@ -52,6 +52,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodePngPar
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogBodyDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontRelGoodsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontRelGoodsBodyDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontRelGoodsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontDeleteRelGoodsBodyDoc;
@@ -1171,9 +1173,92 @@ public class PromoterController {
 				.body(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "关联商品",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 均非正或 claims.user_id 缺失/非 Long/≤0 → 真实 401（固定英文文案，「还未授权，请授权手机号」不透出）。"
+							+ "**双通道**：input = toObjectMap(request) 后 putAll(body) —— **同名 body 覆盖 query**；"
+							+ "非 JSON CT 走 form/multipart（required=false，空体/非法 JSON 回落 null）。"
+							+ "**只读 goods_id 一键**，其余键忽略。"
+							+ "**两套解析**：查重条件用 resolveQueryGoodsId（null/空白/非数字 → goods_id IS NULL；否则字面等值，不校验正负）；"
+							+ "落库值用 resolveInsertGoodsId（空白/非数字/**≤0 → null → 不插入**）。"
+							+ "**副作用（@Transactional）**：SELECT … LIMIT 1 查重；无命中且落库值非 null → "
+							+ "INSERT popularize_promoter_goods(company_id,user_id,goods_id,created)；**已存在则幂等不插入**。"
+							+ "成功 data 恒 {status:true}（布尔，**未插入时同样为 true**）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.relgoods.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "关联入参（goods_id 单键；同名 body 覆盖 query）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeFrontRelGoodsBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-goods",
+														summary = "关联指定商品",
+														value = "{\"goods_id\":1001}"),
+												@ExampleObject(
+														name = "body-invalid",
+														summary = "goods_id 缺失/≤0（不插入，仍返回 true）",
+														value = "{\"goods_id\":0}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {status:true}（布尔；已存在或 goods_id 无效未插入时同样为 true）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontRelGoodsSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 缺失或非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/promoter/relgoods", name = "关联商品", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> relPromoterGoods(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String userIdStr = Objects.toString(claims.get("user_id"), "").trim();
