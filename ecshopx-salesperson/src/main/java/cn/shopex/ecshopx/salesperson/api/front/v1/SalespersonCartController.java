@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListBi
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartAddDataService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartCheckStatusService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartCountService;
@@ -635,8 +638,109 @@ public class SalespersonCartController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "获取导购员促销单",
+			description =
+					"鉴权面**非分组默认**：**类级 @QywxSalespersonAuth + 请求头 x-wxapp-session**，"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo 401001。"
+							+ "**无业务入参**（读取 query 但只用鉴权结果里的 salesperson_id/distributor_id/company_id）。"
+							+ "**走结算链路（isSubmit=true），与 GET /cartdatalist 共用店铺桶结构但更严格**："
+							+ "**只取 is_checked=true 的行**；空车 → 422「购物车为空」；SKU 全失效 → 422「商品已失效」；"
+							+ "无有效 item_id → 422「购物车商品已失效或不存在」；库存二次校验 store<num → 422「{商品名}库存不足」。"
+							+ "**首个店铺桶**若有商品，按 item_id 集合 MD5 作 unique_key **幂等 upsert 促销单**，"
+							+ "并把 **sales_promotion_id** 写入该桶。"
+							+ "嵌入 400：导购身份无效 / 企业信息有误 / 商品 item_id 不能为空 / 商品 item_id 格式错误 / 促销单参数格式错误；"
+							+ "嵌入 422：您的账号有误 / 上述结算校验 / 未查询到更新数据 / 促销单数据解析失败。"
+							+ "**本端点是标准 ApiResult**（{code,msg,data}），data 3 键 valid_cart/invalid_cart/is_check_store。"
+							+ "**副作用（GET 但有写）**：INSERT/UPDATE sales_promotions；失效行回写 is_checked=false；"
+							+ "num≤0 且有库存的行回写 num=1。",
+			operationId = "h5app.wxapp.salesperson.salespromotion",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 3 键（valid_cart 店铺桶 / invalid_cart / is_check_store），"
+								+ "**首个店铺桶带 sales_promotion_id**。"
+								+ "失败同 200：{data:{message,status_code}} —— 422（结算校验与促销单写入）、400（身份/参数）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontSalesPromotionSuccessEnvelopeDoc.class,
+									SalespersonFrontSalesPromotionBizFailEnvelopeDoc.class,
+									SalespersonFrontSalesPromotionParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"valid_cart\":[{"
+															+ "\"shop_id\":12,\"shop_type\":\"distributor\",\"shop_name\":\"示例店铺\","
+															+ "\"address\":\"\",\"mobile\":\"\",\"lat\":\"\",\"lng\":\"\","
+															+ "\"hour\":\"09:00-18:00\",\"is_ziti\":true,\"is_delivery\":true,"
+															+ "\"item_fee\":19800,\"cart_total_price\":19800,\"cart_total_num\":2,"
+															+ "\"cart_total_count\":1,\"discount_fee\":0,\"member_discount\":0,"
+															+ "\"total_fee\":19800,\"used_activity\":[],\"used_activity_ids\":[],"
+															+ "\"activity_grouping\":[],\"vipgrade_guide_title\":\"\","
+															+ "\"gift_activity\":[],\"plus_buy_activity\":[],\"list\":[{"
+															+ "\"cart_id\":8001,\"item_id\":1001,\"num\":2,\"price\":9900,"
+															+ "\"total_fee\":19800,\"store\":100,\"is_checked\":true,"
+															+ "\"item_name\":\"示例商品\"}],\"sales_promotion_id\":5001}],"
+															+ "\"invalid_cart\":[],\"is_check_store\":true}}"),
+									@ExampleObject(
+											name = "fail-empty-cart",
+											summary = "无已勾选购物车行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "结算库存二次校验（嵌入 422，前缀为商品名）",
+											value = "{\"data\":{\"message\":\"示例商品库存不足\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"企业信息有误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-session",
+												value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+														+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/salesperson/salesPromotion", name = "获取导购员促销单")
-	public ResponseEntity<Map<String, Object>> createSalesPromotion(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> createSalesPromotion(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.parameterMapToMapLikeResolver(request);
 		Object rawAuth = request.getAttribute(QywxSalespersonAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {

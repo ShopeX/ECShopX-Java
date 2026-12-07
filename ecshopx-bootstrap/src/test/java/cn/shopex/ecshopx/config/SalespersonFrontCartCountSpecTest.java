@@ -203,7 +203,8 @@ class SalespersonFrontCartCountSpecTest {
 				fieldNames(schemas.path("SalespersonFrontCartListData").path("properties")));
 		assertTrue(schemas.path("SalespersonFrontCartListData").path("properties")
 				.path("is_check_store").path("description").asText().contains("条件键"));
-		assertEquals(24, schemas.path("SalespersonFrontCartListShop").path("properties").size());
+		assertEquals(25, schemas.path("SalespersonFrontCartListShop").path("properties").size(),
+				"24 键 + 条件 sales_promotion_id（结算链路）");
 		assertTrue(schemas.path("SalespersonFrontCartListShop").path("properties")
 				.path("list").path("items").path("$ref").asText().endsWith("SalespersonFrontCartListLine"));
 		assertEquals(11, schemas.path("SalespersonFrontCartListInvalidRow").path("properties").size());
@@ -282,6 +283,47 @@ class SalespersonFrontCartCountSpecTest {
 		assertTrue(checkOp.path("description").asText().contains("不校验 salesperson_id 归属"));
 		assertTrue(checkOp.path("description").asText().contains("未命中任何行也返回 true"));
 		assertFalse(checkOp.toString().contains("additionalProp"));
+
+		// 同控制器的导购员促销单（1987）：结算链路 + 标准 ApiResult
+		JsonNode spOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/salesPromotion").path("get");
+		assertFalse(spOp.isMissingNode(), "促销单 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.salespromotion", spOp.path("operationId").asText());
+		assertEquals("获取导购员促销单", spOp.path("summary").asText());
+		assertTrue(spOp.path("security").isArray());
+		assertEquals(0, spOp.path("security").size());
+		assertTrue(spOp.path("requestBody").isMissingNode());
+		for (JsonNode p : spOp.path("parameters")) {
+			assertEquals("header", p.path("in").asText(), "无业务 query 入参");
+		}
+
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("SalespersonFrontSalesPromotionSuccessEnvelope").path("properties")),
+				"本端点是标准 ApiResult");
+		assertEquals(
+				Set.of("valid_cart", "invalid_cart", "is_check_store"),
+				fieldNames(schemas.path("SalespersonFrontSalesPromotionData").path("properties")));
+		assertTrue(schemas.path("SalespersonFrontSalesPromotionData").path("properties")
+				.path("valid_cart").path("items").path("$ref").asText()
+				.endsWith("SalespersonFrontCartListShop"), "复用店铺桶");
+		JsonNode shop = schemas.path("SalespersonFrontCartListShop").path("properties");
+		assertEquals(25, shop.size(), "24 键 + 条件 sales_promotion_id");
+		assertTrue(shop.path("sales_promotion_id").path("description").asText().contains("条件键"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontSalesPromotionBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontSalesPromotionParamFailData").path("properties").size());
+
+		JsonNode spOk = spOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, spOk.path("schema").path("oneOf").size());
+		assertEquals(4, spOk.path("examples").size());
+		assertFalse(spOp.path("responses").path("401").isMissingNode());
+		assertFalse(spOp.path("responses").path("500").isMissingNode());
+		assertTrue(spOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(spOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(spOp.path("description").asText().contains("只取 is_checked=true 的行"));
+		assertTrue(spOp.path("description").asText().contains("幂等 upsert 促销单"));
+		assertFalse(spOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

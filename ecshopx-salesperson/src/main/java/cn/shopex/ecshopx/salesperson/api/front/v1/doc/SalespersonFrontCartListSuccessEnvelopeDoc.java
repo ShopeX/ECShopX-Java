@@ -72,8 +72,8 @@ public class SalespersonFrontCartListSuccessEnvelopeDoc {
 		public Boolean is_check_store;
 	}
 
-	/** 店铺桶：24 键。 */
-	@Schema(name = "SalespersonFrontCartListShop", description = "购物车店铺桶（24 键）")
+	/** 店铺桶：24 键 + 条件 sales_promotion_id。 */
+	@Schema(name = "SalespersonFrontCartListShop", description = "购物车店铺桶（24 键 + 条件 sales_promotion_id）")
 	public static class SalespersonFrontCartListShopDoc {
 
 		@Schema(description = "店铺 ID（分组键）", example = "12")
@@ -150,6 +150,12 @@ public class SalespersonFrontCartListSuccessEnvelopeDoc {
 				arraySchema = @Schema(description = "该店铺下的有效购物车行"),
 				schema = @Schema(implementation = SalespersonFrontCartListLineDoc.class))
 		public List<SalespersonFrontCartListLineDoc> list;
+
+		@Schema(
+				description = "**条件键（仅结算链路 GET /salesPromotion 且首个桶有商品时出现）**："
+						+ "促销单 ID（按购物车 item_id 集合 MD5 幂等 upsert 后写入）",
+				example = "5001")
+		public Long sales_promotion_id;
 	}
 
 	/** 失效行：未经 handle 富化的原始购物车行（10 键）+ shop_type。 */
