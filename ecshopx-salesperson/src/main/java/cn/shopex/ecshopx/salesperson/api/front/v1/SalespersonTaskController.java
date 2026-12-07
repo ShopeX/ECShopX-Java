@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnv
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuitySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSubtaskPostBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSubtaskPostSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonRelationshipContinuityService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonSubtaskPostService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonTaskShareService;
@@ -102,6 +104,123 @@ public class SalespersonTaskController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", ok)));
 	}
 
+	@Operation(
+			summary = "提交子任务参数",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。"
+							+ "**双通道无条件合并**：先 toObjectMap(request) 再 putAll(body)，**body 覆盖同名 query**。"
+							+ "**读取 subtask_id / distributor_id / shop_code / employee_number / item_id 五键**；"
+							+ "数值键宽松解析（null/空白/\"undefined\"/\"null\"/非数字 → 0）。"
+							+ "**校验失败不报错**：subtask_id≤0、employee_number 空白、或 distributor_id 与 shop_code 都无效 → "
+							+ "返回 **status=true + input 回显 + error「参数不正确」**；"
+							+ "按 distributor_id 反查 shop_code 后仍为空 → **error「门店信息获取失败」**。"
+							+ "**data.status 恒 true**，失败信息只在 data.error。"
+							+ "**unionid 取 claims 优先、入参 unionid/union_id 兜底**，随 Job 派发。"
+							+ "**副作用**：校验通过才派发导购任务 Job；失败分支只记日志，不派发、不写库。",
+			operationId = "h5app.wxapp.salesperson.subtask.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "子任务入参（5 个可读键；JSON / form / multipart 均可，**body 覆盖同名 query**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontSubtaskPostBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-with-shop-code",
+														value = "{\"subtask_id\":701,\"shop_code\":\"SH001\","
+																+ "\"employee_number\":\"S001\",\"item_id\":1001}"),
+												@ExampleObject(
+														name = "body-with-distributor",
+														summary = "用 distributor_id 反查 shop_code",
+														value = "{\"subtask_id\":701,\"distributor_id\":12,"
+																+ "\"employee_number\":\"S001\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "subtask_id", required = false,
+						description = "子任务 ID 的等价 query 通道（**body 同名键优先**）",
+						example = "701", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "店铺 ID 的等价 query 通道（body 优先）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shop_code", required = false,
+						description = "门店编码的等价 query 通道（body 优先）",
+						example = "SH001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "employee_number", required = false,
+						description = "员工工号的等价 query 通道（body 优先）",
+						example = "S001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "item_id", required = false,
+						description = "商品 SKU ID 的等价 query 通道（body 优先）",
+						example = "1001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "unionid", required = false,
+						description = "微信 unionid 兜底来源（**claims.unionid/union_id 优先**；也接受 union_id 别名）",
+						example = "uABC1234567890", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。标准 ApiResult：**data.status 恒 true**；"
+								+ "校验失败时另加 input（入参回显）与 error（参数不正确 / 门店信息获取失败）。"
+								+ "**本端点无参数失败信封**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontSubtaskPostSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-param-error",
+											summary = "参数不正确：status 仍为 true，错误在 data.error",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,"
+													+ "\"input\":{\"subtask_id\":\"0\",\"employee_number\":\"S001\"},"
+													+ "\"error\":\"参数不正确\"}}"),
+									@ExampleObject(
+											name = "success-shop-missing",
+											summary = "门店信息获取失败",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true,"
+													+ "\"input\":{\"subtask_id\":\"701\",\"distributor_id\":\"12\","
+													+ "\"employee_number\":\"S001\"},\"error\":\"门店信息获取失败\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；派发失败等未捕获异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -110,8 +229,8 @@ public class SalespersonTaskController {
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/salesperson/subtask/post", name = "提交子任务参数")
 	public ResponseEntity<ApiResult<Map<String, Object>>> postSubtask(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = parseCompanyIdFromRequest(request);
 		LinkedHashMap<String, Object> input = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {

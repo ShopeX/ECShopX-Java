@@ -144,6 +144,43 @@ class SalespersonFrontRelationshipContinuitySpecTest {
 		assertTrue(op.path("description").asText().contains("仅表示 Job 已派发"));
 		assertTrue(op.path("description").asText().contains("不按 Content-Type 分叉"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的提交子任务参数（1991）：校验失败也返回 status=true
+		JsonNode stOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/subtask/post").path("post");
+		assertFalse(stOp.isMissingNode(), "子任务提交 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.subtask.post", stOp.path("operationId").asText());
+		assertEquals("提交子任务参数", stOp.path("summary").asText());
+		assertTrue(stOp.path("security").isArray());
+		assertEquals(0, stOp.path("security").size());
+
+		JsonNode stRb = stOp.path("requestBody");
+		assertFalse(stRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(stRb.path("content")));
+		assertEquals(
+				Set.of("subtask_id", "distributor_id", "shop_code", "employee_number", "item_id"),
+				fieldNames(schemas.path("SalespersonFrontSubtaskPostBody").path("properties")));
+
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("SalespersonFrontSubtaskPostSuccessEnvelope").path("properties")));
+		JsonNode stData = schemas.path("SalespersonFrontSubtaskPostData").path("properties");
+		assertEquals(Set.of("status", "input", "error"), fieldNames(stData));
+		assertEquals("boolean", stData.path("status").path("type").asText());
+		assertTrue(stData.path("status").path("description").asText().contains("恒布尔 true"));
+		assertTrue(stData.path("error").path("description").asText().contains("条件键"));
+		assertEquals(2, stData.path("error").path("enum").size());
+
+		JsonNode stOk = stOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(stOk.path("schema").path("$ref").asText()
+				.endsWith("SalespersonFrontSubtaskPostSuccessEnvelope"), "无失败信封，单一 schema");
+		assertTrue(stOk.path("schema").path("oneOf").isMissingNode());
+		assertEquals(3, stOk.path("examples").size());
+		assertFalse(stOp.path("responses").path("401").isMissingNode());
+		assertFalse(stOp.path("responses").path("500").isMissingNode());
+		assertTrue(stOp.path("responses").path("400").isMissingNode(), "校验失败不走 400");
+		assertTrue(stOp.path("responses").path("422").isMissingNode(), "校验失败不走 422");
+		assertTrue(stOp.path("description").asText().contains("校验失败不报错"));
+		assertFalse(stOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
