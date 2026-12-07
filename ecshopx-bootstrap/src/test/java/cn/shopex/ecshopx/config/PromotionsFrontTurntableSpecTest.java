@@ -176,6 +176,20 @@ class PromotionsFrontTurntableSpecTest {
 		assertFalse(logOp.path("responses").path("403").isMissingNode());
 		assertTrue(logOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(logOp.toString().contains("additionalProp"));
+
+		// 同控制器的登录赠送次数占位端点（1937）
+		JsonNode stubOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/loginaddtimes").path("get");
+		assertFalse(stubOp.isMissingNode(), "占位 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.loginaddtimes", stubOp.path("operationId").asText());
+		assertEquals("用户登陆赠送抽奖次数", stubOp.path("summary").asText());
+		assertTrue(stubOp.path("security").get(0).has("FrontToken"));
+		assertTrue(stubOp.path("parameters").isMissingNode() || stubOp.path("parameters").isEmpty(), "无入参");
+		assertTrue(stubOp.path("requestBody").isMissingNode());
+		assertTrue(stubOp.path("responses").path("200").path("content").isMissingNode(), "200 空响应体，无 content");
+		assertFalse(stubOp.path("responses").path("401").isMissingNode());
+		assertFalse(stubOp.path("responses").path("403").isMissingNode());
+		assertTrue(stubOp.path("responses").path("422").isMissingNode());
+		assertFalse(stubOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

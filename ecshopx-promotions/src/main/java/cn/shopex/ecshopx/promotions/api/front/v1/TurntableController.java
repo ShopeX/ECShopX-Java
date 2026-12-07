@@ -432,6 +432,44 @@ public class TurntableController {
 						turntableFrontDrawResultService.getDrawResult(userId, companyId, requestId, recordId)));
 	}
 
+	@Operation(
+			summary = "用户登陆赠送抽奖次数",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**方法无参数、无方法体逻辑**：历史「登录赠送抽奖次数」的兼容占位实现，"
+							+ "**不读 query/body、不解析 company_id/user_id、不写库、不调第三方**，恒返回 **HTTP 200 空响应体**。"
+							+ "**无 ApiResult 包装、无 Content-Type 声明**（返回 ResponseEntity<Void>）。无业务失败分支。",
+			operationId = "h5app.wxapp.promotion.loginaddtimes")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200，**空响应体**（占位实现，无 JSON 内容）。"),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}")))
+	})
 	@GetMapping(value = "/promotion/loginaddtimes", name = "用户登陆赠送抽奖次数")
 	public ResponseEntity<Void> loginAddSurplusTimes() {
 		return ResponseEntity.ok().build();
