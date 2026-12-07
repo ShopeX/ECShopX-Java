@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.dispatch;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import cn.shopex.ecshopx.config.DispatchBusConfig;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ class DispatchBusConfigTest {
             assertNotNull(ctx.getBean(SyncDispatchDriver.class));
             assertNotNull(ctx.getBean(DispatchCore.class));
             assertNotNull(ctx.getBean(DispatchFacade.class));
+            assertNull(ctx.getBean(DispatchFacade.class).lastPublishedMessage());
             assertNotNull(ctx.getBean(DispatchStructuredLogger.class));
             assertNotNull(ctx.getBean(DispatchConsumerRuntime.class));
             assertNotNull(ctx.getBean(FailedJobMapper.class));

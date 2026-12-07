@@ -17,7 +17,6 @@
 package cn.shopex.ecshopx.dispatch;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,20 +25,26 @@ public class DispatchFacade {
 
     private final DispatchCore core;
     private final DispatchFanOutPlanner fanOutPlanner;
-    private final List<DispatchMessage> publishedMessages = new ArrayList<>();
+    private final DispatchMessageRecorder messageRecorder;
 
     public DispatchFacade(DispatchCore core) {
-        this(core, null);
+        this(core, null, new InMemoryDispatchMessageRecorder(1024));
     }
 
     public DispatchFacade(DispatchCore core, DispatchFanOutPlanner fanOutPlanner) {
+        this(core, fanOutPlanner, new InMemoryDispatchMessageRecorder(1024));
+    }
+
+    public DispatchFacade(DispatchCore core, DispatchFanOutPlanner fanOutPlanner,
+            DispatchMessageRecorder messageRecorder) {
         this.core = core;
         this.fanOutPlanner = fanOutPlanner;
+        this.messageRecorder = messageRecorder;
     }
 
     public void dispatchJob(String messageName, Map<String, Object> payload, DispatchOptions options) {
         DispatchMessage message = buildMessage(DispatchMessageType.JOB, messageName, payload, options, null);
-        publishedMessages.add(message);
+        messageRecorder.record(message);
         core.dispatch(message);
     }
 
@@ -47,7 +52,7 @@ public class DispatchFacade {
         if (options.mode() == DispatchMode.ASYNC && fanOutPlanner != null) {
             DispatchMessage message = buildMessage(DispatchMessageType.EVENT, messageName, payload, options, null);
             for (DispatchMessage planned : fanOutPlanner.plan(message)) {
-                publishedMessages.add(planned);
+                messageRecorder.record(planned);
                 core.dispatch(planned);
             }
             return;
@@ -59,24 +64,24 @@ public class DispatchFacade {
                 DispatchMessage template =
                         buildMessage(DispatchMessageType.EVENT, messageName, payload, options, null);
                 DispatchMessage parent = withListenerName(template, only.listenerName());
-                publishedMessages.add(parent);
+                messageRecorder.record(parent);
                 DispatchMessage child = withListenerName(template, only.listenerName());
-                publishedMessages.add(child);
+                messageRecorder.record(child);
                 core.dispatch(child);
                 return;
             }
         }
         DispatchMessage message = buildMessage(DispatchMessageType.EVENT, messageName, payload, options, null);
-        publishedMessages.add(message);
+        messageRecorder.record(message);
         core.dispatch(message);
     }
 
     public DispatchMessage lastPublishedMessage() {
-        return publishedMessages.isEmpty() ? null : publishedMessages.get(publishedMessages.size() - 1);
+        return messageRecorder.last();
     }
 
     public List<DispatchMessage> publishedMessages() {
-        return List.copyOf(publishedMessages);
+        return messageRecorder.snapshot();
     }
 
     private DispatchMessage buildMessage(DispatchMessageType messageType, String messageName, Map<String, Object> payload,

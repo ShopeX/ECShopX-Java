@@ -22,6 +22,7 @@ import cn.shopex.ecshopx.dispatch.DispatchCore;
 import cn.shopex.ecshopx.dispatch.DispatchDriverType;
 import cn.shopex.ecshopx.dispatch.DispatchFacade;
 import cn.shopex.ecshopx.dispatch.DispatchFanOutPlanner;
+import cn.shopex.ecshopx.dispatch.DispatchMessageRecorder;
 import cn.shopex.ecshopx.dispatch.DispatchRegistry;
 import cn.shopex.ecshopx.dispatch.DispatchRetryDecider;
 import cn.shopex.ecshopx.dispatch.DispatchStructuredLogger;
@@ -84,8 +85,13 @@ public class DispatchBusConfig {
     }
 
     @Bean
-    public DispatchFacade dispatchFacade(DispatchCore dispatchCore, DispatchRegistry dispatchRegistry) {
-        return new DispatchFacade(dispatchCore, new DispatchFanOutPlanner(dispatchRegistry));
+    public DispatchFacade dispatchFacade(DispatchCore dispatchCore, DispatchRegistry dispatchRegistry,
+            @Value("${dispatch.message-recording.enabled:false}") boolean messageRecordingEnabled,
+            @Value("${dispatch.message-recording.capacity:1024}") int messageRecordingCapacity) {
+        DispatchMessageRecorder recorder = messageRecordingEnabled
+                ? new cn.shopex.ecshopx.dispatch.InMemoryDispatchMessageRecorder(messageRecordingCapacity)
+                : DispatchMessageRecorder.disabled();
+        return new DispatchFacade(dispatchCore, new DispatchFanOutPlanner(dispatchRegistry), recorder);
     }
 
     @Bean
