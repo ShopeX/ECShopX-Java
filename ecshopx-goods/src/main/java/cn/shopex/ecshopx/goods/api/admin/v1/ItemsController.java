@@ -40,6 +40,7 @@ import cn.shopex.ecshopx.goods.service.items.GoodsItemsDetailFacadeService;
 import cn.shopex.ecshopx.goods.service.items.GoodsItemsListFacadeService;
 import cn.shopex.ecshopx.goods.service.items.ItemsAuditUpdateService;
 import cn.shopex.ecshopx.goods.service.items.ItemsCreateOrchestrator;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsUpdateTiming;
 import cn.shopex.ecshopx.goods.service.items.ItemsUpdateOrchestrator;
 import cn.shopex.ecshopx.goods.service.ItemsAttributesCreateService;
 import cn.shopex.ecshopx.goods.service.ItemsCommissionSaveService;
@@ -1753,8 +1754,10 @@ public class ItemsController {
 		Object companyObj = ud.get("company_id");
 		long companyId = companyObj instanceof Number cn ? cn.longValue()
 				: Long.parseLong(String.valueOf(companyObj));
+		GoodsItemsUpdateTiming.mark("presale_config");
 		goodsPresaleConfigSaveService.save(companyId, goodsId, presale, operatorId);
 		// F-205（ECX-10822）：预售库存随商品保存落库（spec_items[]/顶层两形态，S4 enabled=false 忽略）
+		GoodsItemsUpdateTiming.mark("presale_stock");
 		goodsPresaleStockService.saveStocksFromGoodsSave(companyId, goodsId, presale, merged);
 	}
 
@@ -5569,6 +5572,20 @@ public class ItemsController {
 		if (pathItemId < 1L) {
 			throw new BadRequestException("请确认您所编辑的商品是否存在");
 		}
+		long companyIdForTiming = readRequiredLong(ud, "company_id");
+		GoodsItemsUpdateTiming.begin(companyIdForTiming, pathItemId, presaleEnabledHint(merged.get("presale")));
+		try {
+			return updateItemsBody(request, ud, merged, pathItemId);
+		} finally {
+			GoodsItemsUpdateTiming.end();
+		}
+	}
+
+	private ResponseEntity<ApiResult<Map<String, Object>>> updateItemsBody(
+			HttpServletRequest request,
+			Map<?, ?> ud,
+			Map<String, Object> merged,
+			long pathItemId) {
 		long isSupplierGoodsFlag = toLongOrZeroForSupplierFlag(merged.get("supplier_id"));
 		boolean isSupplierGoods = isSupplierGoodsFlag > 0;
 		merged.put("company_id", readRequiredLong(ud, "company_id"));
@@ -5577,14 +5594,17 @@ public class ItemsController {
 		Object aid = ud.get("authorizer_appid");
 		merged.put("authorizer_appid", aid != null ? aid.toString() : "");
 
+		GoodsItemsUpdateTiming.mark("validate");
 		goodsItemsCreateRequestGate.validateBeforeUpdate(request, merged);
 		GoodsItemsCreateParamValidator.validateForUpdate(merged, pathItemId);
 		merged.put("item_id", pathItemId);
+		GoodsItemsUpdateTiming.mark("orchestrator");
 		itemsUpdateOrchestrator.updateItems(merged, pathItemId, isSupplierGoods);
 		// F-201（ECX-10653）：编辑保存同样嵌入预售配置（契约 S1）
 		String operatorType = merged.get("operator_type") != null ? merged.get("operator_type").toString() : "";
 		long presaleGoodsId =
 				goodsPresaleEmbedGoodsIdResolver.resolveForEmbedSave(readRequiredLong(ud, "company_id"), pathItemId, operatorType);
+		GoodsItemsUpdateTiming.mark("presale_embed");
 		savePresaleIfNeeded(ud, merged, presaleGoodsId);
 
 		long companyId = readRequiredLong(ud, "company_id");
@@ -5605,9 +5625,24 @@ public class ItemsController {
 		if (merchantId != null) {
 			logCtx.put("merchant_id", merchantId instanceof Number n ? n.longValue() : Long.parseLong(merchantId.toString()));
 		}
+		GoodsItemsUpdateTiming.mark("operator_log");
 		operatorLogsWriteService.addLogs(logCtx);
 
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
+	}
+
+	private static Boolean presaleEnabledHint(Object presaleRaw) {
+		if (!(presaleRaw instanceof Map<?, ?> m)) {
+			return null;
+		}
+		Object en = m.get("enabled");
+		if (en instanceof Boolean b) {
+			return b;
+		}
+		if (en == null) {
+			return null;
+		}
+		return Boolean.parseBoolean(en.toString());
 	}
 
 	private static long toLongOrZeroForSupplierFlag(Object o) {

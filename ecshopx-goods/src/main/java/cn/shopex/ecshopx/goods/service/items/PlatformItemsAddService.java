@@ -118,6 +118,7 @@ public class PlatformItemsAddService {
 
 	@Transactional(rollbackFor = Exception.class)
 	public long addItemsTransactional(Map<String, Object> params) {
+		GoodsItemsUpdateTiming.mark("tx_commonParams");
 		String itemType = str(params.getOrDefault("item_type", "services"));
 		params.putIfAbsent("item_type", itemType);
 		ItemTypeHandler handler = "normal".equals(itemType) ? normalItemTypeHandler : servicesItemTypeHandler;
@@ -134,6 +135,7 @@ public class PlatformItemsAddService {
 
 		long goodsId = params.get("goods_id") != null ? toLong(params.get("goods_id")) : 0L;
 		if (goodsId == 0 && params.get("item_id") != null) {
+			GoodsItemsUpdateTiming.mark("tx_processUpdate");
 			itemProcessUpdateItemService.run(params, itemType);
 			Items cur = itemsRepository.getByItemIdAndCompany(toLong(params.get("item_id")), companyId);
 			if (cur != null) {
@@ -186,6 +188,7 @@ public class PlatformItemsAddService {
 				data.put("start_num", toInt(params.get("start_num")));
 			}
 			boolean forceCreate = params.get("item_id") == null;
+			GoodsItemsUpdateTiming.mark("tx_persistSku");
 			Map<String, Object> sku = mergeSku(data, params);
 			Map<String, Object> res = persistOneSku(sku, params, ctx, handler, forceCreate, Map.of(), requestLang);
 			long iid = toLong(res.get("item_id"));
@@ -205,6 +208,7 @@ public class PlatformItemsAddService {
 		if (giftFlag) {
 			itemCreatePromotionGuardService.checkNotFinishedActivityValid(companyId, true, itemIds, List.of(goodsId));
 		}
+		GoodsItemsUpdateTiming.mark("tx_promotionGuard");
 		itemCreatePromotionGuardService.checkItemPrice(companyId, List.of(goodsId), itemPrices);
 
 		itemsRepository.updateByItemIds(companyId, itemIds, defaultItemId != null ? defaultItemId : 0L, goodsId);
@@ -215,14 +219,17 @@ public class PlatformItemsAddService {
 
 		boolean isCreateRelData = !Boolean.FALSE.equals(params.get("isCreateRelData"));
 		if (isCreateRelData) {
+			GoodsItemsUpdateTiming.mark("tx_applyRelData");
 			applyRelData(params, defaultItemId != null ? defaultItemId : 0L);
 		}
 
 		Map<String, Object> entities = buildCreateEventEntities(lastResult, params);
+		GoodsItemsUpdateTiming.mark("tx_itemCreateEvent");
 		itemCreateEventDispatchPublisher.publish(entities, itemIds);
 
 		long resolvedDefaultItemId = defaultItemId != null ? defaultItemId : 0L;
 		if (resolvedDefaultItemId > 0) {
+			GoodsItemsUpdateTiming.mark("tx_searchIndexDirty");
 			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, resolvedDefaultItemId);
 		}
 		return resolvedDefaultItemId;

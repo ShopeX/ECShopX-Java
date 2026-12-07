@@ -61,8 +61,10 @@ public class ItemsUpdateOrchestrator {
 			supplierItemsReviewGoodsService.reviewGoods(params, pathItemId);
 			return;
 		}
+		GoodsItemsUpdateTiming.mark("platform_tx");
 		long defaultItemId = platformItemsAddService.addItemsTransactional(params);
 		long companyId = toLong(params.get("company_id"));
+		GoodsItemsUpdateTiming.mark("distributor_sync");
 		distributorGoodsSyncService.syncGoods(companyId, defaultItemId);
 		if (defaultItemId > 0) {
 			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
