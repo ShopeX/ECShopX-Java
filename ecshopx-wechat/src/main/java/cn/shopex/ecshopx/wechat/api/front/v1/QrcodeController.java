@@ -21,10 +21,24 @@ import cn.shopex.ecshopx.common.annotation.FrontNoAuth;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcLoginQrcodeBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcLoginQrcodeFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wechat.service.PcLoginQrcodeService;
 import cn.shopex.ecshopx.wechat.service.PcQrcodeService;
 import cn.shopex.ecshopx.wechat.service.WxappLegacyQrcodePngService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -35,6 +49,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-小程序码", description = "PC 登录二维码、PC 小程序码与 H5 兼容路径的小程序码 PNG")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -86,8 +101,83 @@ public class QrcodeController {
 		return ResponseEntity.ok(body);
 	}
 
+	@Operation(
+			summary = "PC登录二维码",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。"
+							+ "**无其它 query、无 body**。"
+							+ "取公司 yykweishop 模板的授权 appid（缺失 → 嵌入 422「没有开通小程序」），"
+							+ "调微信 **getwxacodeunlimit**（scene=cid={company_id}&t={token}，page=others/pages/auth/index）。"
+							+ "**响应为裸 {\"data\":{base64Image,access_token}}，无 code/msg**："
+							+ "base64Image 带 **data:image/jpg;base64,** 前缀；access_token 为 Hashids(当前秒,12) 编码的自增序号。"
+							+ "微信 errcode=41030 → 422「小程序页面尚未发布或未通过审核」；其它错误码透传微信 errmsg。"
+							+ "**副作用**：Redis 自增 member:oauth:login:times:{秒}（TTL 60s）；"
+							+ "写 member:oauth:login:{token}={exp,time,status:0}（**TTL 缺省 3720s**，"
+							+ "配置 pc-wxcode-login-seconds>0 时 exp/TTL 取该值，否则 exp=now+120）；调用微信接口。",
+			operationId = "h5app.wxapp.pcloginqrcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{base64Image,access_token}}**。"
+								+ "失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontPcLoginQrcodeBodyDoc.class,
+									WechatFrontPcLoginQrcodeFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"base64Image\":\"data:image/jpg;base64,iVBORw0KGgoAAAANSUhEUgAA\","
+															+ "\"access_token\":\"aB3dEfGhIjKl\"}}"),
+									@ExampleObject(
+											name = "fail-no-wxapp",
+											summary = "未开通小程序（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有开通小程序\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-page-unpublished",
+											summary = "微信 errcode=41030（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；令牌序列化失败亦走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/pcloginqrcode", name = "PC登录二维码")
-	public ResponseEntity<Map<String, Object>> getPcLoginQrcode(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getPcLoginQrcode(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyId(request);
 		Map<String, Object> data = pcLoginQrcodeService.getPcLoginQrcode(companyId);
 		LinkedHashMap<String, Object> body = new LinkedHashMap<>();
