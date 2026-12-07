@@ -350,6 +350,77 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(rOp.path("description").asText().contains("不带 company_id 过滤"));
 		assertTrue(rOp.path("description").asText().contains("activity_info 为空对象 {}"));
 		assertFalse(rOp.toString().contains("additionalProp"));
+
+		// 同控制器的报名记录列表（2000）：page/pageSize 非法 → 真实 400 标准 ApiResult
+		JsonNode rlOp = root.path("paths").path("/api/v1/h5app/wxapp/registrationRecordList").path("get");
+		assertFalse(rlOp.isMissingNode(), "报名记录列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.registrationrecordlist", rlOp.path("operationId").asText());
+		assertEquals("报名记录列表", rlOp.path("summary").asText());
+		assertTrue(rlOp.path("security").get(0).has("FrontToken"));
+		assertTrue(rlOp.path("requestBody").isMissingNode());
+
+		Set<String> rlQuery = new LinkedHashSet<>();
+		for (JsonNode p : rlOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			assertEquals("string", p.path("schema").path("type").asText(), "全部 String 绑定");
+			rlQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "page" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "pageSize" -> assertEquals("30", p.path("schema").path("default").asText());
+				case "status" -> assertEquals(5, p.path("schema").path("enum").size());
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("status", "page", "pageSize", "activity_id", "country_code"), rlQuery);
+
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationRecordListData").path("properties")));
+		JsonNode rlRow = schemas.path("SelfserviceFrontRegistrationRecordListRow").path("properties");
+		assertEquals(37, rlRow.size(), "24 记录键 + 8 活动摘要 + activity_info + create_date + created_date + status_name + action");
+		assertEquals("string", rlRow.path("record_no").path("type").asText());
+		assertEquals("array", rlRow.path("content").path("type").asText());
+		assertEquals("boolean", rlRow.path("is_sms_notice").path("type").asText(), "列表恒布尔");
+		assertEquals("boolean", rlRow.path("is_wxapp_notice").path("type").asText());
+		assertEquals(
+				"#/components/schemas/SelfserviceFrontRegistrationRecordAction",
+				rlRow.path("action").path("$ref").asText(),
+				"复用详情端点 action schema");
+
+		JsonNode rlInfo = schemas.path("SelfserviceFrontRegistrationRecordListActivityInfo").path("properties");
+		assertEquals(
+				Set.of("address", "place", "is_allow_duplicate", "intro", "pics", "start_time",
+						"status_name", "area", "area_name"),
+				fieldNames(rlInfo));
+		assertFalse(rlInfo.has("is_offline_verify"), "列表 activity_info 无 is_offline_verify");
+		assertEquals("string", rlInfo.path("start_time").path("type").asText(), "中文星期文本");
+		assertTrue(rlInfo.path("start_time").path("example").asText().contains("四"));
+		assertEquals(
+				2, schemas.path("SelfserviceFrontRegistrationRecordListBizFailData").path("properties").size());
+		assertEquals(
+				Set.of("code", "msg"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationRecordListBadRequest400Envelope")
+						.path("properties")));
+		assertEquals(
+				2,
+				schemas.path("SelfserviceFrontRegistrationRecordListBadRequest400Envelope").path("properties")
+						.path("msg").path("enum").size());
+
+		JsonNode rlOk = rlOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, rlOk.path("schema").path("oneOf").size());
+		assertEquals(3, rlOk.path("examples").size());
+		assertFalse(rlOp.path("responses").path("400").isMissingNode(), "page/pageSize 非法有真实 400");
+		assertEquals(
+				2,
+				rlOp.path("responses").path("400").path("content").path("application/json").path("examples").size());
+		assertFalse(rlOp.path("responses").path("401").isMissingNode());
+		assertFalse(rlOp.path("responses").path("403").isMissingNode());
+		assertFalse(rlOp.path("responses").path("500").isMissingNode());
+		assertTrue(rlOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(rlOp.path("description").asText().contains(">200 截断为 200"));
+		assertTrue(rlOp.path("description").asText().contains("不做活动详情多语言覆盖"));
+		assertFalse(rlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
