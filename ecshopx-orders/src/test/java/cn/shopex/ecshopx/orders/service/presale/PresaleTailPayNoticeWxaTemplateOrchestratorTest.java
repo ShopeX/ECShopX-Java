@@ -89,7 +89,7 @@ class PresaleTailPayNoticeWxaTemplateOrchestratorTest {
 									if (!"wxapp".equals(m.get("appid")) || !"oid".equals(m.get("openid"))) {
 										return false;
 									}
-									if (!"order_id=88".equals(m.get("page_query_str"))) {
+									if (m.containsKey("page_query_str")) {
 										return false;
 									}
 									@SuppressWarnings("unchecked")

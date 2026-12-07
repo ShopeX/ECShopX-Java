@@ -131,7 +131,6 @@ public class PresaleTailPayNoticeWxaTemplateOrchestrator {
 			send.put("appid", appid);
 			send.put("openid", openid);
 			send.put("data", dataFields);
-			send.put("page_query_str", "order_id=" + orderId);
 			sendPort.send(send, true);
 		} catch (RuntimeException e) {
 			log.debug("presaleTailPayNotice wxa send skipped: {}", e.toString());
