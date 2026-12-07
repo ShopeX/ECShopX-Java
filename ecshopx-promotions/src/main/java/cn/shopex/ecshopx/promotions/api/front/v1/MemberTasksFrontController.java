@@ -28,7 +28,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMemberTaskBrowseReportBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainListParam400EnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMemberTaskBrowseReportSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMemberTaskParticipationsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskBrowseCompletionService;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskFrontListService;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskFrontParticipationService;
@@ -97,9 +99,106 @@ public class MemberTasksFrontController {
 				ApiResult.ok(memberTaskFrontListService.list(companyId, userId, locale)));
 	}
 
+	@Operation(
+			summary = "历史参与任务",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**page_no/page_size 声明为 int**：非整数 → **真实 HTTP 400 标准 ApiResult「参数类型错误: page_no/page_size」**；"
+							+ "缺省 1/20；服务再归一 page_no=max(1,…)、**page_size=min(50,max(1,…))（上限 50，超限截断不报错）**。"
+							+ "data 恒 4 键 {page_no,page_size,total_count,list}（回显归一后的分页值）；total_count=0 → list=[]。"
+							+ "行 9 固定键 + 条件 completed_at_text（completed_at>0 才出现，Asia/Shanghai）；"
+							+ "**grant_status 无值 → null**；user_task_status 映射中 **cancelled/空/未知都落 pending_reward**；"
+							+ "rewards 由 reward_config 解析（points/coupon_id；空或非法 → []）。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promotion.member-tasks.participations",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_no", required = false,
+						description = "页码（可选；缺省 1；**非整数 → 真实 400**；负数/0 归一为 1）",
+						schema = @Schema(type = "integer", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（可选；缺省 20；非整数 → 真实 400；**上限 50，超限截断**）",
+						schema = @Schema(type = "integer", defaultValue = "20"), example = "20")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={page_no,page_size,total_count,list}（无记录 → list=[]）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontMemberTaskParticipationsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"page_no\":1,\"page_size\":20,"
+															+ "\"total_count\":1,\"list\":[{\"completion_id\":7001,\"task_id\":12,"
+															+ "\"name\":\"浏览商品详情\",\"type_label\":\"浏览 / 商品详情\","
+															+ "\"completed_at\":1765123200,\"completed_at_text\":\"2026-12-07 20:00:00\","
+															+ "\"grant_status\":\"granted\",\"user_task_status\":\"rewarded\","
+															+ "\"grant_status_text\":\"奖励已发放\","
+															+ "\"rewards\":[{\"kind\":\"points\",\"points\":100}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无参与记录",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"page_no\":1,\"page_size\":20,"
+															+ "\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：page_no/page_size 非整数 → MethodArgumentTypeMismatchException → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: page_no\"}（data 省略，非 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontBargainListParam400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: page_no\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/participations", name = "历史参与任务")
 	public ResponseEntity<ApiResult<Map<String, Object>>> participations(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page_no", defaultValue = "1") int pageNo,
 			@RequestParam(value = "page_size", defaultValue = "20") int pageSize) {
 		long companyId = parseCompanyIdFromRequest(request);

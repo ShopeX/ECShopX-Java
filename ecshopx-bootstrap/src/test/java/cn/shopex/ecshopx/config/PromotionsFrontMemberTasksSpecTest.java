@@ -39,11 +39,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * data 恒 1 键 accepted（布尔）、200/401/403/500 且无 422。
  */
 @SpringBootTest(
-		classes = PromotionsFrontMemberTaskBrowseReportSpecTest.MiniConfig.class,
+		classes = PromotionsFrontMemberTasksSpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontMemberTaskBrowseReportSpecTest {
+class PromotionsFrontMemberTasksSpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -69,7 +69,7 @@ class PromotionsFrontMemberTaskBrowseReportSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontMemberTaskBrowseReportOperationContract() throws Exception {
+	void promotionsFrontMemberTasksOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -120,6 +120,43 @@ class PromotionsFrontMemberTaskBrowseReportSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "不合格上报静默忽略，无 422");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的历史参与任务（1947）
+		JsonNode paOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-tasks/participations").path("get");
+		assertFalse(paOp.isMissingNode(), "历史参与 GET operation 应存在");
+		assertEquals(
+				"h5app.wxapp.promotion.member-tasks.participations", paOp.path("operationId").asText());
+		assertEquals("历史参与任务", paOp.path("summary").asText());
+		assertTrue(paOp.path("security").get(0).has("FrontToken"));
+		assertTrue(paOp.path("requestBody").isMissingNode());
+		Set<String> paParams = new LinkedHashSet<>();
+		for (JsonNode p : paOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean());
+			assertEquals("integer", p.path("schema").path("type").asText());
+			paParams.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("page_no", "page_size"), paParams);
+		assertEquals(
+				Set.of("page_no", "page_size", "total_count", "list"),
+				fieldNames(schemas.path("PromotionsFrontMemberTaskParticipationsData").path("properties")),
+				"data 恒 4 键");
+		Set<String> paRow =
+				fieldNames(schemas.path("PromotionsFrontMemberTaskParticipationRow").path("properties"));
+		assertEquals(
+				Set.of("completion_id", "task_id", "name", "type_label", "completed_at",
+						"completed_at_text", "grant_status", "user_task_status", "grant_status_text",
+						"rewards"),
+				paRow,
+				"行 10 声明键（9 固定 + 条件 completed_at_text）");
+		assertEquals(3, schemas.path("PromotionsFrontMemberTaskParticipationRow").path("properties")
+				.path("user_task_status").path("enum").size());
+		assertEquals(
+				Set.of("kind", "points", "coupon_id", "title"),
+				fieldNames(schemas.path("PromotionsFrontMemberTaskRewardDisplay").path("properties")));
+		assertFalse(paOp.path("responses").path("400").isMissingNode(), "分页类型错误 → 真实 400");
+		assertTrue(paOp.path("responses").path("422").isMissingNode());
+		assertFalse(paOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
