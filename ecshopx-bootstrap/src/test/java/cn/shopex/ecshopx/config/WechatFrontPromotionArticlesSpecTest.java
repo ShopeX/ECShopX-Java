@@ -880,6 +880,49 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ulOp.path("responses").path("500").isMissingNode());
 		assertTrue(ulOp.path("description").asText().contains("generateUrlLink"));
 		assertFalse(ulOp.toString().contains("additionalProp"));
+
+		// 同控制器的小程序 URL Scheme（2042）：复用 urllink 请求体，返回 openlink
+		JsonNode usOp = root.path("paths").path("/api/v1/h5app/wxapp/urlschema").path("post");
+		assertFalse(usOp.isMissingNode(), "小程序 URL Scheme POST operation 应存在");
+		assertEquals("h5app.wxapp.urlschema", usOp.path("operationId").asText());
+		assertEquals("小程序schema链接", usOp.path("summary").asText());
+		assertEquals(0, usOp.path("security").size(), "@FrontNoAuth → security=[]");
+
+		JsonNode usRb = usOp.path("requestBody");
+		assertFalse(usRb.isMissingNode());
+		assertTrue(usRb.path("content").path("application/json").path("schema").path("$ref").asText()
+				.endsWith("WechatFrontWxaUrlLinkBody"), "复用 urllink 的请求体契约");
+
+		Set<String> usQuery = new LinkedHashSet<>();
+		for (JsonNode p : usOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			usQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("path", "query", "env_version", "company_id"), usQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontWxaUrlSchemaResp").path("properties")),
+				"裸响应无 code/msg");
+		assertTrue(schemas.path("WechatFrontWxaUrlSchemaResp").path("properties")
+				.path("data").path("description").asText().contains("openlink"));
+		JsonNode usFail = schemas.path("WechatFrontWxaUrlSchemaFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(usFail));
+		assertEquals(6, usFail.path("message").path("enum").size());
+		assertTrue(java.util.Arrays.asList(
+						usFail.path("message").path("enum").get(0).asText(),
+						usFail.path("message").path("enum").get(5).asText())
+				.contains("生成小程序 URL Scheme 失败"));
+
+		JsonNode usOk = usOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, usOk.path("schema").path("oneOf").size());
+		assertEquals(4, usOk.path("examples").size());
+		assertTrue(usOp.path("responses").path("400").isMissingNode(), "微信类为嵌入 400");
+		assertTrue(usOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(usOp.path("responses").path("401").isMissingNode());
+		assertFalse(usOp.path("responses").path("500").isMissingNode());
+		assertTrue(usOp.path("description").asText().contains("expire_time = 当前秒 + 86400"));
+		assertFalse(usOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

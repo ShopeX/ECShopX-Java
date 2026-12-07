@@ -72,6 +72,8 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontUnauthorized401Envel
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontWxaUrlLinkBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontWxaUrlLinkFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontWxaUrlLinkRespDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontWxaUrlSchemaFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontWxaUrlSchemaRespDoc;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPromotionArticlesService;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -885,9 +887,117 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "小程序schema链接",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。"
+							+ "**合并规则：query/form 同名键覆盖 body**，只取 path/query/env_version（**复用 urllink 的请求体契约**）。"
+							+ "**三键均必填**：path 空白 → 422「小程序页面路径必填」；query 空值 → 422「进入小程序时的query必填」；"
+							+ "env_version 非 release|trial|develop → 422「请填写正确的小程序版本」。"
+							+ "**query 发微信的实际取值**：Map 按键排序编码、集合/数组按下标编码；字符串/数字/布尔通过校验但发空 query。"
+							+ "appid 取 yykweishop 授权 appid 且须已绑定，否则 422「没有绑定小程序」。"
+							+ "**与 urllink 的差异**：固定传 **expire_time = 当前秒 + 86400**（24 小时过期），"
+							+ "微信返回字段是 **openlink**（weixin://dl/business/?t=...）而非 url_link。"
+							+ "微信调用异常/响应空/JSON 非法 → **嵌入 400 + 400001**；errcode≠0 透传 errmsg"
+							+ "（空时用「生成小程序 URL Scheme 失败」）。"
+							+ "**响应为裸 {\"data\":{...}}，无 code/msg；data 为微信 generateScheme 响应整体透传**。"
+							+ "**副作用**：调用微信 generateScheme（占用微信侧生成配额）。",
+			operationId = "h5app.wxapp.urlschema",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "URL Scheme 入参（path/query/env_version；**与 urllink 同一契约**，query/form 覆盖 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFrontWxaUrlLinkBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "urlschema-body",
+															value =
+																	"{\"path\":\"pages/item/espier-detail\","
+																			+ "\"query\":{\"id\":\"3001\"},"
+																			+ "\"env_version\":\"release\"}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "path", required = false,
+						description = "小程序页面路径（**覆盖 body**；必填语义，空白 → 嵌入 422）",
+						example = "pages/item/espier-detail", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "query", required = false,
+						description = "进入小程序的 query（**覆盖 body**；query 通道为字符串，通过校验但实际发空 query）",
+						example = "id=3001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "env_version", required = false,
+						description = "小程序版本（**覆盖 body**；只接受 release/trial/develop）",
+						example = "release",
+						schema = @Schema(type = "string", allowableValues = {"release", "trial", "develop"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data}**（微信响应透传，含 openlink）。"
+								+ "失败同 200：{data:{message,status_code:422}} 或 {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontWxaUrlSchemaRespDoc.class,
+									WechatFrontWxaUrlSchemaFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"errcode\":0,\"errmsg\":\"ok\","
+															+ "\"openlink\":\"weixin://dl/business/?t=abcd1234\"}}"),
+									@ExampleObject(
+											name = "fail-path",
+											summary = "path 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面路径必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定小程序（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有绑定小程序\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx",
+											summary = "微信调用失败（嵌入 400 + 400001）",
+											value =
+													"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\","
+															+ "\"code\":400001,\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/wxapp/urlschema", name = "小程序schema链接")
 	public ResponseEntity<Map<String, Object>> wxaUrlSchema(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long companyId = requireCompanyId(request);
 		Map<String, Object> full =
 				WxappOpenIdUnionidService.mergeJsonBodyWithRequestParams(
