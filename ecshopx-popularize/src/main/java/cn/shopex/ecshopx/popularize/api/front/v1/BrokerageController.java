@@ -39,6 +39,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdraw
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontSecondBrokerageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontSecondBrokerageParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageCountParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
 import cn.shopex.ecshopx.popularize.service.BrokerageShareQrcodeService;
 import cn.shopex.ecshopx.popularize.service.PopularizeH5BrokerageCountReadService;
@@ -760,11 +762,130 @@ public class BrokerageController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "任务佣金统计",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 均非正或 claims.user_id 非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**page/pageSize 必填**：page 缺失/空白/非整数/<1 → 嵌入 422「分页参数错误」；pageSize 同上或 >50 → 嵌入 422「每页最多查询50条数据」。"
+							+ "**plan_date 决定两件事**：缺省 → 过滤取「当前 Asia/Shanghai 日期所在月的月末」且 **data 无 total_rebate 键**；"
+							+ "显式非空白 → 按 endOfMonthYmd（yyyy-MM-dd 或 yyyy-MM）归一到月末过滤，且 **data 追加 total_rebate**（该条件下 rebate_money 合计，分）；"
+							+ "显式但解析失败 → 不加 plan_date 过滤（仍追加 total_rebate）。"
+							+ "time_start/time_end **两者都非空白**时才追加 updated 区间（按日起止秒）；item_name 过滤本端点不开放。"
+							+ "查询：popularize_task_brokerage_count created DESC 分页；再按 item_id+user_id 关联 task_brokerage、"
+							+ "orders_normal_orders 与 aftersales/aftersales_detail（售后已完成 status=2 progress=4 视为关闭）。"
+							+ "行 20 基础键 + 条件 limit_desc；**total_fee/finish_num/wait_num/close_num/rebate_money 由订单聚合重算覆盖 DB 值**；"
+							+ "rebate_conf 解析为对象；**promoter_mobile 解密明文、本端点无 @DataPass 不脱敏**。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promoter.taskbrokerage.count",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**；整数 ≥1，否则嵌入 422「分页参数错误」）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+						description = "每页条数（**必填**；整数 1–50，否则嵌入 422「每页最多查询50条数据」）",
+						schema = @Schema(type = "string", minimum = "1", maximum = "50"), example = "10"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "plan_date", required = false,
+						description = "计划结算月（可选；yyyy-MM-dd 或 yyyy-MM，归一到月末；缺省取当前月月末。**显式传值时 data 才有 total_rebate**）",
+						example = "2026-12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_start", required = false,
+						description = "更新时间起（可选；**须与 time_end 同时非空白**才生效，按当日 00:00:00 秒过滤 updated）",
+						example = "2026-12-01", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_end", required = false,
+						description = "更新时间止（可选；须与 time_start 同时非空白，按当日 23:59:59 秒过滤 updated）",
+						example = "2026-12-07", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（显式 plan_date 时追加 total_rebate）。"
+								+ "参数失败同 200：{data:{message,status_code:422}}（分页参数错误 / 每页最多查询50条数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontTaskBrokerageCountSuccessEnvelopeDoc.class,
+									PopularizeFrontTaskBrokerageCountParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-explicit-plan",
+											summary = "显式 plan_date（含 total_rebate）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"rebate_type\":\"total_money\",\"item_id\":1001,\"item_bn\":\"BN1001\","
+															+ "\"user_id\":102,\"company_id\":38,\"total_fee\":19900,\"item_name\":\"示例商品\","
+															+ "\"item_spec_desc\":\"\",\"rebate_conf\":{\"rebate_task_type\":\"money\","
+															+ "\"rebate_task\":[{\"filter\":\"10\",\"money\":\"1\"}]},"
+															+ "\"finish_num\":1,\"wait_num\":0,\"close_num\":0,\"plan_date\":\"2026-12-31\","
+															+ "\"created\":1765123200,\"updated\":1765123200,\"rebate_money\":100,"
+															+ "\"orders\":[{\"order_id\":\"2026120712345678\",\"mobile\":\"13800000000\","
+															+ "\"total_fee\":199.00,\"order_status\":\"DONE\",\"order_status_msg\":\"已完成\","
+															+ "\"status\":\"finish\",\"status_msg\":\"已完成\"}],"
+															+ "\"status\":1,\"promoter_mobile\":\"13800000000\"}],\"total_rebate\":100}}"),
+									@ExampleObject(
+											name = "success-default-plan",
+											summary = "缺省 plan_date（无 total_rebate；未达标带 limit_desc）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":2,\"rebate_type\":\"total_num\",\"item_id\":1002,\"item_bn\":\"BN1002\","
+															+ "\"user_id\":102,\"company_id\":38,\"total_fee\":0,\"item_name\":\"示例商品2\","
+															+ "\"item_spec_desc\":\"\",\"rebate_conf\":{\"rebate_task_type\":\"money\","
+															+ "\"rebate_task\":[{\"filter\":\"3\",\"money\":\"2\"}]},"
+															+ "\"finish_num\":0,\"wait_num\":1,\"close_num\":0,\"plan_date\":\"2026-12-31\","
+															+ "\"created\":1765123200,\"updated\":1765123200,\"rebate_money\":0,"
+															+ "\"orders\":[{\"order_id\":\"2026120712345679\",\"mobile\":null,"
+															+ "\"total_fee\":null,\"order_status\":null,\"order_status_msg\":null,"
+															+ "\"status\":\"wait\",\"status_msg\":\"待统计\"}],"
+															+ "\"status\":0,\"promoter_mobile\":\"13800000000\",\"limit_desc\":\"还差 3 件达标\"}]}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "page 缺失/非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"分页参数错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/解密异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/promoter/taskBrokerage/count",
 			name = "任务佣金统计",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getTaskBrokerageCountList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getTaskBrokerageCountList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = parsePositiveLongOrZero(claims.get("user_id"));
