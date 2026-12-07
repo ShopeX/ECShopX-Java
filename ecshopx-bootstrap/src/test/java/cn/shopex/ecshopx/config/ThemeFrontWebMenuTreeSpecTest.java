@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
+import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
 import cn.shopex.ecshopx.theme.service.WebMenuFrontReadService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,6 +55,11 @@ class ThemeFrontWebMenuTreeSpecTest {
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
+		@Bean
+		PagesAdPlaceController themeFrontV1PagesAdPlace() {
+			return new PagesAdPlaceController(Mockito.mock(PagesAdPlaceWxappAdListService.class));
+		}
+
 		@Bean
 		WebMenuFrontController themeFrontV1WebMenu() {
 			return new WebMenuFrontController(Mockito.mock(WebMenuFrontReadService.class));
@@ -124,6 +131,72 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(op.path("description").asText().contains("孤儿节点被丢弃"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同 bundle 的广告列表（2008）：@FrontNoAuth + 嵌入 400/422，data 为数组
+		JsonNode adOp = root.path("paths").path("/api/v1/h5app/wxapp/ad/list").path("get");
+		assertFalse(adOp.isMissingNode(), "广告列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ad.list", adOp.path("operationId").asText());
+		assertEquals("广告列表", adOp.path("summary").asText());
+		assertTrue(adOp.path("tags").toString().contains("H5-广告位"));
+		assertEquals(0, adOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(adOp.path("requestBody").isMissingNode());
+
+		Set<String> adQuery = new LinkedHashSet<>();
+		Set<String> adRequired = new LinkedHashSet<>();
+		for (JsonNode p : adOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			adQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				adRequired.add(p.path("name").asText());
+			}
+			switch (p.path("name").asText()) {
+				case "ad_type" -> assertEquals(2, p.path("schema").path("enum").size());
+				case "regionauth_id" -> assertEquals("0", p.path("schema").path("default").asText());
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("ad_type", "page_type", "regionauth_id", "distributor_id"), adQuery);
+		assertEquals(Set.of("ad_type", "page_type"), adRequired);
+
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("ThemeFrontAdListSuccessEnvelope").path("properties")));
+		assertEquals(
+				"array",
+				schemas.path("ThemeFrontAdListSuccessEnvelope").path("properties").path("data").path("type").asText());
+		JsonNode adRow = schemas.path("ThemeFrontAdListRow").path("properties");
+		assertEquals(25, adRow.size(), "21 列映射 + ad_place_id + distributor_id + rel_tags + rel_distributors");
+		assertFalse(adRow.has("status"), "includeDerivedStatus=false，不含派生 status");
+		assertEquals("string", adRow.path("setting").path("type").asText(), "setting 不解码");
+		assertEquals(
+				"#/components/schemas/ThemeFrontAdListRelTag",
+				adRow.path("rel_tags").path("items").path("$ref").asText());
+		assertEquals(
+				Set.of("tag_id", "tag_name"),
+				fieldNames(schemas.path("ThemeFrontAdListRelTag").path("properties")));
+		assertEquals(
+				Set.of("distributor_id", "distributor_name"),
+				fieldNames(schemas.path("ThemeFrontAdListRelDistributor").path("properties")));
+
+		JsonNode adBiz = schemas.path("ThemeFrontAdListBizFailData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(adBiz));
+		assertEquals(2, adBiz.path("message").path("enum").size());
+		assertEquals("validation.in", adBiz.path("message").path("example").asText());
+		assertEquals(
+				4,
+				schemas.path("ThemeFrontAdListBadRequestData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode adOk = adOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, adOk.path("schema").path("oneOf").size());
+		assertEquals(4, adOk.path("examples").size());
+		assertTrue(adOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertTrue(adOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(adOp.path("responses").path("401").isMissingNode());
+		assertFalse(adOp.path("responses").path("500").isMissingNode());
+		assertTrue(adOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(adOp.path("description").asText().contains("匿名时剔除所有带标签的广告"));
+		assertFalse(adOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
