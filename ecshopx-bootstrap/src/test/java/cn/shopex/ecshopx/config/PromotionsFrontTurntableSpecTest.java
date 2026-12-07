@@ -279,6 +279,42 @@ class PromotionsFrontTurntableSpecTest {
 		assertTrue(postOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(postOp.path("description").asText().contains("body 覆盖同名 query"));
 		assertFalse(postOp.toString().contains("additionalProp"));
+
+		// 同控制器的抽奖结果查询（1957）：只读，复用抽奖响应 schema
+		JsonNode resultOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/turntable/result").path("get");
+		assertFalse(resultOp.isMissingNode(), "抽奖结果查询 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.turntable.result", resultOp.path("operationId").asText());
+		assertEquals("抽奖结果查询", resultOp.path("summary").asText());
+		assertTrue(resultOp.path("security").get(0).has("FrontToken"));
+		assertTrue(resultOp.path("requestBody").isMissingNode());
+
+		Set<String> resultQuery = new LinkedHashSet<>();
+		for (JsonNode p : resultOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "二者至少给一个，单独均可选");
+			resultQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("requestId", "recordId"), resultQuery);
+		assertTrue(resultOp.path("description").asText().contains("不回退 requestId"));
+		assertTrue(resultOp.path("description").asText().contains("本端点只读"));
+
+		JsonNode resultOneOf = resultOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf");
+		assertEquals(3, resultOneOf.size());
+		assertTrue(resultOneOf.toString().contains("PromotionsFrontTurntableJoinSuccessEnvelope"), "复用抽奖成功信封");
+		assertTrue(resultOneOf.toString().contains("PromotionsFrontTurntableResultParamFailEnvelope"));
+		assertTrue(resultOneOf.toString().contains("PromotionsFrontTurntableJoinBizFailEnvelope"));
+		assertEquals(5, resultOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertEquals(
+				2, schemas.path("PromotionsFrontTurntableResultParamFailData").path("properties").size());
+		assertFalse(resultOp.path("responses").path("401").isMissingNode());
+		assertFalse(resultOp.path("responses").path("403").isMissingNode());
+		assertFalse(resultOp.path("responses").path("500").isMissingNode());
+		assertTrue(resultOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(resultOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(resultOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
