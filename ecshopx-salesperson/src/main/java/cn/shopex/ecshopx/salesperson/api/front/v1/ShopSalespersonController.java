@@ -20,8 +20,21 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.QywxSalespersonAuth;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.web.QywxSalespersonAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontDistributorIsValidParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontDistributorIsValidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonRelShopListService;
 import cn.shopex.ecshopx.salesperson.service.ShopSalespersonCheckDistributorIsValidService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-导购店铺", description = "H5/wxapp 导购员店铺列表与归属校验（企微导购会话鉴权）")
 @RestController("salespersonShopFrontV1")
 @RequestMapping("/api/v1/h5app")
 public class ShopSalespersonController {
@@ -69,6 +83,99 @@ public class ShopSalespersonController {
 		return ResponseEntity.ok(Map.of("data", body));
 	}
 
+	@Operation(
+			summary = "校验导购员的店铺信息",
+			description =
+					"鉴权面**非分组默认**：**方法级 @QywxSalespersonAuth + 请求头 x-wxapp-session**，"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo 401001。无 body。"
+							+ "**salesperson_id 与 distributor_id 均必填**（query）：缺失/空白 → 嵌入 400"
+							+ "「导购员id不能为空」/「店铺id不能为空」（**先校验前者**）；"
+							+ "鉴权属性非 Map 或 company_id 无效 → 嵌入 400「企业信息有误」。"
+							+ "**两个 ID 由入参提供，不取鉴权结果里的 salesperson_id**（可校验任意导购与店铺的关联）。"
+							+ "**非数字或负数不报错，直接 status=false**（0 可通过解析）。"
+							+ "判定：shops_rel_salesperson 存在 (company_id, salesperson_id, shop_id=distributor_id) 关联行，"
+							+ "且店铺可解析 → true。**店铺解析有回落**：优先该 distributor_id 的有效店铺，"
+							+ "否则公司默认店（is_default=1），默认店无效/缺失再回落自营主店（distributor_self=1）；"
+							+ "因此 **distributor_id=0 或无效值也可能返回 true**。"
+							+ "**外层不是标准 ApiResult**：返回 {data:{status}}，**无 code/msg**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.distributor.isvalid",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = true,
+						description = "导购员 ID（**必填**；缺失/空白 → 嵌入 400「导购员id不能为空」；非数字/负数 → status=false）",
+						example = "301", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = true,
+						description = "店铺 ID（**必填**；缺失/空白 → 嵌入 400「店铺id不能为空」；非数字/负数 → status=false；"
+								+ "**0 或无效值会走默认店/自营主店回落**）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{status}}（无 code/msg）**，status 为布尔。"
+								+ "失败同 200：{data:{message,status_code:400}} —— "
+								+ "导购员id不能为空 / 店铺id不能为空 / 企业信息有误。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontDistributorIsValidSuccessEnvelopeDoc.class,
+									SalespersonFrontDistributorIsValidParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-valid",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-invalid",
+											summary = "无关联行 / ID 非数字或负数 / 店铺解析为空",
+											value = "{\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-salesperson-id",
+											summary = "salesperson_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购员id不能为空\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-distributor-id",
+											summary = "distributor_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"店铺id不能为空\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-session",
+												value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+														+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -77,7 +184,7 @@ public class ShopSalespersonController {
 	@QywxSalespersonAuth
 	@GetMapping(value = "/wxapp/salesperson/distributor/is_valid", name = "校验导购员的店铺信息")
 	public ResponseEntity<Map<String, Object>> checkDistributorIsValid(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "salesperson_id", required = false) String salespersonIdRaw,
 			@RequestParam(value = "distributor_id", required = false) String distributorIdRaw) {
 		if (salespersonIdRaw == null || !StringUtils.hasText(salespersonIdRaw.trim())) {
