@@ -29,6 +29,11 @@ import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.members.service.account.MemberAccountService;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelRecordBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelRecordBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelRecordSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontCancelRecordService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityListService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityService;
@@ -39,6 +44,14 @@ import cn.shopex.ecshopx.selfservice.support.RegistrationActivityFrontCancelReco
 import cn.shopex.ecshopx.selfservice.support.RegistrationActivityFrontRequestLocale;
 import cn.shopex.ecshopx.selfservice.support.RegistrationActivityFrontSubmitMessageKeys;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.context.MessageSource;
@@ -50,6 +63,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-报名活动", description = "H5/wxapp 报名活动、报名提交与记录管理")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.NONE,
@@ -224,11 +238,131 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "取消记录",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**claims 无有效 user_id → 真实 401**，i18n「请登录后再取消」被固定英文文案覆盖"
+							+ "（unauthorizedPassMessage 默认 false）。"
+							+ "**双通道优先级与常见端点相反**：@RequestParam record_id（query/form）**优先**，"
+							+ "仅当其为空白时才取 body.record_id（**body 不覆盖 query**）。"
+							+ "**record_id 取前导数字**：解析为 0（缺失/空白/非数字/\"0\"）→ 嵌入 422「请指定报名记录ID」。"
+							+ "**类级 badRequest=NONE**：本方法不抛 BadRequest，无真实 400。"
+							+ "其余嵌入 422：报名记录不存在（按 record_id + user_id，**不区分公司**）/ "
+							+ "报名状态不能取消（status 非 pending|passed）/ 活动不允许取消（activity_id 空或 0、活动查无、"
+							+ "is_allow_cancel 空或 0）/ 未查询到更新数据。"
+							+ "**data 恒 24 键报名记录**，status 恒 canceled、updated 为取消时刻；mobile/form_mobile 解密后输出。"
+							+ "文案语言：query country_code > body country_code > 公司默认语言。"
+							+ "**副作用**：UPDATE registration_record 的 status=canceled 与 updated。",
+			operationId = "h5app.wxapp.cancelrecord",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "取消入参（record_id / country_code；**query 同名参数优先于 body**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceFrontCancelRecordBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-record-id",
+														value = "{\"record_id\":9001}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "record_id", required = true,
+						description = "报名记录 ID（**必填语义，query/form 优先于 body**；取前导数字为 0 → 嵌入 422「请指定报名记录ID」）",
+						example = "9001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "文案语言（**优先于 body.country_code**；都无则取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 24 键（status=canceled）。"
+								+ "失败同 200：{data:{message,status_code:422}} —— "
+								+ "请指定报名记录ID / 报名记录不存在 / 报名状态不能取消 / 活动不允许取消 / 未查询到更新数据。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontCancelRecordSuccessEnvelopeDoc.class,
+									SelfserviceFrontCancelRecordBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_id\":9001,"
+															+ "\"activity_id\":12,\"user_id\":102,\"mobile\":\"13800000000\","
+															+ "\"wxapp_appid\":\"wx1234567890abcdef\",\"open_id\":\"oABC1234567890\","
+															+ "\"status\":\"canceled\",\"content\":\"\",\"reason\":\"\","
+															+ "\"created\":1765123200,\"updated\":1765209600,\"company_id\":38,"
+															+ "\"verify_time\":0,\"verify_operator\":\"\",\"true_name\":\"张三\","
+															+ "\"form_mobile\":\"13800000000\",\"group_no\":\"\",\"distributor_id\":0,"
+															+ "\"record_no\":0,\"form_id\":1,\"get_points\":0,\"verify_code\":0,"
+															+ "\"is_white_list\":0,\"remark\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-record-id",
+											summary = "record_id 解析为 0（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请指定报名记录ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "状态非 pending/passed（嵌入 422）",
+											value = "{\"data\":{\"message\":\"报名状态不能取消\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-allow",
+											summary = "活动不允许取消（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不允许取消\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 无有效 user_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}"
+								+ "（i18n「请登录后再取消」被固定英文文案覆盖）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/cancelRecord", name = "取消记录")
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancelRecord(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "record_id", required = false) String recordIdQueryOrForm,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Locale locale = messageLocale(request, body);
 		long userId = parseClaimsUserId(request);
 		if (userId == 0L) {
