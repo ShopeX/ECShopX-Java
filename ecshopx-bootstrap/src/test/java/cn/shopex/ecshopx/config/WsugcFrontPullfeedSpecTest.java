@@ -187,6 +187,47 @@ class WsugcFrontPullfeedSpecTest {
 		assertTrue(cdOp.path("description").asText().contains("只能删自己的评论"));
 		assertTrue(cdOp.path("description").asText().contains("软删"));
 		assertFalse(cdOp.toString().contains("additionalProp"));
+
+		// 同控制器的评论点赞（2047）：like/unlike 切换，data 2 键
+		JsonNode clOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/comment/like").path("post");
+		assertFalse(clOp.isMissingNode(), "评论点赞 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.comment.like", clOp.path("operationId").asText());
+		assertEquals("评论点赞", clOp.path("summary").asText());
+		assertTrue(clOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode clRb = clOp.path("requestBody");
+		assertFalse(clRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(clRb.path("content")));
+		assertEquals(
+				Set.of("post_id", "comment_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontCommentLikeBody").path("properties")));
+		Set<String> clQuery = new LinkedHashSet<>();
+		for (JsonNode p : clOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			clQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "comment_id"), clQuery);
+
+		JsonNode clData = schemas.path("WsugcFrontCommentLikeData").path("properties");
+		assertEquals(Set.of("action", "likes"), fieldNames(clData));
+		assertEquals(2, clData.path("action").path("enum").size());
+		assertEquals("integer", clData.path("likes").path("type").asText());
+		assertEquals("int64", clData.path("likes").path("format").asText());
+		assertEquals(
+				6,
+				schemas.path("WsugcFrontCommentLikeBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode clOk = clOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, clOk.path("schema").path("oneOf").size());
+		assertEquals(4, clOk.path("examples").size());
+		assertTrue(clOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(clOp.path("responses").path("401").isMissingNode());
+		assertFalse(clOp.path("responses").path("403").isMissingNode());
+		assertFalse(clOp.path("responses").path("500").isMissingNode());
+		assertTrue(clOp.path("description").asText().contains("切换语义"));
+		assertTrue(clOp.path("description").asText().contains("不校验 post_id 与评论是否匹配"));
+		assertFalse(clOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

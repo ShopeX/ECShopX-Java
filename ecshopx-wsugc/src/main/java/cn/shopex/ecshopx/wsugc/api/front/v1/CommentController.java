@@ -30,6 +30,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateSuccessEn
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
@@ -334,11 +337,115 @@ public class CommentController {
 		}
 	}
 
+	@Operation(
+			summary = "评论点赞",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "user_id/company_id 取自 claims（≤0 → 422「会员id不能为空！」；local 下允许 body user_id 兜底）。"
+							+ "**post_id 与 comment_id 两键都必须存在且解析为正整数**，否则 422「笔记id不能为空！」/「评论id不能为空！」；"
+							+ "评论查无 → 422「关联数据不存在」（**不校验 post_id 与评论是否匹配**）。"
+							+ "**切换语义**：无点赞记录 → INSERT 并 action=like；已有未禁用 → 置 disabled=true 并 action=unlike；"
+							+ "已有已禁用 → 置 disabled=false 并 action=like。"
+							+ "INSERT 影响 0 行 → 422「点赞失败！」；切换回读为空或 UPDATE 影响 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data 恒 2 键 {action, likes}**（likes 为当前有效点赞总数）。"
+							+ "**副作用**：写 comment_like；首次点赞插「赞了您的评论」消息（异常吞掉）；"
+							+ "增减 Redis 点赞计数；**回写 comment.likes**（影响 0 行仅记日志）。",
+			operationId = "h5app.wxapp.ugc.comment.like",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "点赞入参（post_id/comment_id；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontCommentLikeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "comment-like",
+															value = "{\"post_id\":8001,\"comment_id\":9001}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**JSON 请求下被 body 覆盖**；必填语义，须为正整数）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "comment_id", required = false,
+						description = "评论 ID（**JSON 请求下被 body 覆盖**；必填语义，须为正整数）",
+						example = "9001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={action,likes}。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontCommentLikeSuccessEnvelopeDoc.class,
+									WsugcFrontCommentLikeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-like",
+											summary = "首次点赞",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"action\":\"like\",\"likes\":3}}"),
+									@ExampleObject(
+											name = "success-unlike",
+											summary = "再次调用取消点赞",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"action\":\"unlike\",\"likes\":2}}"),
+									@ExampleObject(
+											name = "fail-comment-id",
+											summary = "comment_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评论id不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "评论查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"关联数据不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/comment/like", name = "评论点赞")
 	public ResponseEntity<ApiResult<Map<String, Object>>> likeComment(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
