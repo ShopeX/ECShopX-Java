@@ -14,6 +14,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleSupplierPlatformSyncService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import cn.shopex.ecshopx.supplier.service.SupplierItemsAttrPersistenceService;
@@ -57,6 +58,9 @@ class SupplierItemsReviewGoodsServiceShopBarcodeDualWriteTest {
 
 	@Mock
 	private SearchIndexSyncScheduler searchIndexSyncScheduler;
+
+	@Mock
+	private GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService;
 
 	@InjectMocks
 	private SupplierItemsReviewGoodsService sut;

@@ -20,6 +20,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleSupplierPlatformSyncService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.Map;
@@ -62,6 +63,9 @@ class SupplierItemsReviewGoodsServiceAuditSyncSplitTest {
 
 	@Mock
 	private SearchIndexSyncScheduler searchIndexSyncScheduler;
+
+	@Mock
+	private GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService;
 
 	@InjectMocks
 	private SupplierItemsReviewGoodsService sut;

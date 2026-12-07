@@ -9,10 +9,8 @@ import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -29,30 +27,35 @@ public class GoodsPresaleAdminDetailEnricher {
 	private final ItemsRepository itemsRepository;
 	private final SupplierItemsRepository supplierItemsRepository;
 	private final ObjectMapper objectMapper;
+	private final GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
 
 	public GoodsPresaleAdminDetailEnricher(
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			ItemsRepository itemsRepository,
 			SupplierItemsRepository supplierItemsRepository,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.itemsRepository = itemsRepository;
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.objectMapper = objectMapper;
+		this.goodsPresaleConfigGoodsIdResolver = goodsPresaleConfigGoodsIdResolver;
 	}
 
 	public void applyToAdminDetail(long companyId, Map<String, Object> detail) {
 		if (detail == null || detail.isEmpty()) {
 			return;
 		}
-		List<Long> lookupIds = presaleLookupCandidateGoodsIds(detail);
+		List<Long> lookupIds = goodsPresaleConfigGoodsIdResolver.lookupCandidates(companyId, List.of(detail)).get(0);
 		if (lookupIds.isEmpty()) {
 			return;
 		}
 		GoodsPresaleConfig config = findFirstPresaleConfig(companyId, lookupIds);
-		long stockGoodsId = config != null && config.getGoodsId() != null && config.getGoodsId() > 0
+		long platformGoodsId = toLong(detail.get("goods_id"));
+		long configGoodsId = config != null && config.getGoodsId() != null && config.getGoodsId() > 0
 				? config.getGoodsId()
-				: lookupIds.get(0);
+				: 0L;
+		long stockGoodsId = platformGoodsId > 0 ? platformGoodsId : (configGoodsId > 0 ? configGoodsId : lookupIds.get(0));
 		Map<String, Object> presale = configToSaveShape(config);
 		detail.put("presale", presale);
 		detail.put("member_level_options", List.of());
@@ -74,16 +77,21 @@ public class GoodsPresaleAdminDetailEnricher {
 		}
 	}
 
-	/** 供应商详情 spec_items 使用 supplier_items.item_id，预售库存优先读 supplier_items。 */
+	/** 供应商编辑态或商品池供应商副本：平台 SKU 无预售库存时回落 supplier_items（ECX-11603）。 */
 	private void mergeSupplierPresaleStocks(long companyId, Map<String, Object> detail, Map<Long, Integer> stockByItemId) {
-		if (!"supplier_goods".equals(String.valueOf(detail.get("data_source")))) {
+		if (!isSupplierSideDetail(detail)) {
 			return;
 		}
+		boolean supplierNativeSkuIds = "supplier_goods".equals(String.valueOf(detail.get("data_source")));
 		Object raw = detail.get("spec_items");
 		if (!(raw instanceof List<?> list) || list.isEmpty()) {
 			long itemId = toLong(detail.get("item_id"));
 			if (itemId > 0) {
-				putSupplierPresaleStock(companyId, itemId, stockByItemId);
+				if (supplierNativeSkuIds) {
+					putSupplierPresaleStock(companyId, itemId, stockByItemId);
+				} else {
+					fillPlatformPresaleStockFromSupplier(companyId, itemId, stockByItemId);
+				}
 			}
 			return;
 		}
@@ -91,10 +99,31 @@ public class GoodsPresaleAdminDetailEnricher {
 			if (!(o instanceof Map<?, ?> rowMap)) {
 				continue;
 			}
-			long supplierItemId = toLong(rowMap.get("item_id"));
-			if (supplierItemId > 0) {
-				putSupplierPresaleStock(companyId, supplierItemId, stockByItemId);
+			long rowItemId = toLong(rowMap.get("item_id"));
+			if (rowItemId <= 0) {
+				continue;
 			}
+			if (supplierNativeSkuIds) {
+				putSupplierPresaleStock(companyId, rowItemId, stockByItemId);
+			} else {
+				fillPlatformPresaleStockFromSupplier(companyId, rowItemId, stockByItemId);
+			}
+		}
+	}
+
+	private void fillPlatformPresaleStockFromSupplier(long companyId, long platformItemId, Map<Long, Integer> stockByItemId) {
+		int existing = stockByItemId.getOrDefault(platformItemId, 0);
+		if (existing > 0) {
+			return;
+		}
+		Items platformSku = itemsRepository.findByItemId(platformItemId);
+		if (platformSku == null || platformSku.getSupplierItemId() == null || platformSku.getSupplierItemId() <= 0) {
+			return;
+		}
+		SupplierItems supplierSku =
+				supplierItemsRepository.getByItemIdAndCompany(platformSku.getSupplierItemId().longValue(), companyId);
+		if (supplierSku != null && supplierSku.getPresaleStock() != null) {
+			stockByItemId.put(platformItemId, supplierSku.getPresaleStock());
 		}
 	}
 
@@ -184,20 +213,14 @@ public class GoodsPresaleAdminDetailEnricher {
 		}
 	}
 
-	/** 与列表 {@code GoodsItemsListPresaleMarkerEnricher} 候选顺序对齐（详情节省 supplier_item 分支）。 */
-	List<Long> presaleLookupCandidateGoodsIds(Map<String, Object> detail) {
-		LinkedHashSet<Long> ordered = new LinkedHashSet<>();
-		addPositiveId(ordered, detail.get("goods_id"));
-		addPositiveId(ordered, detail.get("item_id"));
-		addPositiveId(ordered, detail.get("default_item_id"));
-		long itemId = toLong(detail.get("item_id"));
-		if (itemId > 0) {
-			Items platformSku = itemsRepository.findByItemId(itemId);
-			if (platformSku != null && platformSku.getGoodsId() != null && platformSku.getGoodsId() > 0) {
-				ordered.add(platformSku.getGoodsId());
-			}
+	private static boolean isSupplierSideDetail(Map<String, Object> detail) {
+		if ("supplier_goods".equals(String.valueOf(detail.get("data_source")))) {
+			return true;
 		}
-		return List.copyOf(ordered);
+		if (toLongStatic(detail.get("supplier_item_id")) > 0) {
+			return true;
+		}
+		return "supplier".equalsIgnoreCase(String.valueOf(detail.get("item_holder")));
 	}
 
 	private GoodsPresaleConfig findFirstPresaleConfig(long companyId, List<Long> goodsIds) {
@@ -213,11 +236,8 @@ public class GoodsPresaleAdminDetailEnricher {
 		return null;
 	}
 
-	private static void addPositiveId(Set<Long> target, Object raw) {
-		long id = toLong(raw);
-		if (id > 0) {
-			target.add(id);
-		}
+	private static long toLongStatic(Object raw) {
+		return toLong(raw);
 	}
 
 	private static long toLong(Object raw) {

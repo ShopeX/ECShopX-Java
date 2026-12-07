@@ -9,6 +9,8 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.supplier.domain.SupplierItems;
+import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +36,8 @@ class GoodsPresaleDisplayServiceTest {
 
 	@Mock ItemsRepository itemsRepository;
 
+	@Mock SupplierItemsRepository supplierItemsRepository;
+
 	@Mock OperatorCartCompanyProductModelReader productModelReader;
 
 	GoodsPresaleDisplayService service;
@@ -41,7 +45,9 @@ class GoodsPresaleDisplayServiceTest {
 	@BeforeEach
 	void setUp() {
 		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("platform");
-		service = new GoodsPresaleDisplayService(presaleConfigRepository, itemsRepository, productModelReader);
+		service =
+				new GoodsPresaleDisplayService(
+						presaleConfigRepository, itemsRepository, supplierItemsRepository, productModelReader);
 	}
 
 	private GoodsPresaleConfig activeDepositConfig() {
@@ -304,5 +310,60 @@ class GoodsPresaleDisplayServiceTest {
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(refundable);
 		view = service.displayForGoods(COMPANY_ID, GOODS_ID, NOW, null);
 		assertThat((String) view.get("refund_note")).contains("定金可退");
+	}
+
+	/** ECX-11637：goods 维度无 SKU 列表时按 spec_items 加载，并写入应付与库存。 */
+	@Test
+	void applyPresaleToDetail_loadsSkusFromSpecItemsWhenGoodsListEmpty() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of());
+		when(itemsRepository.getByItemIdAndCompany(3001L, COMPANY_ID)).thenReturn(sku(3001L, 5, 10000));
+		when(itemsRepository.getByItemIdAndCompany(3002L, COMPANY_ID)).thenReturn(sku(3002L, 3, 12000));
+
+		List<Map<String, Object>> specItems = new ArrayList<>();
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 3001L)));
+		specItems.add(new LinkedHashMap<>(Map.of("item_id", 3002L)));
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("nospec", false);
+		detail.put("spec_items", specItems);
+
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		assertThat(specItems.get(0)).containsEntry("presale_stock", 5).containsKey("presale_deposit_fee");
+		assertThat(specItems.get(1)).containsEntry("presale_stock", 3).containsKey("presale_tail_fee");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_stock_total", 8L);
+	}
+
+	/** ECX-11637：平台 items.presale_stock 未同步时回落 supplier_items；BBC 与 B2C 同源清除会员价。 */
+	@Test
+	void applyPresaleToDetail_supplierPresaleStockFallbackAndClearsMemberPrice() {
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		Items platformSku = sku(3001L, 0, 10000);
+		platformSku.setPresaleStock(null);
+		platformSku.setSupplierItemId(499);
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false)).thenReturn(List.of(platformSku));
+		SupplierItems supplierSku = new SupplierItems();
+		supplierSku.setPresaleStock(0);
+		when(supplierItemsRepository.getByItemIdAndCompany(499L, COMPANY_ID)).thenReturn(supplierSku);
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3001L);
+		detail.put("nospec", true);
+		detail.put("member_price", 8800);
+		detail.put("vip_price", 8000);
+		detail.put("member_grade_name", "金卡");
+
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_stock", 0).containsKey("presale_deposit_fee");
+		assertThat(detail)
+				.containsEntry("member_grade_name", "金卡")
+				.doesNotContainKeys("member_price", "vip_price");
 	}
 }

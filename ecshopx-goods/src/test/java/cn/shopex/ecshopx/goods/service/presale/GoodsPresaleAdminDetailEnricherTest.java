@@ -1,6 +1,7 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
@@ -31,17 +32,28 @@ class GoodsPresaleAdminDetailEnricherTest {
 	@Mock GoodsPresaleConfigRepository presaleConfigRepository;
 	@Mock ItemsRepository itemsRepository;
 	@Mock SupplierItemsRepository supplierItemsRepository;
+	@Mock GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
 
 	private GoodsPresaleAdminDetailEnricher enricher;
+
+	private void stubLookup(long goodsId) {
+		when(goodsPresaleConfigGoodsIdResolver.lookupCandidates(eq(COMPANY_ID), anyList()))
+				.thenReturn(List.of(List.of(goodsId)));
+	}
 
 	@BeforeEach
 	void setUp() {
 		enricher = new GoodsPresaleAdminDetailEnricher(
-				presaleConfigRepository, itemsRepository, supplierItemsRepository, new ObjectMapper());
+				presaleConfigRepository,
+				itemsRepository,
+				supplierItemsRepository,
+				new ObjectMapper(),
+				goodsPresaleConfigGoodsIdResolver);
 	}
 
 	@Test
 	void nospec_putsPresaleStockOnPresaleObject() {
+		stubLookup(GOODS_ID);
 		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
 		cfg.setEnabled(true);
 		cfg.setPresaleType("full");
@@ -69,6 +81,7 @@ class GoodsPresaleAdminDetailEnricherTest {
 
 	@Test
 	void multiSpec_putsPresaleStockOnSpecItemsRows() {
+		stubLookup(GOODS_ID);
 		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
 		cfg.setEnabled(true);
 		cfg.setPresaleType("deposit");
@@ -101,6 +114,7 @@ class GoodsPresaleAdminDetailEnricherTest {
 
 	@Test
 	void supplierDetail_usesSupplierItemsPresaleStockOnSpecRows() {
+		stubLookup(GOODS_ID);
 		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
 		cfg.setEnabled(true);
 		cfg.setPresaleType("full");
@@ -137,6 +151,7 @@ class GoodsPresaleAdminDetailEnricherTest {
 		cfg.setEnabled(true);
 		cfg.setPresaleType("full");
 		long supplierGoodsId = 7101L;
+		stubLookup(supplierGoodsId);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, supplierGoodsId)).thenReturn(cfg);
 		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(supplierGoodsId), eq(false)))
 				.thenReturn(List.of());
@@ -156,6 +171,7 @@ class GoodsPresaleAdminDetailEnricherTest {
 
 	@Test
 	void noConfig_returnsEnabledFalse() {
+		stubLookup(GOODS_ID);
 		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(null);
 		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(GOODS_ID), eq(false)))
 				.thenReturn(List.of());
@@ -168,5 +184,33 @@ class GoodsPresaleAdminDetailEnricherTest {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
 		assertThat(presale).containsEntry("enabled", false);
+	}
+
+	@Test
+	void poolSupplierItem_resolvesConfigViaSupplierItemIdBridge() {
+		long supplierSpuGoodsId = 7101L;
+		long platformGoodsId = 10665L;
+		when(goodsPresaleConfigGoodsIdResolver.lookupCandidates(eq(COMPANY_ID), anyList()))
+				.thenReturn(List.of(List.of(platformGoodsId, 10665L, supplierSpuGoodsId)));
+		GoodsPresaleConfig cfg = new GoodsPresaleConfig();
+		cfg.setEnabled(true);
+		cfg.setPresaleType("full");
+		cfg.setGoodsId(supplierSpuGoodsId);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, platformGoodsId)).thenReturn(null);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, supplierSpuGoodsId)).thenReturn(cfg);
+		when(itemsRepository.listByCompanyIdAndGoodsId(eq(COMPANY_ID), eq(platformGoodsId), eq(false)))
+				.thenReturn(List.of());
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", platformGoodsId);
+		detail.put("item_id", platformGoodsId);
+		detail.put("supplier_item_id", 499L);
+		detail.put("item_holder", "supplier");
+		detail.put("nospec", true);
+		enricher.applyToAdminDetail(COMPANY_ID, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("enabled", true).containsEntry("presale_type", "full");
 	}
 }

@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.goods.repository.ItemsRelCatsRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.search.sync.SearchIndexSyncScheduler;
 import cn.shopex.ecshopx.goods.service.ItemsCategoryDistributorIdResolver;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleSupplierPlatformSyncService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAttr;
 import cn.shopex.ecshopx.supplier.domain.SupplierItemsAuditPatch;
@@ -65,6 +66,7 @@ public class SupplierItemsReviewGoodsService
 	private final ObjectMapper objectMapper;
 	private final ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver;
 	private final SearchIndexSyncScheduler searchIndexSyncScheduler;
+	private final GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService;
 
 	public SupplierItemsReviewGoodsService(
 			SupplierItemsRepository supplierItemsRepository,
@@ -76,7 +78,8 @@ public class SupplierItemsReviewGoodsService
 			SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService,
 			ObjectMapper objectMapper,
 			ItemsCategoryDistributorIdResolver itemsCategoryDistributorIdResolver,
-			SearchIndexSyncScheduler searchIndexSyncScheduler) {
+			SearchIndexSyncScheduler searchIndexSyncScheduler,
+			GoodsPresaleSupplierPlatformSyncService goodsPresaleSupplierPlatformSyncService) {
 		this.supplierItemsRepository = supplierItemsRepository;
 		this.itemsRepository = itemsRepository;
 		this.itemStoreService = itemStoreService;
@@ -87,6 +90,7 @@ public class SupplierItemsReviewGoodsService
 		this.objectMapper = objectMapper;
 		this.itemsCategoryDistributorIdResolver = itemsCategoryDistributorIdResolver;
 		this.searchIndexSyncScheduler = searchIndexSyncScheduler;
+		this.goodsPresaleSupplierPlatformSyncService = goodsPresaleSupplierPlatformSyncService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -272,6 +276,10 @@ public class SupplierItemsReviewGoodsService
 		}
 
 		supplierItemsRepository.updateIsSyncPlatformByGoodsId(companyId, supplierGoodsId, 1);
+		if (unifiedGoodsId > 0L) {
+			goodsPresaleSupplierPlatformSyncService.copySupplierConfigToPlatformGoods(
+					companyId, supplierGoodsId, unifiedGoodsId);
+		}
 		syncPreviouslyShopCopiedSupplierGoods(supplierGoods, pathItemId, supplierGoodsList);
 		if (defaultItemId > 0L) {
 			searchIndexSyncScheduler.scheduleUpsert(companyId, 0L, defaultItemId);
@@ -383,6 +391,10 @@ public class SupplierItemsReviewGoodsService
 			syncRelParams(companyId, defaultItemId, supplierDefaultItemId);
 			searchIndexSyncScheduler.scheduleUpsert(companyId, distributorId, defaultItemId);
 		}
+		if (unifiedGoodsId > 0L) {
+			goodsPresaleSupplierPlatformSyncService.copySupplierConfigToPlatformGoods(
+					companyId, supplierGoodsId, unifiedGoodsId);
+		}
 	}
 
 	private void saveSyncedBarcodes(
@@ -487,6 +499,7 @@ public class SupplierItemsReviewGoodsService
 		p.setSpecialType(v.getSpecialType());
 		p.setItemUnit(v.getItemUnit());
 		p.setStore(v.getStore() != null ? v.getStore() : 0);
+		p.setPresaleStock(v.getPresaleStock() != null ? v.getPresaleStock() : 0);
 		return p;
 	}
 
