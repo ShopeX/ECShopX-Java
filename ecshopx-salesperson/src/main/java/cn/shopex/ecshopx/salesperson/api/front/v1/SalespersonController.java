@@ -35,6 +35,10 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpda
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
@@ -377,6 +381,136 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "提交投诉导购员",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；company 请求属性缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**方法级 badRequest=DINGO_422**：本端点的 BadRequest 也落 **嵌入 422**（不是 400）。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)（body 覆盖 query）；"
+							+ "其他 CT → 只用 body。**只读 complaints_content / complaints_images 两键**。"
+							+ "投诉人身份取 claims（user_id 必需；user_name 取 username/user_name/name 首个非空白，"
+							+ "user_mobile 取 mobile/phone/cellphone 首个非空白，都无 → 空串）；"
+							+ "**被投诉导购由企微绑定关系解析，入参无法指定**。"
+							+ "校验：**内容码点数 >255 → 嵌入 422「投诉内容不能超过255个字符」（先判长度）**；"
+							+ "trim 后空白 → 嵌入 422「投诉内容不能为空」（控制器直接构造响应，不抛异常）；"
+							+ "claims 无有效 user_id → 嵌入 422「导购更新用户信息错误」。"
+							+ "业务失败：嵌入 422「获取导购员信息失败」（无绑定）/「获取导购员信息失败！」（**带感叹号**，导购行查无）/"
+							+ "「投诉失败,请稍后重试」（写入或回读失败）。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**；data 恒 21 键投诉记录。"
+							+ "**副作用（@Transactional rollbackFor=Exception）**：INSERT saleman_customer_complaint；"
+							+ "导购姓名/手机号**解密后落库**；失败回滚。",
+			operationId = "h5app.wxapp.salesperson.complaints.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "投诉入参（complaints_content / complaints_images；JSON CT 下 body 覆盖同名 query）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontComplaintsCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-with-images",
+														value = "{\"complaints_content\":\"服务态度不佳\","
+																+ "\"complaints_images\":\"https://cdn.example.com/c1.jpg\"}"),
+												@ExampleObject(
+														name = "body-text-only",
+														value = "{\"complaints_content\":\"迟迟未回复\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "complaints_content", required = false,
+						description = "投诉内容的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**）",
+						example = "服务态度不佳", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "complaints_images", required = false,
+						description = "投诉图片的等价 query 通道（仅 JSON CT 生效）",
+						example = "https://cdn.example.com/c1.jpg", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）**，data 恒 21 键投诉记录。"
+								+ "失败同 200：{data:{message,status_code:422}} —— "
+								+ "投诉内容不能为空 / 投诉内容不能超过255个字符 / 导购更新用户信息错误 / "
+								+ "获取导购员信息失败 / 获取导购员信息失败！ / 投诉失败,请稍后重试。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontComplaintsCreateSuccessEnvelopeDoc.class,
+									SalespersonFrontComplaintsCreateBizFailEnvelopeDoc.class,
+									SalespersonFrontComplaintsCreateParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"id\":6001,\"user_id\":102,\"company_id\":38,"
+															+ "\"user_name\":\"张三\",\"user_mobile\":\"13800000000\","
+															+ "\"saleman_id\":301,\"saleman_name\":\"张导购\","
+															+ "\"saleman_avatar\":\"https://cdn.example.com/a.jpg\","
+															+ "\"saleman_mobile\":\"13900000000\",\"distributor_id\":12,"
+															+ "\"saleman_distribution_name\":\"示例店铺\","
+															+ "\"complaints_content\":\"服务态度不佳\",\"complaints_images\":\"\","
+															+ "\"reply_status\":0,\"reply_content\":null,\"reply_time\":0,"
+															+ "\"reply_operator_id\":0,\"reply_operator_name\":\"\","
+															+ "\"reply_operator_mobile\":\"\",\"created\":1765123200,"
+															+ "\"updated\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-content-empty",
+											summary = "内容为空（嵌入 422，控制器直接构造）",
+											value = "{\"data\":{\"message\":\"投诉内容不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-content-too-long",
+											summary = "内容超 255 码点（嵌入 422）",
+											value = "{\"data\":{\"message\":\"投诉内容不能超过255个字符\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-binding",
+											summary = "无企微绑定关系（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取导购员信息失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "claims 无有效 user_id（嵌入 422）",
+											value = "{\"data\":{\"message\":\"导购更新用户信息错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -385,7 +519,8 @@ public class SalespersonController {
 	@FrontAuth
 	@PostMapping(value = "/wxapp/salesperson/complaints", name = "提交投诉导购员")
 	public ResponseEntity<Map<String, Object>> sendSalespersonComplaints(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Object rawContent = merged.get("complaints_content");
 		String content = rawContent == null ? "" : String.valueOf(rawContent).trim();

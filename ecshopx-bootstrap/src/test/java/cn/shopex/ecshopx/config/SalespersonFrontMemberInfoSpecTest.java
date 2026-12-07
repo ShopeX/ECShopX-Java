@@ -188,6 +188,49 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(baOp.path("description").asText().contains("qrcode 不是可写列"));
 		assertTrue(baOp.path("description").asText().contains("无 code/msg"));
 		assertFalse(baOp.toString().contains("additionalProp"));
+
+		// 同控制器的提交投诉（1980）：方法级 DINGO_422
+		JsonNode cpOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/complaints").path("post");
+		assertFalse(cpOp.isMissingNode(), "提交投诉 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.complaints.create", cpOp.path("operationId").asText());
+		assertEquals("提交投诉导购员", cpOp.path("summary").asText());
+		assertTrue(cpOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode cpRb = cpOp.path("requestBody");
+		assertFalse(cpRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(cpRb.path("content")));
+		assertEquals(
+				Set.of("complaints_content", "complaints_images"),
+				fieldNames(schemas.path("SalespersonFrontComplaintsCreateBody").path("properties")));
+		Set<String> cpBodyRequired = new LinkedHashSet<>();
+		for (JsonNode r : schemas.path("SalespersonFrontComplaintsCreateBody").path("required")) {
+			cpBodyRequired.add(r.asText());
+		}
+		assertEquals(Set.of("complaints_content"), cpBodyRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontComplaintsCreateSuccessEnvelope").path("properties")));
+		JsonNode cpData = schemas.path("SalespersonFrontComplaintsCreateData").path("properties");
+		assertEquals(21, cpData.size());
+		assertEquals("integer", cpData.path("reply_status").path("type").asText(), "数值 0/1 非布尔");
+		assertEquals(2, cpData.path("reply_status").path("enum").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsCreateBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsCreateParamFailData").path("properties").size());
+
+		JsonNode cpOk = cpOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, cpOk.path("schema").path("oneOf").size());
+		assertEquals(5, cpOk.path("examples").size());
+		assertFalse(cpOp.path("responses").path("401").isMissingNode());
+		assertFalse(cpOp.path("responses").path("403").isMissingNode());
+		assertFalse(cpOp.path("responses").path("500").isMissingNode());
+		assertTrue(cpOp.path("responses").path("400").isMissingNode(), "方法级 DINGO_422，无 400");
+		assertTrue(cpOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(cpOp.path("description").asText().contains("先判长度"));
+		assertTrue(cpOp.path("description").asText().contains("带感叹号"));
+		assertFalse(cpOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
