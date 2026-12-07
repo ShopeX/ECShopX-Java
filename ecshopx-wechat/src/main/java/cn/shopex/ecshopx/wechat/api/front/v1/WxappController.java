@@ -47,6 +47,9 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidBody
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontMemberCenterSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontNewTemplateBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeRespDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc;
@@ -451,10 +454,115 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "oauth授权",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；本方法不解析 company）。"
+							+ "**合并规则：query/form 同名键覆盖 body**。"
+							+ "**两条分支**：给出 openid/open_id（键存在且非 null）→ 直接用（open_id 空白回落 openid），不调微信；"
+							+ "否则换票：**token/code/appid 任一键缺失或为 null → 嵌入 422「授权失败」**"
+							+ "（键存在且非 null 时空串不触发），按 appid 查密钥调微信 jscode2session；"
+							+ "微信业务错误 → **嵌入 400 + 400001**「当前公众号或小程序未绑定或已解绑，请重新授权」；"
+							+ "无 openid → 422「小程序信息错误，请联系供应商！」。"
+							+ "**请求 status 真值**（true/非 0 数字/非空非 \"0\" 字符串）→ 成功流程：要求 Redis 授权码状态为已扫码(1)，"
+							+ "否则 422「授权码已被使用」；随后走 H5 登录编排签发 JWT 并写回 Redis（状态 2）；"
+							+ "**假值 → 失败流程**（状态置 3）。Redis 键不存在/解析失败 → 422「授权失败」。"
+							+ "**响应为裸 {\"data\":{\"status\":true}}，无 code/msg，status 恒 true**。"
+							+ "**副作用**：更新 Redis member:oauth:login:{token}（保留 TTL）、签发登录 JWT、可能调用微信 jscode2session。",
+			operationId = "h5app.wxapp.oauth.login.authorize",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "oauth 授权入参（token/status/openid|open_id/appid/code；**query/form 覆盖 body**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFrontOauthAuthorizeBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "authorize-openid",
+														summary = "已知 openid：跳过换票",
+														value =
+																"{\"token\":\"b1f2c3d4e5\",\"status\":true,"
+																		+ "\"openid\":\"oABC1234567890\","
+																		+ "\"appid\":\"wx1234567890abcdef\"}"),
+												@ExampleObject(
+														name = "authorize-code",
+														summary = "换票分支：token/code/appid 必须给出",
+														value =
+																"{\"token\":\"b1f2c3d4e5\",\"status\":true,"
+																		+ "\"appid\":\"wx1234567890abcdef\","
+																		+ "\"code\":\"081Kj0Ga1rXXXX\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "token", required = false,
+						description = "授权码 token（**覆盖 body 同名键**；Redis 键 member:oauth:login:{token}）",
+						example = "b1f2c3d4e5", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "status", required = false,
+						description = "授权结果（**覆盖 body**；真值走成功流程，假值走失败落库流程）",
+						example = "true", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "openid", required = false,
+						description = "微信 openid（**覆盖 body**；给出即跳过换票）",
+						example = "oABC1234567890", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "open_id", required = false,
+						description = "openid 别名（**覆盖 body**；优先于 openid）",
+						example = "oABC1234567890", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序 appid（**覆盖 body**；换票分支必须给出）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "code", required = false,
+						description = "wx.login 的 code（**覆盖 body**；换票分支必须给出）",
+						example = "081Kj0Ga1rXXXX", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{status:true}}**。"
+								+ "失败同 200：{data:{message,status_code:422}} 或 {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontOauthAuthorizeRespDoc.class,
+									WechatFrontOauthAuthorizeFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-authorize",
+											summary = "换票缺参 / 授权码不存在（嵌入 422）",
+											value = "{\"data\":{\"message\":\"授权失败\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-used",
+											summary = "授权码状态非已扫码（嵌入 422）",
+											value = "{\"data\":{\"message\":\"授权码已被使用\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "微信业务错误（嵌入 400 + 400001）",
+											value =
+													"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\","
+															+ "\"code\":400001,\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/wxapp/oauth/login/authorize", name = "oauth授权")
 	public ResponseEntity<Map<String, Object>> authorizeOauthLogin(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		wxappOauthLoginAuthorizeService.authorizeOauthLogin(request, body == null ? Collections.emptyMap() : body);
 		return ResponseEntity.ok(wrapFrontDataEnvelope(Map.of("status", Boolean.TRUE)));
 	}

@@ -541,6 +541,52 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertTrue(ruOp.path("description").asText().contains("snsapi_base"));
 		assertTrue(ruOp.path("description").asText().contains("不调用微信"));
 		assertFalse(ruOp.toString().contains("additionalProp"));
+
+		// 同控制器的 oauth 授权（2032）：status 恒 true，Redis 授权码状态机
+		JsonNode oaOp = root.path("paths").path("/api/v1/h5app/wxapp/oauth/login/authorize").path("post");
+		assertFalse(oaOp.isMissingNode(), "oauth 授权 POST operation 应存在");
+		assertEquals("h5app.wxapp.oauth.login.authorize", oaOp.path("operationId").asText());
+		assertEquals("oauth授权", oaOp.path("summary").asText());
+		assertEquals(0, oaOp.path("security").size(), "@FrontNoAuth → security=[]");
+
+		JsonNode oaRb = oaOp.path("requestBody");
+		assertFalse(oaRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertEquals(Set.of("application/json"), fieldNames(oaRb.path("content")));
+		assertEquals(
+				Set.of("token", "status", "openid", "open_id", "appid", "code"),
+				fieldNames(schemas.path("WechatFrontOauthAuthorizeBody").path("properties")));
+		assertEquals(2, oaRb.path("content").path("application/json").path("examples").size());
+
+		Set<String> oaQuery = new LinkedHashSet<>();
+		for (JsonNode p : oaOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			oaQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("token", "status", "openid", "open_id", "appid", "code"), oaQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontOauthAuthorizeBodyResp").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode oaStatus = schemas.path("WechatFrontOauthAuthorizeRespData").path("properties").path("status");
+		assertEquals("boolean", oaStatus.path("type").asText());
+		assertTrue(oaStatus.path("description").asText().contains("恒 true"));
+		JsonNode oaFail = schemas.path("WechatFrontOauthAuthorizeFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(oaFail));
+		assertEquals(4, oaFail.path("message").path("enum").size());
+		assertEquals(400001, oaFail.path("code").path("example").asInt());
+
+		JsonNode oaOk = oaOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, oaOk.path("schema").path("oneOf").size());
+		assertEquals(4, oaOk.path("examples").size());
+		assertTrue(oaOp.path("responses").path("400").isMissingNode(), "微信业务错误为嵌入 400");
+		assertTrue(oaOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(oaOp.path("responses").path("401").isMissingNode(), "本方法不解析 company");
+		assertFalse(oaOp.path("responses").path("500").isMissingNode());
+		assertTrue(oaOp.path("description").asText().contains("member:oauth:login:"));
+		assertTrue(oaOp.path("description").asText().contains("保留 TTL"));
+		assertFalse(oaOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
