@@ -1,0 +1,169 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.common.promotions.port.WxaNewTmplListPort;
+import cn.shopex.ecshopx.common.wechat.WxappCommonSettingFacade;
+import cn.shopex.ecshopx.wechat.api.front.v1.WxappController;
+import cn.shopex.ecshopx.wechat.service.WxappGetByShareIdService;
+import cn.shopex.ecshopx.wechat.service.WxappOAuthGetOpenIdService;
+import cn.shopex.ecshopx.wechat.service.WxappOAuthRedirectUrlService;
+import cn.shopex.ecshopx.wechat.service.WxappOauthLoginAuthorizeService;
+import cn.shopex.ecshopx.wechat.service.WxappOpenIdUnionidService;
+import cn.shopex.ecshopx.wechat.service.WxappShareSettingService;
+import cn.shopex.ecshopx.wechat.service.WxappWxaUrlLinkService;
+import cn.shopex.ecshopx.wechat.service.WxappWxaUrlSchemeService;
+import cn.shopex.ecshopx.wechat.service.wxa.WxaCartremindSettingService;
+import cn.shopex.ecshopx.wechat.service.wxa.WxappMemberCenterSettingService;
+import cn.shopex.ecshopx.wechat.service.wxa.WxappPageParamsSettingService;
+import cn.shopex.ecshopx.wechat.service.wxa.WxappPagestemplateBaseinfoService;
+import cn.shopex.ecshopx.wechat.service.wxa.WxappPromotionArticlesService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 推广文章（GET /api/v1/h5app/wxa/promotion/articles）：live /v3/api-docs/front 校验
+ * 方法级 @FrontNoAuth → security=[]、**裸 {data:[...]} 无 code/msg**、行 6 键、
+ * 模板不存在为嵌入 400、配置无效为嵌入 422、company 三源缺失为真实 401。
+ */
+@SpringBootTest(
+		classes = WechatFrontPromotionArticlesSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class WechatFrontPromotionArticlesSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		WxappController wechatFrontV1Wxapp() {
+			return new WxappController(
+					Mockito.mock(WxappOauthLoginAuthorizeService.class),
+					Mockito.mock(WxappOAuthGetOpenIdService.class),
+					Mockito.mock(WxappOAuthRedirectUrlService.class),
+					Mockito.mock(WxappOpenIdUnionidService.class),
+					Mockito.mock(WxappShareSettingService.class),
+					Mockito.mock(WxappWxaUrlLinkService.class),
+					Mockito.mock(WxappWxaUrlSchemeService.class),
+					Mockito.mock(WxappPromotionArticlesService.class),
+					Mockito.mock(WxaCartremindSettingService.class),
+					Mockito.mock(WxappCommonSettingFacade.class),
+					Mockito.mock(WxappGetByShareIdService.class),
+					Mockito.mock(WxappMemberCenterSettingService.class),
+					Mockito.mock(WxaNewTmplListPort.class),
+					Mockito.mock(WxappPageParamsSettingService.class),
+					Mockito.mock(WxappPagestemplateBaseinfoService.class));
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void wechatFrontPromotionArticlesOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/h5app/wxa/promotion/articles").path("get");
+		assertFalse(op.isMissingNode(), "推广文章 GET operation 应存在");
+		assertEquals("h5app.wxa.promotion.articles", op.path("operationId").asText());
+		assertEquals("推广文章", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("H5-微信小程序"));
+		assertTrue(op.path("security").isArray());
+		assertEquals(0, op.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(op.path("requestBody").isMissingNode());
+
+		Set<String> query = new LinkedHashSet<>();
+		Set<String> required = new LinkedHashSet<>();
+		for (JsonNode p : op.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			query.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				required.add(p.path("name").asText());
+			}
+			if ("page_name".equals(p.path("name").asText())) {
+				assertEquals("index", p.path("schema").path("default").asText());
+			}
+		}
+		assertEquals(Set.of("template_name", "name", "page_name", "country_code", "company_id"), query);
+		assertEquals(Set.of("template_name"), required);
+
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontPromotionArticlesBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				"array",
+				schemas.path("WechatFrontPromotionArticlesBody").path("properties").path("data").path("type").asText());
+		assertEquals(
+				Set.of("id", "template_name", "company_id", "name", "page_name", "params"),
+				fieldNames(schemas.path("WechatFrontPromotionArticlesRow").path("properties")));
+		JsonNode params = schemas.path("WechatFrontPromotionArticlesParams").path("properties");
+		assertTrue(params.has("data") && params.has("list"));
+		assertTrue(params.has("content") && params.has("viewcontent"));
+		assertTrue(params.path("content").path("description").asText().contains("首行"));
+		JsonNode fail = schemas.path("WechatFrontPromotionArticlesFailData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(fail));
+		assertEquals(2, fail.path("message").path("enum").size());
+		assertEquals(2, fail.path("status_code").path("enum").size());
+		assertEquals(
+				Set.of("message", "code", "status_code"),
+				fieldNames(schemas.path("WechatFrontUnauthorized401Data").path("properties")));
+
+		JsonNode ok = op.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ok.path("schema").path("oneOf").size());
+		assertEquals(4, ok.path("examples").size());
+		assertTrue(op.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(op.path("responses").path("401").isMissingNode());
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("description").asText().contains("version=v1.0.0"));
+		assertTrue(op.path("description").asText().contains("首行裁剪"));
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
+	}
+}
