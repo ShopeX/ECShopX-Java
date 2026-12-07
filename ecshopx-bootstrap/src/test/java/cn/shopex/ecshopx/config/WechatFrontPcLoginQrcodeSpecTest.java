@@ -114,6 +114,48 @@ class WechatFrontPcLoginQrcodeSpecTest {
 		assertTrue(op.path("description").asText().contains("getwxacodeunlimit"), "须写明外部微信调用");
 		assertTrue(op.path("description").asText().contains("member:oauth:login:"), "须写明 Redis 写副作用");
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的 PC 二维码（2039）：page 选择规则 + 未绑定 400/400001
+		JsonNode pqOp = root.path("paths").path("/api/v1/h5app/wxapp/pcqrcode").path("get");
+		assertFalse(pqOp.isMissingNode(), "PC 二维码 GET operation 应存在");
+		assertEquals("h5app.wxapp.pcqrcode", pqOp.path("operationId").asText());
+		assertEquals("PC二维码", pqOp.path("summary").asText());
+		assertEquals(0, pqOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(pqOp.path("requestBody").isMissingNode());
+
+		Set<String> pqQuery = new LinkedHashSet<>();
+		for (JsonNode p : pqOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			pqQuery.add(p.path("name").asText());
+			if ("pages".equals(p.path("name").asText())) {
+				assertTrue(p.path("description").asText().contains("非 null 即原样使用"));
+			}
+		}
+		assertEquals(Set.of("id", "uid", "dtid", "pages", "company_id"), pqQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontPcQrcodeBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				Set.of("base64Image"),
+				fieldNames(schemas.path("WechatFrontPcQrcodeData").path("properties")));
+		JsonNode pqFail = schemas.path("WechatFrontPcQrcodeFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(pqFail));
+		assertEquals(8, pqFail.path("message").path("enum").size());
+		assertEquals(400001, pqFail.path("code").path("example").asInt());
+		assertEquals(2, pqFail.path("status_code").path("enum").size());
+
+		JsonNode pqOk = pqOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, pqOk.path("schema").path("oneOf").size());
+		assertEquals(4, pqOk.path("examples").size());
+		assertTrue(pqOp.path("responses").path("400").isMissingNode(), "未绑定为嵌入 400");
+		assertTrue(pqOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(pqOp.path("responses").path("401").isMissingNode());
+		assertFalse(pqOp.path("responses").path("500").isMissingNode());
+		assertTrue(pqOp.path("description").asText().contains("pages/item/espier-detail"));
+		assertFalse(pqOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

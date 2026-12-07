@@ -23,6 +23,8 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcLoginQrcodeBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcLoginQrcodeFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcQrcodeBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPcQrcodeFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wechat.service.PcLoginQrcodeService;
@@ -87,9 +89,102 @@ public class QrcodeController {
 		return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(png);
 	}
 
+	@Operation(
+			summary = "PC二维码",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "取公司 yykweishop 授权 appid（缺失 → 嵌入 422「没有开通小程序」）；"
+							+ "**appid 未绑定到该公司 → 嵌入 400 + 业务码 400001「小程序未绑定，请重新绑定」**。"
+							+ "**page 选择**：id 真值（非 null/空串/\"0\"）且 pages 为 null/空串/\"0\" → pages/item/espier-detail；"
+							+ "否则 pages 非 null 时**原样使用**（空串会命中微信客户端「小程序码 page 无效」422）；"
+							+ "pages 为 null 且 id 非真值 → pages/index。"
+							+ "**scene** = cid={company_id} 并按 id/uid/dtid 顺序追加各自真值参数（trim + URL 编码）。"
+							+ "**响应为裸 {\"data\":{\"base64Image\":...}}，无 code/msg**（data:image/jpg;base64, 前缀）。"
+							+ "微信 errcode=41030 → 422「小程序页面尚未发布或未通过审核」；其它错误码透传 errmsg。"
+							+ "**副作用**：调用微信 getwxacodeunlimit；其余只读 DB。",
+			operationId = "h5app.wxapp.pcqrcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = false,
+						description = "商品/目标 ID（**真值判定：非 null/空串/\"0\"**；真值且 pages 缺省时走商品详情页）",
+						example = "3001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "uid", required = false,
+						description = "会员 ID（真值时追加到 scene；非真值忽略）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "dtid", required = false,
+						description = "门店导购关联 ID（真值时追加到 scene；非真值忽略）",
+						example = "34", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pages", required = false,
+						description = "小程序页面路径（**非 null 即原样使用**，空串会导致「小程序码 page 无效」；"
+								+ "缺省且 id 非真值 → pages/index）",
+						example = "pages/index", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{base64Image}}**。"
+								+ "失败同 200：{data:{message,status_code:422}} 或 {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontPcQrcodeBodyDoc.class,
+									WechatFrontPcQrcodeFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"base64Image\":"
+															+ "\"data:image/jpg;base64,iVBORw0KGgoAAAANSUhEUgAA\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（嵌入 400 + 400001）",
+											value =
+													"{\"data\":{\"message\":\"小程序未绑定，请重新绑定\","
+															+ "\"code\":400001,\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "pages 传空串（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序码 page 无效\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-no-wxapp",
+											summary = "未开通小程序（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有开通小程序\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/pcqrcode", name = "PC二维码")
 	public ResponseEntity<Map<String, Object>> getPcQrcode(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@org.springframework.web.bind.annotation.RequestParam(name = "id", required = false) String id,
 			@org.springframework.web.bind.annotation.RequestParam(name = "uid", required = false) String uid,
 			@org.springframework.web.bind.annotation.RequestParam(name = "dtid", required = false) String dtid,
