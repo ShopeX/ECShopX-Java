@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.orders.service.admin.AdminOrderUpdateRemarksService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderValiditySettingSetService;
 import cn.shopex.ecshopx.orders.service.admin.AdminOrderWriteoffService;
 import cn.shopex.ecshopx.orders.service.admin.AdminProcessDrugOrdersService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAdminRefundDepositService;
 import cn.shopex.ecshopx.orders.service.localdelivery.LocalDeliveryBusinessReceiptService;
 import cn.shopex.ecshopx.orders.service.localdelivery.LocalDeliveryConfirmGoodsService;
 import cn.shopex.ecshopx.orders.service.setting.OrderValiditySettingRedisReadService;
@@ -103,7 +104,8 @@ class OrdersDeliveryPackagConfirmSpecTest {
 					Mockito.mock(AdminDeliveryTrackerPullService.class),
 					Mockito.mock(AdminOrderCancelInfoService.class),
 					Mockito.mock(AdminOrderDetailService.class),
-					Mockito.mock(AdminOrderListService.class));
+					Mockito.mock(AdminOrderListService.class),
+					Mockito.mock(OrderPresaleAdminRefundDepositService.class));
 		}
 	}
 

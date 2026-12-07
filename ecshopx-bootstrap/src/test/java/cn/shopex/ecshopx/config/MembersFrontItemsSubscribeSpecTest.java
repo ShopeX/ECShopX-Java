@@ -59,6 +59,7 @@ import cn.shopex.ecshopx.members.service.itemsfav.MemberItemsFavListService;
 import cn.shopex.ecshopx.members.service.itemsfav.MemberItemsFavRemoveService;
 import cn.shopex.ecshopx.members.service.wxapp.MemberBarcodeGenerateService;
 import cn.shopex.ecshopx.members.service.wxapp.WxappGoodsArrivalNoticeSubscribeService;
+import cn.shopex.ecshopx.members.service.wxapp.WxappPresaleStartNoticeSubscribeService;
 import cn.shopex.ecshopx.members.service.wxapp.WxappMemberStatisticalService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -126,6 +127,7 @@ class MembersFrontItemsSubscribeSpecTest {
 					Mockito.mock(WxappBindSalespersonService.class),
 					Mockito.mock(WxappSalespersonUniqueVisitoService.class),
 					Mockito.mock(WxappGoodsArrivalNoticeSubscribeService.class),
+					Mockito.mock(WxappPresaleStartNoticeSubscribeService.class),
 					Mockito.mock(MemberBarcodeGenerateService.class),
 					Mockito.mock(MembersMapper.class),
 					Mockito.mock(WxappMemberCreatMemberFacade.class),
