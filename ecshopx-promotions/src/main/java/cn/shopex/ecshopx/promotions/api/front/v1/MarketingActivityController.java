@@ -31,9 +31,12 @@ import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
 import cn.shopex.ecshopx.companys.domain.CurrencyExchangeRate;
 import cn.shopex.ecshopx.companys.service.currency.CompanyDefaultCurrencyService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontPlusPriceBuyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontPlusPriceBuyItemListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSkuMarketingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityItemListService;
 import cn.shopex.ecshopx.promotions.service.PlusPriceBuyItemListService;
@@ -101,10 +104,114 @@ public class MarketingActivityController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "加价购商品",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth 覆盖类级 @FrontNoAuth**（分组默认 FrontToken；"
+							+ "拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**marketing_id 缺失/解析失败/<1 → 直接返回 data=[]**（**早于鉴权与公司解析**，不报错）。"
+							+ "活动查无或 marketing_type≠plus_price_buy → 嵌入 422「活动不存在」。"
+							+ "page/pageSize 宽松解析（前导数字，max(1,…)，失败回落 1/20，无上限）。"
+							+ "data 恒 4 键 {list,total_count,promotion_activity,cur}。"
+							+ "**PHP 兼容线格式**：行内除 nospec/without_return/is_checked（布尔）与 plus_price/gift_num（原值）外，"
+							+ "**其余标量字符串化**（Boolean→\"1\"/\"0\"，Number→toString），嵌套递归同规则；"
+							+ "promotion_activity 亦多为字符串。"
+							+ "行 = 赠品配置 16 键 + 命中 SKU 时并入商品行键与 plus_price + 条件 is_checked（Redis 选中项）。"
+							+ "副作用：无写库（读 Redis 选中项）。",
+			operationId = "h5app.wxapp.promotion.pluspricebuy.getItemList",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "marketing_id", required = false,
+						description = "加价购活动 ID（可选；**缺失/非数字/<1 → data=[]**，不报错；命中但类型不符 → 嵌入 422）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；缺省 1；前导数字解析后 max(1,…)，失败回落 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选；缺省 20；解析同上，**无上限**）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,total_count,promotion_activity,cur}；"
+								+ "**marketing_id 缺失/非法时 data=[]**。业务失败同 200：{data:{message:活动不存在,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontPlusPriceBuyItemListSuccessEnvelopeDoc.class,
+									PromotionsFrontPlusPriceBuyBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中活动（行节选；多数标量字符串化）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":\"701\",\"marketing_id\":\"12\",\"item_id\":\"1002\","
+															+ "\"item_type\":\"normal\",\"item_name\":\"加价购商品\",\"price\":\"990\","
+															+ "\"store\":\"100\",\"gift_num\":1,\"pics\":[\"https://cdn.example.com/g.jpg\"],"
+															+ "\"without_return\":false,\"condition_type\":\"totalfee\","
+															+ "\"filter_full\":\"100.00\",\"item_spec_desc\":\"\",\"company_id\":\"38\","
+															+ "\"created\":\"1765123200\",\"updated\":\"1765123200\","
+															+ "\"plus_price\":990,\"nospec\":true,\"logistics_store\":\"0\"}],"
+															+ "\"total_count\":1,\"promotion_activity\":{\"marketing_id\":\"12\","
+															+ "\"marketing_type\":\"plus_price_buy\",\"start_time\":\"1765296000\","
+															+ "\"end_time\":\"1765555200\",\"left_time\":86400,\"company_id\":\"38\"},"
+															+ "\"cur\":{\"id\":1,\"currency\":\"CNY\",\"symbol\":\"￥\",\"rate\":1}}}"),
+									@ExampleObject(
+											name = "success-empty-id",
+											summary = "marketing_id 缺失/非法（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动不存在或类型不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。"
+								+ "**marketing_id 非法时不会走到这里**（提前返回 []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/pluspricebuy/getItemList", name = "加价购商品", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getPlusPriceBuyItem(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "marketing_id", required = false) String marketingIdRaw,
 			@RequestParam(name = "page", required = false, defaultValue = "1") String pageRaw,
 			@RequestParam(name = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {

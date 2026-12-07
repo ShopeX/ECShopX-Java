@@ -229,6 +229,47 @@ class PromotionsFrontMarketingActivitySpecTest {
 						.containsAll(Set.of("price", "gift_item", "gift_num", "gift", "filter_full")));
 		assertTrue(skuOp.path("responses").path("422").isMissingNode());
 		assertFalse(skuOp.toString().contains("additionalProp1"));
+
+		// 同控制器的加价购商品（1948）
+		JsonNode ppOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/pluspricebuy/getItemList").path("get");
+		assertFalse(ppOp.isMissingNode(), "加价购 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.pluspricebuy.getItemList", ppOp.path("operationId").asText());
+		assertEquals("加价购商品", ppOp.path("summary").asText());
+		assertTrue(ppOp.path("security").get(0).has("FrontToken"), "方法级 FrontAuth → 分组默认");
+		assertTrue(ppOp.path("requestBody").isMissingNode());
+		Set<String> ppParams = new LinkedHashSet<>();
+		for (JsonNode p : ppOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean());
+			ppParams.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("marketing_id", "page", "pageSize"), ppParams);
+		assertEquals(
+				Set.of("list", "total_count", "promotion_activity", "cur"),
+				fieldNames(schemas.path("PromotionsFrontPlusPriceBuyData").path("properties")),
+				"data 恒 4 键");
+		Set<String> ppRow =
+				fieldNames(schemas.path("PromotionsFrontPlusPriceBuyRow").path("properties"));
+		assertTrue(ppRow.containsAll(Set.of(
+				"id", "marketing_id", "item_id", "price", "gift_num", "without_return",
+				"is_checked", "plus_price", "nospec", "logistics_store", "filter_full")));
+		JsonNode ppRowProps = schemas.path("PromotionsFrontPlusPriceBuyRow").path("properties");
+		assertEquals("string", ppRowProps.path("id").path("type").asText(), "PHP 线格式字符串化");
+		assertEquals("boolean", ppRowProps.path("without_return").path("type").asText(), "布尔键保持");
+		assertEquals("integer", ppRowProps.path("gift_num").path("type").asText(), "gift_num 保持原值");
+		assertEquals(
+				"string",
+				schemas.path("PromotionsFrontPlusPriceBuyActivity").path("properties")
+						.path("start_time").path("type").asText());
+		assertEquals(
+				"integer",
+				schemas.path("PromotionsFrontPlusPriceBuyActivity").path("properties")
+						.path("left_time").path("type").asText());
+		assertEquals(2, ppOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertFalse(ppOp.path("responses").path("403").isMissingNode());
+		assertTrue(ppOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ppOp.toString().contains("additionalProp1"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
