@@ -45,6 +45,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterCust
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterQrcodeFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -1063,9 +1065,96 @@ public class PromoterController {
 		}
 	}
 
+	@Operation(
+			summary = "推广员码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 均非正 → 真实 401（固定英文文案）。**本方法不校验 claims.user_id**。无 body。"
+							+ "path 可选（缺省 pages/index；trim 后去掉前导 /）。"
+							+ "**小程序 appid 取自 claims.wxapp_appid，不接受 query 覆盖**：缺失/空白 → **直接返回 {qrcode:\"\"}**（不调微信、不报错）；"
+							+ "未绑定到该公司 → **嵌入 400001「小程序未绑定，请重新绑定」**。"
+							+ "scene 固定 `uid={claims.user_id}`（claims 缺该键时字面 \"null\"）。"
+							+ "data 恒 1 键 {qrcode}：**data:image/jpg;base64,…（前缀源码写死 jpg，实际字节为微信 PNG）**。"
+							+ "**第三方副作用**：调用微信 getwxacodeunlimit（宽 430px、auto_color、env release），请求/响应写 INFO 日志；无写库。"
+							+ "微信侧失败 → 嵌入 422（小程序页面尚未发布或未通过审核 / 获取小程序码失败：响应为空 / 获取小程序码失败 / errmsg 原样透传）。",
+			operationId = "h5app.wxapp.promoter.qrcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "path", required = false,
+						description = "小程序落地页（可选；缺省 pages/index；trim 后去掉前导 /；页面未发布 → 嵌入 422）",
+						schema = @Schema(type = "string", defaultValue = "pages/index"), example = "pages/index")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {qrcode}（data URL；claims.wxapp_appid 缺失/空白 → 空串）。"
+								+ "失败同 200：{data:{message,status_code}} —— 400001（小程序未绑定，请重新绑定）、"
+								+ "422（小程序 AppId 无效 / 小程序码 page 无效 / 小程序码 scene 无效 / 小程序页面尚未发布或未通过审核 / "
+								+ "获取小程序码失败：响应为空 / 获取小程序码失败 / 微信 errmsg 动态透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontPromoterQrcodeSuccessEnvelopeDoc.class,
+									PopularizeFrontPromoterQrcodeFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"qrcode\":\"data:image/jpg;base64,iVBORw0KGgo=\"}}"),
+									@ExampleObject(
+											name = "success-no-appid",
+											summary = "claims 无 wxapp_appid（空串，不调微信）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"qrcode\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "小程序未绑定（嵌入 400001）",
+											value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"status_code\":400001}}"),
+									@ExampleObject(
+											name = "fail-page",
+											summary = "页面未发布（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性/claims 均非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/qrcode", name = "推广员码", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, String>>> getPromoterQrcode(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "path", required = false, defaultValue = "pages/index") String path) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
