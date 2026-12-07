@@ -25,7 +25,7 @@ import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPromotions;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
-import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
@@ -81,7 +81,7 @@ class NormalOrderCronServiceScheduleOfflinePayCancelLogOrderProcessLogDispatchPu
 	@Mock OrderPresaleStockReleasePort orderPresaleStockReleasePort;
 	@Mock OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	@Mock NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
-	@Mock OfflinePaymentMapper offlinePaymentMapper;
+	@Mock OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
 	@Mock OrderProcessLogPublishPort orderProcessLogPublishPort;
 	@Mock NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
 	@Mock ConsumptionOrderJobDispatchPublisher consumptionOrderJobDispatchPublisher;

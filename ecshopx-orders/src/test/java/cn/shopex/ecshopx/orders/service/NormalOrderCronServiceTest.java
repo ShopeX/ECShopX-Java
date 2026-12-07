@@ -24,14 +24,13 @@ import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
-import cn.shopex.ecshopx.orders.domain.OfflinePayment;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPromotions;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
-import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.common.dispatch.ConsumptionOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.FinishOrderJobDispatchPublisher;
 import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
@@ -70,7 +69,6 @@ class NormalOrderCronServiceTest {
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), OrderAssociations.class);
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), OrderPromotions.class);
 		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), SupplierOrder.class);
-		TableInfoHelper.initTableInfo(new MapperBuilderAssistant(cfg, ""), OfflinePayment.class);
 	}
 
 	@Mock NormalOrdersMapper normalOrdersMapper;
@@ -90,7 +88,7 @@ class NormalOrderCronServiceTest {
 			presaleLimitReservationPort;
 	@Mock OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	@Mock NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
-	@Mock OfflinePaymentMapper offlinePaymentMapper;
+	@Mock OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
 	@Mock OrderProcessLogPublishPort orderProcessLogPublishPort;
 	@Mock NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
 	@Mock ConsumptionOrderJobDispatchPublisher consumptionOrderJobDispatchPublisher;
@@ -462,7 +460,7 @@ class NormalOrderCronServiceTest {
 		verify(normalOrdersMapper, never()).selectOfflinePayCancelable(anyLong(), anyInt());
 		verify(normalOrdersMapper, never()).update(any(), any());
 		verify(orderAssociationsMapper, never()).update(any(), any());
-		verify(offlinePaymentMapper, never()).update(any(), any());
+		verify(offlinePaymentMarkCanceledOnOrderCancelService, never()).markCanceledIfPending(anyLong(), anyLong());
 	}
 
 	// §3 步骤 3→4-A-1→4-A-5→4-A-8: 主流程（1笔普通线下支付订单）
@@ -478,7 +476,8 @@ class NormalOrderCronServiceTest {
 		assertThat(result).isEqualTo(1);
 		verify(normalOrdersMapper, times(1)).update(any(), any());
 		verify(orderAssociationsMapper, times(1)).update(any(), any());
-		verify(offlinePaymentMapper, times(1)).update(any(), any());
+		verify(offlinePaymentMarkCanceledOnOrderCancelService, times(1))
+				.markCanceledIfPending(anyLong(), anyLong());
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<Map<String, Object>> logCap = ArgumentCaptor.forClass(Map.class);
 		verify(orderProcessLogPublishPort, times(1)).publish(logCap.capture());
@@ -508,7 +507,8 @@ class NormalOrderCronServiceTest {
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
 		service.scheduleOfflinePayCancelOrders();
 		verify(pointMemberCancelOrderReturnPointsService, times(1)).cancelOrderReturnBackPoints(any(Map.class));
-		verify(offlinePaymentMapper, times(1)).update(any(), any());
+		verify(offlinePaymentMarkCanceledOnOrderCancelService, times(1))
+				.markCanceledIfPending(anyLong(), anyLong());
 	}
 
 	// §3 步骤 4-A-4-b: 积分跳过（point_use=0）
@@ -681,7 +681,8 @@ class NormalOrderCronServiceTest {
 		int result = service.scheduleOfflinePayCancelOrders();
 		assertThat(result).isEqualTo(1);
 		verify(normalOrderCancelDiscountRestoreService, times(1)).restoreOnAutoCancel(order);
-		verify(offlinePaymentMapper, times(1)).update(any(), any());
+		verify(offlinePaymentMarkCanceledOnOrderCancelService, times(1))
+				.markCanceledIfPending(anyLong(), anyLong());
 	}
 
 	// §3 步骤 4-A-7-b: 定向促销恢复
@@ -707,7 +708,9 @@ class NormalOrderCronServiceTest {
 		when(normalOrdersItemsMapper.selectList(any())).thenReturn(List.of());
 		when(orderPromotionsMapper.selectList(any())).thenReturn(List.of());
 		when(supplierOrderMapper.selectCount(any())).thenReturn(0L);
-		doThrow(new RuntimeException("db error")).when(offlinePaymentMapper).update(any(), any());
+		doThrow(new RuntimeException("db error"))
+				.when(offlinePaymentMarkCanceledOnOrderCancelService)
+				.markCanceledIfPending(anyLong(), anyLong());
 		int result = service.scheduleOfflinePayCancelOrders();
 		assertThat(result).isEqualTo(1);
 	}

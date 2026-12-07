@@ -32,12 +32,11 @@ import cn.shopex.ecshopx.common.port.order.PartialCancelOrderItemRow;
 import cn.shopex.ecshopx.common.port.order.PartialCancelPromotionRestorePort;
 import cn.shopex.ecshopx.orders.domain.NormalOrders;
 import cn.shopex.ecshopx.orders.domain.NormalOrdersItems;
-import cn.shopex.ecshopx.orders.domain.OfflinePayment;
 import cn.shopex.ecshopx.orders.domain.OrderAssociations;
 import cn.shopex.ecshopx.orders.domain.OrderPromotions;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersItemsMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
-import cn.shopex.ecshopx.orders.mapper.OfflinePaymentMapper;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderPromotionsMapper;
 import cn.shopex.ecshopx.orders.service.admin.NormalOrderCancelDiscountRestoreService;
@@ -90,7 +89,7 @@ public class NormalOrderCronService {
 	private final ObjectProvider<PresaleLimitReservationPort> presaleLimitReservationPort;
 	private final OrderCancelSeckillTicketPort orderCancelSeckillTicketPort;
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
-	private final OfflinePaymentMapper offlinePaymentMapper;
+	private final OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
 	private final OrderProcessLogPublishPort orderProcessLogPublishPort;
 	private final NormalOrderCancelDispatchPublisher normalOrderCancelDispatchPublisher;
 	private final ConsumptionOrderJobDispatchPublisher consumptionOrderJobDispatchPublisher;
@@ -481,15 +480,13 @@ public class NormalOrderCronService {
 				normalOrderCancelDiscountRestoreService.restoreOnAutoCancel(order);
 			}
 
-			// 4-A-8: 更新 offline_payment check_status → 9（有 try-catch，失败不影响其他订单）
+			// 4-A-8: 待处理线下转账 → 已取消（有 try-catch，失败不影响其他订单）
 			for (NormalOrders order : result) {
 				try {
-					offlinePaymentMapper.update(null,
-							new LambdaUpdateWrapper<OfflinePayment>()
-									.eq(OfflinePayment::getOrderId, order.getOrderId())
-									.set(OfflinePayment::getCheckStatus, 9));
+					offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(
+							order.getCompanyId(), order.getOrderId());
 				} catch (Exception e) {
-					log.debug("[scheduleOfflinePayCancelOrders] updateOfflinePayment failed, orderId={}",
+					log.debug("[scheduleOfflinePayCancelOrders] markOfflinePaymentCanceled failed, orderId={}",
 							order.getOrderId(), e);
 				}
 			}

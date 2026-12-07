@@ -37,6 +37,7 @@ import cn.shopex.ecshopx.orders.mapper.NormalOrdersMapper;
 import cn.shopex.ecshopx.orders.mapper.NormalOrdersRelDadaMapper;
 import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.invoice.OrderInvoiceCancelOnOrderCancelService;
+import cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService;
 import cn.shopex.ecshopx.point.service.PointMemberCancelOrderReturnPointsService;
 import cn.shopex.ecshopx.point.service.PointMemberMinusOrderUppointsService;
@@ -90,6 +91,7 @@ public class AdminNormalOrderFullCancelService {
 	private final PlatformSelfSubCancelSupport platformSelfSubCancelSupport;
 	private final NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService;
 	private final OrderPresaleCancelRefundService orderPresaleCancelRefundService;
+	private final OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService;
 
 	public AdminNormalOrderFullCancelService(
 			NormalOrdersMapper normalOrdersMapper,
@@ -115,7 +117,8 @@ public class AdminNormalOrderFullCancelService {
 			NormalOrderStatusUpdateService normalOrderStatusUpdateService,
 			PlatformSelfSubCancelSupport platformSelfSubCancelSupport,
 			NormalOrderCancelDiscountRestoreService normalOrderCancelDiscountRestoreService,
-			OrderPresaleCancelRefundService orderPresaleCancelRefundService) {
+			OrderPresaleCancelRefundService orderPresaleCancelRefundService,
+			OfflinePaymentMarkCanceledOnOrderCancelService offlinePaymentMarkCanceledOnOrderCancelService) {
 		this.normalOrdersMapper = normalOrdersMapper;
 		this.supplierOrderMapper = supplierOrderMapper;
 		this.cancelOrdersMapper = cancelOrdersMapper;
@@ -140,6 +143,7 @@ public class AdminNormalOrderFullCancelService {
 		this.platformSelfSubCancelSupport = platformSelfSubCancelSupport;
 		this.normalOrderCancelDiscountRestoreService = normalOrderCancelDiscountRestoreService;
 		this.orderPresaleCancelRefundService = orderPresaleCancelRefundService;
+		this.offlinePaymentMarkCanceledOnOrderCancelService = offlinePaymentMarkCanceledOnOrderCancelService;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -561,6 +565,7 @@ public class AdminNormalOrderFullCancelService {
 				normalOrderStatusUpdateService.applyStatusUpdate(
 						companyId, orderId, supplierScope, "CANCEL", "SUCCESS");
 		if (mainUpdated) {
+			offlinePaymentMarkCanceledOnOrderCancelService.markCanceledIfPending(companyId, orderId);
 			normalOrderFullCancelItemStoreRestoreService.restoreOnCancelSuccess(
 					companyId, orderId, supplierScope);
 			NormalOrders orderForDiscount = normalOrder;

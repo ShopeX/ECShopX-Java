@@ -158,7 +158,8 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 						statusUpdateService,
 						mock(PlatformSelfSubCancelSupport.class),
 						mock(NormalOrderCancelDiscountRestoreService.class),
-						presaleCancelRefund);
+						presaleCancelRefund,
+						mock(cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService.class));
 
 		Map<String, Object> result =
 				svc.execute(1L, "shop", 0L, 0L, 100L, "13800000000", 300L, "不想要了", Map.of(), "shop");
@@ -270,7 +271,8 @@ class AdminNormalOrderFullCancelServicePresaleDepositPhaseTest {
 						statusUpdateService,
 						mock(PlatformSelfSubCancelSupport.class),
 						mock(NormalOrderCancelDiscountRestoreService.class),
-						presaleCancelRefund);
+						presaleCancelRefund,
+						mock(cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService.class));
 
 		Map<String, Object> result =
 				svc.execute(1L, "shop", 0L, 0L, 100L, "13800000000", 301L, "不想要了", Map.of(), "shop");

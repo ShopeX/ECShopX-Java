@@ -165,6 +165,14 @@ public class OfflinePaymentDoCheckService {
 			if (row.getOrderId() == null || !row.getOrderId().equals(orderIdNum)) {
 				throw new ResourceException("审核数据不存在");
 			}
+			NormalOrders order = normalOrdersMapper.selectOne(
+					new LambdaQueryWrapper<NormalOrders>()
+							.eq(NormalOrders::getCompanyId, companyId)
+							.eq(NormalOrders::getOrderId, orderIdNum)
+							.last("LIMIT 1"));
+			if (order != null && "CANCEL".equalsIgnoreCase(order.getOrderStatus())) {
+				throw new ResourceException("订单已取消");
+			}
 			OfflineBankAccount acc = offlineBankAccountMapper.selectOne(new LambdaQueryWrapper<OfflineBankAccount>()
 					.eq(OfflineBankAccount::getId, bankAccountId)
 					.eq(OfflineBankAccount::getCompanyId, companyId));

@@ -224,7 +224,8 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 								supplierOrderMapper,
 								orderAssociationsMapper), mock(PlatformSelfSubCancelSupport.class),
 				mock(NormalOrderCancelDiscountRestoreService.class),
-				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
+				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class),
+				mock(cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService.class));
 
 		TransactionTemplate tx = new TransactionTemplate(txMgr);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -414,7 +415,8 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 								orderAssociationsMapper),
 						platformSelfSubCancelSupport,
 				mock(NormalOrderCancelDiscountRestoreService.class),
-				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
+				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class),
+				mock(cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService.class));
 
 		TransactionTemplate tx = new TransactionTemplate(txMgr);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -582,7 +584,8 @@ class AdminNormalOrderFullCancelServiceUnshippedRefundSplitTest {
 								supplierOrderMapper,
 								orderAssociationsMapper), mock(PlatformSelfSubCancelSupport.class),
 				mock(NormalOrderCancelDiscountRestoreService.class),
-				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class));
+				mock(cn.shopex.ecshopx.orders.service.presale.OrderPresaleCancelRefundService.class),
+				mock(cn.shopex.ecshopx.orders.service.offline.OfflinePaymentMarkCanceledOnOrderCancelService.class));
 
 		TransactionTemplate tx = new TransactionTemplate(txMgr);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
