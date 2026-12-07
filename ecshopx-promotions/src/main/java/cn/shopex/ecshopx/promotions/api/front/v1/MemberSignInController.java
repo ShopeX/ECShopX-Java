@@ -19,6 +19,8 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRemind
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackBodyDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainListParam400EnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRewardsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSignConflictEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSignSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
@@ -172,8 +174,96 @@ public class MemberSignInController {
 				ApiResult.ok(calendarService.getCalendar(companyId, userId, weekStart, locale)));
 	}
 
+	@Operation(
+			summary = "会员签到提交",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。**无入参**（不读 query/body）。"
+							+ "**当日重复签到 → 真实 HTTP 409**（先查重、INSERT 唯一键冲突同样转 409），"
+							+ "体为 Dingo {data:{message:今日已签到,status_code:409}}。"
+							+ "**副作用（写）**：INSERT member_signin_record；配置积分>0 时加积分 + UPDATE 记录 + 记每日发放流水；"
+							+ "有进行中活动时 UPSERT 进度行并回写 activity_id/activity_seq，再对达标档位发放奖励（发券/加积分 + 写发放流水）。"
+							+ "data 基础 3 键：signed_today 恒 true；**daily_points 配置≤0 → null**；**activity 无进行中活动 → null**；"
+							+ "**new_grants 为条件键**（本次有成功档位发放且无任何失败才出现）。",
+			operationId = "h5app.wxapp.promotion.member-signin.sign")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={signed_today,daily_points,activity}（+ 条件 new_grants）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInSignSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-with-grant",
+											summary = "签到并达成档位",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"signed_today\":true,"
+															+ "\"daily_points\":10,\"activity\":{\"id\":8,\"name\":\"双十二签到\",\"progress_count\":3},"
+															+ "\"new_grants\":[{\"tier_count\":3,\"title\":\"连续签到3天\","
+															+ "\"reward_items\":[{\"type\":\"points\",\"amount\":100}]}]}}"),
+									@ExampleObject(
+											name = "success-no-activity",
+											summary = "无进行中活动且未配置积分",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"signed_today\":true,"
+															+ "\"daily_points\":null,\"activity\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "409",
+				description =
+						"真实 HTTP 409：当日已签到（查重命中或 INSERT 唯一键冲突）→ ConflictException → "
+								+ "类级 @DingoResponse → dingoStyleErrorHttp → {data:{message:今日已签到,status_code:409}}（无 code/msg 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInSignConflictEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "already-signed",
+												value = "{\"data\":{\"message\":\"今日已签到\",\"status_code\":409}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/积分服务异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/sign", name = "会员签到提交", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> sign(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> sign(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);
 		Locale locale =

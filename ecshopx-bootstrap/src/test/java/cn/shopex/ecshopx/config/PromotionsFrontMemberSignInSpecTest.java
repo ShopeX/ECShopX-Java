@@ -301,6 +301,33 @@ class PromotionsFrontMemberSignInSpecTest {
 		assertFalse(rwOp.path("responses").path("400").isMissingNode(), "activity_id 类型错误 → 真实 400");
 		assertTrue(rwOp.path("responses").path("422").isMissingNode());
 		assertFalse(rwOp.toString().contains("additionalProp"));
+
+		// 签到提交（1945）
+		JsonNode signOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/sign").path("post");
+		assertFalse(signOp.isMissingNode(), "签到提交 POST operation 应存在");
+		assertEquals("h5app.wxapp.promotion.member-signin.sign", signOp.path("operationId").asText());
+		assertEquals("会员签到提交", signOp.path("summary").asText());
+		assertTrue(signOp.path("security").get(0).has("FrontToken"));
+		assertTrue(signOp.path("parameters").isMissingNode() || signOp.path("parameters").isEmpty(), "无入参");
+		assertTrue(signOp.path("requestBody").isMissingNode());
+		assertEquals(
+				Set.of("signed_today", "daily_points", "activity", "new_grants"),
+				fieldNames(schemas.path("PromotionsFrontSignInSignData").path("properties")));
+		assertTrue(schemas.path("PromotionsFrontSignInSignData").path("properties")
+				.path("new_grants").path("description").asText().contains("条件键"));
+		assertEquals(
+				Set.of("id", "name", "progress_count"),
+				fieldNames(schemas.path("PromotionsFrontSignInSignActivity").path("properties")));
+		assertEquals(
+				Set.of("tier_count", "title", "reward_items"),
+				fieldNames(schemas.path("PromotionsFrontSignInSignGrant").path("properties")));
+		assertFalse(signOp.path("responses").path("409").isMissingNode(), "重复签到 → 真实 409");
+		assertEquals(
+				Set.of("message", "status_code"),
+				fieldNames(schemas.path("PromotionsFrontSignInSignConflictData").path("properties")));
+		assertTrue(signOp.path("responses").path("422").isMissingNode());
+		assertFalse(signOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
