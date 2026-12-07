@@ -120,6 +120,65 @@ class SalespersonFrontDistributorIsValidSpecTest {
 		assertTrue(op.path("description").asText().contains("不取鉴权结果里的 salesperson_id"));
 		assertTrue(op.path("description").asText().contains("回落"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的导购店铺列表（1984）
+		JsonNode dlOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/distributorlist").path("get");
+		assertFalse(dlOp.isMissingNode(), "导购店铺列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.distributorlist", dlOp.path("operationId").asText());
+		assertEquals("获取导购店铺列表", dlOp.path("summary").asText());
+		assertTrue(dlOp.path("security").isArray());
+		assertEquals(0, dlOp.path("security").size());
+		assertTrue(dlOp.path("requestBody").isMissingNode());
+
+		Set<String> dlQuery = new LinkedHashSet<>();
+		String dlPageSizeDefault = null;
+		String dlPageSizeType = null;
+		for (JsonNode p : dlOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText())) {
+				assertFalse(p.path("required").asBoolean());
+				dlQuery.add(p.path("name").asText());
+				if ("pageSize".equals(p.path("name").asText())) {
+					dlPageSizeDefault = p.path("schema").path("default").asText();
+					dlPageSizeType = p.path("schema").path("type").asText();
+				}
+			}
+		}
+		assertEquals(Set.of("page", "pageSize", "store_type", "store_name"), dlQuery);
+		assertEquals("500", dlPageSizeDefault, "pageSize 缺省 500");
+		assertEquals("integer", dlPageSizeType, "int 绑定");
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontDistributorListSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("SalespersonFrontDistributorListData").path("properties")));
+		JsonNode dlRow = schemas.path("SalespersonFrontDistributorListRow").path("properties");
+		assertEquals(9, dlRow.size());
+		assertFalse(dlRow.has("tagname"), "本端点不输出 tagname");
+		for (String k : new String[] {"shop_id", "salesperson_id", "company_id", "store_type",
+				"address", "store_name", "distributor_id", "shop_logo", "hour"}) {
+			assertEquals("string", dlRow.path(k).path("type").asText(), k + " 应为字符串");
+		}
+		assertTrue(dlRow.path("hour").path("description").asText().contains("恒「未知」"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontDistributorListParamFailData").path("properties").size());
+		assertEquals(
+				Set.of("code", "msg"),
+				fieldNames(schemas.path("SalespersonFrontDistributorListTypeMismatch400Envelope")
+						.path("properties")));
+
+		JsonNode dlOk = dlOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, dlOk.path("schema").path("oneOf").size());
+		assertEquals(4, dlOk.path("examples").size());
+		assertFalse(dlOp.path("responses").path("400").isMissingNode(), "int 绑定有真实 400");
+		assertTrue(dlOp.path("responses").path("400").path("content").path("application/json")
+				.path("schema").toString().contains("TypeMismatch400Envelope"));
+		assertFalse(dlOp.path("responses").path("401").isMissingNode());
+		assertFalse(dlOp.path("responses").path("500").isMissingNode());
+		assertTrue(dlOp.path("responses").path("422").isMissingNode());
+		assertTrue(dlOp.path("description").asText().contains("pageSize≤0 → 不分页返回全量"));
+		assertFalse(dlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
