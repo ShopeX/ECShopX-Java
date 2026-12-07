@@ -24,6 +24,11 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
 import cn.shopex.ecshopx.popularize.service.BrokerageShareQrcodeService;
 import cn.shopex.ecshopx.popularize.service.PopularizeH5BrokerageCountReadService;
@@ -35,6 +40,14 @@ import cn.shopex.ecshopx.popularize.service.PopularizeH5TaskBrokerageLogsBuyerWe
 import cn.shopex.ecshopx.popularize.service.PopularizeTaskBrokerageCountListQueryService;
 import cn.shopex.ecshopx.popularize.service.PopularizeTaskBrokerageLogsListReadService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -53,6 +66,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-推广佣金", description = "H5/wxapp 推广员佣金列表、统计、提现与推广二维码")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -591,8 +605,86 @@ public class BrokerageController {
 						companyId, promoterUserId, page, pageSize));
 	}
 
+	@Operation(
+			summary = "推广二维码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "本方法 claims 缺失回退空 Map（user_id 空串进链接，不抛 401）。无 body。"
+							+ "brokerage_type 可选（=item → 商品分享基址 uriItem，否则店铺基址 uri，环境配置）；"
+							+ "**其余任意 query 参数全量透传进推广链接**（键序保留、数组/Map 展开、布尔 true→1/false→空串——动态键无固定契约）。"
+							+ "data 恒 2 键 {share_qrcode,share_uir}（**share_uir 源码拼写**）：二维码 data:image/png;base64 200x200；"
+							+ "链接=基址?user_id={claims.user_id}&{透传参数}&scene={urlencode}。"
+							+ "生成失败 → 嵌入 422 二维码生成失败。副作用：无（内存生成）。",
+			operationId = "h5app.wxapp.brokerage.qrcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "brokerage_type", required = false,
+						description = "分享类型（可选；=item → 商品分享基址；其余 → 店铺基址；同时透传进链接）",
+						schema = @Schema(type = "string"), example = "item"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "item_id", required = false,
+						description = "商品 ID（可选；透传键示例——任意其他 query 参数同样全量透传进推广链接）",
+						schema = @Schema(type = "string"), example = "1001")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {share_qrcode,share_uir}。失败同 200：嵌入 422 二维码生成失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc.class,
+									PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"share_qrcode\":\"data:image/png;base64,iVBORw0KGgo=\","
+													+ "\"share_uir\":\"https://m.example.com/pages/share?user_id=101&brokerage_type=item&item_id=1001"
+													+ "&scene=user_id%3D101%26brokerage_type%3Ditem%26item_id%3D1001\"}}"),
+									@ExampleObject(
+											name = "fail-generate",
+											summary = "二维码生成失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"二维码生成失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001）→ Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案；本方法体不另抛 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/brokerage/qrcode", name = "推广二维码", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getBrokerageQrcode(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getBrokerageQrcode(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		Map<String, Object> data = brokerageShareQrcodeService.getBrokerageQrcode(request, null, claims);
 		return ApiResult.ok(data);
