@@ -50,6 +50,9 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontNewTemplateBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthAuthorizeRespDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthLoginCheckBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthLoginCheckFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthLoginCheckRespDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc;
@@ -145,10 +148,104 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "oauth登录校验",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；不解析 company，无 401）。"
+							+ "**合并规则：query/form 同名键覆盖 body**。"
+							+ "**appid 为 null/空串/\"0\" → 嵌入 422「缺少参数，登录失败！」**；"
+							+ "**code 键缺失/为 null/trim 后空 → 嵌入 400 + 400001**"
+							+ "「当前公众号或小程序未绑定或已解绑，请重新授权」；"
+							+ "appid 查无密钥、微信 jscode2session 业务错误同该文案；"
+							+ "无 openid → **嵌入 400 + 400001**「小程序信息错误，请联系供应商！」。"
+							+ "随后按 openid 查 unionid 并调 accessTokenSweep："
+							+ "Redis 键不存在/非法 JSON → 422「授权失败」；已过 exp → 422「授权码已过期」；"
+							+ "状态非 0 → 422「授权码已被使用」；"
+							+ "**无 unionid 或无会员关联 → 返回 status=false（不报错）**。"
+							+ "**响应为裸 {\"data\":{\"status\":bool}}，无 code/msg**；"
+							+ "**status 是真实布尔结果**（与 authorize 端点恒 true 不同）。"
+							+ "**副作用**：调用微信 jscode2session；把 Redis 授权码状态 0→1 并写 union_id（保留 TTL）。",
+			operationId = "h5app.wxapp.oauthlogin",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "oauth 登录校验入参（appid/code/token；**query/form 覆盖 body**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFrontOauthLoginCheckBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "oauthlogin-check",
+															value =
+																	"{\"appid\":\"wx1234567890abcdef\","
+																			+ "\"code\":\"081Kj0Ga1rXXXX\","
+																			+ "\"token\":\"b1f2c3d4e5\"}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序 appid（**覆盖 body**；null/空串/\"0\" → 嵌入 422）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "code", required = false,
+						description = "wx.login 的 code（**覆盖 body**；缺失/空白 → 嵌入 400 + 400001）",
+						example = "081Kj0Ga1rXXXX", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "token", required = false,
+						description = "授权码 token（**覆盖 body**；缺省空串）",
+						example = "b1f2c3d4e5", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{status}}**（真实布尔）。"
+								+ "失败同 200：{data:{message,status_code:422}} 或 {data:{message,code:400001,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontOauthLoginCheckRespDoc.class,
+									WechatFrontOauthLoginCheckFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-true",
+											summary = "已登记扫码（状态 0→1）",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-false",
+											summary = "无 unionid 或无会员关联（不报错）",
+											value = "{\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "appid 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少参数，登录失败！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-expired",
+											summary = "授权码已过期（嵌入 422）",
+											value = "{\"data\":{\"message\":\"授权码已过期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "code 缺失 / 未绑定 / 微信业务错误（嵌入 400 + 400001）",
+											value =
+													"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\","
+															+ "\"code\":400001,\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/wxapp/oauthlogin", name = "oauth登录校验")
 	public ResponseEntity<Map<String, Object>> checkOauthLogin(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		boolean status = wxappOauthLoginAuthorizeService.checkOauthLogin(
 				request, body == null ? Collections.emptyMap() : body);
 		return ResponseEntity.ok(wrapFrontDataEnvelope(Map.of("status", status)));

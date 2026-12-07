@@ -619,6 +619,51 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ovOp.path("responses").path("500").isMissingNode());
 		assertTrue(ovOp.path("description").asText().contains("不抛业务错误"));
 		assertFalse(ovOp.toString().contains("additionalProp"));
+
+		// 同控制器的 oauth 登录校验（2034）：status 为真实布尔，与 authorize 恒 true 不同
+		JsonNode ocOp = root.path("paths").path("/api/v1/h5app/wxapp/oauthlogin").path("post");
+		assertFalse(ocOp.isMissingNode(), "oauth 登录校验 POST operation 应存在");
+		assertEquals("h5app.wxapp.oauthlogin", ocOp.path("operationId").asText());
+		assertEquals("oauth登录校验", ocOp.path("summary").asText());
+		assertEquals(0, ocOp.path("security").size(), "@FrontNoAuth → security=[]");
+
+		JsonNode ocRb = ocOp.path("requestBody");
+		assertFalse(ocRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertEquals(Set.of("application/json"), fieldNames(ocRb.path("content")));
+		assertEquals(
+				Set.of("appid", "code", "token"),
+				fieldNames(schemas.path("WechatFrontOauthLoginCheckBody").path("properties")));
+
+		Set<String> ocQuery = new LinkedHashSet<>();
+		for (JsonNode p : ocOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			ocQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("appid", "code", "token"), ocQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontOauthLoginCheckResp").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode ocStatus = schemas.path("WechatFrontOauthLoginCheckRespData")
+				.path("properties").path("status");
+		assertEquals("boolean", ocStatus.path("type").asText());
+		assertTrue(ocStatus.path("description").asText().contains("false=无 unionid"));
+		JsonNode ocFail = schemas.path("WechatFrontOauthLoginCheckFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(ocFail));
+		assertEquals(6, ocFail.path("message").path("enum").size());
+		assertEquals(400001, ocFail.path("code").path("example").asInt());
+
+		JsonNode ocOk = ocOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ocOk.path("schema").path("oneOf").size());
+		assertEquals(5, ocOk.path("examples").size());
+		assertTrue(ocOp.path("responses").path("400").isMissingNode(), "绑定/微信类为嵌入 400");
+		assertTrue(ocOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(ocOp.path("responses").path("401").isMissingNode(), "不解析 company");
+		assertFalse(ocOp.path("responses").path("500").isMissingNode());
+		assertTrue(ocOp.path("description").asText().contains("status 是真实布尔结果"));
+		assertFalse(ocOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
