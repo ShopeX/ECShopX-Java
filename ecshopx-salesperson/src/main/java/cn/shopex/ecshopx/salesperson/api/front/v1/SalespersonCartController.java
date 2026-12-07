@@ -27,6 +27,10 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartAddBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartAddParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartAddSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCheckStatusBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCheckStatusBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCheckStatusParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCheckStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountSuccessEnvelopeDoc;
@@ -405,9 +409,122 @@ public class SalespersonCartController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "修改购物车选中状态",
+			description =
+					"鉴权面**非分组默认**：**类级 @QywxSalespersonAuth + 请求头 x-wxapp-session**，"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo 401001。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)（body 覆盖 query）；"
+							+ "其他 CT → **只用 body**。**只读 cart_id 与 is_checked 两键**。"
+							+ "**cart_id 必填**：支持正整数、数字串或**数组批量**；"
+							+ "缺失/null/空串/\"0\"/非数字/≤0、空数组或数组含非正元素 → 嵌入 422「购物车参数错误」"
+							+ "（**数字类型仅排除 0，允许负数**，与字符串分支不同）。"
+							+ "**is_checked 缺省 false**：布尔原值；数字 0 → false，其余 → true；"
+							+ "字符串空白或 \"false\" → false，**其余非空字符串（含 \"0\"）→ true**。"
+							+ "auth.salesperson_id 或 company_id ≤0 → 嵌入 422「您的账号有误」；属性非 Map → 嵌入 400「导购身份无效」。"
+							+ "**外层不是标准 ApiResult**：返回 {data:{status:true}}，**无 code/msg**；"
+							+ "**status 恒 true，未命中任何行也返回 true**。"
+							+ "**副作用**：UPDATE companys_saleperson_cart.is_checked，"
+							+ "条件为 **company_id + cart_id（单个 =，多个 IN）**，**不校验 salesperson_id 归属**。",
+			operationId = "h5app.wxapp.salesperson.cartupdate.checkstatus",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "选中状态入参（cart_id / is_checked；JSON CT 下 body 覆盖同名 query，非 JSON CT 只认 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontCartCheckStatusBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-single",
+														summary = "单行选中",
+														value = "{\"cart_id\":8001,\"is_checked\":true}"),
+												@ExampleObject(
+														name = "body-batch-uncheck",
+														summary = "批量取消选中",
+														value = "{\"cart_id\":[8001,8002],\"is_checked\":false}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "cart_id", required = false,
+						description = "购物车行 ID 的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**；可重复传参形成批量）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "is_checked", required = false,
+						description = "选中状态的等价 query 通道（仅 JSON CT 生效；缺省 false）",
+						example = "true", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{status:true}}（无 code/msg）**。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "422（您的账号有误 / 购物车参数错误）、400（导购身份无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontCartCheckStatusSuccessEnvelopeDoc.class,
+									SalespersonFrontCartCheckStatusBizFailEnvelopeDoc.class,
+									SalespersonFrontCartCheckStatusParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-cart-id",
+											summary = "cart_id 缺失或非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"购物车参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-account",
+											summary = "导购或公司 ID 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您的账号有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "鉴权属性非 Map（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购身份无效\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-session",
+												value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+														+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/wxapp/salesperson/cartupdate/checkstatus", name = "修改购物车选中状态")
 	public ResponseEntity<Map<String, Object>> updateCartCheckStatus(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Object rawAuth = request.getAttribute(QywxSalespersonAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {
