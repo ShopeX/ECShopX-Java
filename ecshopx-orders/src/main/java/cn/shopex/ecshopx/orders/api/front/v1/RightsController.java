@@ -21,10 +21,23 @@ import cn.shopex.ecshopx.common.annotation.FrontAuth;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsCodeService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsListService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsLogListService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -35,6 +48,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-权益", description = "H5/wxapp 会员权益（次卡）列表、详情、核销码与核销记录")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -78,8 +92,101 @@ public class RightsController {
 		return ResponseEntity.ok(ApiResult.ok(body));
 	}
 
+	@Operation(
+			summary = "权益列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "H5 claims 属性全缺或 company_id≤0 → 真实 401 固定文案。无 body。"
+							+ "page/pageSize **必填正整数**（缺失/空白/非整数/page<1/pageSize<1 或 >50 → **嵌入 400** 获取权益列表出错）；"
+							+ "valid 可选（键存在时仅 \"0\"/\"1\"，其余 → 400 同文案；1 有效/0 失效过滤）。"
+							+ "**user_id 宽松 falsy → data={list:[],total_count:[]}**（total_count 空数组形态）。"
+							+ "行 22 键（后台 OrdersRightsListRow 同源；**order_id 本入口 String，null → 空串**；mobile 解密明文；"
+							+ "is_valid/total_surplus_num 按不限次/剩余次数计算）。只读无副作用。",
+			operationId = "h5app.wxapp.rights",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**正整数；缺失/空白/非整数/<1 → 嵌入 400 获取权益列表出错）",
+						schema = @Schema(type = "integer"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+						description = "每页条数（**必填**；1-50，越界/非整数 → 400 同文案）",
+						schema = @Schema(type = "integer", minimum = "1", maximum = "50"), example = "20"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "valid", required = false,
+						description = "有效性过滤（可选；**键存在时仅 \"0\"/\"1\"**；1 有效〔未到期或不限次/剩余>0〕/0 失效；其余 → 400）",
+						schema = @Schema(type = "string", allowableValues = {"0", "1"}), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data={total_count,list}（行 22 键）；user_id falsy → {list:[],total_count:[]}。"
+								+ "失败同 200：**嵌入 400** 获取权益列表出错。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRightsListSuccessEnvelopeDoc.class,
+									OrdersFrontRightsListSuccessEnvelopeDoc.OrdersFrontRightsListEarlyEmptyEnvelopeDoc.class,
+									OrdersFrontRightsListParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "权益分页（行 22 键，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":3,\"list\":[{\"rights_id\":1,\"user_id\":101,"
+															+ "\"company_id\":38,\"can_reservation\":1,\"rights_name\":\"洗车次卡\",\"rights_subname\":\"10 次\","
+															+ "\"rights_from\":\"order\",\"mobile\":\"13800000000\",\"total_num\":10,\"total_consum_num\":2,"
+															+ "\"start_time\":1765000000,\"end_time\":1795000000,\"order_id\":\"202612070001\","
+															+ "\"label_infos\":[],\"status\":\"normal\",\"is_not_limit_num\":2,\"is_valid\":true,"
+															+ "\"total_surplus_num\":8,\"operator_desc\":\"\",\"created\":1765000000,\"updated\":1765000000}]}}"),
+									@ExampleObject(
+											name = "success-early-empty",
+											summary = "user_id falsy 早退（total_count 空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":[]}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "分页参数非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"获取权益列表出错\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 H5 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/rights", name = "权益列表")
-	public ApiResult<Map<String, Object>> getRightsList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getRightsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
 			throw new UnauthorizedException("未登录");
