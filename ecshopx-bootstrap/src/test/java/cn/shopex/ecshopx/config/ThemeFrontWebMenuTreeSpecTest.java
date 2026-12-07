@@ -1,0 +1,136 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
+import cn.shopex.ecshopx.theme.service.WebMenuFrontReadService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 Web 导航菜单树（GET /api/v1/h5app/web/menus/{key}）：live /v3/api-docs/front 校验
+ * **@FrontNoAuth → security=[]**、path key 必填、data 4 键、节点 8 键且 children 自引用用 ref、
+ * 缺少 company 上下文为真实 401。
+ */
+@SpringBootTest(
+		classes = ThemeFrontWebMenuTreeSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class ThemeFrontWebMenuTreeSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		WebMenuFrontController themeFrontV1WebMenu() {
+			return new WebMenuFrontController(Mockito.mock(WebMenuFrontReadService.class));
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void themeFrontWebMenuTreeOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/h5app/web/menus/{key}").path("get");
+		assertFalse(op.isMissingNode(), "Web 导航菜单树 GET operation 应存在");
+		assertEquals("h5app.web.menus.bykey", op.path("operationId").asText());
+		assertEquals("Web导航菜单树", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("H5-Web导航菜单"));
+		assertTrue(op.path("security").isArray());
+		assertEquals(0, op.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(op.path("requestBody").isMissingNode());
+
+		assertEquals(1, op.path("parameters").size());
+		JsonNode keyParam = op.path("parameters").get(0);
+		assertEquals("key", keyParam.path("name").asText());
+		assertEquals("path", keyParam.path("in").asText());
+		assertTrue(keyParam.path("required").asBoolean());
+		assertEquals("string", keyParam.path("schema").path("type").asText());
+
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("ThemeFrontWebMenuTreeSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("id", "name", "key", "items"),
+				fieldNames(schemas.path("ThemeFrontWebMenuTreeData").path("properties")));
+		assertEquals(
+				"#/components/schemas/ThemeFrontWebMenuNode",
+				schemas.path("ThemeFrontWebMenuTreeData").path("properties")
+						.path("items").path("items").path("$ref").asText());
+
+		JsonNode node = schemas.path("ThemeFrontWebMenuNode").path("properties");
+		assertEquals(
+				Set.of("id", "name", "image_url", "link_type", "link_value", "link_extra", "sort", "children"),
+				fieldNames(node),
+				"C 端节点 8 键（无 parent_id/status）");
+		assertEquals(
+				"#/components/schemas/ThemeFrontWebMenuNode",
+				node.path("children").path("items").path("$ref").asText(),
+				"children 用 ref 避免自引用");
+		assertEquals(
+				2, schemas.path("ThemeFrontWebMenuTreeBizFailData").path("properties").size());
+		assertEquals(
+				Set.of("message", "code", "status_code"),
+				fieldNames(schemas.path("ThemeFrontUnauthorized401Data").path("properties")));
+
+		JsonNode ok = op.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ok.path("schema").path("oneOf").size());
+		assertEquals(3, ok.path("examples").size());
+		assertFalse(op.path("responses").path("401").isMissingNode(), "缺少 company 上下文为真实 401");
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("responses").path("400").isMissingNode());
+		assertTrue(op.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(op.path("description").asText().contains("孤儿节点被丢弃"));
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
+	}
+}
