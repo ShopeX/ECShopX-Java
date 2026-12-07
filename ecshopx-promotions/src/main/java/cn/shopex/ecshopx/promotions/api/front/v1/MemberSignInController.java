@@ -7,6 +7,8 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInCalendarSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInCalendarWeekFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInProgressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
@@ -61,9 +63,96 @@ public class MemberSignInController {
 		this.reminderService = reminderService;
 	}
 
+	@Operation(
+			summary = "会员签到自然周日历",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**week_start 可选**：缺省取「今天所在周的周一」（公司业务时区）；"
+							+ "显式传值须为 **yyyy-MM-dd 且确为周一**，否则嵌入 422「周起始日期无效」。"
+							+ "data 基础 5 键 + **条件键 current_activity_id**（有进行中活动才出现）；days **恒 7 元素**（周一→周日）。"
+							+ "日元素：signed（未来日恒 false）、**daily_points 与 display 均可为 null**"
+							+ "（积分>0 → display=\"+{积分}\"；已签但无积分 → \"已签\"；其余 null）、条件 activity_seq。"
+							+ "**副作用（GET 但有写）**：入口先执行提醒惰性兜底 ensureArmed，"
+							+ "内部可能 **UPDATE 签到提醒行并派发延迟推送 Job**（异常被吞，不影响响应）；其余为只读查询。",
+			operationId = "h5app.wxapp.promotion.member-signin.calendar",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "week_start", required = false,
+						description = "周起始日（可选；缺省本周周一；显式值须为 yyyy-MM-dd 且是周一，否则嵌入 422「周起始日期无效」）",
+						example = "2026-12-07", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={week_start,week_end,signed_today,rule_desc,days}（+ 条件 current_activity_id）。"
+								+ "参数失败同 200：{data:{message:周起始日期无效,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontSignInCalendarSuccessEnvelopeDoc.class,
+									PromotionsFrontSignInCalendarWeekFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "自然周（days 节选 3 天，实际恒 7 天）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"week_start\":\"2026-12-07\","
+															+ "\"week_end\":\"2026-12-13\",\"signed_today\":true,\"current_activity_id\":8,"
+															+ "\"rule_desc\":\"连续签到有额外奖励\",\"days\":["
+															+ "{\"date\":\"2026-12-07\",\"signed\":true,\"daily_points\":10,"
+															+ "\"display\":\"+10\",\"activity_seq\":3},"
+															+ "{\"date\":\"2026-12-08\",\"signed\":false,\"daily_points\":null,"
+															+ "\"display\":null},"
+															+ "{\"date\":\"2026-12-09\",\"signed\":false,\"daily_points\":5,"
+															+ "\"display\":\"+5\"}]}}"),
+									@ExampleObject(
+											name = "fail-week",
+											summary = "week_start 非周一（嵌入 422）",
+											value = "{\"data\":{\"message\":\"周起始日期无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/calendar", name = "会员签到自然周日历", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCalendar(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "week_start", required = false) String weekStart) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);

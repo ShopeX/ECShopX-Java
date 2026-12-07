@@ -40,11 +40,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * 200/401/403/500 且无 422。
  */
 @SpringBootTest(
-		classes = PromotionsFrontSignInProgressSpecTest.MiniConfig.class,
+		classes = PromotionsFrontMemberSignInSpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontSignInProgressSpecTest {
+class PromotionsFrontMemberSignInSpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -70,7 +70,7 @@ class PromotionsFrontSignInProgressSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontSignInProgressOperationContract() throws Exception {
+	void promotionsFrontMemberSignInOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -132,6 +132,36 @@ class PromotionsFrontSignInProgressSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "无业务失败分支");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的自然周日历（1939）
+		JsonNode calOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/calendar").path("get");
+		assertFalse(calOp.isMissingNode(), "日历 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.member-signin.calendar", calOp.path("operationId").asText());
+		assertEquals("会员签到自然周日历", calOp.path("summary").asText());
+		assertTrue(calOp.path("security").get(0).has("FrontToken"));
+		assertTrue(calOp.path("requestBody").isMissingNode());
+		assertEquals(1, calOp.path("parameters").size());
+		assertEquals("week_start", calOp.path("parameters").get(0).path("name").asText());
+		assertFalse(calOp.path("parameters").get(0).path("required").asBoolean());
+		assertTrue(calOp.path("description").asText().contains("GET 但有写"), "须标注提醒兜底写副作用");
+
+		assertEquals(
+				Set.of("week_start", "week_end", "signed_today", "current_activity_id", "rule_desc", "days"),
+				fieldNames(schemas.path("PromotionsFrontSignInCalendarData").path("properties")));
+		assertTrue(schemas.path("PromotionsFrontSignInCalendarData").path("properties")
+				.path("current_activity_id").path("description").asText().contains("条件键"));
+		assertEquals(7, schemas.path("PromotionsFrontSignInCalendarData").path("properties")
+				.path("days").path("minItems").asInt());
+		assertEquals(
+				Set.of("date", "signed", "daily_points", "display", "activity_seq"),
+				fieldNames(schemas.path("PromotionsFrontSignInCalendarDay").path("properties")));
+		assertEquals(
+				2, schemas.path("PromotionsFrontSignInCalendarWeekFailData").path("properties").size());
+		assertEquals(2, calOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertTrue(calOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(calOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
