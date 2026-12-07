@@ -131,6 +131,53 @@ class WsugcFrontFollowerCreateSpecTest {
 		assertFalse(op.path("responses").path("500").isMissingNode());
 		assertTrue(op.path("description").asText().contains("切换语义"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的关注/粉丝列表（2050）：user_id 三态 + mutal_follow 原拼写
+		JsonNode flOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/follower/list").path("get");
+		assertFalse(flOp.isMissingNode(), "关注粉丝列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.follower.list", flOp.path("operationId").asText());
+		assertEquals("关注粉丝列表", flOp.path("summary").asText());
+		assertTrue(flOp.path("security").get(0).has("FrontToken"));
+		assertTrue(flOp.path("requestBody").isMissingNode());
+
+		Set<String> flQuery = new LinkedHashSet<>();
+		for (JsonNode p : flOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "未传 user_id 走 422 而非 required");
+			flQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "user_type" -> assertEquals(2, p.path("schema").path("enum").size());
+				case "company_id" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "page_size" -> assertEquals("20", p.path("schema").path("default").asText());
+				case "user_id" -> assertTrue(p.path("description").asText().contains("未传"));
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("user_id", "user_type", "company_id", "page_no", "page_size"), flQuery);
+
+		assertEquals(
+				Set.of("list", "pager", "total_count"),
+				fieldNames(schemas.path("WsugcFrontFollowerListData").path("properties")));
+		assertEquals(
+				Set.of("count", "page_no", "page_size"),
+				fieldNames(schemas.path("WsugcFrontFollowerListPager").path("properties")));
+		JsonNode flRow = schemas.path("WsugcFrontFollowerListRow").path("properties");
+		assertEquals(Set.of("user_id", "nickname", "headimgurl", "mutal_follow"), fieldNames(flRow));
+		assertEquals(2, flRow.path("mutal_follow").path("enum").size());
+		assertEquals(
+				2,
+				schemas.path("WsugcFrontFollowerListBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode flOk = flOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, flOk.path("schema").path("oneOf").size());
+		assertEquals(3, flOk.path("examples").size());
+		assertTrue(flOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(flOp.path("responses").path("401").isMissingNode());
+		assertFalse(flOp.path("responses").path("403").isMissingNode());
+		assertFalse(flOp.path("responses").path("500").isMissingNode());
+		assertTrue(flOp.path("description").asText().contains("不取 claims 公司"));
+		assertFalse(flOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

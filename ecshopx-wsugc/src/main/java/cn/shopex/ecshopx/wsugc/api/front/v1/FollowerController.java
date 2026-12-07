@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.follower.FrontUgcFollowerCreateService;
@@ -300,8 +302,117 @@ public class FollowerController {
 		}
 	}
 
+	@Operation(
+			summary = "关注粉丝列表",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。无 body。"
+							+ "**JWT 会员必需**（≤0 → 嵌入 422「会员id不能为空！」；local 下可用 query user_id 兜底）。"
+							+ "**列表主体 user_id 参数三态**：**未传 → 422「用户信息不完整」**；传空串 → 用 JWT 会员；"
+							+ "传值 → 用该值（解析失败回落 JWT 会员）。"
+							+ "**company_id 缺省/≤0 归 1（不取 claims 公司）**；"
+							+ "page_no 缺省 1（非正/非数字回落）；page_size 缺省 20（**只接受 1..50**）。"
+							+ "**user_type=user → 我关注的人**（取 follower_user_id）；其它值/缺省 → 我的粉丝（取 user_id）。"
+							+ "查询 disabled=false + company_id + 主体 ID，created 倒序分页。"
+							+ "**成功为标准 ApiResult，data 恒 3 键 {list,pager,total_count}**；行恒 4 键"
+							+ "（user_id/nickname/headimgurl/**mutal_follow 原拼写**）；"
+							+ "对端 ID≤0 时用官方账号展示配置；**对端查不到 nickname → 422「用户信息不完整」**。"
+							+ "副作用：无（只读 SELECT + 会员微信资料 + 官方账号配置）。",
+			operationId = "h5app.wxapp.ugc.follower.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "列表主体会员 ID（**未传 → 嵌入 422「用户信息不完整」**；空串 → 用 JWT 会员；"
+								+ "传值 → 用该值；local 下也用作 JWT 缺失时的兜底）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_type", required = false,
+						description = "列表方向（**user=我关注的人**；其它值/缺省=我的粉丝）",
+						example = "follower",
+						schema = @Schema(type = "string", allowableValues = {"user", "follower"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID 过滤（**缺省/非数字/≤0 归 1**，不取 claims 公司）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_no", required = false,
+						description = "页码（缺省 1；非正/非数字回落 1）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（缺省 20；**只接受 1..50**，越界/非数字回落 20）",
+						example = "20", schema = @Schema(type = "string", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={list,pager,total_count}（行恒 4 键）。"
+								+ "失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontFollowerListSuccessEnvelopeDoc.class,
+									WsugcFrontFollowerListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "我的粉丝（含互关标记）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"headimgurl\":\"https://cdn.example.com/a.png\","
+															+ "\"mutal_follow\":1,\"nickname\":\"王五\",\"user_id\":103}],"
+															+ "\"pager\":{\"count\":1,\"page_no\":1,\"page_size\":20},"
+															+ "\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无关注关系",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],"
+															+ "\"pager\":{\"count\":0,\"page_no\":1,\"page_size\":20},"
+															+ "\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-missing-user-id",
+											summary = "未传 user_id（嵌入 422）",
+											value = "{\"data\":{\"message\":\"用户信息不完整\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/ugc/follower/list", name = "关注粉丝列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getFollowerList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getFollowerList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
