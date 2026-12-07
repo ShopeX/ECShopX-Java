@@ -25,8 +25,20 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.promotions.service.RegisterPromotionsConfigReadService;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMembercardPromotionSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.register.RegisterPromotionsMembercardPromotionService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.Map;
 import org.springframework.http.MediaType;
@@ -37,6 +49,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-注册营销", description = "H5/wxapp 注册营销配置与付费会员卡赠送")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -75,8 +88,84 @@ public class RegisterPromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "付费会员卡",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。**无入参**（无 query/body 业务键；手机号取自 claims）。"
+							+ "**GET 但有写副作用**：读取 register_type=membercard 的注册营销配置（id ASC LIMIT 1，is_open 须字面 \"true\"），"
+							+ "配置含 items/coupons 时**分别发放商品权益与优惠券**；membercard.vip_grade_id>0 时"
+							+ "**INSERT vip_grade_order（order_status=DONE、source_type=receive、price=0）**、建立会员-等级关系、"
+							+ "并写 Redis 集合 MemberCard:{companyId}:{vip_type}:{yyyyMMdd}。"
+							+ "**内部任何异常都被 catch 降级**（只写 DEBUG 日志），因此**无业务 400/422 分支**。"
+							+ "data 恒 1 键 status：**布尔 false**（未配置/未开启/配置无效/异常降级）或 **18 键会员卡订单对象**（领取成功）。",
+			operationId = "h5app.wxapp.promotion.getMemberCard")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。恒成功：标准 ApiResult data={status}，status 为 false 或 18 键订单对象。无业务失败分支（内部异常降级为 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontMembercardPromotionSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-received",
+											summary = "领取成功（custom 赠送 30 天）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":{"
+															+ "\"order_id\":\"2026120712345678\",\"vip_grade_id\":3,\"lv_type\":\"vip\","
+															+ "\"mobile\":\"13800000000\",\"title\":\"黄金会员\",\"price\":0,"
+															+ "\"card_type\":{\"day\":30,\"desc\":\"后台手动赠送30天\",\"name\":\"custom\",\"price\":0},"
+															+ "\"discount\":10,\"distributor_id\":0,\"source_id\":\"\",\"source_type\":\"receive\","
+															+ "\"monitor_id\":\"\",\"order_status\":\"DONE\",\"created\":1765123200,"
+															+ "\"updated\":1765123200,\"fee_type\":null,\"fee_rate\":0,\"fee_symbol\":null}}}"),
+									@ExampleObject(
+											name = "success-not-configured",
+											summary = "未配置/未开启/异常降级",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；服务已把业务异常归一为 status=false。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/getMemberCard", name = "付费会员卡", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getMembercardPromotions(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getMembercardPromotions(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long userId = parseAuthUserIdFromClaims(claims);
