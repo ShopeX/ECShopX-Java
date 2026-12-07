@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteBizFailEnvel
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDeleteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
@@ -746,11 +749,104 @@ public class PostController {
 				ApiResult.ok(new LinkedHashMap<>(new TreeMap<>(bodyOpt.get()))));
 	}
 
+	@Operation(
+			summary = "笔记收藏",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**；**JWT 可选但缺失即失败**："
+							+ "有 claims 且 disabled → 真实 403；无有效 user_id（local 下可 body user_id 兜底）→ "
+							+ "嵌入 422「会员id不能为空！」（**不是 401**）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "**post_id 键必须存在且解析为正整数**，否则 422「笔记id不能为空！」；笔记查无 → 422「关联数据不存在」。"
+							+ "**切换语义**：无记录 → INSERT 并 action=favorite；已收藏 → disabled=true 并 unfavorite；"
+							+ "曾取消 → disabled=false 并 favorite；INSERT 未成功 → 422「收藏失败！」；"
+							+ "切换回读为空或 UPDATE 影响 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data 恒 2 键 {action, likes}**；"
+							+ "**likes 实为该笔记有效收藏总数**（键名沿用点赞接口）。"
+							+ "**副作用**：写 post_favorite；首次收藏送积分并插「收藏了您的笔记」消息（均异常吞掉）；增减 Redis 收藏计数。",
+			operationId = "h5app.wxapp.ugc.post.favorite",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "收藏入参（post_id；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontPostFavoriteBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-favorite",
+															value = "{\"post_id\":8001}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**JSON 请求下被 body 覆盖**；必填语义，须为正整数）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且无有效 JWT user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={action,likes}。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontPostFavoriteSuccessEnvelopeDoc.class,
+									WsugcFrontPostFavoriteBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-favorite",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"favorite\",\"likes\":2}}"),
+									@ExampleObject(
+											name = "success-unfavorite",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"unfavorite\",\"likes\":1}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"笔记id不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "无有效会员（嵌入 422，非 401）",
+											value = "{\"data\":{\"message\":\"会员id不能为空！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：**有 claims 且 disabled 为真** → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@PostMapping(value = "/wxapp/ugc/post/favorite", name = "笔记收藏")
 	public ResponseEntity<ApiResult<Map<String, Object>>> favoritePost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 
 		long userId = 0L;

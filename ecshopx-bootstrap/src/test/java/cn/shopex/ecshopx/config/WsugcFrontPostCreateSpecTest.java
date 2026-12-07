@@ -208,6 +208,45 @@ class WsugcFrontPostCreateSpecTest {
 		assertFalse(ptOp.path("responses").path("500").isMissingNode());
 		assertTrue(ptOp.path("description").asText().contains("非数字 → 原样参与 SQL 比较"));
 		assertFalse(ptOp.toString().contains("additionalProp"));
+
+		// 同控制器的笔记收藏（2059）：security=[]，无会员是 422 而非 401
+		JsonNode pfOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/favorite").path("post");
+		assertFalse(pfOp.isMissingNode(), "笔记收藏 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.favorite", pfOp.path("operationId").asText());
+		assertEquals("笔记收藏", pfOp.path("summary").asText());
+		assertEquals(0, pfOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+
+		JsonNode pfRb = pfOp.path("requestBody");
+		assertFalse(pfRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(pfRb.path("content")));
+		assertEquals(
+				Set.of("post_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontPostFavoriteBody").path("properties")));
+		Set<String> pfQuery = new LinkedHashSet<>();
+		for (JsonNode p : pfOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			pfQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "user_id"), pfQuery);
+
+		JsonNode pfData = schemas.path("WsugcFrontPostFavoriteData").path("properties");
+		assertEquals(Set.of("action", "likes"), fieldNames(pfData));
+		assertEquals(2, pfData.path("action").path("enum").size());
+		assertTrue(pfData.path("likes").path("description").asText().contains("有效收藏总数"));
+		assertEquals(
+				5,
+				schemas.path("WsugcFrontPostFavoriteBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode pfOk = pfOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, pfOk.path("schema").path("oneOf").size());
+		assertEquals(4, pfOk.path("examples").size());
+		assertTrue(pfOp.path("responses").path("401").isMissingNode(), "无会员为嵌入 422 而非 401");
+		assertTrue(pfOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(pfOp.path("responses").path("403").isMissingNode(), "有 claims 且禁用才 403");
+		assertFalse(pfOp.path("responses").path("500").isMissingNode());
+		assertTrue(pfOp.path("description").asText().contains("不是 401"));
+		assertFalse(pfOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
