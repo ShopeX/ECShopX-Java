@@ -231,6 +231,41 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(cpOp.path("description").asText().contains("先判长度"));
 		assertTrue(cpOp.path("description").asText().contains("带感叹号"));
 		assertFalse(cpOp.toString().contains("additionalProp"));
+
+		// 同控制器的投诉详情（1981）：未命中 data 为 []
+		JsonNode cdOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/salesperson/complaintsDetail/{id}").path("get");
+		assertFalse(cdOp.isMissingNode(), "投诉详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.complaints.detail", cdOp.path("operationId").asText());
+		assertEquals("投诉详情", cdOp.path("summary").asText());
+		assertTrue(cdOp.path("security").get(0).has("FrontToken"));
+		assertTrue(cdOp.path("requestBody").isMissingNode());
+		assertEquals(1, cdOp.path("parameters").size());
+		assertEquals("path", cdOp.path("parameters").get(0).path("in").asText());
+		assertEquals("id", cdOp.path("parameters").get(0).path("name").asText());
+		assertTrue(cdOp.path("parameters").get(0).path("required").asBoolean());
+
+		JsonNode cdEnvelope = schemas.path("SalespersonFrontComplaintsDetailSuccessEnvelope").path("properties");
+		assertEquals(Set.of("data"), fieldNames(cdEnvelope));
+		assertEquals(2, cdEnvelope.path("data").path("oneOf").size(), "21 键对象或空数组");
+		assertTrue(cdEnvelope.path("data").path("oneOf").toString()
+				.contains("SalespersonFrontComplaintsCreateData"), "复用投诉记录 schema");
+		assertTrue(cdEnvelope.path("data").path("description").asText().contains("空数组"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsDetailParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsDetailBizFailData").path("properties").size());
+
+		JsonNode cdOk = cdOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, cdOk.path("schema").path("oneOf").size());
+		assertEquals(4, cdOk.path("examples").size());
+		assertFalse(cdOp.path("responses").path("401").isMissingNode());
+		assertFalse(cdOp.path("responses").path("403").isMissingNode());
+		assertFalse(cdOp.path("responses").path("500").isMissingNode());
+		assertTrue(cdOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(cdOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(cdOp.path("description").asText().contains("查无 → data=[]"));
+		assertFalse(cdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

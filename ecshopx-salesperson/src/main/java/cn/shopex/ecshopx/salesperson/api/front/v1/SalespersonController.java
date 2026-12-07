@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaints
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
@@ -583,6 +586,106 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "投诉详情",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body、无 query。"
+							+ "**path id 取前导数字**（LeadingNumberParser）：空白或字面 \"0\" → **直接返回 data=[]**（不报错）；"
+							+ "取前导数字后仍无法解析为 int（如超长数字串）→ 嵌入 400「参数错误」。"
+							+ "claims 无有效 user_id 或超 int 范围 → 嵌入 400「导购更新用户信息错误」；"
+							+ "company 属性缺失/非正 → 真实 401（固定英文文案），超 int 范围亦然。"
+							+ "查询限定 **user_id + company_id + id**（只能看自己的投诉）；"
+							+ "**查无 → data=[]**（不是 404、不是 {}）。"
+							+ "查询抛异常 → 嵌入 422，**原样透传异常 message**，为空时用「查询失败」。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**；"
+							+ "命中时 data 为 **21 键投诉记录**（与提交投诉同一转换器），未命中为 **[]**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.complaints.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "id", required = true,
+						description = "投诉记录 ID（**取前导数字解析**；空白/\"0\" → data=[]；无法解析为 int → 嵌入 400「参数错误」）",
+						example = "6001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）** —— 命中为 21 键投诉记录，"
+								+ "**path id 无效或查无为 []**。失败同 200：{data:{message,status_code}} —— "
+								+ "400（导购更新用户信息错误 / 参数错误）、422（查询异常 message 或「查询失败」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontComplaintsDetailSuccessEnvelopeDoc.class,
+									SalespersonFrontComplaintsDetailParamFailEnvelopeDoc.class,
+									SalespersonFrontComplaintsDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"id\":6001,\"user_id\":102,\"company_id\":38,"
+															+ "\"user_name\":\"张三\",\"user_mobile\":\"13800000000\","
+															+ "\"saleman_id\":301,\"saleman_name\":\"张导购\","
+															+ "\"saleman_avatar\":\"\",\"saleman_mobile\":\"13900000000\","
+															+ "\"distributor_id\":12,\"saleman_distribution_name\":\"示例店铺\","
+															+ "\"complaints_content\":\"服务态度不佳\",\"complaints_images\":\"\","
+															+ "\"reply_status\":0,\"reply_content\":null,\"reply_time\":0,"
+															+ "\"reply_operator_id\":0,\"reply_operator_name\":\"\","
+															+ "\"reply_operator_mobile\":\"\",\"created\":1765123200,"
+															+ "\"updated\":1765123200}}"),
+									@ExampleObject(
+											name = "success-not-found",
+											summary = "path id 为 \"0\"/空白，或查无本人投诉：data 为空数组",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id-parse",
+											summary = "id 前导数字超 int（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-query",
+											summary = "查询异常且 message 为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"查询失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正/超 int 范围 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -591,7 +694,7 @@ public class SalespersonController {
 	@FrontAuth
 	@GetMapping(value = "/wxapp/salesperson/complaintsDetail/{id}", name = "投诉详情")
 	public ResponseEntity<?> getSalespersonComplaintsDetail(
-			HttpServletRequest request, @PathVariable("id") String id) {
+			@Parameter(hidden = true) HttpServletRequest request, @PathVariable("id") String id) {
 		long userId = parseMemberUserIdFromRequest(request);
 		long companyId = parseCompanyIdFromRequest(request);
 		if (userId <= 0L || userId > (long) Integer.MAX_VALUE) {
