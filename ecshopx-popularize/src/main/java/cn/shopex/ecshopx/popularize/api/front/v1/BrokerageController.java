@@ -32,6 +32,9 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageLis
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokeragePointCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalApplyBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalApplyBodyDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalApplySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontCashWithdrawalListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
@@ -710,9 +713,129 @@ public class BrokerageController {
 				.body(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "佣金提现",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims 均非正 → 真实 401「Unable to authenticate user.」；claims.user_id 空白/非正 → 真实 401（固定英文文案）。"
+							+ "**双通道**：merged = toObjectMap(request) 后 putAll(body) —— **同名 body 覆盖 query**；"
+							+ "非 JSON CT 走 form/multipart（required=false，空体/非法 JSON 回落 null）。"
+							+ "**只读 money / pay_type 两键**；提现账号、姓名、手机号、appid **一律取自 JWT claims**"
+							+ "（open_id 缺失回退 openid；wxapp_appid 缺失回退 authorizer_appid → wxa_appid → \"\"），入参不可覆盖。"
+							+ "校验顺序：claims 视图 open_id/wxapp_appid 为 null → 422「缺少参数」；money<100 分 → 422「佣金提现最少为1元」；"
+							+ "pay_type=wechat 且 money>80000 分 → 422「佣金单次最多提现800元」；pay_type=hfpay → 未实名 422「请先完成实名认证」、"
+							+ "未绑卡 422「请绑定提现银行卡」；服务：非推广员/已禁用/支付宝未设置/低于 limit_rebate 门槛/额度不足 → 各自 422。"
+							+ "**副作用（事务）**：INSERT popularize_cash_withdrawal（status=apply、remarks=null、mobile 加密）→ "
+							+ "Redis 计数器 promoterPopularizeCount/companyPopularizeCount 可提现额减、冻结额增 → "
+							+ "UPDATE popularize_brokerage_statistics 同额调整；额度不足抛 422 并回滚（Redis 已回补）。"
+							+ "成功 data **直接为 13 键提现行**（无 created_date；**mobile 为加密密文，本端不解密**）。",
+			operationId = "h5app.wxapp.promoter.cash_withdrawal.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "提现入参（money/pay_type 两键；同名 body 覆盖 query；账号信息取自 JWT）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeFrontCashWithdrawalApplyBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-wechat",
+														summary = "微信提现 10 元（1000 分）",
+														value = "{\"money\":1000,\"pay_type\":\"wechat\"}"),
+												@ExampleObject(
+														name = "body-alipay",
+														summary = "支付宝提现（账号取推广员表）",
+														value = "{\"money\":\"5000\",\"pay_type\":\"alipay\"}"),
+												@ExampleObject(
+														name = "body-default",
+														summary = "省略 pay_type（回落 wechat）",
+														value = "{\"money\":100}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=13 键新建提现行（status=apply，mobile 为密文）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}（缺少参数 / 佣金提现最少为1元 / 佣金单次最多提现800元 / "
+								+ "请先完成实名认证 / 请绑定提现银行卡 / 不是推广员，不可以申请 / 推广员已被商家禁用，请联系商家 / "
+								+ "请先设置提现支付宝账号 / 最少申请提现{元}元 / 申请提现金额额度超出限制 / 系统错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontCashWithdrawalApplySuccessEnvelopeDoc.class,
+									PopularizeFrontCashWithdrawalApplyBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "提现申请已受理（mobile 为密文）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":501,\"company_id\":38,"
+															+ "\"user_id\":\"102\",\"account_name\":\"张三\",\"pay_account\":\"oABC1234567890\","
+															+ "\"mobile\":\"enc:9f2c1a7b4e\",\"money\":1000,\"status\":\"apply\","
+															+ "\"remarks\":null,\"pay_type\":\"wechat\",\"wxa_appid\":\"wx1234567890abcdef\","
+															+ "\"created\":1765123200,\"updated\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-min",
+											summary = "金额低于 1 元（嵌入 422）",
+											value = "{\"data\":{\"message\":\"佣金提现最少为1元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-max",
+											summary = "微信单次超过 800 元（嵌入 422）",
+											value = "{\"data\":{\"message\":\"佣金单次最多提现800元\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-quota",
+											summary = "可提现额度不足（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"申请提现金额额度超出限制\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-promoter",
+											summary = "非推广员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不是推广员，不可以申请\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 空白或非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}"
+								+ "（类级 unauthorizedPassMessage=false，「还未授权，请授权手机号」不透出）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；服务已把事务内异常归一为 422。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/promoter/cash_withdrawal", name = "佣金提现", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> applyCashWithdrawal(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
