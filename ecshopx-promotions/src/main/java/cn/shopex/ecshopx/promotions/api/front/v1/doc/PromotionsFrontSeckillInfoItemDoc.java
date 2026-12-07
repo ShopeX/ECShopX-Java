@@ -137,11 +137,13 @@ public class PromotionsFrontSeckillInfoItemDoc {
 			example = "[\"https://cdn.example.com/1.jpg\"]")
 	public Object pics;
 
+	@Schema(description = "其他产品资料（对象数组；空/非法 → []）")
 	@ArraySchema(
 			arraySchema = @Schema(description = "其他产品资料（对象数组；空/非法 → []）"),
 			schema = @Schema(implementation = PromotionsFrontSeckillInfoItemDoc.PromotionsFrontSeckillInfoMaterialDoc.class))
 	public List<PromotionsFrontSeckillInfoMaterialDoc> other_product_materials;
 
+	@Schema(description = "类型标签（items_rel_type，created 倒序；无 → []）")
 	@ArraySchema(
 			arraySchema = @Schema(description = "类型标签（items_rel_type，created 倒序；无 → []）"),
 			schema = @Schema(implementation = PromotionsFrontSeckillInfoItemDoc.PromotionsFrontSeckillInfoTypeLabelDoc.class))

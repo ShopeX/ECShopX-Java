@@ -215,6 +215,59 @@ class PromotionsFrontSeckillActivitySpecTest {
 		assertTrue(infoOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
 		assertTrue(infoOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(infoOp.toString().contains("additionalProp"));
+
+		// 同控制器的秒杀列表（1954）：方法级 @FrontNoAuth → security=[]
+		JsonNode listOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/seckillactivity/getlist").path("get");
+		assertFalse(listOp.isMissingNode(), "秒杀列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.seckillactivity.getlist", listOp.path("operationId").asText());
+		assertEquals("秒杀列表", listOp.path("summary").asText());
+		assertTrue(listOp.path("security").isArray());
+		assertEquals(0, listOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(listOp.path("requestBody").isMissingNode());
+
+		Set<String> listQuery = new LinkedHashSet<>();
+		Set<String> listHeader = new LinkedHashSet<>();
+		for (JsonNode p : listOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean(), "本端点全部入参可选");
+			("header".equals(p.path("in").asText()) ? listHeader : listQuery).add(p.path("name").asText());
+		}
+		assertEquals(
+				Set.of(
+						"status", "item_type", "seckill_type", "page", "pageSize",
+						"appid", "company_id", "open_id", "union_id"),
+				listQuery);
+		assertEquals(Set.of("authorizer-appid", "Accept-Language"), listHeader);
+
+		assertEquals(
+				Set.of("total_count", "list", "cur"),
+				fieldNames(schemas.path("PromotionsFrontSeckillListData").path("properties")));
+		JsonNode rowProps = schemas.path("PromotionsFrontSeckillListRow").path("properties");
+		assertEquals(33, rowProps.size(), "26 基础键 + status + last_seconds + 5 *_date");
+		assertFalse(rowProps.has("total_count"), "列表行内无 total_count");
+		assertTrue(rowProps.path("items").path("items").path("$ref").asText()
+				.endsWith("PromotionsFrontSeckillInfoItem"));
+		assertTrue(rowProps.path("items").path("description").asText().contains("不过滤 is_show"));
+		assertTrue(rowProps.path("disabled").path("description").asText().contains("恒 false"));
+		assertEquals("string", rowProps.path("is_activity_rebate").path("type").asText());
+		assertEquals("array", rowProps.path("distributor_id").path("type").asText());
+		assertTrue(schemas.path("PromotionsFrontSeckillListData").path("properties")
+				.path("total_count").path("description").asText().contains("人群过滤前"));
+		assertTrue(schemas.path("PromotionsFrontSeckillListData").path("properties")
+				.path("cur").path("$ref").asText().endsWith("PromotionsFrontSeckillInfoCur"));
+		assertEquals(
+				2, schemas.path("PromotionsFrontSeckillListBizFailData").path("properties").size());
+
+		assertEquals(2, listOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertEquals(4, listOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertFalse(listOp.path("responses").path("401").isMissingNode());
+		assertFalse(listOp.path("responses").path("500").isMissingNode());
+		assertTrue(listOp.path("responses").path("400").isMissingNode(), "本端点不做参数校验");
+		assertTrue(listOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(listOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(listOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

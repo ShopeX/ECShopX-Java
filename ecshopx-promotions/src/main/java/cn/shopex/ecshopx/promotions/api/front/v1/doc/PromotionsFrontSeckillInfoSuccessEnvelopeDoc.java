@@ -87,6 +87,7 @@ public class PromotionsFrontSeckillInfoSuccessEnvelopeDoc {
 		@Schema(description = "秒杀类型（normal 普通秒杀 / limited_time_sale 限时特惠）", example = "normal")
 		public String seckill_type;
 
+		@Schema(description = "会员人群标签 ID（库内 JSON 数组解析；空/非法 → []）")
 		@ArraySchema(
 				arraySchema = @Schema(description = "会员人群标签 ID（库内 JSON 数组解析；空/非法 → []）"),
 				schema = @Schema(type = "integer", format = "int64", implementation = Long.class))
@@ -151,6 +152,7 @@ public class PromotionsFrontSeckillInfoSuccessEnvelopeDoc {
 		@Schema(description = "是否禁用（true 时 status 恒 it_has_ended）", example = "false")
 		public Boolean disabled;
 
+		@Schema(description = "本页秒杀商品行（无关联商品 → []；活动未命中时本键不存在）")
 		@ArraySchema(
 				arraySchema =
 						@Schema(description = "本页秒杀商品行（无关联商品 → []；活动未命中时本键不存在）"),
