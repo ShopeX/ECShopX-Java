@@ -325,6 +325,51 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(gsOp.path("responses").path("500").isMissingNode());
 		assertTrue(gsOp.path("description").asText().contains("调用外部营销中心 OpenAPI"), "须写明外部调用副作用");
 		assertFalse(gsOp.toString().contains("additionalProp"));
+
+		// 同控制器的 openid/unionid（2027）：@FlexibleBody 操作级 body + claims 短路
+		JsonNode oiOp = root.path("paths").path("/api/v1/h5app/wxapp/getopenid").path("post");
+		assertFalse(oiOp.isMissingNode(), "openid/unionid POST operation 应存在");
+		assertEquals("h5app.wxapp.getopenid", oiOp.path("operationId").asText());
+		assertEquals("openid与unionid", oiOp.path("summary").asText());
+		assertEquals(0, oiOp.path("security").size(), "@FrontNoAuth → security=[]");
+
+		JsonNode oiRb = oiOp.path("requestBody");
+		assertFalse(oiRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertFalse(oiRb.path("required").asBoolean());
+		assertEquals(Set.of("application/json"), fieldNames(oiRb.path("content")));
+		assertEquals(
+				Set.of("appid", "code"),
+				fieldNames(schemas.path("WechatFrontGetOpenidBody").path("properties")));
+
+		Set<String> oiQuery = new LinkedHashSet<>();
+		for (JsonNode p : oiOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			oiQuery.add(p.path("name").asText());
+			assertTrue(p.path("description").asText().contains("覆盖 body 同名键"));
+		}
+		assertEquals(Set.of("appid", "code"), oiQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontGetOpenidUnionidBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				Set.of("openid", "unionid"),
+				fieldNames(schemas.path("WechatFrontGetOpenidUnionidData").path("properties")));
+		JsonNode oiFail = schemas.path("WechatFrontGetOpenidUnionidFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(oiFail));
+		assertEquals(3, oiFail.path("message").path("enum").size());
+		assertEquals(400001, oiFail.path("code").path("example").asInt());
+
+		JsonNode oiOk = oiOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, oiOk.path("schema").path("oneOf").size());
+		assertEquals(4, oiOk.path("examples").size());
+		assertTrue(oiOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertFalse(oiOp.path("responses").path("500").isMissingNode());
+		assertTrue(oiOp.path("description").asText().contains("忽略 appid/code 且不调微信"));
+		assertTrue(oiOp.path("description").asText().contains("jscode2session"));
+		assertFalse(oiOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

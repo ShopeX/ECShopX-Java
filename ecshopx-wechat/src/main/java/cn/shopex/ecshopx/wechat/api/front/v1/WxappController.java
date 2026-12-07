@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCartremindSettingBod
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCommonSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetByShareIdBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetByShareIdBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -147,10 +150,94 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "openid与unionid",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**带非空 H5 claims 时直接返回 claims.open_id / claims.unionid，忽略 appid/code 且不调微信**；"
+							+ "无 claims 才走参数分支。"
+							+ "**合并规则：query/form 同名键覆盖 body**（先 body 后请求参数）。"
+							+ "appid/code 缺失判定为 null/空串/**字面 \"0\"**（不 trim）→ 嵌入 400「缺少appid」/「缺少code」。"
+							+ "按 appid 查 wechat_auth.authorizer_appsecret，为空或查无 → "
+							+ "**嵌入 400 + 业务码 400001**「当前公众号或小程序未绑定或已解绑，请重新授权」；"
+							+ "微信 jscode2session 返回业务错误同样命中该文案。"
+							+ "**响应为裸 {\"data\":{openid,unionid}}，无 code/msg**；缺失一律空串。"
+							+ "**副作用**：无 claims 分支调用微信 jscode2session；其余只读 DB。",
+			operationId = "h5app.wxapp.getopenid",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "openid/unionid 入参（appid/code；**query/form 同名键覆盖 body**；带 claims 时忽略）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WechatFrontGetOpenidBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "getopenid-body",
+															value =
+																	"{\"appid\":\"wx1234567890abcdef\","
+																			+ "\"code\":\"081Kj0Ga1rXXXX0FkJGa1XXXXX1Kj0Gx\"}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/公众号 appid（**覆盖 body 同名键**；无 claims 时必填）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "code", required = false,
+						description = "wx.login 的 code（**覆盖 body 同名键**；无 claims 时必填）",
+						example = "081Kj0Ga1rXXXX0FkJGa1XXXXX1Kj0Gx", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**裸 {data:{openid,unionid}}**。"
+								+ "失败同 200：{data:{message,status_code:400[,code:400001]}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontGetOpenidUnionidBodyDoc.class,
+									WechatFrontGetOpenidUnionidFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "jscode2session 命中",
+											value =
+													"{\"data\":{\"openid\":\"oABC1234567890\","
+															+ "\"unionid\":\"oUNION1234567890\"}}"),
+									@ExampleObject(
+											name = "success-no-unionid",
+											summary = "未绑定开放平台：unionid 为空串",
+											value = "{\"data\":{\"openid\":\"oABC1234567890\",\"unionid\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-code",
+											summary = "缺少 code（嵌入 400，无业务码）",
+											value = "{\"data\":{\"message\":\"缺少code\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定/已解绑（嵌入 400 + 400001）",
+											value =
+													"{\"data\":{\"message\":\"当前公众号或小程序未绑定或已解绑，请重新授权\","
+															+ "\"code\":400001,\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@PostMapping(value = "/wxapp/getopenid", name = "openid与unionid")
 	public ResponseEntity<Map<String, Object>> getUserOpentIdAndUnionid(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		LinkedHashMap<String, Object> data = wxappOpenIdUnionidService.getUserOpentIdAndUnionid(request, body);
 		return ResponseEntity.ok(wrapFrontDataEnvelope(data));
 	}
