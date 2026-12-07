@@ -181,6 +181,55 @@ class SupplierFrontOfflinePayInfoSpecTest {
 		assertTrue(siOp.path("description").asText().contains("实为 supplier.operator_id"));
 		assertTrue(siOp.path("description").asText().contains("不校验 user_id"));
 		assertFalse(siOp.toString().contains("additionalProp"));
+
+		// 同控制器的已转账（2006）：body 含键即覆盖 query；data 为更新前 126 键快照
+		JsonNode spOp = root.path("paths").path("/api/v1/h5app/wxapp/supplier/set_order_pay_status").path("post");
+		assertFalse(spOp.isMissingNode(), "已转账 POST operation 应存在");
+		assertEquals("h5app.wxapp.supplier.set_order_pay_status", spOp.path("operationId").asText());
+		assertEquals("已转账", spOp.path("summary").asText());
+		assertTrue(spOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode spRb = spOp.path("requestBody");
+		assertFalse(spRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertFalse(spRb.path("required").asBoolean());
+		assertEquals(Set.of("application/json"), fieldNames(spRb.path("content")));
+		assertEquals(
+				Set.of("order_id"),
+				fieldNames(schemas.path("SupplierFrontSetOrderPayStatusBody").path("properties")));
+		assertTrue(schemas.path("SupplierFrontSetOrderPayStatusBody").path("properties")
+				.path("order_id").path("description").asText().contains("含本键即优先于 query"));
+
+		Set<String> spQuery = new LinkedHashSet<>();
+		for (JsonNode p : spOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			spQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("order_id"), spQuery);
+
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("SupplierFrontSetOrderPayStatusSuccessEnvelope").path("properties")));
+		JsonNode spData = schemas.path("SupplierFrontSetOrderPayStatusData").path("properties");
+		assertEquals(126, spData.size(), "toServiceOrderData 126 键");
+		assertEquals("integer", spData.path("order_id").path("type").asText(), "本端点无字符串覆写");
+		assertEquals("integer", spData.path("company_id").path("type").asText());
+		assertEquals("NOTPAY", spData.path("order_status").path("example").asText());
+		assertEquals("array", spData.path("discount_info").path("type").asText());
+		assertEquals(
+				2, schemas.path("SupplierFrontSetOrderPayStatusBizFailData").path("properties").size());
+
+		JsonNode spOk = spOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, spOk.path("schema").path("oneOf").size());
+		assertEquals(4, spOk.path("examples").size());
+		assertTrue(spOp.path("responses").path("400").isMissingNode(), "String 绑定且 badRequest=NONE");
+		assertTrue(spOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(spOp.path("responses").path("401").isMissingNode());
+		assertFalse(spOp.path("responses").path("403").isMissingNode());
+		assertFalse(spOp.path("responses").path("500").isMissingNode());
+		assertTrue(spOp.path("description").asText().contains("更新前的订单快照 126 键"));
+		assertTrue(spOp.path("description").asText().contains("WAIT_PAID_CONFIRM"));
+		assertFalse(spOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
