@@ -12,6 +12,7 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInCalend
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInProgressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRecordsMonthFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRecordsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInReminderService;
@@ -361,8 +362,77 @@ public class MemberSignInController {
 				ApiResult.ok(queryService.getRewards(companyId, userId, activityId, page, pageSize)));
 	}
 
+	@Operation(
+			summary = "会员签到提醒状态",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。**无入参**（无 query/body 业务键）。"
+							+ "查询 member_signin_reminder 单行；**无记录时构造内存默认行（enabled=false、subscribe_accepted=false），不落库**。"
+							+ "data 恒 4 键：subscribed = enabled && subscribe_accepted；"
+							+ "**next_push_time 未排程时为 null**。"
+							+ "副作用：无（只读 SELECT；写操作在 PUT /reminder 与订阅回调端）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.member-signin.reminder")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data 恒 4 键提醒状态。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInReminderSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-subscribed",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":true,"
+															+ "\"subscribe_accepted\":true,\"subscribed\":true,\"next_push_time\":1765200000}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "无提醒记录（默认关闭，未排程）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":false,"
+															+ "\"subscribe_accepted\":false,\"subscribed\":false,\"next_push_time\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/reminder", name = "会员签到提醒状态", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getReminder(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getReminder(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);
 		return ResponseEntity.ok(ApiResult.ok(reminderService.getReminder(companyId, userId)));

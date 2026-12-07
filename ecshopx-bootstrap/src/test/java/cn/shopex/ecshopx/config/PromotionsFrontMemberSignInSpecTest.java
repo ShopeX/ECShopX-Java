@@ -198,6 +198,25 @@ class PromotionsFrontMemberSignInSpecTest {
 				.path("application/json").path("schema").path("oneOf").size());
 		assertTrue(recOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(recOp.toString().contains("additionalProp"));
+
+		// 同控制器的提醒状态（1941）
+		JsonNode remOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/reminder").path("get");
+		assertFalse(remOp.isMissingNode(), "提醒状态 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.member-signin.reminder", remOp.path("operationId").asText());
+		assertEquals("会员签到提醒状态", remOp.path("summary").asText());
+		assertTrue(remOp.path("security").get(0).has("FrontToken"));
+		assertTrue(remOp.path("parameters").isMissingNode() || remOp.path("parameters").isEmpty());
+		assertTrue(remOp.path("requestBody").isMissingNode());
+		JsonNode remProps = schemas.path("PromotionsFrontSignInReminderData").path("properties");
+		assertEquals(
+				Set.of("enabled", "subscribe_accepted", "subscribed", "next_push_time"),
+				fieldNames(remProps),
+				"data 恒 4 键");
+		assertEquals("boolean", remProps.path("subscribed").path("type").asText());
+		assertTrue(remProps.path("next_push_time").path("description").asText().contains("null"));
+		assertTrue(remOp.path("responses").path("422").isMissingNode());
+		assertFalse(remOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
