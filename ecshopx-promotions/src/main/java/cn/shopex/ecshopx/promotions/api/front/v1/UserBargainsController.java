@@ -31,11 +31,26 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.companys.language.CompanyLanguageResolver;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeFieldFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateBargainLogService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateUserBargainService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainFriendWxaCodeService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainGetUserBargainService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +67,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-砍价", description = "H5/wxapp 砍价活动参与、详情与分享码")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.NONE,
@@ -112,6 +128,103 @@ public class UserBargainsController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "砍价分享码",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth 覆盖类级 @FrontNoAuth**（分组默认 FrontToken；"
+							+ "拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims.user_id 缺失/非正 → 真实 401（固定英文文案）。**本方法不解析 company_id**。无 body。"
+							+ "**bargain_id 必填**（query）：缺失或空串 → 嵌入 422「获取小程序码参数出错，请检查.」"
+							+ "且带 errors={\"bargain_id\":[\"validation.required\"]}（方法级 DINGO_422 + promotions front advice）。"
+							+ "**appid 取自 claims.wxapp_appid，不接受 query 覆盖**：为空 → 嵌入 422「获取小程序码参数出错」（无 errors）。"
+							+ "scene 固定 `uid={claims.user_id}&bid={bargain_id}`，**长度 >32 → 嵌入 422「参数非法」**；"
+							+ "page 固定 boost/pages/flop/index。"
+							+ "data 恒 1 键 {base64Image}：**data:image/jpg;base64,…（前缀源码写死 jpg，实际字节为微信 PNG）**。"
+							+ "**第三方副作用**：调用微信 getwxacodeunlimit（宽 430px、auto_color、env release），请求/响应写 INFO 日志；无写库。"
+							+ "微信侧失败 → 嵌入 422（小程序页面尚未发布或未通过审核 / 获取小程序码失败：响应为空 / errmsg 原样透传）。",
+			operationId = "h5app.wxapp.promotion.bargainfriendwxappcode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "bargain_id", required = true,
+						description = "砍价活动 ID（**必填**；缺失/空串 → 嵌入 422 且带 errors.bargain_id=validation.required；"
+								+ "原样拼进 scene，与 uid 合计超 32 字符 → 嵌入 422「参数非法」）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 {base64Image}（data URL）。"
+								+ "失败同 200：{data:{message,status_code:422}} —— 带 errors 的字段校验失败"
+								+ "（获取小程序码参数出错，请检查.）、无 errors 的参数失败（获取小程序码参数出错 / 参数非法）、"
+								+ "微信侧失败（小程序页面尚未发布或未通过审核 / 获取小程序码失败：响应为空 / errmsg 动态透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontBargainFriendWxaCodeSuccessEnvelopeDoc.class,
+									PromotionsFrontBargainFriendWxaCodeFieldFailEnvelopeDoc.class,
+									PromotionsFrontBargainFriendWxaCodeParamFailEnvelopeDoc.class,
+									PromotionsFrontBargainFriendWxaCodeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"base64Image\":\"data:image/jpg;base64,iVBORw0KGgo=\"}}"),
+									@ExampleObject(
+											name = "fail-bargain-id",
+											summary = "bargain_id 缺失（嵌入 422，带 errors）",
+											value = "{\"data\":{\"message\":\"获取小程序码参数出错，请检查.\","
+													+ "\"errors\":{\"bargain_id\":[\"validation.required\"]},\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "claims 无 wxapp_appid（嵌入 422，无 errors）",
+											value = "{\"data\":{\"message\":\"获取小程序码参数出错\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-scene",
+											summary = "scene 超 32 字符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"参数非法\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-wx-page",
+											summary = "微信页面未发布（嵌入 422）",
+											value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -119,7 +232,8 @@ public class UserBargainsController {
 			unauthorized = true,
 			notFound = true)
 	@GetMapping(value = "/bargainfriendwxappcode", name = "砍价分享码", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getBargainFriendWxaCode(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getBargainFriendWxaCode(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long userId = parseAuthUserIdFromClaims(claims);
 		if (userId <= 0L) {
