@@ -24,10 +24,23 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMemberTaskBrowseReportBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMemberTaskBrowseReportSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskBrowseCompletionService;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskFrontListService;
 import cn.shopex.ecshopx.promotions.service.membertask.MemberTaskFrontParticipationService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * C 端会员任务（SSOT G24 / §11.6 · ECX-10434；browse 上报 ECX-10467）。
  */
+@Tag(name = "H5-会员任务", description = "H5/wxapp 会员任务列表、参与记录与浏览上报")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -98,9 +112,90 @@ public class MemberTasksFrontController {
 						memberTaskFrontParticipationService.list(companyId, userId, pageNo, pageSize)));
 	}
 
+	@Operation(
+			summary = "浏览任务进度上报",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**入参为 @RequestBody(required=false) Map，仅 JSON body**（不合并 query/form）；空体按空 Map 处理。"
+							+ "读 task_id / page / stay_seconds 三键（数值走前导数字解析，stay_seconds 截断到 int 上限）。"
+							+ "**任一条件不满足即静默忽略**（task_id≤0、page 空白、任务非进行中或非 browse 类型、"
+							+ "page 与 rule_config.page 不等、stay_seconds < rule_config.stay_seconds、已有未作废完成记录），"
+							+ "**仍返回 accepted=true**。"
+							+ "**副作用（条件写，@Transactional）**：命中规则且未完成时 INSERT 完成记录 + INSERT 奖励发放流水（pending）"
+							+ "并立即触发发放（发券/加积分）。"
+							+ "data 恒 {accepted:true}（**只表示上报被接收，不代表任务完成**）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.member-tasks.browse-report",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "浏览上报入参（task_id/page/stay_seconds；仅 JSON body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsFrontMemberTaskBrowseReportBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-report",
+														value = "{\"task_id\":12,\"page\":\"pages/goods/detail\",\"stay_seconds\":30}"),
+												@ExampleObject(
+														name = "body-empty",
+														summary = "空对象（静默忽略，仍 accepted=true）",
+														value = "{}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。恒成功：标准 ApiResult data={accepted:true}。无业务失败分支（不合格上报静默忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontMemberTaskBrowseReportSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"accepted\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/发放服务异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/browse-report", name = "浏览任务进度上报")
 	public ResponseEntity<ApiResult<Map<String, Object>>> browseReport(
-			HttpServletRequest request, @RequestBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestBody(required = false) Map<String, Object> body) {
 		Locale locale = LocaleContextHolder.getLocale();
 		RequestLangTag.current(langueProperties);
 		long companyId = parseCompanyIdFromRequest(request);
