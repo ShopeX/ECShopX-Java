@@ -148,6 +148,56 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(op.path("description").asText().contains("body 不覆盖 query"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的参加活动（1996）
+		JsonNode jOp = root.path("paths").path("/api/v1/h5app/wxapp/joinActivity").path("post");
+		assertFalse(jOp.isMissingNode(), "参加活动 POST operation 应存在");
+		assertEquals("h5app.wxapp.joinactivity", jOp.path("operationId").asText());
+		assertEquals("参加活动", jOp.path("summary").asText());
+		assertTrue(jOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode jRb = jOp.path("requestBody");
+		assertFalse(jRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(jRb.path("content")));
+		assertEquals(
+				Set.of("activity_id", "record_id", "distributor_id", "country_code"),
+				fieldNames(schemas.path("SelfserviceFrontJoinActivityBody").path("properties")));
+
+		Set<String> jQuery = new LinkedHashSet<>();
+		for (JsonNode p : jOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			jQuery.add(p.path("name").asText());
+			if ("activity_id".equals(p.path("name").asText())) {
+				assertEquals("integer", p.path("schema").path("type").asText(), "long 绑定");
+			}
+		}
+		assertEquals(Set.of("activity_id", "record_id", "distributor_id", "country_code"), jQuery);
+
+		assertEquals(
+				Set.of("record_data", "activity_info"),
+				fieldNames(schemas.path("SelfserviceFrontJoinActivityData").path("properties")));
+		assertTrue(schemas.path("SelfserviceFrontJoinActivityData").path("properties")
+				.path("record_data").path("$ref").asText().endsWith("SelfserviceFrontCancelRecordData"),
+				"复用报名记录 schema");
+		assertEquals(31, schemas.path("SelfserviceFrontJoinActivityInfo").path("properties").size());
+		assertEquals(
+				2, schemas.path("SelfserviceFrontJoinActivityBizFailData").path("properties").size());
+		assertEquals(
+				Set.of("code", "msg"),
+				fieldNames(schemas.path("SelfserviceFrontParamTypeMismatch400Envelope").path("properties")));
+
+		JsonNode jOk = jOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, jOk.path("schema").path("oneOf").size());
+		assertEquals(5, jOk.path("examples").size());
+		assertFalse(jOp.path("responses").path("400").isMissingNode(), "long 绑定有真实 400");
+		assertFalse(jOp.path("responses").path("401").isMissingNode());
+		assertFalse(jOp.path("responses").path("403").isMissingNode());
+		assertFalse(jOp.path("responses").path("500").isMissingNode());
+		assertTrue(jOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(jOp.path("description").asText().contains("query 非 0 优先"));
+		assertTrue(jOp.path("description").asText().contains("活动报名不允许修改"));
+		assertFalse(jOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
