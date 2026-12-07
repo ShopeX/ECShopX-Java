@@ -58,6 +58,8 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvel
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthValidBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPageParamsSettingBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPageParamsSettingFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -1022,9 +1024,122 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "页面参数配置",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；claims.user_id/distributor_id 参与富化）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "**data 双模式由 name 决定**：**name 缺省/空白/\"0\" → 聚合模式** {list,config}，"
+							+ "**page_name 含 custom_ 且解析出有效 ID 时追加 share**；"
+							+ "**name 为其它非空值 → 明细模式，data 直接是行数组**。"
+							+ "page_name 缺省 index；**custom_ 后缀支持 salesperson / my / 数字 ID**，解析为 0 → {list:[],config:[]}；"
+							+ "version 缺省 v1.0.0；country_code 缺省 zh-CN；distributor_id/regionauth_id 非数字宽松归 0。"
+							+ "**template_name 缺省或未知 → 嵌入 400「小程序模板不存在」**；"
+							+ "params 解码非对象 → 422「装修配置格式无效」；聚合模式自定义页查无 → 422「自定义页面不存在」。"
+							+ "params 处理：商品组件富化；**is_open 松散为假（false/0/\"0\"）时 data 置 []**；"
+							+ "**page_name=category 且 distributor_id>0 时首行 params.data 换成分类树**（节点追加 name/img）。"
+							+ "**响应为裸 {\"data\": ...}，无 code/msg**；行恒 6 键。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.pageparams.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "name", required = false,
+						description = "组件名（**缺省/空白/\"0\" → 聚合模式**；其它值 → 精确过滤且 data 直接为数组）",
+						example = "goodsScroll", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "小程序模板标识（**必填语义**；缺省或未知 → 嵌入 400「小程序模板不存在」）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_name", required = false,
+						description = "页面标识（缺省 index；**custom_salesperson / custom_my / custom_{id}** 走自定义页解析）",
+						example = "index", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "version", required = false,
+						description = "装修版本（缺省/空白 → v1.0.0）",
+						example = "v1.0.0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（非数字宽松归 0；**>0 且 page_name=category 时首行 data 换分类树**）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "regionauth_id", required = false,
+						description = "区域 ID（非数字宽松归 0；用于 custom_my 页面解析）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（params 与自定义页语言覆盖；缺省 zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data}**（聚合模式 {list,config[,share]}；明细模式行数组）。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontPageParamsSettingBodyDoc.class,
+									WechatFrontPageParamsSettingFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-aggregate",
+											summary = "聚合模式（name 缺省）",
+											value =
+													"{\"data\":{\"list\":[{\"id\":7001,\"template_name\":\"default\","
+															+ "\"company_id\":38,\"name\":\"goodsScroll\",\"page_name\":\"index\","
+															+ "\"params\":{\"name\":\"goodsScroll\",\"base\":{\"title\":\"推荐\"},"
+															+ "\"data\":[]}}],\"config\":[{\"name\":\"goodsScroll\","
+															+ "\"base\":{\"title\":\"推荐\"},\"data\":[]}]}}"),
+									@ExampleObject(
+											name = "success-detail",
+											summary = "明细模式（name=goodsScroll）：**data 直接是数组**",
+											value =
+													"{\"data\":[{\"id\":7001,\"template_name\":\"default\",\"company_id\":38,"
+															+ "\"name\":\"goodsScroll\",\"page_name\":\"index\",\"params\":{}}]}"),
+									@ExampleObject(
+											name = "success-custom-share",
+											summary = "聚合 + custom_my：追加 share",
+											value =
+													"{\"data\":{\"list\":[],\"config\":[],\"share\":{\"id\":88,"
+															+ "\"template_name\":\"default\",\"company_id\":38,"
+															+ "\"regionauth_id\":0,\"page_name\":\"我的页面\","
+															+ "\"page_description\":\"\",\"page_share_title\":\"快来看看\","
+															+ "\"page_share_desc\":\"\",\"page_share_imageUrl\":\"\","
+															+ "\"is_open\":1,\"page_type\":\"my\"}}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "template_name 缺省或未知（嵌入 400）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/pageparams/setting", name = "页面参数配置")
 	public ResponseEntity<Map<String, Object>> getParamByTempName(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "template_name", required = false) String templateName,
 			@RequestParam(value = "name", required = false) String name,
 			@RequestParam(value = "page_name", required = false) String pageName,

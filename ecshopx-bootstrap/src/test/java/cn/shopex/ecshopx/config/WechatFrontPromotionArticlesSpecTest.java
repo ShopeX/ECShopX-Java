@@ -664,6 +664,59 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ocOp.path("responses").path("500").isMissingNode());
 		assertTrue(ocOp.path("description").asText().contains("status 是真实布尔结果"));
 		assertFalse(ocOp.toString().contains("additionalProp"));
+
+		// 同控制器的页面参数配置（2035）：name 决定聚合/明细双模式
+		JsonNode ppOp = root.path("paths").path("/api/v1/h5app/wxapp/pageparams/setting").path("get");
+		assertFalse(ppOp.isMissingNode(), "页面参数配置 GET operation 应存在");
+		assertEquals("h5app.wxapp.pageparams.setting", ppOp.path("operationId").asText());
+		assertEquals("页面参数配置", ppOp.path("summary").asText());
+		assertEquals(0, ppOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ppOp.path("requestBody").isMissingNode());
+
+		Set<String> ppQuery = new LinkedHashSet<>();
+		Set<String> ppRequired = new LinkedHashSet<>();
+		for (JsonNode p : ppOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			ppQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				ppRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(
+				Set.of("name", "template_name", "page_name", "version", "distributor_id", "regionauth_id",
+						"country_code", "company_id"),
+				ppQuery);
+		assertEquals(Set.of("template_name"), ppRequired);
+
+		JsonNode ppData = schemas.path("WechatFrontPageParamsSettingBody").path("properties").path("data");
+		assertEquals(2, ppData.path("oneOf").size(), "聚合对象 或 明细数组");
+		assertEquals("array", ppData.path("oneOf").get(1).path("type").asText(), "明细模式 data 直接是数组");
+		Set<String> aggKeys = new LinkedHashSet<>(
+				fieldNames(schemas.path("WechatFrontPageParamsSettingAggregate").path("properties")));
+		aggKeys.removeIf(k -> k.startsWith("_") && k.endsWith("Shape"));
+		assertEquals(Set.of("list", "config", "share"), aggKeys);
+		assertEquals(
+				11, schemas.path("WechatFrontPageParamsShare").path("properties").size());
+		JsonNode catNode = schemas.path("WechatFrontPageParamsCategoryNode").path("properties");
+		assertTrue(catNode.has("name") && catNode.has("img"), "分类节点追加 name/img");
+		assertEquals(
+				"#/components/schemas/WechatFrontPageParamsCategoryNode",
+				catNode.path("children").path("items").path("$ref").asText(),
+				"children 用 ref 避免自引用");
+		assertEquals(
+				3,
+				schemas.path("WechatFrontPageParamsSettingFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode ppOk = ppOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ppOk.path("schema").path("oneOf").size());
+		assertEquals(4, ppOk.path("examples").size());
+		assertTrue(ppOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(ppOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(ppOp.path("responses").path("401").isMissingNode());
+		assertFalse(ppOp.path("responses").path("500").isMissingNode());
+		assertTrue(ppOp.path("description").asText().contains("data 直接是行数组"));
+		assertFalse(ppOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
