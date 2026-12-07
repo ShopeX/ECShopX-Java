@@ -759,6 +759,43 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(biOp.path("responses").path("500").isMissingNode());
 		assertTrue(biOp.path("description").asText().contains("直接平铺进 data"));
 		assertFalse(biOp.toString().contains("additionalProp"));
+
+		// 同控制器的会员中心模板（2037）：data 直接是合并配置，无 list 包装
+		JsonNode pmOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/membercenter").path("get");
+		assertFalse(pmOp.isMissingNode(), "会员中心模板 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.membercenter", pmOp.path("operationId").asText());
+		assertEquals("会员中心模板", pmOp.path("summary").asText());
+		assertEquals(0, pmOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(pmOp.path("requestBody").isMissingNode());
+
+		Set<String> pmQuery = new LinkedHashSet<>();
+		Set<String> pmRequired = new LinkedHashSet<>();
+		for (JsonNode p : pmOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			pmQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				pmRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("template_name", "version", "country_code", "company_id"), pmQuery);
+		assertEquals(Set.of("template_name"), pmRequired);
+
+		JsonNode pmBody = schemas.path("WechatFrontPagestemplateMembercenterBody").path("properties");
+		assertEquals(Set.of("data"), fieldNames(pmBody), "裸响应无 code/msg");
+		assertEquals(
+				"#/components/schemas/WechatFrontMemberCenterSettingMerged",
+				pmBody.path("data").path("$ref").asText(),
+				"data 直接引用合并配置（无 list/params 包装）");
+
+		JsonNode pmOk = pmOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, pmOk.path("schema").path("oneOf").size());
+		assertEquals(3, pmOk.path("examples").size());
+		assertTrue(pmOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(pmOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(pmOp.path("responses").path("401").isMissingNode());
+		assertFalse(pmOp.path("responses").path("500").isMissingNode());
+		assertTrue(pmOp.path("description").asText().contains("只查 member_center_setting"));
+		assertFalse(pmOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
