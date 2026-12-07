@@ -38,6 +38,9 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFrien
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeFieldFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFriendWxaCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateBargainLogService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateUserBargainService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainFriendWxaCodeService;
@@ -305,10 +308,119 @@ public class UserBargainsController {
 		return s;
 	}
 
+	@Operation(
+			summary = "砍价助力",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth**（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；company 请求属性缺失/非正 → 真实 401（「无权访问该API,非法访问！」被固定英文文案覆盖）；"
+							+ "claims.user_id 缺失/非正 → 真实 401。"
+							+ "**双通道**：merged = toObjectMap(request) 后 putAll(body)（同名 body 覆盖 query），"
+							+ "**随后服务端强制覆写 company_id / authorizer_appid / wxa_appid / open_id / nickname / headimgurl**"
+							+ "（ECX-10876：助力人身份取自 claims，入参伪造无效）。"
+							+ "**只读 bargain_id 与 user_id 两个业务键**；user_id 是**被助力的发起人**，非当前登录助力人。"
+							+ "校验失败文案为 i18n，**多条以全角逗号「，」拼接**一次性 422。"
+							+ "**副作用（@Transactional）**：INSERT promotions_bargain_log → UPDATE promotions_user_bargains"
+							+ "（cutprice_range 首个未用槽置 used=1；**cutdown_amount 用 SQL 自增**避免 TOCTOU；影响行数≠1 → 422 回滚）；"
+							+ "**砍到底价且未下单 → afterCommit 异步派发砍价完成短信通知 Job**。"
+							+ "成功 data 恒 12 键助力记录（nickname/headimgurl 空白 → null）。",
+			operationId = "h5app.wxapp.promotion.bargainlog",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "助力入参（bargain_id/user_id 两键；身份与 appid 由服务端覆写）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsFrontBargainLogBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-help",
+														summary = "为好友的砍价活动助力",
+														value = "{\"bargain_id\":12,\"user_id\":102}"),
+												@ExampleObject(
+														name = "body-string-ids",
+														summary = "字符串形式（同样按 long 解析）",
+														value = "{\"bargain_id\":\"12\",\"user_id\":\"102\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data=12 键助力记录。业务失败同 200：{data:{message,status_code:422}}"
+								+ "（助力活动id不能为空. / 活动id格式不正确 / 发起砍价活动用户id必填 / 微信openid必填〔可全角逗号拼接〕、"
+								+ "bargain_id={id}的砍价活动不存在、活动已过期，期待您的下次参与！、您已经助力过啦！、助力活动不存在！、"
+								+ "助力活动已结束，期待您的下次参与！、助力活动已完成，期待您的下次参与！、助力活动已完成，不能继续助力！、砍价金额格式不正确）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontBargainLogSuccessEnvelopeDoc.class,
+									PromotionsFrontBargainLogBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_log_id\":501,\"company_id\":38,"
+															+ "\"authorizer_appid\":\"wx0987654321fedcba\",\"wxa_appid\":\"wx1234567890abcdef\","
+															+ "\"bargain_id\":12,\"user_id\":102,\"open_id\":\"oABC1234567890\","
+															+ "\"nickname\":\"微信昵称\",\"headimgurl\":\"https://cdn.example.com/h.jpg\","
+															+ "\"cutdown_num\":500,\"created\":1765123200,\"updated\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-validation-joined",
+											summary = "多条校验失败（全角逗号拼接，嵌入 422）",
+											value = "{\"data\":{\"message\":\"助力活动id不能为空.，发起砍价活动用户id必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-already",
+											summary = "重复助力（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您已经助力过啦！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-completed",
+											summary = "已砍完（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"助力活动已完成，不能继续助力！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/bargainlog", name = "砍价助力", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createBargainLog(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
