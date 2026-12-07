@@ -228,6 +228,66 @@ class WsugcFrontPullfeedSpecTest {
 		assertTrue(clOp.path("description").asText().contains("切换语义"));
 		assertTrue(clOp.path("description").asText().contains("不校验 post_id 与评论是否匹配"));
 		assertFalse(clOp.toString().contains("additionalProp"));
+
+		// 同控制器的评论列表免登（2048）：security=[]，data 3 键 + 子回复
+		JsonNode lsOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/comment/list").path("get");
+		assertFalse(lsOp.isMissingNode(), "评论列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.comment.list", lsOp.path("operationId").asText());
+		assertEquals("评论列表免登", lsOp.path("summary").asText());
+		assertEquals(0, lsOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(lsOp.path("requestBody").isMissingNode());
+
+		Set<String> lsQuery = new LinkedHashSet<>();
+		Set<String> lsRequired = new LinkedHashSet<>();
+		for (JsonNode p : lsOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			lsQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				lsRequired.add(p.path("name").asText());
+			}
+			switch (p.path("name").asText()) {
+				case "page_no" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "page_size" -> {
+					assertEquals("20", p.path("schema").path("default").asText());
+					assertTrue(p.path("description").asText().contains("1..50"));
+				}
+				case "parent_comment_id" -> assertEquals("0", p.path("schema").path("default").asText());
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("post_id", "parent_comment_id", "page_no", "page_size", "user_id"), lsQuery);
+		assertEquals(Set.of("post_id"), lsRequired);
+
+		assertEquals(
+				Set.of("list", "pager", "total_count"),
+				fieldNames(schemas.path("WsugcFrontCommentListData").path("properties")));
+		assertEquals(
+				Set.of("count", "page_no", "page_size"),
+				fieldNames(schemas.path("WsugcFrontCommentListPager").path("properties")));
+		JsonNode lsRow = schemas.path("WsugcFrontCommentListRow").path("properties");
+		assertEquals(18, lsRow.size(), "9 基础 + 8 富化/条件 + child");
+		assertEquals("string", lsRow.path("created").path("type").asText(), "created 为相对时间文本");
+		assertTrue(lsRow.path("created_text").path("description").asText().contains("条件键"));
+		assertEquals(
+				"#/components/schemas/WsugcFrontCommentListChildRow",
+				lsRow.path("child").path("items").path("$ref").asText());
+		assertEquals(
+				Set.of("nickanme", "headimgurl"),
+				fieldNames(schemas.path("WsugcFrontCommentListUserInfo").path("properties")),
+				"原拼写 nickanme");
+		JsonNode lsChild = schemas.path("WsugcFrontCommentListChildRow").path("properties");
+		assertEquals(13, lsChild.size());
+		assertFalse(lsChild.has("status"), "子行无 status");
+		assertFalse(lsChild.has("userInfo"), "子行无 userInfo");
+
+		JsonNode lsOk = lsOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, lsOk.path("schema").path("oneOf").size());
+		assertEquals(3, lsOk.path("examples").size());
+		assertTrue(lsOp.path("responses").path("401").isMissingNode(), "免登不产生 401");
+		assertTrue(lsOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(lsOp.path("responses").path("500").isMissingNode());
+		assertTrue(lsOp.path("description").asText().contains("最多 2 条子回复"));
+		assertFalse(lsOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

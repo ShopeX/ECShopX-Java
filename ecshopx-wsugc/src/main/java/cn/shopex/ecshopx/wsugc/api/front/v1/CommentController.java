@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentDeleteSuccessEn
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentLikeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
@@ -48,6 +50,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import java.util.LinkedHashMap;
@@ -632,10 +635,101 @@ public class CommentController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "评论列表免登",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（**JWT 缺失/非法不报错**，按匿名处理）。无 body。"
+							+ "**post_id 必填**（空白或解析 ≤0 → 嵌入 422「笔记id不能为空！」）；"
+							+ "parent_comment_id 缺省 0（<0 归 0）；**page_no 缺省 1**（非正/非数字回落）；"
+							+ "**page_size 缺省 20，只接受 1..50**（越界/非数字回落 20）。"
+							+ "**匿名时 company_id 过滤值为 0**（通常查不到数据）；有有效 JWT user_id 时用其 company_id；"
+							+ "**local profile 下固定 company_id=1 且可用 query user_id 计算 like_status**。"
+							+ "主查询：post_id + status=1 + enable=1 + disabled=false + company_id + parent_comment_id，"
+							+ "p_order 升序、created 倒序分页。"
+							+ "**成功为标准 ApiResult，data 恒 3 键 {list,pager,total_count}**（键按字母序）；"
+							+ "主行 created 为**相对时间文本**、另有 created_text/status_text/nickname/headimgurl/"
+							+ "userInfo（**拼写 nickanme**）/like_status/child（**最多 2 条子回复**）；"
+							+ "**子查询只按 parent_comment_id + disabled=false**，不校验 status/enable/company。"
+							+ "副作用：无（只读 SELECT + 语言分表 + 会员微信资料）。",
+			operationId = "h5app.wxapp.ugc.comment.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = true,
+						description = "笔记 ID（**必填**；空白或解析 ≤0 → 嵌入 422「笔记id不能为空！」）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "parent_comment_id", required = false,
+						description = "父评论 ID（缺省 0=顶层评论；>0 取该父评论的直接回复；<0 归 0）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_no", required = false,
+						description = "页码（缺省 1；非正/非数字回落 1，不报错）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（缺省 20；**只接受 1..50**，越界/非数字回落 20，不报错）",
+						example = "20", schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且无有效 JWT 时读取**，用于 like_status；company 固定 1）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={list,pager,total_count}。"
+								+ "失败同 200：{data:{message:\"笔记id不能为空！\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontCommentListSuccessEnvelopeDoc.class,
+									WsugcFrontCommentListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "一条顶层评论 + 一条子回复",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"child\":[{\"comment_id\":9002,\"company_id\":38,"
+															+ "\"content\":\"同意\",\"created\":\"5分钟前\","
+															+ "\"headimgurl\":\"\",\"like_status\":0,\"likes\":\"1\","
+															+ "\"nickname\":\"王五\",\"post_id\":8001,"
+															+ "\"reply_user_id\":102,\"user_id\":103}],"
+															+ "\"comment_id\":9001,\"company_id\":38,\"content\":\"写得真好\","
+															+ "\"created\":\"昨天10:20\",\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"headimgurl\":\"\",\"like_status\":1,\"likes\":\"3\","
+															+ "\"nickname\":\"张三\",\"post_id\":8001,\"reply_user_id\":101,"
+															+ "\"status\":1,\"status_text\":\"审核通过\","
+															+ "\"userInfo\":{\"nickanme\":\"张三\",\"headimgurl\":\"\"},"
+															+ "\"user_id\":102}],\"pager\":{\"count\":1,\"page_no\":1,"
+															+ "\"page_size\":20},\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "匿名（company 过滤 0）或无命中",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],"
+															+ "\"pager\":{\"count\":0,\"page_no\":1,\"page_size\":20},"
+															+ "\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"笔记id不能为空！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/comment/list", name = "评论列表免登")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCommentList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "post_id", required = false) String postId,
 			@RequestParam(value = "parent_comment_id", required = false, defaultValue = "0") String parentCommentId,
 			@RequestParam(value = "page_no", required = false) String pageNoParam,
