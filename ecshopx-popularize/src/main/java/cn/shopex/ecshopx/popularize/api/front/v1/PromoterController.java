@@ -39,6 +39,9 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenProm
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterNullEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBodyDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.service.PopularizeSettingSaveService;
 import cn.shopex.ecshopx.popularize.service.PromoterChangePromoterService;
 import cn.shopex.ecshopx.popularize.service.PromoterFrontChildrenPromoterListService;
@@ -339,9 +342,135 @@ public class PromoterController {
 		}
 	}
 
+	@Operation(
+			summary = "更新推广员",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 全缺或 ≤0 → 真实 401「Unable to authenticate user.」；"
+							+ "claims.user_id 缺失/非 Long/≤0 → 真实 401（类级 unauthorized=true 且 unauthorizedPassMessage=false → **固定英文文案**，「还未授权，请授权手机号」不透出）。"
+							+ "**双通道**：input = FlexibleHttpServletParameterMap.toObjectMap(request) 后 putAll(body) —— **同名 body 键覆盖 query**；"
+							+ "非 JSON Content-Type 时 @FlexibleBody(required=false) 走 form-urlencoded/multipart 字段并入 query（空体/非法 JSON 回落 null，不报错）。"
+							+ "**服务只读 6 键**（alipay_name/brief/shop_pic/alipay_account/shop_name/shop_status），其余键忽略；"
+							+ "前 5 键经 nonEmptyFilterObject 判真（null/false/数字 0/空白串/\"0\"/\"0.0\" 视为未提供）后 String.valueOf().trim() 落库；"
+							+ "**shop_status 仅作判真开关，取值不参与写入**（目标状态服务内硬编码 \"2\" 申请中）。"
+							+ "**副作用**：shop_status 判真 → PromoterShopStatusUpdateService.updatePromoterShop（@Transactional）"
+							+ "按 company_id+user_id+is_promoter=1+disabled=0 LIMIT 1 定位（查无 → 嵌入 422「当前推广员无权限」），"
+							+ "目标 2 且当前 shop_status==1 → **直接成功不写库**，否则 UPDATE shop_status=2 WHERE id（reason 传 null 不改）；"
+							+ "有字段补丁 → UPDATE popularize_promoter SET <命中列> WHERE user_id（**不带 company_id 条件**，影响行数不校验）"
+							+ "+ 回读 WHERE user_id LIMIT 1。无异步、无第三方调用、无操作员日志。"
+							+ "**成功 data 三形态**：无补丁且 shop_status 未判真 → **空数组 []**；无补丁但 shop_status 判真 → {status:true}（布尔）；"
+							+ "有补丁 → {total_count:1,list:[25 键数据库行]}（**未脱敏**；回读无行时元素退化为布尔 true）。",
+			operationId = "h5app.wxapp.promoter.put",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"更新入参（6 键，全部可选；同名 body 覆盖 query；非 JSON CT 时等价 form/multipart 字段）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeFrontUpdatePromoterBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-shop-info",
+														summary = "更新店铺资料",
+														value =
+																"{\"shop_name\":\"张三的小店\",\"brief\":\"好物精选，欢迎选购\","
+																		+ "\"shop_pic\":\"https://cdn.example.com/shop-cover.jpg\"}"),
+												@ExampleObject(
+														name = "body-alipay",
+														summary = "更新提现支付宝信息",
+														value = "{\"alipay_name\":\"张三\",\"alipay_account\":\"zhangsan@example.com\"}"),
+												@ExampleObject(
+														name = "body-shop-apply",
+														summary = "仅提交开店申请（shop_status 判真即置 2）",
+														value = "{\"shop_status\":\"1\"}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功三形态：data=[]（无补丁且 shop_status 未判真）/ data={status:true}（仅开店申请）/ "
+								+ "data={total_count:1,list:[25 键行]}（有补丁；回读无行时 list=[true]）。"
+								+ "业务失败同 200：{data:{message:当前推广员无权限,status_code:422}}（仅 shop_status 判真分支可达）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontUpdatePromoterSuccessEnvelopeDoc.class,
+									PopularizeFrontUpdatePromoterBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-patch",
+											summary = "有字段补丁（25 键行，未脱敏）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":2,\"promoter_id\":\"2\",\"company_id\":38,\"user_id\":102,"
+															+ "\"identity_id\":0,\"is_subordinates\":0,\"pid\":0,\"pmobile\":\"13800000000\","
+															+ "\"pname\":\"\",\"shop_name\":\"张三的小店\",\"alipay_name\":\"张三\","
+															+ "\"brief\":\"好物精选，欢迎选购\",\"shop_pic\":\"https://cdn.example.com/shop-cover.jpg\","
+															+ "\"alipay_account\":\"zhangsan@example.com\",\"grade_level\":1,\"is_promoter\":1,"
+															+ "\"shop_status\":0,\"reason\":\"\",\"disabled\":0,\"is_buy\":0,\"promoter_name\":\"\","
+															+ "\"regions_id\":\"\",\"address\":\"\",\"created\":1765123200,\"updated\":1765123200}]}}"),
+									@ExampleObject(
+											name = "success-patch-no-row",
+											summary = "有补丁但回读无行（UPDATE 影响 0 行）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[true]}}"),
+									@ExampleObject(
+											name = "success-shop-only",
+											summary = "仅开店申请（无字段补丁）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-noop",
+											summary = "6 键全假值（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-no-permission",
+											summary = "非有效推广员却提交开店申请（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前推广员无权限\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 全缺 / claims.user_id 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PutMapping(value = "/promoter", name = "更新推广员", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> updatePromoterInfo(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String userIdStr = Objects.toString(claims.get("user_id"), "").trim();
