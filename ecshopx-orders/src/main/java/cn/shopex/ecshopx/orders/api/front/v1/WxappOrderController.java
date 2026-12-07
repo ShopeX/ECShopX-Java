@@ -80,6 +80,9 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeBizFailEnv
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeForbidden403EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -1671,12 +1674,103 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "物流跟踪",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。无 body。"
+							+ "order_type 可选（null/空白/\"0\" → normal，lowercase；supplier_order → **嵌入 400** 暂不支持该订单类型的物流查询；"
+							+ "非 membercard 且非 normal 实体管线 → 嵌入 422 无此类型订单！）；order_id 必填（缺失/空白/非 Long → 400 参数错误）。"
+							+ "**data 三形态**：快递轨迹 2 键 AcceptTime/AcceptStation（顺丰 BSP 优先 → kdniao/kuaidi100）；"
+							+ "**非本人/无单号/查询异常 → 单元素占位「暂无物流信息」**（不报错）；"
+							+ "receipt_type=merchant → 自配时间线 5 键 {time,msg,level,delivery_remark,pics}（is_show=true 流程日志）。"
+							+ "副作用：第三方快递查询 + 只读 SELECT/Redis；无 DB 写。",
+			operationId = "h5app.wxapp.trackerpull",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_type", required = false,
+						description = "订单类型（可选；null/空白/\"0\" → normal；membercard 走会员卡 bundle；supplier_order → 400）",
+						schema = @Schema(type = "string"), example = "normal"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = true,
+						description = "订单号（**必填**；缺失/空白/非 Long → 嵌入 400 参数错误）",
+						schema = @Schema(type = "string"), example = "202612070001")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 三形态：快递轨迹 2 键 / 占位「暂无物流信息」/ merchant 时间线 5 键。"
+								+ "失败同 200：**嵌入 400**（类型/参数）或嵌入 422（无此类型订单！/订单不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontTrackerPullSuccessEnvelopeDoc.class,
+									OrdersFrontTrackerPullSuccessEnvelopeDoc.OrdersFrontTrackerMerchantEnvelopeDoc.class,
+									OrdersFrontTrackerPullParam400EnvelopeDoc.class,
+									OrdersFrontTrackerPullBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-traces",
+											summary = "快递轨迹（2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"AcceptTime\":\"2026-12-07 10:00:00\",\"AcceptStation\":\"快件已签收\"}]}"),
+									@ExampleObject(
+											name = "success-placeholder",
+											summary = "非本人/无单号/异常（占位）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"AcceptTime\":\"2026-12-07 12:00:00\",\"AcceptStation\":\"暂无物流信息\"}]}"),
+									@ExampleObject(
+											name = "success-merchant",
+											summary = "merchant 自配时间线（5 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{\"time\":1765123200,\"msg\":\"配送中\",\"level\":1,"
+															+ "\"delivery_remark\":\"\",\"pics\":[]}]}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "supplier_order（嵌入 400）",
+											value = "{\"data\":{\"message\":\"暂不支持该订单类型的物流查询\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/trackerpull", name = "物流跟踪", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> trackerpull(
-			HttpServletRequest request,
-			@RequestParam(value = "order_type", required = false) String orderType,
-			@RequestParam(value = "order_id", required = false) String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "order_type", required = false) String orderType,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderId) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
