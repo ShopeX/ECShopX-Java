@@ -33,6 +33,8 @@ import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCoun
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontTimelistNoLabelSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontTimelistSlotsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.service.ReservationCreateService;
@@ -630,9 +632,123 @@ public class ReservationController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "获取可预约的时段",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链），**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "缺请求头 → HTTP 200 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → HTTP 200 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}；"
+							+ "请求属性非 Map 或 auth.company_id 空白 → **真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}**。无 body。"
+							+ "**shopId 与 dateDay 需同时有效**：任一缺失/空白/字面 \"0\"，或 shopId=\"undefined\"（忽略大小写）"
+							+ "→ **直接返回 data=[]**（不报错）。dateDay 支持 yyyy-MM-dd 或 Unix 秒。"
+							+ "**data 有两种形态，由 labelId 决定**："
+							+ "**labelId 缺失/空白/\"0\" → 4 键对象** {timeData(Unix 秒切片),resourceName,maxLimitDay,minLimitHour}；"
+							+ "**否则 → 时段数组**（元素 begin_time/end_time/status + 条件 level）。"
+							+ "**其余前置不满足也返回 []**：shopId 非数字、公司无预约配置、time_interval 为空或 ≤0、"
+							+ "门店查无、门店 hour 为空或不含 \"-\"、dateDay 无法解析、标签无关联资源、资源与排班无交集。"
+							+ "时段 status：切片起点 ≥ now+min_limit_hour 分钟 且有资源等级覆盖（**按 HH:mm 字符串比较**）→ 1，否则 0；"
+							+ "当日已有预约（status ∈ system/success/not_to_shop/to_the_shop）的资源等级会从 level 中剔除，剔空则 status 置 0。"
+							+ "**level 为动态键映射（resourceLevelId 字符串 → 排班+资源等级合并对象）**，休息班（typeId=-1）被排除。"
+							+ "**time_interval 固定步长切分，最后一片 end 可能超出营业结束时间**。"
+							+ "副作用：无（只读 SELECT，@Transactional(readOnly=true)）。",
+			operationId = "wxapp.reservation.timelist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shopId", required = false,
+						description = "门店 ID（**业务上必需**；缺失/空白/\"0\"/\"undefined\"/非数字 → data=[]，不报错）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "dateDay", required = false,
+						description = "预约日期（**业务上必需**；yyyy-MM-dd 或 Unix 秒；缺失/空白/\"0\"/无法解析 → data=[]）",
+						example = "2026-12-10", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "labelId", required = false,
+						description = "预约项目（标签）ID：**决定 data 形态** —— 缺失/空白/\"0\" → 4 键对象；否则 → 时段数组",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "levelId", required = false,
+						description = "资源等级 ID 过滤（可选；非数字静默忽略；仅在带标签分支生效）",
+						example = "3", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功两种形态：无标签 → data 为 4 键对象；带标签 → data 为时段数组。"
+								+ "**前置条件不满足一律 data=[]**（无参数失败信封）。"
+								+ "鉴权失败同 200：{data:{message,status_code}} —— "
+								+ "400（缺少请求头 x-wxapp-session.）、401（Unable to authenticate wxapp user.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontTimelistNoLabelSuccessEnvelopeDoc.class,
+									ReservationFrontTimelistSlotsSuccessEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-no-label",
+											summary = "labelId 缺省：data 为 4 键对象（Unix 秒切片）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"timeData\":[{\"begin\":1765328400,\"end\":1765332000},"
+															+ "{\"begin\":1765332000,\"end\":1765335600}],"
+															+ "\"resourceName\":\"理疗师\",\"maxLimitDay\":7,\"minLimitHour\":60}}"),
+									@ExampleObject(
+											name = "success-with-label",
+											summary = "带 labelId：data 为时段数组，status=1 的切片带动态键 level",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"begin_time\":\"09:00\",\"end_time\":\"10:00\",\"status\":1,"
+															+ "\"level\":{\"3\":{\"id\":701,\"companyId\":\"38\",\"shopId\":\"12\","
+															+ "\"resourceLevelId\":3,\"shiftTypeId\":1,\"workDate\":1765296000,"
+															+ "\"typeId\":1,\"typeName\":\"早班\",\"beginTime\":\"08:00\","
+															+ "\"endTime\":\"18:00\",\"shopName\":\"示例门店\","
+															+ "\"name\":\"高级理疗师\",\"description\":\"\",\"status\":\"active\","
+															+ "\"imageUrl\":\"\",\"quantity\":\"1\",\"created\":1764806400,"
+															+ "\"updated\":1764806400,\"materialId\":1}}},"
+															+ "{\"begin_time\":\"10:00\",\"end_time\":\"11:00\",\"status\":0}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "shopId/dateDay 无效或无可用资源排班（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：请求属性非 Map 或 auth.company_id 空白 → "
+								+ "UnauthorizedException(\"未登录\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。"
+								+ "（shopId 非数字在控制器与服务两处都先行判空/捕获，**不会**触发「店铺id格式无效」422。）",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/reservation/timelist", name = "获取可预约的时段")
 	public ResponseEntity<ApiResult<Object>> getTimelist(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "shopId", required = false) String shopId,
 			@RequestParam(value = "dateDay", required = false) String dateDay,
 			@RequestParam(value = "labelId", required = false) String labelId,

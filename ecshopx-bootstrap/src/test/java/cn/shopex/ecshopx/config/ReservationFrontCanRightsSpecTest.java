@@ -331,6 +331,49 @@ class ReservationFrontCanRightsSpecTest {
 		assertTrue(listOp.path("responses").path("422").isMissingNode(), "无参数失败与业务 422");
 		assertTrue(listOp.path("description").asText().contains("pageSize 缺省 1"));
 		assertFalse(listOp.toString().contains("additionalProp"));
+
+		// 同控制器的可预约时段（1973）：data 两形态
+		JsonNode timeOp = root.path("paths").path("/api/v1/wxapp/reservation/timelist").path("get");
+		assertFalse(timeOp.isMissingNode(), "可预约时段 GET operation 应存在");
+		assertEquals("wxapp.reservation.timelist", timeOp.path("operationId").asText());
+		assertEquals("获取可预约的时段", timeOp.path("summary").asText());
+		assertTrue(timeOp.path("security").isArray());
+		assertEquals(0, timeOp.path("security").size());
+		assertTrue(timeOp.path("requestBody").isMissingNode());
+
+		Set<String> timeQuery = new LinkedHashSet<>();
+		for (JsonNode p : timeOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+			} else {
+				assertFalse(p.path("required").asBoolean(), "无效入参返回空数组而非报错");
+				timeQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("shopId", "dateDay", "labelId", "levelId"), timeQuery);
+
+		assertEquals(
+				Set.of("timeData", "resourceName", "maxLimitDay", "minLimitHour"),
+				fieldNames(schemas.path("ReservationFrontTimelistNoLabelData").path("properties")));
+		assertEquals(
+				Set.of("begin", "end"),
+				fieldNames(schemas.path("ReservationFrontTimelistSlice").path("properties")));
+		JsonNode slot = schemas.path("ReservationFrontTimelistSlot").path("properties");
+		assertEquals(Set.of("begin_time", "end_time", "status", "level"), fieldNames(slot));
+		assertEquals(2, slot.path("status").path("enum").size());
+		assertTrue(slot.path("level").path("description").asText().contains("动态键"));
+		assertEquals(19, schemas.path("ReservationFrontTimelistLevelValue").path("properties").size());
+
+		JsonNode timeOk = timeOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, timeOk.path("schema").path("oneOf").size(), "两种成功形态 + session 失败");
+		assertEquals(4, timeOk.path("examples").size());
+		assertFalse(timeOp.path("responses").path("401").isMissingNode());
+		assertFalse(timeOp.path("responses").path("500").isMissingNode());
+		assertTrue(timeOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(timeOp.path("responses").path("422").isMissingNode(), "无独立 422 响应");
+		assertTrue(timeOp.path("description").asText().contains("data 有两种形态"));
+		assertTrue(timeOp.path("description").asText().contains("最后一片 end 可能超出营业结束时间"));
+		assertFalse(timeOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
