@@ -42,11 +42,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * data 恒 1 键 status（布尔）、200/401/403/500 且无 422。
  */
 @SpringBootTest(
-		classes = PromotionsFrontSeckillCancelTicketSpecTest.MiniConfig.class,
+		classes = PromotionsFrontSeckillActivitySpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontSeckillCancelTicketSpecTest {
+class PromotionsFrontSeckillActivitySpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -75,7 +75,7 @@ class PromotionsFrontSeckillCancelTicketSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontSeckillCancelTicketOperationContract() throws Exception {
+	void promotionsFrontSeckillActivityOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -119,6 +119,37 @@ class PromotionsFrontSeckillCancelTicketSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "票据无效静默忽略，无 422");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的秒杀资格（1952）
+		JsonNode tkOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/seckillactivity/geticket").path("get");
+		assertFalse(tkOp.isMissingNode(), "秒杀资格 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.seckillactivity.geticket", tkOp.path("operationId").asText());
+		assertEquals("秒杀资格", tkOp.path("summary").asText());
+		assertTrue(tkOp.path("security").get(0).has("FrontToken"));
+		assertTrue(tkOp.path("requestBody").isMissingNode());
+		Set<String> tkRequired = new LinkedHashSet<>();
+		Set<String> tkOptional = new LinkedHashSet<>();
+		for (JsonNode p : tkOp.path("parameters")) {
+			(p.path("required").asBoolean() ? tkRequired : tkOptional).add(p.path("name").asText());
+		}
+		assertEquals(Set.of("seckill_id", "item_id"), tkRequired);
+		assertEquals(Set.of("num"), tkOptional);
+		JsonNode tkData = schemas.path("PromotionsFrontSeckillItemTicketData").path("properties");
+		assertEquals(Set.of("ticket"), fieldNames(tkData));
+		assertEquals(2, tkData.path("ticket").path("oneOf").size(), "Hashids 串或布尔");
+		assertTrue(tkData.path("ticket").path("oneOf").toString().contains("boolean"));
+		assertEquals(
+				2, schemas.path("PromotionsFrontSeckillItemTicketParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("PromotionsFrontSeckillItemTicketBizFailData").path("properties").size());
+		assertEquals(3, tkOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertEquals(5, tkOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertTrue(tkOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(tkOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(tkOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

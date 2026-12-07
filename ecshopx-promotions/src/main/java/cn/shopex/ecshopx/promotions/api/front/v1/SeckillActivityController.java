@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillCancelTicketSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityInfoService;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityListService;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillItemTicketService;
@@ -95,9 +98,109 @@ public class SeckillActivityController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "秒杀资格",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**seckill_id / item_id 必填语义**（缺失/非 long/<1 → 嵌入 **400**「秒杀活动 ID 必填」/「商品id参数缺失」）；"
+							+ "num 缺省 1，非整数或 <1 → 嵌入 400「购买数量参数无效」。"
+							+ "业务校验（嵌入 **422**）：活动或商品不存在 / 您不在该活动适用人群内 / 购买数量超过限购 / "
+							+ "活动已关闭·未开始·已结束 / 每人限购{N}件 / 库存不足 / 已售罄。"
+							+ "**data 恒 1 键 ticket**：普通秒杀为 **Hashids 字符串**（编码 num/seckillId/itemId/ts）；"
+							+ "**seckill_type=limited_time_sale 时为布尔 true**。"
+							+ "**副作用（GET 但有写）**：普通秒杀写 Redis 票据哈希、扣减库存哈希（为负则回滚并 422），"
+							+ "并**派发延迟取消票据 Job**；已有旧票据先回补旧数量。",
+			operationId = "h5app.wxapp.promotion.seckillactivity.geticket",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "seckill_id", required = true,
+						description = "秒杀活动 ID（**必填语义**；正 long，否则嵌入 400「秒杀活动 ID 必填」）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "item_id", required = true,
+						description = "商品 ID（**必填语义**；正 long，否则嵌入 400「商品id参数缺失」）",
+						example = "1001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "num", required = false,
+						description = "购买数量（可选；缺省 1；空白按 1；非整数或 <1 → 嵌入 400「购买数量参数无效」）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={ticket}（Hashids 串或布尔 true）。"
+								+ "失败同 200：{data:{message,status_code}} —— 400（秒杀活动 ID 必填 / 商品id参数缺失 / 购买数量参数无效）、"
+								+ "422（活动或商品不存在 / 您不在该活动适用人群内 / 购买数量超过限购 / 活动已关闭 / 活动未开始 / 活动已结束 / "
+								+ "每人限购{N}件 / 库存不足 / 已售罄）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontSeckillItemTicketSuccessEnvelopeDoc.class,
+									PromotionsFrontSeckillItemTicketParamFailEnvelopeDoc.class,
+									PromotionsFrontSeckillItemTicketBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-ticket",
+											summary = "普通秒杀（Hashids 票据）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"ticket\":\"Ab3xY9kZ\"}}"),
+									@ExampleObject(
+											name = "success-limited-time-sale",
+											summary = "限时特惠（布尔 true）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"ticket\":true}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "seckill_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"秒杀活动 ID 必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-sold-out",
+											summary = "已售罄（嵌入 422）",
+											value = "{\"data\":{\"message\":\"已售罄\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-stock",
+											summary = "库存不足（嵌入 422，回滚票据与库存）",
+											value = "{\"data\":{\"message\":\"库存不足\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/geticket", name = "秒杀资格", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSeckillItemTicket(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "seckill_id", required = false) String seckillIdRaw,
 			@RequestParam(value = "item_id", required = false) String itemIdRaw,
 			@RequestParam(value = "num", required = false, defaultValue = "1") String numRaw) {
