@@ -27,12 +27,16 @@ import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuityParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontRelationshipContinuitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSubtaskPostBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSubtaskPostSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontTaskShareBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontTaskShareParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontTaskShareSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonRelationshipContinuityService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonSubtaskPostService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonTaskShareService;
@@ -73,6 +77,104 @@ public class SalespersonTaskController {
 		this.salespersonTaskShareService = salespersonTaskShareService;
 	}
 
+	@Operation(
+			summary = "完成导购分享任务",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；company 请求属性缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**入参只走 query**（无 @FlexibleBody，不解析 body）。"
+							+ "**salesperson_id 必填**：缺失/空白 → 嵌入 400「导购id必填」；"
+							+ "取前导数字后 ≤0 → **status=false**（不报错）。"
+							+ "claims 无有效 user_id → 嵌入 400「导购更新用户信息错误」。"
+							+ "**type 缺省 index、id 缺省 \"0\"**，二者仅写入分享日志 remark，不参与任务匹配。"
+							+ "username 取 claims.nickname / username 首个非空白，都无 → 「微信用户」。"
+							+ "**status=false 的三种情形（均不报错）**：导购 ID ≤0、导购无 store_type=distributor 关联行、"
+							+ "该店铺当前无进行中的分享任务（task type=1）。"
+							+ "**data 恒 1 键 status（布尔）**。"
+							+ "**副作用（@Transactional rollbackFor=Exception）**：upsert salesperson_task_record + "
+							+ "INSERT salesperson_task_record_logs（remark={user_id,type,id} JSON）；"
+							+ "**afterCommit 异步派发任务进度通知 Job**；写库异常 → 嵌入 422「任务记录保存失败」并回滚。",
+			operationId = "h5app.wxapp.salesperson.task.share",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = true,
+						description = "导购员 ID（**必填**；缺失/空白 → 嵌入 400「导购id必填」；取前导数字后 ≤0 → status=false）",
+						example = "301", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "type", required = false,
+						description = "分享场景类型（**缺省 index**；仅写入日志 remark，不参与任务匹配）",
+						example = "index", schema = @Schema(type = "string", defaultValue = "index")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = false,
+						description = "分享对象 ID（**缺省 \"0\"**；仅写入日志 remark）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status}（无进行中任务等情形为 false）。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（导购id必填 / 导购更新用户信息错误）、422（任务记录保存失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontTaskShareSuccessEnvelopeDoc.class,
+									SalespersonFrontTaskShareParamFailEnvelopeDoc.class,
+									SalespersonFrontTaskShareBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "success-no-task",
+											summary = "无进行中分享任务 / 无店铺关联 / 导购 ID ≤0",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":false}}"),
+									@ExampleObject(
+											name = "fail-salesperson-id",
+											summary = "salesperson_id 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购id必填\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-save",
+											summary = "任务记录写库失败（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"任务记录保存失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -81,7 +183,7 @@ public class SalespersonTaskController {
 	@FrontAuth
 	@PostMapping(value = "/wxapp/salesperson/task/share", name = "完成导购分享任务")
 	public ResponseEntity<ApiResult<Map<String, Object>>> share(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "salesperson_id", required = false) String salespersonIdRaw,
 			@RequestParam(value = "type", required = false) String type,
 			@RequestParam(value = "id", required = false) String id) {

@@ -181,6 +181,51 @@ class SalespersonFrontRelationshipContinuitySpecTest {
 		assertTrue(stOp.path("responses").path("422").isMissingNode(), "校验失败不走 422");
 		assertTrue(stOp.path("description").asText().contains("校验失败不报错"));
 		assertFalse(stOp.toString().contains("additionalProp"));
+
+		// 同控制器的完成导购分享任务（1992）：@FrontAuth + 仅 query
+		JsonNode shOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/task/share").path("post");
+		assertFalse(shOp.isMissingNode(), "分享任务 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.task.share", shOp.path("operationId").asText());
+		assertEquals("完成导购分享任务", shOp.path("summary").asText());
+		assertTrue(shOp.path("security").isArray() && shOp.path("security").size() == 1);
+		assertTrue(shOp.path("security").get(0).has("FrontToken"), "方法级 @FrontAuth");
+		assertTrue(shOp.path("requestBody").isMissingNode(), "不解析 body");
+
+		Set<String> shQuery = new LinkedHashSet<>();
+		Set<String> shRequired = new LinkedHashSet<>();
+		for (JsonNode p : shOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			shQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				shRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("salesperson_id", "type", "id"), shQuery);
+		assertEquals(Set.of("salesperson_id"), shRequired);
+
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("SalespersonFrontTaskShareSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("status"),
+				fieldNames(schemas.path("SalespersonFrontTaskShareData").path("properties")));
+		assertEquals("boolean", schemas.path("SalespersonFrontTaskShareData").path("properties")
+				.path("status").path("type").asText());
+		assertEquals(
+				2, schemas.path("SalespersonFrontTaskShareParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontTaskShareBizFailData").path("properties").size());
+
+		JsonNode shOk = shOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, shOk.path("schema").path("oneOf").size());
+		assertEquals(4, shOk.path("examples").size());
+		assertFalse(shOp.path("responses").path("401").isMissingNode());
+		assertFalse(shOp.path("responses").path("403").isMissingNode());
+		assertFalse(shOp.path("responses").path("500").isMissingNode());
+		assertTrue(shOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(shOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(shOp.path("description").asText().contains("afterCommit 异步派发"));
+		assertFalse(shOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
