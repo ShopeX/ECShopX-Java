@@ -198,6 +198,52 @@ class PromotionsFrontBargainLogSpecTest {
 		assertTrue(detailOp.path("responses").path("400").isMissingNode(), "类级 badRequest=NONE 且本方法不抛 BadRequest");
 		assertTrue(detailOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(detailOp.toString().contains("additionalProp"));
+
+		// 同控制器的参与砍价 POST（1960）：方法级 @FrontAuth + 操作级 requestBody
+		JsonNode createOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/userbargain").path("post");
+		assertFalse(createOp.isMissingNode(), "参与砍价 POST operation 应存在");
+		assertEquals("h5app.wxapp.promotion.userbargain.post", createOp.path("operationId").asText());
+		assertEquals("参与砍价", createOp.path("summary").asText());
+		assertTrue(createOp.path("security").isArray() && createOp.path("security").size() == 1);
+		assertTrue(createOp.path("security").get(0).has("FrontToken"), "方法级 @FrontAuth 覆盖类级 @FrontNoAuth");
+
+		JsonNode createRb = createOp.path("requestBody");
+		assertFalse(createRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertFalse(createRb.path("required").asBoolean(), "required=false");
+		assertEquals(Set.of("application/json"), fieldNames(createRb.path("content")));
+		assertTrue(createRb.path("content").path("application/json").path("schema").path("$ref").asText()
+				.endsWith("PromotionsFrontUserBargainCreateBody"));
+		assertEquals(
+				Set.of("bargain_id"),
+				fieldNames(schemas.path("PromotionsFrontUserBargainCreateBody").path("properties")));
+		Set<String> createQuery = new LinkedHashSet<>();
+		for (JsonNode p : createOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			createQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("bargain_id"), createQuery, "双通道等价 query");
+
+		JsonNode createRow = schemas.path("PromotionsFrontUserBargainCreateRow").path("properties");
+		assertEquals(14, createRow.size());
+		assertEquals("string", createRow.path("company_id").path("type").asText(), "POST 字符串化");
+		assertEquals("string", createRow.path("mkt_price").path("type").asText());
+		assertEquals("string", createRow.path("created").path("type").asText());
+		assertEquals("boolean", createRow.path("is_ordered").path("type").asText(), "is_ordered 仍为布尔");
+		assertEquals(
+				2, schemas.path("PromotionsFrontUserBargainCreateBizFailData").path("properties").size());
+
+		JsonNode createOk = createOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, createOk.path("schema").path("oneOf").size());
+		assertEquals(5, createOk.path("examples").size());
+		assertFalse(createOp.path("responses").path("401").isMissingNode());
+		assertFalse(createOp.path("responses").path("403").isMissingNode());
+		assertFalse(createOp.path("responses").path("500").isMissingNode());
+		assertTrue(createOp.path("responses").path("400").isMissingNode(), "类级 badRequest=NONE 且不抛 BadRequest");
+		assertTrue(createOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(createOp.path("description").asText().contains("幂等"));
+		assertFalse(createOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

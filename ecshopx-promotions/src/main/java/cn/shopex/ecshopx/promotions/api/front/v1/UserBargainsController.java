@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFrien
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBodyDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainCreateBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateBargainLogService;
@@ -109,10 +112,147 @@ public class UserBargainsController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "参与砍价",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth 覆盖类级 @FrontNoAuth**（分组默认 FrontToken；"
+							+ "拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**双通道**：merged = toObjectMap(request) 后 putAll(body)（**body 覆盖同名 query**），"
+							+ "**只读 bargain_id 一个键**；authorizer_appid/wxa_appid 取 claims.woa_appid/wxapp_appid，"
+							+ "user_id 取 claims.user_id，**入参伪造无效**。"
+							+ "**bargain_id 严格 Long.parseLong**（与详情 GET 的前导数字解析不同）："
+							+ "缺失/空白/非数字/≤0 或按 (bargain_id,company_id) 查无 → 嵌入 422"
+							+ "「bargain_id为{原串}的砍价活动不存在！」（**跨公司同样视为不存在**，ECX-10934）。"
+							+ "其余嵌入 422：活动已结束，期待您的下次参与！ / 活动暂未开始，敬请等待！ / "
+							+ "砍价活动人数配置无效 / 助力活动已完成，不能继续助力！。**无真实 400**（类级 badRequest=NONE 且不抛 BadRequest）。"
+							+ "**幂等**：同 (company_id,user_id,bargain_id) 已有参与记录 → **直接返回既有行，不重新随机生成刀位**。"
+							+ "**data 恒 14 键**，且 **id/金额/时间戳全部字符串化**（null id/时间戳 → \"\"，null 金额 → \"0\"），"
+							+ "**is_ordered 仍为布尔**——与「砍价详情」GET 的原生类型不同。"
+							+ "cutprice_range 为本次随机刀位 [{cut,used}]：刀数在 people_range [min,max] 内随机，"
+							+ "总额 = mkt_price - price 随机拆分（**单刀可为负**），used 初始 0。"
+							+ "**副作用**：首次参与 INSERT promotions_user_bargains（cutdown_amount=0、is_ordered=false）；"
+							+ "唯一键冲突或插入后回查为空 → 嵌入 422。已有记录时无写库。",
+			operationId = "h5app.wxapp.promotion.userbargain.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "参与砍价入参（bargain_id 单键；JSON / form / multipart 均可，**同名 query 等价但 body 优先**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsFrontUserBargainCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-number",
+														summary = "数字形式",
+														value = "{\"bargain_id\":12}"),
+												@ExampleObject(
+														name = "body-string",
+														summary = "字符串形式（同样按 long 严格解析）",
+														value = "{\"bargain_id\":\"12\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "bargain_id", required = false,
+						description = "砍价活动 ID 的等价 query 通道（**body 同名键优先**；两处都没有 → 嵌入 422 活动不存在）",
+						example = "12", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 14 键参与记录（字符串化）。"
+								+ "失败同 200：{data:{message,status_code:422}} —— "
+								+ "bargain_id为{原串}的砍价活动不存在！ / 活动已结束，期待您的下次参与！ / 活动暂未开始，敬请等待！ / "
+								+ "砍价活动人数配置无效 / 助力活动已完成，不能继续助力！",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontUserBargainCreateSuccessEnvelopeDoc.class,
+									PromotionsFrontUserBargainCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"38\","
+															+ "\"authorizer_appid\":\"wx0987654321fedcba\","
+															+ "\"wxa_appid\":\"wx1234567890abcdef\",\"bargain_id\":\"12\","
+															+ "\"user_id\":\"102\",\"item_name\":\"示例商品\",\"mkt_price\":\"19900\","
+															+ "\"price\":\"9900\",\"cutprice_num\":\"3\","
+															+ "\"cutprice_range\":[{\"cut\":3300,\"used\":0},{\"cut\":3400,\"used\":0},"
+															+ "{\"cut\":3300,\"used\":0}],\"cutdown_amount\":\"0\","
+															+ "\"is_ordered\":false,\"created\":\"1765123200\","
+															+ "\"updated\":\"1765123200\"}}"),
+									@ExampleObject(
+											name = "success-idempotent",
+											summary = "重复参与：回放既有行（已砍 1 刀，不重新生成刀位）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"company_id\":\"38\","
+															+ "\"authorizer_appid\":\"wx0987654321fedcba\","
+															+ "\"wxa_appid\":\"wx1234567890abcdef\",\"bargain_id\":\"12\","
+															+ "\"user_id\":\"102\",\"item_name\":\"示例商品\",\"mkt_price\":\"19900\","
+															+ "\"price\":\"9900\",\"cutprice_num\":\"3\","
+															+ "\"cutprice_range\":[{\"cut\":3300,\"used\":1},{\"cut\":3400,\"used\":0},"
+															+ "{\"cut\":3300,\"used\":0}],\"cutdown_amount\":\"3300\","
+															+ "\"is_ordered\":false,\"created\":\"1765123200\","
+															+ "\"updated\":\"1765126800\"}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "bargain_id 非法或查无（嵌入 422，回显原串）",
+											value = "{\"data\":{\"message\":\"bargain_id为abc的砍价活动不存在！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-ended",
+											summary = "活动已结束（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动已结束，期待您的下次参与！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-people-range",
+											summary = "人数配置无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"砍价活动人数配置无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/userbargain", name = "参与砍价", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createUserBargain(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
