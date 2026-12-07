@@ -4,11 +4,23 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.FrontAuth;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInProgressSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInReminderService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInSignService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -22,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-会员签到", description = "H5/wxapp 会员签到活动、进度、记录与奖励")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -69,8 +82,81 @@ public class MemberSignInController {
 		return ResponseEntity.ok(ApiResult.ok(signService.sign(companyId, userId, locale)));
 	}
 
+	@Operation(
+			summary = "会员签到活动进度",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。**无入参**（无 query/body 业务键）。"
+							+ "查询：取该公司**第一条进行中**的签到活动；progress_count 取 member_signin_activity_progress 单行（无行 → 0）；"
+							+ "period_days = 结束日 − 开始日 + 1（公司业务时区）；tiers 按 tier_count 升序，"
+							+ "**points_reward / coupon_summary（及其 title）均为条件键**（值 >0 / 标题非空白才出现）。"
+							+ "tier.status：未达标或无发放记录 → not_reached；PENDING → processing；FAILED → failed；其余 → granted。"
+							+ "**无进行中活动 → data={progress_count:0, activity:null}**。副作用：无（只读）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.member-signin.activity.progress")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={progress_count,activity}（无进行中活动时 activity 为 null）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInProgressSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"progress_count\":3,\"activity\":{"
+															+ "\"id\":8,\"name\":\"双十二签到\",\"begin_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"progress_count\":3,\"period_days\":4,\"tiers\":["
+															+ "{\"tier_count\":3,\"points_reward\":100,\"status\":\"granted\"},"
+															+ "{\"tier_count\":5,\"coupon_summary\":{\"id\":20,\"title\":\"满100减10\"},"
+															+ "\"status\":\"not_reached\"}]}}}"),
+									@ExampleObject(
+											name = "success-no-activity",
+											summary = "无进行中活动",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"progress_count\":0,\"activity\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/activity/progress", name = "会员签到活动进度", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityProgress(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getActivityProgress(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);
 		return ResponseEntity.ok(ApiResult.ok(queryService.getActivityProgress(companyId, userId)));
