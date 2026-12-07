@@ -217,6 +217,34 @@ class PromotionsFrontMemberSignInSpecTest {
 		assertTrue(remProps.path("next_push_time").path("description").asText().contains("null"));
 		assertTrue(remOp.path("responses").path("422").isMissingNode());
 		assertFalse(remOp.toString().contains("additionalProp"));
+
+		// 同路径的提醒开关写端（1942）
+		JsonNode putOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/reminder").path("put");
+		assertFalse(putOp.isMissingNode(), "提醒开关 PUT operation 应存在");
+		assertEquals(
+				"h5app.wxapp.promotion.member-signin.reminder.put", putOp.path("operationId").asText());
+		assertEquals("会员签到提醒开关", putOp.path("summary").asText());
+		assertTrue(putOp.path("security").get(0).has("FrontToken"));
+		assertTrue(putOp.path("parameters").isMissingNode() || putOp.path("parameters").isEmpty(),
+				"@FlexibleBody Map 与 HttpServletRequest 均隐藏");
+		JsonNode putReq = putOp.path("requestBody");
+		assertTrue(putReq.path("required").asBoolean(), "@FlexibleBody 默认 required=true");
+		assertTrue(putReq.path("content").path("application/json").path("schema").path("$ref").asText()
+				.endsWith("PromotionsFrontSignInReminderSaveBody"));
+		assertEquals(
+				Set.of("enabled"),
+				fieldNames(schemas.path("PromotionsFrontSignInReminderSaveBody").path("properties")));
+		assertEquals(
+				2, schemas.path("PromotionsFrontSignInReminderSaveFailData").path("properties").size());
+		assertEquals(2, putOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertFalse(putOp.path("responses").path("400").isMissingNode(), "非法 JSON → 真实 400");
+		assertTrue(putOp.path("responses").path("400").path("content").path("application/json")
+				.path("schema").path("$ref").asText()
+				.endsWith("PromotionsFrontSignInReminderSaveBody400Envelope"));
+		assertTrue(putOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(putOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
