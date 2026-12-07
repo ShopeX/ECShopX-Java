@@ -31,6 +31,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDetailBizFailEn
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageMarkReadBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageMarkReadBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageMarkReadSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDashboardService;
@@ -373,10 +376,108 @@ public class MessageController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "设置已读",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "**会员 ID 取自 claims**（local profile 下允许 body user_id 兜底）；"
+							+ "仍 ≤0 → UnauthorizedException「只有会员才可以设置已读」→ **真实 401 固定英文文案**（原文案不出现）。"
+							+ "**type 必填**（trim 后空白 → **嵌入 400「消息类型type不能为空」**）。"
+							+ "**成功为标准 ApiResult，data 恒 4 键 {hasread:1, message:\"设置已读成功\", to_user_id, type}**"
+							+ "（hasread 是**整数 1**，不是布尔）。"
+							+ "**副作用**：UPDATE message SET has_read=true WHERE type=? AND to_user_id=?；"
+							+ "**不带 company_id 条件、不校验影响行数**（无匹配也返回成功）。",
+			operationId = "h5app.wxapp.ugc.message.settohasread",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "设置已读入参（type；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontMessageMarkReadBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "mark-read",
+															value = "{\"type\":\"reply\"}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "type", required = false,
+						description = "消息类型（**JSON 请求下被 body 覆盖**；必填语义，空白 → 嵌入 400）",
+						example = "reply",
+						schema = @Schema(type = "string", allowableValues = {
+							"system", "reply", "like", "favoritePost", "followerUser"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且 claims 无有效 user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 4 键。"
+								+ "参数失败同 200：{data:{message:\"消息类型type不能为空\",status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontMessageMarkReadSuccessEnvelopeDoc.class,
+									WsugcFrontMessageMarkReadBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"hasread\":1,"
+															+ "\"message\":\"设置已读成功\",\"to_user_id\":102,"
+															+ "\"type\":\"reply\"}}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "type 缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"消息类型type不能为空\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法，或**无有效会员 ID**（「只有会员才可以设置已读」被固定英文覆盖）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/ugc/message/setTohasRead", name = "设置已读")
 	public ResponseEntity<ApiResult<Map<String, Object>>> setTohasRead(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {

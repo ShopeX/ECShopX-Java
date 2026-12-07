@@ -209,6 +209,45 @@ class WsugcFrontMessageDashboardSpecTest {
 		assertFalse(mlOp.path("responses").path("500").isMissingNode());
 		assertTrue(mlOp.path("description").asText().contains("type=followerUser 追加 mutal_follow"));
 		assertFalse(mlOp.toString().contains("additionalProp"));
+
+		// 同控制器的设置已读（2055）：hasread 整数 1，无 company 条件的批量 UPDATE
+		JsonNode mrOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/message/setTohasRead").path("post");
+		assertFalse(mrOp.isMissingNode(), "设置已读 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.message.settohasread", mrOp.path("operationId").asText());
+		assertEquals("设置已读", mrOp.path("summary").asText());
+		assertTrue(mrOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode mrRb = mrOp.path("requestBody");
+		assertFalse(mrRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertEquals(Set.of("application/json"), fieldNames(mrRb.path("content")));
+		assertEquals(
+				Set.of("type", "user_id"),
+				fieldNames(schemas.path("WsugcFrontMessageMarkReadBody").path("properties")));
+		Set<String> mrQuery = new LinkedHashSet<>();
+		for (JsonNode p : mrOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			mrQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("type", "user_id"), mrQuery);
+
+		JsonNode mrData = schemas.path("WsugcFrontMessageMarkReadData").path("properties");
+		assertEquals(Set.of("hasread", "message", "to_user_id", "type"), fieldNames(mrData));
+		assertEquals("integer", mrData.path("hasread").path("type").asText(), "整数 1 而非布尔");
+		assertEquals("设置已读成功", mrData.path("message").path("example").asText());
+		assertEquals(
+				"消息类型type不能为空",
+				schemas.path("WsugcFrontMessageMarkReadBadRequestData").path("properties")
+						.path("message").path("example").asText());
+
+		JsonNode mrOk = mrOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, mrOk.path("schema").path("oneOf").size());
+		assertEquals(2, mrOk.path("examples").size());
+		assertTrue(mrOp.path("responses").path("400").isMissingNode(), "缺 type 为嵌入 400");
+		assertFalse(mrOp.path("responses").path("401").isMissingNode(), "无会员为真实 401");
+		assertFalse(mrOp.path("responses").path("403").isMissingNode());
+		assertFalse(mrOp.path("responses").path("500").isMissingNode());
+		assertTrue(mrOp.path("description").asText().contains("不带 company_id 条件"));
+		assertFalse(mrOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
