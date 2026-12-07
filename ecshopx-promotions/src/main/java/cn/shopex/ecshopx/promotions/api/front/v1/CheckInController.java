@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeD
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontCheckInCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontCheckInCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontCheckInListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.checkin.CheckInFrontCreateService;
 import cn.shopex.ecshopx.promotions.service.checkin.CheckInFrontListService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -189,9 +190,94 @@ public class CheckInController {
 		return ResponseEntity.ok(ApiResult.ok(row));
 	}
 
+	@Operation(
+			summary = "签到列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**check_type 决定区间（忽略大小写）**：month〔缺省〕→ start 缺省本月 1 号、end 缺省 **start 所在月月末**；"
+							+ "week → start 缺省本周周一（Locale.CHINA）、end 缺省 **本周周日（按今天算，不跟随 start_date）**；"
+							+ "其他值 → start 缺省今天、end 缺省与 start 同一天。"
+							+ "start_date/end_date 依次尝试 yyyyMMdd / yyyy-MM-dd / 10 位 Unix 秒；"
+							+ "**全部不匹配或非法日期 → 回落 1970-01-01（不报错）**。"
+							+ "查询：promotion_check_in 按 company_id+user_id+create_time（yyyyMMdd 整数）闭区间；"
+							+ "**无分页入参：list 固定第 1 页 100 条**，total_count 为区间全量计数（**可能大于 list.size()**）；**无 ORDER BY**。"
+							+ "行 6 键（**id/company_id/user_id 为 Long**，区别于签到创建端的 int 窄化；无 updated）。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promotion.checkin.getlist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "check_type", required = false,
+						description = "区间类型（可选；缺省 month；忽略大小写；非 month/week 的其他值按「单日」处理）",
+						schema = @Schema(type = "string", defaultValue = "month"), example = "month"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "start_date", required = false,
+						description = "区间起（可选；缺省随 check_type；接受 yyyyMMdd / yyyy-MM-dd / 10 位 Unix 秒；非法 → 1970-01-01）",
+						example = "20261201", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "end_date", required = false,
+						description = "区间止（可选；缺省随 check_type；格式同上；非法 → 1970-01-01）",
+						example = "20261231", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（list 固定前 100 条；无记录 → []）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontCheckInListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":2,\"list\":[{"
+															+ "\"id\":501,\"company_id\":38,\"user_id\":102,\"create_time\":20261206,"
+															+ "\"tag\":\"2\",\"created\":1765036800},{"
+															+ "\"id\":502,\"company_id\":38,\"user_id\":102,\"create_time\":20261207,"
+															+ "\"tag\":\"3\",\"created\":1765123200}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "区间内无签到",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/getlist", name = "签到列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getCheckInList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "check_type", required = false) String checkType,
 			@RequestParam(name = "start_date", required = false) String startDate,
 			@RequestParam(name = "end_date", required = false) String endDate) {
