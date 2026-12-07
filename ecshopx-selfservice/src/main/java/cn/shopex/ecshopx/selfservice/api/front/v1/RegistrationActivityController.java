@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontJoinActivi
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontJoinActivityBodyDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontJoinActivitySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontParamTypeMismatch400EnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontCancelRecordService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityListService;
@@ -112,9 +114,136 @@ public class RegistrationActivityController {
 		this.registrationActivityFrontGetRegistrationRecordListService = registrationActivityFrontGetRegistrationRecordListService;
 	}
 
+	@Operation(
+			summary = "报名活动详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body。"
+							+ "**activity_id 为 long 绑定，缺省 0**：非数字 → **真实 400「参数类型错误: activity_id」**；"
+							+ "按 (company_id, activity_id) 查无（含缺省 0）→ 嵌入 422「活动不存在」。"
+							+ "**不校验 claims.user_id**（匿名时不输出 record_info）。"
+							+ "**data 恒 2 键 {total_join_num, activity_info}**："
+							+ "**total_join_num 仅在 join_limit 非 0 时真实统计，否则恒 0**；"
+							+ "activity_info = 基础 31 键 + status/status_name/start_date/end_date "
+							+ "+ **条件 record_info（claims.user_id>0 才有）** + **条件 formdata（temp_id 非 0 才有，模板查无为 []）**。"
+							+ "status：start_time>now → waiting；end_time<now → end；否则 ongoing（status_name 为对应 i18n 文案）。"
+							+ "活动 9 个文本字段、记录 reason/remark、表单 tem_name/content/header_* 按请求语言多语言覆盖；"
+							+ "表单 content/key_index 为 **DB JSON 解码值**（空/非法 → []）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.registrationactivity.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_id", required = false,
+						description = "报名活动 ID（**long 绑定，缺省 0**；非数字 → 真实 400；查无 → 嵌入 422「活动不存在」）",
+						example = "12", schema = @Schema(type = "integer", format = "int64", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（决定活动/记录/表单的多语言覆盖与状态文案；缺省取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 2 键（activity_info 上限 37 键）。"
+								+ "失败同 200：{data:{message,status_code:422}}（活动不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontRegistrationActivityDetailSuccessEnvelopeDoc.class,
+									SelfserviceFrontRegistrationActivityDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_join_num\":0,"
+															+ "\"activity_info\":{\"activity_id\":12,\"temp_id\":0,"
+															+ "\"activity_name\":\"线下沙龙\",\"start_time\":1765296000,"
+															+ "\"end_time\":1765555200,\"join_limit\":0,\"is_sms_notice\":true,"
+															+ "\"is_wxapp_notice\":true,\"created\":1764806400,"
+															+ "\"updated\":1764806400,\"company_id\":38,\"area\":\"上海市\","
+															+ "\"place\":\"示例会场\",\"address\":\"示例路 1 号\",\"intro\":\"\","
+															+ "\"show_fields\":\"\",\"pics\":\"\",\"gift_points\":0,"
+															+ "\"is_allow_duplicate\":0,\"is_allow_cancel\":1,"
+															+ "\"is_offline_verify\":0,\"is_need_check\":0,\"is_white_list\":0,"
+															+ "\"enterprise_ids\":\"\",\"group_no\":\"\",\"member_level\":\"\","
+															+ "\"distributor_ids\":\"\",\"join_tips\":\"\",\"submit_form_tips\":\"\","
+															+ "\"content\":\"\",\"distributor_id\":0,\"status\":\"ongoing\","
+															+ "\"status_name\":\"进行中\",\"start_date\":\"2026-12-10 08:00:00\","
+															+ "\"end_date\":\"2026-12-13 08:00:00\",\"record_info\":[{"
+															+ "\"record_id\":9001,\"status\":\"pending\",\"reason\":\"\","
+															+ "\"remark\":\"\",\"created\":1765123200,"
+															+ "\"created_date\":\"2026-12-07 20:00:00\"}]}}}"),
+									@ExampleObject(
+											name = "success-anonymous",
+											summary = "匿名且无表单：activity_info 只有 35 键，无 record_info/formdata",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_join_num\":0,"
+															+ "\"activity_info\":{\"activity_id\":12,\"temp_id\":0,"
+															+ "\"activity_name\":\"线下沙龙\",\"status\":\"ongoing\","
+															+ "\"status_name\":\"进行中\",\"start_date\":\"2026-12-10 08:00:00\","
+															+ "\"end_date\":\"2026-12-13 08:00:00\"}}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "activity_id 缺省 0 或查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"活动不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**标准 ApiResult，非 Dingo**）：activity_id 为 long 绑定，"
+								+ "传非数字 → {code:400,msg:\"参数类型错误: activity_id\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontParamTypeMismatch400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: activity_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/registrationActivity", name = "报名活动详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRegistrationActivity(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "activity_id", defaultValue = "0") long activityId) {
 		Locale locale = messageLocale(request, null);
 		String requestLangTag = requestLangTag(request, null);

@@ -198,6 +198,51 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(jOp.path("description").asText().contains("query 非 0 优先"));
 		assertTrue(jOp.path("description").asText().contains("活动报名不允许修改"));
 		assertFalse(jOp.toString().contains("additionalProp"));
+
+		// 同控制器的报名活动详情（1997）
+		JsonNode dOp = root.path("paths").path("/api/v1/h5app/wxapp/registrationActivity").path("get");
+		assertFalse(dOp.isMissingNode(), "报名活动详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.registrationactivity.detail", dOp.path("operationId").asText());
+		assertEquals("报名活动详情", dOp.path("summary").asText());
+		assertTrue(dOp.path("security").get(0).has("FrontToken"));
+		assertTrue(dOp.path("requestBody").isMissingNode());
+
+		Set<String> dQuery = new LinkedHashSet<>();
+		for (JsonNode p : dOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			dQuery.add(p.path("name").asText());
+			if ("activity_id".equals(p.path("name").asText())) {
+				assertEquals("integer", p.path("schema").path("type").asText());
+				assertEquals("0", p.path("schema").path("default").asText());
+			}
+		}
+		assertEquals(Set.of("activity_id", "country_code"), dQuery);
+
+		assertEquals(
+				Set.of("total_join_num", "activity_info"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationActivityDetailData").path("properties")));
+		JsonNode info = schemas.path("SelfserviceFrontRegistrationActivityInfo").path("properties");
+		assertEquals(37, info.size(), "31 基础 + 4 状态/日期 + record_info + formdata");
+		assertTrue(info.path("record_info").path("description").asText().contains("条件键"));
+		assertTrue(info.path("formdata").path("description").asText().contains("条件键"));
+		assertEquals(2, info.path("formdata").path("oneOf").size());
+		assertEquals(3, info.path("status").path("enum").size());
+		assertEquals(6, schemas.path("SelfserviceFrontRegistrationRecordBrief").path("properties").size());
+		assertEquals(14, schemas.path("SelfserviceFrontRegistrationFormRow").path("properties").size());
+		assertEquals(2, schemas.path("SelfserviceFrontRegistrationActivityDetailBizFailData")
+				.path("properties").size());
+
+		JsonNode dOk = dOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, dOk.path("schema").path("oneOf").size());
+		assertEquals(3, dOk.path("examples").size());
+		assertFalse(dOp.path("responses").path("400").isMissingNode(), "long 绑定有真实 400");
+		assertFalse(dOp.path("responses").path("401").isMissingNode());
+		assertFalse(dOp.path("responses").path("403").isMissingNode());
+		assertFalse(dOp.path("responses").path("500").isMissingNode());
+		assertTrue(dOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(dOp.path("description").asText().contains("仅在 join_limit 非 0 时真实统计"));
+		assertFalse(dOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
