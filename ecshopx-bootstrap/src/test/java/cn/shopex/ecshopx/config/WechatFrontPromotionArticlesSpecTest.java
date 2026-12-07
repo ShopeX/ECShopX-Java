@@ -587,6 +587,38 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertTrue(oaOp.path("description").asText().contains("member:oauth:login:"));
 		assertTrue(oaOp.path("description").asText().contains("保留 TTL"));
 		assertFalse(oaOp.toString().contains("additionalProp"));
+
+		// 同控制器的 oauth 校验（2033）：状态机 0..5，token 仅 status=2
+		JsonNode ovOp = root.path("paths").path("/api/v1/h5app/wxapp/oauth/login/valid").path("get");
+		assertFalse(ovOp.isMissingNode(), "oauth 校验 GET operation 应存在");
+		assertEquals("h5app.wxapp.oauth.login.valid", ovOp.path("operationId").asText());
+		assertEquals("oauth校验", ovOp.path("summary").asText());
+		assertEquals(0, ovOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ovOp.path("requestBody").isMissingNode());
+		assertEquals(1, ovOp.path("parameters").size());
+		assertEquals("token", ovOp.path("parameters").get(0).path("name").asText());
+		assertFalse(ovOp.path("parameters").get(0).path("required").asBoolean());
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontOauthValidBody").path("properties")),
+				"裸响应无 code/msg 外层");
+		JsonNode ovData = schemas.path("WechatFrontOauthValidData").path("properties");
+		assertEquals(Set.of("status", "msg", "token"), fieldNames(ovData));
+		assertEquals(6, ovData.path("status").path("enum").size(), "状态 0..5");
+		assertEquals(6, ovData.path("msg").path("enum").size());
+		assertTrue(ovData.path("token").path("description").asText().contains("仅 status=2"));
+
+		JsonNode ovOk = ovOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(ovOk.path("schema").path("$ref").asText().endsWith("WechatFrontOauthValidBody"));
+		assertTrue(ovOk.path("schema").path("oneOf").isMissingNode(), "无失败信封");
+		assertEquals(4, ovOk.path("examples").size());
+		assertTrue(ovOp.path("responses").path("400").isMissingNode());
+		assertTrue(ovOp.path("responses").path("401").isMissingNode(), "不解析 company");
+		assertTrue(ovOp.path("responses").path("422").isMissingNode(), "异常路径落 status=5");
+		assertFalse(ovOp.path("responses").path("500").isMissingNode());
+		assertTrue(ovOp.path("description").asText().contains("不抛业务错误"));
+		assertFalse(ovOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

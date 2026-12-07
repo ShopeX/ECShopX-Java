@@ -54,6 +54,7 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthValidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -573,6 +574,66 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "oauth校验",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；**不解析 company，无 401**）。"
+							+ "**无 body、无 HttpServletRequest 依赖**，只读 query token。"
+							+ "数据源 Redis member:oauth:login:{token}（token 为 null 用空串拼键）。"
+							+ "**响应为裸 {\"data\":{status,msg[,token]}}，无 code/msg 外层**；"
+							+ "status/msg 恒在，**token 仅 status=2 时出现**（Redis 缺失则 null）。"
+							+ "**状态机**：0 待扫码 / 1 已扫码 / 2 登录成功 / 3 未授权 / "
+							+ "**4 验证过期（仅已过 exp 且状态仍为 0）** / 5 二维码信息出错"
+							+ "（键缺失/非法 JSON/缺 status 或 exp/exp 不可解析/未知状态）。"
+							+ "**本端点不抛业务错误**，异常路径一律 status=5 的成功响应。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.oauth.login.valid",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "token", required = false,
+						description = "授权码 token（缺省时用空串拼 Redis 键，通常落到 status=5）",
+						example = "b1f2c3d4e5", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。**裸 {data:{status,msg[,token]}}**；所有异常路径均为 status=5。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontOauthValidBodyDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-login",
+											summary = "status=2：附登录 JWT",
+											value =
+													"{\"data\":{\"status\":2,\"msg\":\"登录成功\","
+															+ "\"token\":\"eyJhbGciOiJIUzI1NiJ9.example.token\"}}"),
+									@ExampleObject(
+											name = "success-scanned",
+											summary = "status=1：已扫码待确认（无 token 键）",
+											value = "{\"data\":{\"status\":1,\"msg\":\"扫描成功\"}}"),
+									@ExampleObject(
+											name = "success-expired",
+											summary = "status=4：已过期且仍待扫码",
+											value = "{\"data\":{\"status\":4,\"msg\":\"验证过期\"}}"),
+									@ExampleObject(
+											name = "success-invalid",
+											summary = "status=5：键缺失/非法 JSON/缺字段",
+											value = "{\"data\":{\"status\":5,\"msg\":\"二维码信息出错\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/oauth/login/valid", name = "oauth校验")
 	public ResponseEntity<Map<String, Object>> validOauthLogin(
 			@RequestParam(value = "token", required = false) String token) {
