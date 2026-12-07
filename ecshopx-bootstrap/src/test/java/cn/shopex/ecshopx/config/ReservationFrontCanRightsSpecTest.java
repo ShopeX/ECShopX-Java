@@ -242,6 +242,48 @@ class ReservationFrontCanRightsSpecTest {
 		assertTrue(dateOp.path("responses").path("422").isMissingNode(), "本端点无业务 422");
 		assertTrue(dateOp.path("description").asText().contains("只能收窄"));
 		assertFalse(dateOp.toString().contains("additionalProp"));
+
+		// 同控制器的指定项目预约量（1971）
+		JsonNode countOp = root.path("paths").path("/api/v1/wxapp/reservation/getCount").path("get");
+		assertFalse(countOp.isMissingNode(), "预约量 GET operation 应存在");
+		assertEquals("wxapp.reservation.getcount", countOp.path("operationId").asText());
+		assertEquals("获取指定项目的预约量", countOp.path("summary").asText());
+		assertTrue(countOp.path("security").isArray());
+		assertEquals(0, countOp.path("security").size());
+		assertTrue(countOp.path("requestBody").isMissingNode());
+
+		Set<String> countQuery = new LinkedHashSet<>();
+		Set<String> countHeader = new LinkedHashSet<>();
+		for (JsonNode p : countOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+				countHeader.add(p.path("name").asText());
+			} else {
+				assertFalse(p.path("required").asBoolean());
+				countQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("rights_id"), countQuery);
+		assertEquals(Set.of("x-wxapp-session"), countHeader);
+
+		assertEquals(
+				Set.of("total_count"),
+				fieldNames(schemas.path("ReservationFrontRecordCountData").path("properties")));
+		assertTrue(schemas.path("ReservationFrontRecordCountData").path("properties")
+				.path("total_count").path("description").asText().contains("rights_id IS NULL"));
+		assertEquals(
+				2, schemas.path("ReservationFrontRecordCountParamFailData").path("properties").size());
+
+		JsonNode countOk = countOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, countOk.path("schema").path("oneOf").size());
+		assertEquals(4, countOk.path("examples").size());
+		assertFalse(countOp.path("responses").path("401").isMissingNode());
+		assertFalse(countOp.path("responses").path("500").isMissingNode());
+		assertTrue(countOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(countOp.path("responses").path("422").isMissingNode(), "本端点无业务 422");
+		assertTrue(countOp.path("description").asText().contains("不是统计全部"));
+		assertTrue(countOp.path("description").asText().contains("不含 not_to_shop / system"));
+		assertFalse(countOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

@@ -29,6 +29,8 @@ import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBizF
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBodyDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontDateDaySuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCountParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
@@ -578,9 +580,94 @@ public class ReservationController {
 		return true;
 	}
 
+	@Operation(
+			summary = "获取指定项目的预约量",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链），**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "缺请求头 → HTTP 200 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → HTTP 200 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}。"
+							+ "**真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}** 有三条触发："
+							+ "请求属性非 Map、auth.company_id 空白、**auth.user_id 缺失/空白/非数字**。无 body。"
+							+ "**rights_id 缺省语义特殊**：缺失/空白 → 统计 **rights_id IS NULL** 的记录（无权益预约），"
+							+ "**不是统计全部**；非空白但非 long → 嵌入 **400**「rights_id 参数格式错误」。"
+							+ "统计口径：company_id + user_id + **status ∈ {success, to_the_shop}**"
+							+ "（**不含 not_to_shop / system**，与「可用预约项目」的占用统计口径不同）。"
+							+ "**data 恒 1 键 total_count**（无记录 → 0）。"
+							+ "副作用：无（只读 SELECT COUNT）。",
+			operationId = "wxapp.reservation.getcount",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "rights_id", required = false,
+						description = "权益 ID（**缺省不是查全部**，而是统计 rights_id IS NULL 的记录；"
+								+ "非空白但非整数 → 嵌入 400「rights_id 参数格式错误」）",
+						example = "501", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count}。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（rights_id 参数格式错误 / 缺少请求头 x-wxapp-session.）、"
+								+ "401（Unable to authenticate wxapp user.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontRecordCountSuccessEnvelopeDoc.class,
+									ReservationFrontRecordCountParamFailEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":3}}"),
+									@ExampleObject(
+											name = "success-no-rights",
+											summary = "不传 rights_id：统计 rights_id IS NULL 的无权益预约",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-rights-id",
+											summary = "rights_id 非整数（嵌入 400）",
+											value = "{\"data\":{\"message\":\"rights_id 参数格式错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：请求属性非 Map、auth.company_id 空白、"
+								+ "或 auth.user_id 缺失/空白/非数字 → UnauthorizedException(\"未登录\")；"
+								+ "类级 @DingoResponse 未设 unauthorized（默认 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/reservation/getCount", name = "获取指定项目的预约量")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRecordCount(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "rights_id", required = false) String rightsId) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
