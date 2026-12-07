@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokeragePointCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
@@ -125,9 +126,135 @@ public class BrokerageController {
 		this.popularizeH5TaskBrokerageLogsBuyerWechatEnrichService = popularizeH5TaskBrokerageLogsBuyerWechatEnrichService;
 	}
 
+	@Operation(
+			summary = "佣金列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 均非正，或 claims.user_id 非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**分页宽松解析**：page/pageSize 空白或非整数 → 分别回落 1/10；否则 Math.max(1, parseInt)，"
+							+ "**pageSize 无上限**（不校验 50，也不抛分页错误）。"
+							+ "**shopName / mobile / order_id 三个筛选键被服务忽略**：仅写入内部 filter Map，"
+							+ "查询条件只有 company_id+user_id+source+is_close，取值不影响结果。"
+							+ "brokerage_source 空白回落 order，否则 trim 后作为 source 等值条件。"
+							+ "**close_type 决定外层形状**：close → data 直接为已结算段；noClose → 直接为未结算段；"
+							+ "其余（含缺省）→ data={close,noClose} 双段（**两段始终都会查询**）。"
+							+ "每段 created DESC 分页，行 17 基础键；total_count>0 且列表非空时追加 created_date，"
+							+ "当页存在 buy_user_id>0 时再追加 username/mobile/nickname/headimgurl（**买家资料解密后脱敏**，头像不脱敏）。"
+							+ "副作用：无（只读 SELECT + 敏感字段解密）；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.brokerages",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "brokerage_source", required = false,
+						description = "佣金来源（可选，缺省 order；空白回落 order，否则 trim 后等值匹配 source 列）",
+						schema = @Schema(type = "string", defaultValue = "order"), example = "order"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选，缺省 1；空白/非整数 → 1，负数或 0 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选，缺省 10；空白/非整数 → 10，小于 1 → 1；**无上限校验**）",
+						schema = @Schema(type = "string", defaultValue = "10"), example = "10"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shopName", required = false,
+						description = "店铺名筛选（可选，缺省 \"0\"；**服务层忽略**，不参与查询条件）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+						description = "手机号筛选（可选，缺省 \"0\"；**服务层忽略**，不参与查询条件）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = false,
+						description = "订单号筛选（可选，缺省 \"0\"；**服务层忽略**，不参与查询条件）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "close_type", required = false,
+						description = "结算段选择（可选，无缺省；close → 仅已结算段；noClose → 仅未结算段；其余 → {close,noClose} 双段）",
+						schema = @Schema(type = "string", allowableValues = {"close", "noClose"}), example = "close")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 缺省为 {close,noClose} 双段，close_type=close|noClose 时为对应单段 "
+								+ "{total_count,list}（行 17 基础键 + 条件富化键；无数据 → list=[]）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontBrokerageListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-both",
+											summary = "缺省双段（行节选富化键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"close\":{\"total_count\":0,\"list\":[]},"
+															+ "\"noClose\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1001,\"brokerage_type\":\"first_level\",\"order_id\":\"2026120712345678\","
+															+ "\"user_id\":102,\"buy_user_id\":101,\"source\":\"order\",\"order_type\":\"normal\","
+															+ "\"company_id\":38,\"price\":19900,\"is_close\":false,"
+															+ "\"plan_close_time\":1765728000,\"plan_close_date\":\"2026-12-14 12:00:00\","
+															+ "\"commission_type\":\"money\",\"rebate\":1990,\"rebate_point\":\"money\","
+															+ "\"detail\":{\"ratio_type\":\"order_money\",\"ratio\":10.0,\"total_fee\":19900,"
+															+ "\"cost_fee\":0,\"rebate_detail\":{\"1001\":{\"item_id\":1001,\"cost_fee\":0,"
+															+ "\"total_fee\":19900,\"item_num\":1,\"rebate\":1990,\"item_ratio\":10.0,"
+															+ "\"desc\":\"单品通用配置返佣\"}}},"
+															+ "\"created\":1765123200,\"created_date\":\"2026-12-07 12:00:00\","
+															+ "\"username\":\"*三\",\"mobile\":\"138******0000\",\"nickname\":\"**昵称\","
+															+ "\"headimgurl\":\"https://cdn.example.com/h.jpg\"}]}}}"),
+									@ExampleObject(
+											name = "success-close-only",
+											summary = "close_type=close（单段；无买家富化键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1002,\"brokerage_type\":\"first_level\",\"order_id\":\"2026120712345679\","
+															+ "\"user_id\":102,\"buy_user_id\":0,\"source\":\"order\",\"order_type\":\"normal\","
+															+ "\"company_id\":38,\"price\":9900,\"is_close\":true,"
+															+ "\"plan_close_time\":null,\"plan_close_date\":null,"
+															+ "\"commission_type\":\"money\",\"rebate\":990,\"rebate_point\":\"money\","
+															+ "\"detail\":{\"ratio_type\":\"order_money\",\"ratio\":10.0,\"total_fee\":9900,"
+															+ "\"cost_fee\":0,\"rebate_detail\":{},\"remarks\":\"取消订单生成\"},"
+															+ "\"created\":1765123200,\"created_date\":\"2026-12-07 12:00:00\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无佣金（双段均空）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"close\":{\"total_count\":0,\"list\":[]},"
+															+ "\"noClose\":{\"total_count\":0,\"list\":[]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/解密异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/brokerages", name = "佣金列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Object> getBrokerageList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "brokerage_source", required = false, defaultValue = "order") String brokerageSource,
 			@RequestParam(value = "page", required = false, defaultValue = "1") String page,
 			@RequestParam(value = "pageSize", required = false, defaultValue = "10") String pageSize,
