@@ -38,11 +38,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * card_type 4 键、200/401/403/500 且无 400/422（内部异常降级）。
  */
 @SpringBootTest(
-		classes = PromotionsFrontMembercardPromotionSpecTest.MiniConfig.class,
+		classes = PromotionsFrontRegisterPromotionsSpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontMembercardPromotionSpecTest {
+class PromotionsFrontRegisterPromotionsSpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -67,7 +67,7 @@ class PromotionsFrontMembercardPromotionSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontMembercardPromotionOperationContract() throws Exception {
+	void promotionsFrontRegisterPromotionsOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -127,6 +127,39 @@ class PromotionsFrontMembercardPromotionSpecTest {
 		assertTrue(op.path("responses").path("400").isMissingNode(), "内部异常降级，无 400");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的注册引导营销（1949）
+		JsonNode regOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/register").path("get");
+		assertFalse(regOp.isMissingNode(), "注册引导 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.register", regOp.path("operationId").asText());
+		assertEquals("注册引导营销", regOp.path("summary").asText());
+		assertTrue(regOp.path("security").isArray() && regOp.path("security").isEmpty(), "方法级 FrontNoAuth → security=[]");
+		assertTrue(regOp.path("requestBody").isMissingNode());
+		Set<String> regParams = new LinkedHashSet<>();
+		for (JsonNode p : regOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean());
+			regParams.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("register_type", "appid", "company_id"), regParams);
+		JsonNode regData = schemas.path("PromotionsFrontRegisterPromotionsSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals("array", regData.path("type").asText(), "data 可为空数组");
+		assertEquals(2, regData.path("items").path("oneOf").size());
+		assertEquals(
+				Set.of("general", "membercard"),
+				fieldNames(schemas.path("PromotionsFrontRegisterPromotionsAll").path("properties")));
+		assertEquals(
+				Set.of("id", "company_id", "is_open", "register_type", "ad_title", "ad_pic",
+						"promotions_value", "register_jump_path"),
+				fieldNames(schemas.path("PromotionsFrontRegisterPromotionRow").path("properties")),
+				"配置行 8 键");
+		assertTrue(schemas.path("PromotionsFrontRegisterPromotionRow").path("description").asText()
+				.contains("占位行"));
+		assertEquals(3, regOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertTrue(regOp.path("responses").path("403").isMissingNode(), "FrontNoAuth 无 403");
+		assertTrue(regOp.path("responses").path("422").isMissingNode());
+		assertFalse(regOp.toString().contains("additionalProp1"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

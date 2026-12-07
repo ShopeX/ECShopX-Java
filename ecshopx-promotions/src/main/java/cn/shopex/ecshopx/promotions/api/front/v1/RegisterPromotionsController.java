@@ -29,6 +29,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMembercardPromotionSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontRegisterPromotionsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.register.RegisterPromotionsMembercardPromotionService;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,6 +39,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.Map;
@@ -73,10 +75,92 @@ public class RegisterPromotionsController {
 		this.langueProperties = langueProperties;
 	}
 
+	@Operation(
+			summary = "注册引导营销",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链失败或 company 属性非正 → 真实 401 Dingo 401001（固定英文文案）。**不校验 claims.user_id**。无 body。"
+							+ "**register_type 决定 data 形态**：缺省/空白 → general；"
+							+ "**=all** → 公司无任何配置返回 **[]**，否则 {general,membercard}（**缺失侧用占位行补齐**，"
+							+ "占位行 7 键、值多为空串、is_open=\"false\"、**无 register_jump_path**）；"
+							+ "**其他值** → 按该类型取 id ASC LIMIT 1，查无 → **[]**，命中 → 8 键配置行。"
+							+ "ad_title/ad_pic 按请求语言多语言覆盖（**distributor 类型不覆盖**；all 分支只覆盖真实 DB 行）。"
+							+ "promotions_value / register_jump_path 由 DB JSON 解析（空/非法 → []）。"
+							+ "副作用：无（只读 SELECT）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.register",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "register_type", required = false,
+						description = "注册类型（可选；缺省 general；**all 返回 general+membercard 双键对象**；其他值按该类型单行查询）",
+						example = "general", schema = @Schema(type = "string", defaultValue = "general")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）", example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 为 []（无配置）/ 8 键配置行 / {general,membercard}（register_type=all）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontRegisterPromotionsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-single",
+											summary = "缺省 general（单行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":5,\"company_id\":38,"
+															+ "\"is_open\":\"true\",\"register_type\":\"general\",\"ad_title\":\"新人有礼\","
+															+ "\"ad_pic\":\"https://cdn.example.com/ad.jpg\","
+															+ "\"promotions_value\":{\"coupons\":[20]},\"register_jump_path\":[]}}"),
+									@ExampleObject(
+											name = "success-all",
+											summary = "register_type=all（membercard 缺失 → 占位行）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"general\":{\"id\":5,\"company_id\":38,\"is_open\":\"true\","
+															+ "\"register_type\":\"general\",\"ad_title\":\"新人有礼\",\"ad_pic\":\"\","
+															+ "\"promotions_value\":[],\"register_jump_path\":[]},"
+															+ "\"membercard\":{\"ad_pic\":\"\",\"ad_title\":\"\",\"company_id\":\"\","
+															+ "\"id\":\"\",\"is_open\":\"false\",\"promotions_value\":[],\"register_type\":\"\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无配置（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或 company 属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/register", name = "注册引导营销", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getRegisterPromotionsConfig(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "register_type", required = false) String registerType) {
 		long companyId = parseCompanyIdFromRequest(request);
 		String typeParam = registerType == null ? "" : registerType.trim();
