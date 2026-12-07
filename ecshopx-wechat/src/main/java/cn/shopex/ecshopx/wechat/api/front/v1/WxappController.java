@@ -45,6 +45,7 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetByShareIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontMemberCenterSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -711,9 +712,103 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "会员中心参数",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；claims.user_id 会写入各页面 params）。"
+							+ "**company 依次取 H5_COMPANY_ID 属性 → claims.company_id → 请求参数 company_id**，都无 → **真实 401**。"
+							+ "**template_name 缺省或未知 → 嵌入 400「小程序模板不存在」**（pc/h5/app 直通，其余查模板表）；"
+							+ "version 缺省/空白 → v1.0.0；country_code 缺省 zh-CN。"
+							+ "查询固定三个页面：member_center_setting / member_center_redirect_setting / "
+							+ "member_center_menu_setting（sort_by → id 升序）；params 解码非对象 → 嵌入 422「装修配置格式无效」。"
+							+ "**响应为裸 {\"data\":{\"list\":[{\"params\":{\"data\":{...}}}]}}**："
+							+ "**list 恒 1 元素**，最内层 data 是三页面 params.data **按顺序合并**（同名键后者覆盖）；"
+							+ "**缺 member_center_menu_setting 行时补 9 个布尔菜单开关（全 true）**。"
+							+ "各页面 params 另写入 user_id/distributor_id=0/e_activity_id 缺省 0，但**不出现在最内层 data**。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.membercenter.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "小程序模板标识（**必填语义**；缺省或未知 → 嵌入 400「小程序模板不存在」）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "version", required = false,
+						description = "装修版本（缺省/空白 → v1.0.0）",
+						example = "v1.0.0", schema = @Schema(type = "string", defaultValue = "v1.0.0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（params 语言分表覆盖；缺省 zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**裸 {data:{list:[{params:{data:{...}}}]}}**（list 恒 1 元素）。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontMemberCenterSettingBodyDoc.class,
+									WechatFrontPromotionArticlesFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-default-menu",
+											summary = "无菜单配置行：补 9 个默认开关",
+											value =
+													"{\"data\":{\"list\":[{\"params\":{\"data\":{"
+															+ "\"ziti_order\":true,\"ext_info\":true,\"group\":true,"
+															+ "\"boost_activity\":true,\"boost_order\":true,"
+															+ "\"complaint\":true,\"activity\":true,\"recharge\":true,"
+															+ "\"member_code\":true}}}]}}"),
+									@ExampleObject(
+											name = "success-merged",
+											summary = "三页面合并（菜单开关被配置覆盖）",
+											value =
+													"{\"data\":{\"list\":[{\"params\":{\"data\":{"
+															+ "\"ziti_order\":false,\"recharge\":false,"
+															+ "\"member_code\":true}}}]}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "template_name 缺省或未知（嵌入 400）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-params",
+											summary = "装修配置解码非对象（嵌入 422）",
+											value = "{\"data\":{\"message\":\"装修配置格式无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/membercenter/setting", name = "会员中心参数")
 	public ResponseEntity<Map<String, Object>> getMemberCenterParamByTempName(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "template_name", required = false) String templateName,
 			@RequestParam(name = "version", defaultValue = "v1.0.0") String version,
 			@RequestParam(name = "country_code", required = false) String countryCode) {

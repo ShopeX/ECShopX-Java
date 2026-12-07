@@ -370,6 +370,58 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertTrue(oiOp.path("description").asText().contains("忽略 appid/code 且不调微信"));
 		assertTrue(oiOp.path("description").asText().contains("jscode2session"));
 		assertFalse(oiOp.toString().contains("additionalProp"));
+
+		// 同控制器的会员中心参数（2028）：list 恒 1 元素，三页面 data 合并
+		JsonNode mcOp = root.path("paths").path("/api/v1/h5app/wxapp/membercenter/setting").path("get");
+		assertFalse(mcOp.isMissingNode(), "会员中心参数 GET operation 应存在");
+		assertEquals("h5app.wxapp.membercenter.setting", mcOp.path("operationId").asText());
+		assertEquals("会员中心参数", mcOp.path("summary").asText());
+		assertEquals(0, mcOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(mcOp.path("requestBody").isMissingNode());
+
+		Set<String> mcQuery = new LinkedHashSet<>();
+		Set<String> mcRequired = new LinkedHashSet<>();
+		for (JsonNode p : mcOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			mcQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				mcRequired.add(p.path("name").asText());
+			}
+			if ("version".equals(p.path("name").asText())) {
+				assertEquals("v1.0.0", p.path("schema").path("default").asText());
+			}
+		}
+		assertEquals(Set.of("template_name", "version", "country_code", "company_id"), mcQuery);
+		assertEquals(Set.of("template_name"), mcRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontMemberCenterSettingBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				Set.of("list"),
+				fieldNames(schemas.path("WechatFrontMemberCenterSettingData").path("properties")));
+		assertEquals(
+				Set.of("params"),
+				fieldNames(schemas.path("WechatFrontMemberCenterSettingItem").path("properties")));
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontMemberCenterSettingParams").path("properties")));
+		JsonNode merged = schemas.path("WechatFrontMemberCenterSettingMerged").path("properties");
+		assertEquals(9, merged.size(), "菜单默认 9 个布尔开关");
+		assertEquals("boolean", merged.path("ziti_order").path("type").asText());
+		assertTrue(merged.path("member_code").path("description").asText().contains("默认 true"));
+
+		JsonNode mcOk = mcOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, mcOk.path("schema").path("oneOf").size());
+		assertEquals(4, mcOk.path("examples").size());
+		assertTrue(mcOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(mcOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(mcOp.path("responses").path("401").isMissingNode());
+		assertFalse(mcOp.path("responses").path("500").isMissingNode());
+		assertTrue(mcOp.path("description").asText().contains("list 恒 1 元素"));
+		assertTrue(mcOp.path("description").asText().contains("member_center_menu_setting"));
+		assertFalse(mcOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
