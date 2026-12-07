@@ -315,6 +315,24 @@ class PromotionsFrontTurntableSpecTest {
 		assertTrue(resultOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
 		assertTrue(resultOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(resultOp.toString().contains("additionalProp"));
+
+		// 同控制器的大转盘配置占位端点（1958）
+		JsonNode cfgOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/turntableconfig").path("get");
+		assertFalse(cfgOp.isMissingNode(), "配置占位 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.turntableconfig", cfgOp.path("operationId").asText());
+		assertEquals("获取大转盘配置", cfgOp.path("summary").asText());
+		assertTrue(cfgOp.path("security").isArray() && cfgOp.path("security").size() == 1);
+		assertTrue(cfgOp.path("security").get(0).has("FrontToken"), "类级 @FrontAuth，无方法级覆盖");
+		assertTrue(cfgOp.path("parameters").isMissingNode() || cfgOp.path("parameters").isEmpty(), "无入参");
+		assertTrue(cfgOp.path("requestBody").isMissingNode());
+		assertTrue(cfgOp.path("responses").path("200").path("content").isMissingNode(), "200 空响应体，无 content");
+		assertFalse(cfgOp.path("responses").path("401").isMissingNode());
+		assertFalse(cfgOp.path("responses").path("403").isMissingNode());
+		assertTrue(cfgOp.path("responses").path("422").isMissingNode(), "占位实现无业务失败");
+		assertTrue(cfgOp.path("responses").path("500").isMissingNode(), "方法体不抛异常");
+		assertTrue(cfgOp.path("description").asText().contains("占位实现"));
+		assertFalse(cfgOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
