@@ -130,6 +130,64 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(op.path("description").asText().contains("没有 code/msg"));
 		assertTrue(op.path("description").asText().contains("不是 401"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的更新导购敏感信息（1975）：@QywxSalespersonAuth → security=[]
+		JsonNode baOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/bainfo").path("post");
+		assertFalse(baOp.isMissingNode(), "更新导购敏感信息 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.bainfo.update", baOp.path("operationId").asText());
+		assertEquals("更新导购敏感信息", baOp.path("summary").asText());
+		assertTrue(baOp.path("security").isArray());
+		assertEquals(0, baOp.path("security").size(), "x-wxapp-session 非分组默认");
+
+		JsonNode rb = baOp.path("requestBody");
+		assertFalse(rb.isMissingNode());
+		assertFalse(rb.path("required").asBoolean());
+		assertEquals(Set.of("application/json"), fieldNames(rb.path("content")));
+		assertTrue(rb.path("content").path("application/json").path("schema").path("$ref").asText()
+				.endsWith("SalespersonFrontBaInfoUpdateBody"));
+		assertEquals(
+				Set.of("avatar", "qrcode", "mobile"),
+				fieldNames(schemas.path("SalespersonFrontBaInfoUpdateBody").path("properties")));
+
+		Set<String> baHeader = new LinkedHashSet<>();
+		Set<String> baQuery = new LinkedHashSet<>();
+		for (JsonNode p : baOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				baHeader.add(p.path("name").asText());
+			} else {
+				assertFalse(p.path("required").asBoolean());
+				baQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("x-wxapp-session", "salesperson-type"), baHeader);
+		assertEquals(Set.of("avatar", "qrcode", "mobile"), baQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontBaInfoUpdateSuccessEnvelope").path("properties")));
+		JsonNode baData = schemas.path("SalespersonFrontBaInfoUpdateData").path("properties");
+		assertEquals(23, baData.size());
+		assertEquals("integer", baData.path("created_time").path("type").asText(), "本端点为 Unix 秒数值");
+		assertTrue(baData.path("shop_id").path("description").asText().contains("null → 空串"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontBaInfoUpdateBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontBaInfoUpdateParamFailData").path("properties").size());
+		assertEquals(
+				Set.of("message", "code", "status_code"),
+				fieldNames(schemas.path("SalespersonFrontQywxAuth401Data").path("properties")));
+
+		JsonNode baOk = baOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, baOk.path("schema").path("oneOf").size());
+		assertEquals(4, baOk.path("examples").size());
+		assertTrue(baOp.path("responses").path("401").path("content").path("application/json")
+				.path("schema").toString().contains("SalespersonFrontQywxAuth401Envelope"));
+		assertFalse(baOp.path("responses").path("500").isMissingNode());
+		assertTrue(baOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(baOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(baOp.path("description").asText().contains("qrcode 不是可写列"));
+		assertTrue(baOp.path("description").asText().contains("无 code/msg"));
+		assertFalse(baOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

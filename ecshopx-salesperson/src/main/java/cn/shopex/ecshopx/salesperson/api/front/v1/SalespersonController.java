@@ -31,8 +31,13 @@ import cn.shopex.ecshopx.common.web.QywxSalespersonAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontBaInfoUpdateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonBaInfoUpdateService;
@@ -52,6 +57,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,6 +115,136 @@ public class SalespersonController {
 		this.userSalespersonRelationshipReadService = userSalespersonRelationshipReadService;
 	}
 
+	@Operation(
+			summary = "更新导购敏感信息",
+			description =
+					"鉴权面**非分组默认**：**@QywxSalespersonAuth + 请求头 x-wxapp-session**"
+							+ "（QywxSalespersonAuthInterceptor → WxappSalespersonSessionAuthService，Redis frontSession3rd:），"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo {data:{message,code:401001,status_code:401}}"
+							+ "（缺头 / 会话无效 / 当前手机号无权限 / 会话与库不一致）。"
+							+ "拦截器放行但属性非 Map 或 salesperson_id 无效 → 嵌入 **400**「导购身份无效」。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)（body 覆盖 query）；"
+							+ "其他 CT → **只用 body**。"
+							+ "**只读 avatar / qrcode / mobile 三键**：三者 trim 后全空白 → 嵌入 **422**「没有要更新的信息」；"
+							+ "按 salesperson_id 查无或更新后回读为空 → 422「未查询到更新数据」。"
+							+ "**qrcode 不是可写列**：仅传 qrcode 时**不写库**，直接回读当前行返回；"
+							+ "avatar / mobile **键存在即写入**（null → 空串，mobile 加密落库）。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**；data 恒 23 键回读行。"
+							+ "**created_time 在本端点是 Unix 秒数值**（GET 详情端点是日期文本）；shop_id null → 空串。"
+							+ "**副作用**：UPDATE shop_salesperson 的 avatar/mobile 与 updated；导购身份取自鉴权结果，入参无法指定他人。",
+			operationId = "h5app.wxapp.salesperson.bainfo.update",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "更新入参（avatar/qrcode/mobile；JSON CT 下 body 覆盖同名 query，非 JSON CT 只认 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontBaInfoUpdateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-avatar-mobile",
+														summary = "更新头像与手机号",
+														value = "{\"avatar\":\"https://cdn.example.com/a.jpg\",\"mobile\":\"13800000000\"}"),
+												@ExampleObject(
+														name = "body-qrcode-only",
+														summary = "仅 qrcode：通过校验但不写库",
+														value = "{\"qrcode\":\"https://cdn.example.com/qr.jpg\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "avatar", required = false,
+						description = "头像的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**）",
+						example = "https://cdn.example.com/a.jpg", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "qrcode", required = false,
+						description = "二维码的等价 query 通道（仅 JSON CT 生效；**不落库**）",
+						example = "https://cdn.example.com/qr.jpg", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+						description = "手机号的等价 query 通道（仅 JSON CT 生效）",
+						example = "13800000000", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）**，data 恒 23 键回读行。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "422（没有要更新的信息 / 未查询到更新数据）、400（导购身份无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontBaInfoUpdateSuccessEnvelopeDoc.class,
+									SalespersonFrontBaInfoUpdateBizFailEnvelopeDoc.class,
+									SalespersonFrontBaInfoUpdateParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"salesperson_id\":\"301\",\"name\":\"张导购\","
+															+ "\"mobile\":\"13800000000\",\"created_time\":1764806400,"
+															+ "\"salesperson_type\":\"admin\",\"company_id\":\"38\","
+															+ "\"user_id\":\"102\",\"child_count\":0,\"is_valid\":\"true\","
+															+ "\"shop_id\":\"12\",\"shop_name\":\"示例门店\",\"number\":\"S001\","
+															+ "\"friend_count\":12,\"avatar\":\"https://cdn.example.com/a.jpg\","
+															+ "\"work_userid\":\"zhangsan\",\"work_configid\":\"cfg1\","
+															+ "\"work_qrcode_configid\":\"qr1\",\"role\":\"1\","
+															+ "\"salesperson_job\":\"高级导购\",\"employee_status\":1,"
+															+ "\"created\":1764806400,\"updated\":1765123200,"
+															+ "\"work_clear_userid\":\"zhangsan\"}}"),
+									@ExampleObject(
+											name = "fail-nothing-to-update",
+											summary = "三键全空白（嵌入 422）",
+											value = "{\"data\":{\"message\":\"没有要更新的信息\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "导购行查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-identity",
+											summary = "鉴权属性内 salesperson_id 无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购身份无效\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "missing-session",
+											value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+													+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "no-permission",
+											value = "{\"data\":{\"message\":\"当前手机号无权限\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -117,7 +253,8 @@ public class SalespersonController {
 	@QywxSalespersonAuth
 	@PostMapping(value = "/wxapp/salesperson/bainfo", name = "更新导购敏感信息")
 	public ResponseEntity<?> updateBaInfo(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		long salespersonId = parseQywxSalespersonIdFromRequest(request);
 		Map<String, Object> data = salespersonBaInfoUpdateService.updateBaInfo(salespersonId, merged);
