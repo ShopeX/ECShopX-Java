@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontSecondBroker
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontSecondBrokerageParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageCountParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageLogsParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontTaskBrokerageLogsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
 import cn.shopex.ecshopx.popularize.service.BrokerageShareQrcodeService;
 import cn.shopex.ecshopx.popularize.service.PopularizeH5BrokerageCountReadService;
@@ -679,12 +681,116 @@ public class BrokerageController {
 		return ApiResult.ok(popularizeH5BrokerageCountReadService.brokeragePointCount(companyId, userId));
 	}
 
+	@Operation(
+			summary = "任务佣金日志",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 均非正或 claims.user_id 非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**page/pageSize 必填**：page 缺失/空白/非整数/<1 → 嵌入 422「分页参数错误」；pageSize 同上或 >50 → 嵌入 422「每页最多查询50条数据」。"
+							+ "status 可选（非空白则 trim 后等值过滤 wait/finish/close）；"
+							+ "plan_date 可选（yyyy-MM-dd 或 yyyy-MM → 归一月末；解析失败则不加该条件；**本端点无缺省月末兜底**，区别于 taskBrokerage/count）。"
+							+ "time_start/time_end **两者都判真**时才尝试解析；**解析失败由控制器 try/catch 降级为不加时间过滤**"
+							+ "（故服务内「时间筛选格式错误」在本端点不可达）；order_id/item_name 过滤本端点不开放。"
+							+ "查询：popularize_task_brokerage created DESC 分页，行 14 基础键 + promoter_mobile/buy_mobile；"
+							+ "**列表非空时**再追加 username/avatar（买家微信昵称解密明文 + 头像）。"
+							+ "**promoter_mobile/buy_mobile/username 均为解密明文，本端点无 @DataPass 不脱敏**。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promoter.taskbrokerage.logs",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**；整数 ≥1，否则嵌入 422「分页参数错误」）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = true,
+						description = "每页条数（**必填**；整数 1–50，否则嵌入 422「每页最多查询50条数据」）",
+						schema = @Schema(type = "string", minimum = "1", maximum = "50"), example = "10"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "status", required = false,
+						description = "任务状态过滤（可选；非空白则 trim 后等值匹配）",
+						schema = @Schema(type = "string", allowableValues = {"wait", "finish", "close"}), example = "finish"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "plan_date", required = false,
+						description = "计划结算月（可选；yyyy-MM-dd 或 yyyy-MM，归一到月末；解析失败则不加该条件；**无缺省兜底**）",
+						example = "2026-12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_start", required = false,
+						description = "更新时间起（可选；须与 time_end 同时判真且可解析，否则整体忽略时间过滤）",
+						example = "2026-12-01", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "time_end", required = false,
+						description = "更新时间止（可选；同上）",
+						example = "2026-12-07", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 16 基础键；列表非空时另含 username/avatar）。"
+								+ "参数失败同 200：{data:{message,status_code:422}}（分页参数错误 / 每页最多查询50条数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontTaskBrokerageLogsSuccessEnvelopeDoc.class,
+									PopularizeFrontTaskBrokerageLogsParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"id\":1,\"item_id\":1001,\"user_id\":102,\"order_id\":\"2026120712345678\","
+															+ "\"buy_user_id\":101,\"company_id\":38,\"item_name\":\"示例商品\","
+															+ "\"item_spec_desc\":\"\",\"price\":19900,\"num\":1,\"status\":\"finish\","
+															+ "\"plan_date\":\"2026-12-31\",\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"promoter_mobile\":\"13800000000\",\"buy_mobile\":\"13900000000\","
+															+ "\"username\":\"微信昵称\",\"avatar\":\"https://cdn.example.com/h.jpg\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无日志（list=[]，无 username/avatar）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-pagesize",
+											summary = "pageSize 超过 50（嵌入 422）",
+											value = "{\"data\":{\"message\":\"每页最多查询50条数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/解密异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/promoter/taskBrokerage/logs",
 			name = "任务佣金日志",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	@SuppressWarnings("unchecked")
-	public ApiResult<Map<String, Object>> getTaskBrokerageList(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getTaskBrokerageList(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		long userId = parsePositiveLongOrZero(claims.get("user_id"));
