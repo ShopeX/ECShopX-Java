@@ -796,6 +796,46 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(pmOp.path("responses").path("500").isMissingNode());
 		assertTrue(pmOp.path("description").asText().contains("只查 member_center_setting"));
 		assertFalse(pmOp.toString().contains("additionalProp"));
+
+		// 同控制器的分享设置（2040）：Redis 语言切片 + 场景键
+		JsonNode ssOp = root.path("paths").path("/api/v1/h5app/wxapp/share/setting").path("get");
+		assertFalse(ssOp.isMissingNode(), "分享设置 GET operation 应存在");
+		assertEquals("h5app.wxapp.share.setting", ssOp.path("operationId").asText());
+		assertEquals("分享设置", ssOp.path("summary").asText());
+		assertEquals(0, ssOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ssOp.path("requestBody").isMissingNode());
+
+		Set<String> ssQuery = new LinkedHashSet<>();
+		for (JsonNode p : ssOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			ssQuery.add(p.path("name").asText());
+			if ("shareindex".equals(p.path("name").asText())) {
+				assertEquals("index", p.path("schema").path("default").asText());
+				assertEquals(6, p.path("schema").path("enum").size());
+			}
+		}
+		assertEquals(Set.of("shareindex", "country_code", "company_id"), ssQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontShareSettingBody").path("properties")),
+				"裸响应无 code/msg");
+		assertEquals(
+				Set.of("title", "desc", "imageUrl"),
+				fieldNames(schemas.path("WechatFrontShareSettingData").path("properties")));
+		assertEquals(
+				2, schemas.path("WechatFrontShareSettingFailData").path("properties").size());
+
+		JsonNode ssOk = ssOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ssOk.path("schema").path("oneOf").size());
+		assertEquals(3, ssOk.path("examples").size());
+		assertTrue(ssOp.path("responses").path("400").isMissingNode());
+		assertTrue(ssOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ssOp.path("responses").path("401").isMissingNode());
+		assertFalse(ssOp.path("responses").path("500").isMissingNode());
+		assertTrue(ssOp.path("description").asText().contains("shareSetting:"));
+		assertFalse(ssOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

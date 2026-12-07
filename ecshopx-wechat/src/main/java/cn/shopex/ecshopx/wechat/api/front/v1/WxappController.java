@@ -66,6 +66,8 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBod
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontShareSettingBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontShareSettingFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPromotionArticlesService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -1179,9 +1181,93 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "分享设置",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "数据源 **Redis shareSetting:{company_id}**，结构 {语言标签:{场景键:{title,desc,imageUrl}}}；"
+							+ "取 country_code（缺省 zh-CN）切片下 **shareindex（缺省 index）** 场景。"
+							+ "**命中场景 → 场景对象键原样透传**；键缺失/非法 JSON/语言切片缺失/场景非对象 → "
+							+ "**默认 {title:\"\",desc:\"\",imageUrl:\"\"}**。"
+							+ "保存端场景键：index / planting / itemlist / group / seckill / coupon（其它值回落默认）。"
+							+ "**服务未配置多语言列表 → 嵌入 422「不存在的多语言配置…」**（先于 Redis 读取）。"
+							+ "**响应为裸 {\"data\":{...}}，无 code/msg**。副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.share.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shareindex", required = false,
+						description = "分享场景键（缺省 index；未配置的场景回落默认三键空串）",
+						example = "index",
+						schema = @Schema(type = "string", defaultValue = "index",
+								allowableValues = {"index", "planting", "itemlist", "group", "seckill", "coupon"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（取对应语言切片；缺省/空白 → zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{title,desc,imageUrl}}**（命中场景时按配置透传）。"
+								+ "失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontShareSettingBodyDoc.class,
+									WechatFrontShareSettingFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中 index 场景",
+											value =
+													"{\"data\":{\"title\":\"示例商城\",\"desc\":\"精选好物\","
+															+ "\"imageUrl\":\"https://cdn.example.com/share.png\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置 / 非法 JSON / 场景缺失（三键空串）",
+											value = "{\"data\":{\"title\":\"\",\"desc\":\"\",\"imageUrl\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-lang-config",
+											summary = "服务未配置多语言（嵌入 422）",
+											value =
+													"{\"data\":{\"message\":"
+															+ "\"不存在的多语言配置,请检查 application.yml 中 langue.list 配置\","
+															+ "\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/share/setting", name = "分享设置")
 	public ResponseEntity<Map<String, Object>> getShareSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@org.springframework.web.bind.annotation.RequestParam(name = "country_code", required = false) String countryCode,
 			@org.springframework.web.bind.annotation.RequestParam(name = "shareindex", defaultValue = "index") String shareIndex) {
 		long companyId = requireCompanyId(request);
