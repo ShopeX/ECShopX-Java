@@ -39,6 +39,7 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenProm
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterNullEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterBannerSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterChildrenListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterCustompageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -1217,9 +1218,80 @@ public class PromoterController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "虚拟店首页",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor，order 15 先于 FrontAuth 20）："
+							+ "Bearer H5 JWT（HS256+iss+时间+必需 claims 校验；**不检查 disabled**，无效静默降级匿名）→ query appid / header authorizer-appid"
+							+ "（wx 前缀查微信授权方，否则支付宝小程序；**有值但查不到公司 → 401**）→ 固定系统公司"
+							+ "（common.system-is-saas=false 时取 system-companys-id，默认 1；saas 时取 system-main-companys-id）→ query company_id → Origin 域名；"
+							+ "全失败 → 类级 unauthorized=true → **真实 401 Dingo 401001**（固定英文文案）。"
+							+ "**无业务入参**（appid/company_id/open_id/union_id 仅参与匿名身份解析，不影响返回内容）。"
+							+ "查询：Redis popularizeConfig:{companyId} 的 custompage_template_id（缺失/解析失败 → 默认配置整数 0），**只读不回写**。"
+							+ "data 恒 1 键 {custompage_template_id}：**类型随配置而定**（数值/字符串原样；配置缺该键或值 null → 空串）。"
+							+ "**无跨租户兜底**（区别于 /promoter/banner）。副作用：无；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.custompage",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值但查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 1 键 {custompage_template_id}（数值或字符串；未配置 → 空串）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontPromoterCustompageSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "缺省模板（整数 0）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"custompage_template_id\":0}}"),
+									@ExampleObject(
+											name = "success-configured",
+											summary = "已配置模板（数值原样）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"custompage_template_id\":12}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "配置值为 null（空串）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"custompage_template_id\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败（或 appid 查不到公司）直写，或方法内 company 属性/claims/query 均非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；Redis 连接异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/promoter/custompage", name = "虚拟店首页", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ApiResult<Map<String, Object>> getPromoterCustompage(HttpServletRequest request) {
+	public ApiResult<Map<String, Object>> getPromoterCustompage(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyIdForFrontNoAuth(request, claims);
 		Map<String, Object> data = popularizeSettingSaveService.getPromoterCustompage(companyId);
