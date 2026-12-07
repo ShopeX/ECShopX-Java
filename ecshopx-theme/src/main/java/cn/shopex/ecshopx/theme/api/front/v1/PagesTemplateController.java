@@ -34,6 +34,9 @@ import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateSetInfoSu
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateShopDetailFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateShopDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontUnauthorized401EnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontWidgetItemsBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontWidgetItemsBodyDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontDetailService;
@@ -263,8 +266,130 @@ public class PagesTemplateController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "模板组件商品",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问；claims user_id 用于会员价）。"
+							+ "**company 上下文必需**：H5_COMPANY_ID 缺失/空白/非数字/≤0 → **真实 401**（固定英文文案）。无 body。"
+							+ "**响应为裸 {data,filter,goodsSort}，无 code/msg**。"
+							+ "**data_type 分支**：main_category/category/sales/items/distributor/items_group/seckill/group/price/"
+							+ "pointsmall_items；**未知类型或非 sales 且 data_value 空/全 0 → {data:[],filter:[],goodsSort:null}**。"
+							+ "**data_value 多形态**：标量（逗号分隔）、重复 data_value、data_value[]、data_value[0..n] 索引键；"
+							+ "任一分段非数字 → 嵌入 400「data_value 无效」。"
+							+ "**分页**：page 缺省 1（<1 或非整数 → 400）；num 缺省 10（≤0 归 10）；"
+							+ "pageSize 传了才覆盖 num（≤0/非整数 → 400）；**goods 分支 page_size 上限截断 50**，pointsmall 不截断。"
+							+ "sort_gte **传了就必须是整数**（空白也报错）；regionauth_id 传了须为整数；distributor_id 传了非整数 → 400。"
+							+ "e_activity_id>0 时用活动门店覆盖 distributor_id 并覆盖活动价。"
+							+ "**seckill 分支**：活动查无/已结束/无关联商品 → 空结果；命中时每行追加 activity_start_time/activity_end_time。"
+							+ "**filter**：sales 与空结果恒 []，否则按分支回显（见 ThemeFrontWidgetItemsFilter）；"
+							+ "**goodsSort：sales=1，其余 null**。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.pagestemplate.widget.items",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "data_type", required = false,
+						description = "组件数据类型（未知值 → 空结果，不报错）",
+						example = "items",
+						schema = @Schema(type = "string", allowableValues = {
+							"main_category", "category", "sales", "items", "distributor", "items_group",
+							"seckill", "group", "price", "pointsmall_items"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "data_value", required = false,
+						description = "分支取值（标量或逗号分隔；非 sales 且空/全 0 → 空结果；非数字分段 → 嵌入 400）",
+						example = "3001,3002", schema = @Schema(type = "string")),
+				@Parameter(name = "data_value[]", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						required = false,
+						description = "分支取值的数组写法（可重复；与标量、索引写法合并去重，保持出现顺序）",
+						example = "3001", schema = @Schema(type = "string")),
+				@Parameter(name = "data_value[0]", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						required = false,
+						description = "分支取值的索引写法（**任意非负下标 data_value[n]**，按下标升序合并）",
+						example = "3001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（传了非整数 → 嵌入 400；≤0 视为未传；>0 且标准模型时叠加门店可售过滤）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "regionauth_id", required = false,
+						description = "区域 ID（**传了就必须可精确取长整**，空白视为 0；非法 → 嵌入 400）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sort_gte", required = false,
+						description = "排序下限（**传了就必须是整数，空白也报错** → 嵌入 400）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "num", required = false,
+						description = "条数（缺省 10；≤0 归 10；非整数 → 嵌入 400；被 pageSize 覆盖）",
+						example = "10", schema = @Schema(type = "string", defaultValue = "10")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（缺省 1；<1 或非整数 → 嵌入 400）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "条数覆盖（**传了才生效**；≤0/非整数 → 嵌入 400；goods 分支最终截断 50）",
+						example = "20", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "e_activity_id", required = false,
+						description = "员工购活动 ID（非数字/≤0 归 0；>0 时用活动门店与活动价覆盖）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（商品多语言与会员价文案；缺省取默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data,filter,goodsSort}**（无 code/msg）。"
+								+ "参数失败同 200：{data:{message,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontWidgetItemsBodyDoc.class,
+									ThemeFrontWidgetItemsBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-items",
+											summary = "data_type=items（filter 回显字符串数组）",
+											value =
+													"{\"data\":[{\"item_id\":4001,\"item_name\":\"示例商品\",\"price\":9900,"
+															+ "\"company_id\":38}],\"filter\":{\"goods_id\":[\"3001\"]},"
+															+ "\"goodsSort\":null}"),
+									@ExampleObject(
+											name = "success-sales",
+											summary = "data_type=sales（filter 恒 []，goodsSort=1）",
+											value = "{\"data\":[],\"filter\":[],\"goodsSort\":1}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "未知类型 / data_value 空（三键空态）",
+											value = "{\"data\":[],\"filter\":[],\"goodsSort\":null}"),
+									@ExampleObject(
+											name = "fail-data-value",
+											summary = "data_value 含非数字（嵌入 400）",
+											value = "{\"data\":{\"message\":\"data_value 无效\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 上下文缺失/非数字/≤0 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/widget/items", name = "模板组件商品")
-	public ResponseEntity<Map<String, Object>> getWidgetItems(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getWidgetItems(@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireH5CompanyIdOrUnauthorized(request);
 		long userId = parseH5UserId(request);
 		String acceptLanguage = RequestLangTag.current(langueProperties);

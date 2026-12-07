@@ -495,6 +495,59 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertTrue(sdOp.path("description").asText().contains("distributor_index"));
 		assertTrue(sdOp.path("description").asText().contains("config 为 params 原引用"));
 		assertFalse(sdOp.toString().contains("additionalProp"));
+
+		// 同控制器的模板组件商品（2015）：裸 {data,filter,goodsSort}，行复用 goods 契约
+		JsonNode wiOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/widget/items").path("get");
+		assertFalse(wiOp.isMissingNode(), "模板组件商品 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.widget.items", wiOp.path("operationId").asText());
+		assertEquals("模板组件商品", wiOp.path("summary").asText());
+		assertEquals(0, wiOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(wiOp.path("requestBody").isMissingNode());
+
+		Set<String> wiQuery = new LinkedHashSet<>();
+		for (JsonNode p : wiOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			wiQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "data_type" -> assertEquals(10, p.path("schema").path("enum").size());
+				case "num" -> assertEquals("10", p.path("schema").path("default").asText());
+				case "page" -> assertEquals("1", p.path("schema").path("default").asText());
+				default -> { }
+			}
+		}
+		assertTrue(wiQuery.containsAll(Set.of("data_type", "data_value", "data_value[]", "data_value[0]",
+				"distributor_id", "regionauth_id", "sort_gte", "num", "page", "pageSize", "e_activity_id",
+				"country_code")));
+
+		JsonNode wiBody = schemas.path("ThemeFrontWidgetItemsBody").path("properties");
+		assertTrue(wiBody.has("data") && wiBody.has("filter") && wiBody.has("goodsSort"));
+		assertFalse(wiBody.has("code") && wiBody.has("msg"), "裸响应无 ApiResult 包装");
+		assertEquals(
+				"#/components/schemas/ThemeFrontWidgetItemsGoodsRow",
+				wiBody.path("data").path("items").path("$ref").asText());
+		assertEquals(2, wiBody.path("filter").path("oneOf").size(), "回显对象 或 []");
+		assertTrue(schemas.path("ThemeFrontWidgetItemsGoodsRow").path("allOf").get(0).path("$ref").asText()
+				.endsWith("GoodsFrontItemsListRow"), "复用 goods 前台列表行契约");
+		assertTrue(schemas.path("ThemeFrontWidgetItemsPointsmallRow").path("allOf").get(0).path("$ref").asText()
+				.endsWith("PointsmallItemsListNormalRow"));
+		assertTrue(schemas.path("ThemeFrontWidgetItemsGoodsRow").path("allOf").get(1).path("properties")
+				.has("activity_start_time"), "seckill 追加键在 allOf 扩展分支");
+		assertEquals(
+				9, schemas.path("ThemeFrontWidgetItemsFilter").path("properties").size());
+		assertEquals(
+				7,
+				schemas.path("ThemeFrontWidgetItemsBadRequestData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode wiOk = wiOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, wiOk.path("schema").path("oneOf").size());
+		assertEquals(4, wiOk.path("examples").size());
+		assertTrue(wiOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertFalse(wiOp.path("responses").path("401").isMissingNode(), "company 缺失为真实 401");
+		assertFalse(wiOp.path("responses").path("500").isMissingNode());
+		assertTrue(wiOp.path("description").asText().contains("上限截断 50"));
+		assertFalse(wiOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
