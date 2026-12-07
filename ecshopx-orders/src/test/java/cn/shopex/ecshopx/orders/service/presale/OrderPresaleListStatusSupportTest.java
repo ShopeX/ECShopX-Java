@@ -46,6 +46,24 @@ class OrderPresaleListStatusSupportTest {
 	}
 
 	@Test
+	void advancePayCancelWaitProcessShowsRefundPendingAndConfirmButton() {
+		Map<String, Object> row = presaleRow("deposit", "NOTPAY", "ADVANCE_PAY");
+		row.put("cancel_status", "WAIT_PROCESS");
+		row.put("order_id", 1L);
+		row.put("company_id", 1L);
+		row.put("update_time", 1796623815);
+		applier.apply(row, Map.of(), "shop", "api");
+		assertThat(row.get("order_status_msg")).isEqualTo("退款处理中");
+		assertThat(row.get("order_status_des")).isEqualTo("PAYED_WAIT_PROCESS");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> appInfo = (Map<String, Object>) row.get("app_info");
+		@SuppressWarnings("unchecked")
+		java.util.List<Map<String, Object>> buttons =
+				(java.util.List<Map<String, Object>>) appInfo.get("buttons");
+		assertThat(buttons).anyMatch(b -> "confirmcancel".equals(b.get("type")));
+	}
+
+	@Test
 	void payedUsesFulfillmentMessage() {
 		Map<String, Object> row = presaleRow("deposit", "PAYED", "PAYED");
 		row.put("delivery_status", "PENDING");

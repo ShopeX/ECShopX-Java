@@ -15,6 +15,12 @@ public final class OrderPresaleListStatusSupport {
 		if (!OrderPresaleSnapshotSupport.isPresaleFlag(order.get("is_presale"))) {
 			return null;
 		}
+		String cancelStatus = str(order.get("cancel_status"));
+		if ("WAIT_PROCESS".equals(cancelStatus) || "REFUND_PROCESS".equals(cancelStatus)) {
+			// 定金/尾款阶段库表仍为 NOTPAY，与普通已付单取消一致走 PAYED_WAIT_PROCESS + confirmcancel
+			order.put("order_status_des", "PAYED_WAIT_PROCESS");
+			return "退款处理中";
+		}
 		String orderStatus = str(order.get("order_status"));
 		if (!"NOTPAY".equals(orderStatus) && !"PART_PAYMENT".equals(orderStatus)) {
 			return null;
