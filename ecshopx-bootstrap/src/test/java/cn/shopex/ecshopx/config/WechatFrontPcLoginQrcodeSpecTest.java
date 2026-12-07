@@ -156,6 +156,43 @@ class WechatFrontPcLoginQrcodeSpecTest {
 		assertFalse(pqOp.path("responses").path("500").isMissingNode());
 		assertTrue(pqOp.path("description").asText().contains("pages/item/espier-detail"));
 		assertFalse(pqOp.toString().contains("additionalProp"));
+
+		// 同控制器的小程序码 PNG（2043）：image/png 二进制 + Redis share_id 写副作用
+		JsonNode pngOp = root.path("paths")
+				.path("/api/v1/h5app/wxapp/wechatAuth/wxapp/qrcode.png").path("get");
+		assertFalse(pngOp.isMissingNode(), "小程序码 PNG GET operation 应存在");
+		assertEquals("h5app.wxapp.wechatauth.qrcode.png", pngOp.path("operationId").asText());
+		assertEquals("获取小程序码PNG(H5路径兼容)", pngOp.path("summary").asText());
+		assertEquals(0, pngOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(pngOp.path("requestBody").isMissingNode());
+
+		Set<String> pngQuery = new LinkedHashSet<>();
+		Set<String> pngRequired = new LinkedHashSet<>();
+		for (JsonNode p : pngOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			pngQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				pngRequired.add(p.path("name").asText());
+			}
+			if ("distributor_id".equals(p.path("name").asText())) {
+				assertTrue(p.path("description").asText().contains("改名为 dtid"));
+			}
+		}
+		assertEquals(
+				Set.of("company_id", "appid", "temp_name", "page", "id", "distributor_id", "dtid", "uid"),
+				pngQuery);
+		assertEquals(Set.of("company_id"), pngRequired);
+
+		JsonNode pngOk = pngOp.path("responses").path("200").path("content");
+		assertEquals(Set.of("image/png"), fieldNames(pngOk), "成功为 PNG 二进制");
+		assertEquals("binary", pngOk.path("image/png").path("schema").path("format").asText());
+		assertFalse(pngOp.path("responses").path("422").isMissingNode(), "失败形状以 422 条目呈现");
+		assertTrue(pngOp.path("responses").path("422").path("description").asText()
+				.contains("实际仍是 HTTP 200"), "须说明真实状态码");
+		assertFalse(pngOp.path("responses").path("500").isMissingNode());
+		assertTrue(pngOp.path("description").asText().contains("TTL 30 天"));
+		assertTrue(pngOp.path("description").asText().contains("pages/goodsdetail"));
+		assertFalse(pngOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

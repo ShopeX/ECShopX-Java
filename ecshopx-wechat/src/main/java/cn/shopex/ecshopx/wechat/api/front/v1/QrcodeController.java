@@ -80,11 +80,93 @@ public class QrcodeController {
 	 * 拼接；canonical 路由为 {@code GET /wechatAuth/wxapp/qrcode.png}（{@link
 	 * cn.shopex.ecshopx.wechat.api.open.WxappLegacyQrcodeController}）。
 	 */
+	@Operation(
+			summary = "获取小程序码PNG(H5路径兼容)",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**本端点不走 requireCompanyId**：company_id 直接从 query 取（非数字/≤0 → 嵌入 422「参数错误」）。"
+							+ "**响应是 image/png 二进制**（produces=image/png），不是 JSON 信封；失败才回落 Dingo JSON。"
+							+ "**appid 直传优先**；未传则用 temp_name（缺省 yykweishop）+ company_id 查授权 appid"
+							+ "（查无 → 422「没有绑定小程序」）。"
+							+ "**page 选择**：id 非空白且**未传 page 参数** → pages/goodsdetail；"
+							+ "否则 page 非空白取其 trim 值（**去掉前导 /**），缺省 pages/index。"
+							+ "**scene 恒为 share_id={生成的 shareId}**：把 query 参数（**排除 appname/appsecret/appid/"
+							+ "company_id/temp_name/page**，丢弃空串/\"undefined\"/\"0\" 值，**distributor_id 改名为 dtid**）"
+							+ "写入 Redis 键 {company_id}_{shareId}（**TTL 30 天**），再调微信 getwxacodeunlimit。"
+							+ "微信 errcode=41030 → 422「小程序页面尚未发布或未通过审核」；其它错误码透传 errmsg。"
+							+ "**副作用**：**写 Redis share_id 映射** + 调用微信接口。"
+							+ "canonical 路由为 GET /wechatAuth/wxapp/qrcode.png，本路径是小程序端拼接兼容。",
+			operationId = "h5app.wxapp.wechatauth.qrcode.png",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = true,
+						description = "公司 ID（**必填**；非数字/≤0 → 嵌入 422「参数错误」；也用于拼 Redis 键）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序 appid（**直传优先**，不进 scene；未传则按 temp_name 查授权 appid）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "temp_name", required = false,
+						description = "模板标识（未传 appid 时用于查授权 appid；缺省 yykweishop；不进 scene）",
+						example = "yykweishop", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "小程序页面路径（**传了即优先**，去前导 /；未传且 id 非空白 → pages/goodsdetail；否则 pages/index）",
+						example = "pages/index", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = false,
+						description = "商品 ID（非空白且未传 page 时切到商品详情页；作为 scene 参数写入 Redis）",
+						example = "3001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（**写入 scene 时改名为 dtid**；已有 dtid 时不覆盖）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "dtid", required = false,
+						description = "门店导购关联 ID（直接作为 scene 参数）",
+						example = "34", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "uid", required = false,
+						description = "会员 ID（**任意其它 query 键同样被收集**；空串/\"undefined\"/\"0\" 值会被丢弃）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。**image/png 二进制小程序码**（无 JSON 信封）。",
+				content =
+						@Content(
+								mediaType = "image/png",
+								schema = @Schema(type = "string", format = "binary"))),
+		@ApiResponse(
+				responseCode = "422",
+				description =
+						"**注意：本端点业务失败实际仍是 HTTP 200 的 Dingo JSON**（类级 resource=DINGO）；本条目仅用于展示失败形状（responseCode 只能填标准 HTTP 码，故借 422 呈现）："
+								+ "{data:{message,status_code:422}} —— 参数错误 / 没有绑定小程序 / 微信调用类错误。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontPcLoginQrcodeFailEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "fail-param",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											value = "{\"data\":{\"message\":\"没有绑定小程序\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(
 			value = "/wechatAuth/wxapp/qrcode.png",
 			name = "获取小程序码PNG(H5路径兼容)",
 			produces = MediaType.IMAGE_PNG_VALUE)
-	public ResponseEntity<byte[]> getLegacyWxappQrcodePng(HttpServletRequest request) {
+	public ResponseEntity<byte[]> getLegacyWxappQrcodePng(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		byte[] png = wxappLegacyQrcodePngService.generateQrcodePng(request);
 		return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(png);
 	}
