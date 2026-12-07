@@ -34,6 +34,7 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontMarketingItemListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSkuMarketingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.MarketingActivityItemListService;
 import cn.shopex.ecshopx.promotions.service.PlusPriceBuyItemListService;
 import cn.shopex.ecshopx.promotions.service.SkuValidMarketingActivityService;
@@ -125,9 +126,89 @@ public class MarketingActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "SKU营销",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链失败或 company 属性非正 → 真实 401 Dingo 401001（固定英文文案）。**不校验 claims.user_id**（匿名 userId=0）。无 body。"
+							+ "**item_id 可选**：给出时先查该 SKU 的 distributor_id 作为门店过滤依据，并只返回命中该 SKU 的活动；"
+							+ "**缺省时返回该公司当前时间窗内全部可展示活动**（不做 SKU 命中过滤）。"
+							+ "筛选链：排除 member_preference；use_bound>0 时须命中 SKU 且有关联行；shop_ids 门店匹配；"
+							+ "platform 模式下 distributor_id 须等于 source_id；valid_grade 等级匹配；人群标签匹配。"
+							+ "**data 恒 1 键 promotion_activity，无命中时值为 null（不是 []）**。"
+							+ "行含活动字段 + items（**商品 ID 字符串为动态键**的映射，无关联时 []）+ condition_rules 文案 + status/last_seconds；"
+							+ "**usedCount 仅 userId>0 时出现**（读 Redis 参与次数）；full_gift/plus_price_buy 另加 gifts（及 giftsItemLists/plusitems）。"
+							+ "副作用：无写库（读 Redis）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.getskumarketing",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "item_id", required = false,
+						description = "商品 ID（可选；前导数字解析；给出时按该 SKU 过滤活动并据其 distributor_id 做门店匹配，缺省则返回全部可展示活动）",
+						example = "1001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）", example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={promotion_activity}（活动行数组；**无命中时该键值为 null**）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSkuMarketingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中活动（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"promotion_activity\":[{"
+															+ "\"marketing_id\":\"12\",\"marketing_type\":\"full_discount\","
+															+ "\"marketing_name\":\"双十一满减\",\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"use_bound\":1,\"use_shop\":0,\"shop_ids\":[\"all\"],\"valid_grade\":[],"
+															+ "\"condition_type\":\"totalfee\",\"condition_value\":[{\"totalfee\":\"100\",\"discount\":\"10\"}],"
+															+ "\"promotion_tag\":\"满减\",\"company_id\":\"38\",\"source_id\":\"0\","
+															+ "\"items\":{\"1001\":{\"item_id\":\"1001\",\"marketing_id\":\"12\",\"price\":\"9900\"}},"
+															+ "\"member_grade\":[],\"condition_rules\":\"满100元减10元\","
+															+ "\"start_date\":\"2026-12-10 00:00:00\",\"end_date\":\"2026-12-13 00:00:00\","
+															+ "\"status\":\"ongoing\",\"last_seconds\":86400,\"usedCount\":0}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（值为 null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"promotion_activity\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或 company 属性非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/getskumarketing", name = "SKU营销", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getValidMarketingActivityByItemId(
-			HttpServletRequest request, @RequestParam(name = "item_id", required = false) String itemIdRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestParam(name = "item_id", required = false) String itemIdRaw) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseAuthUserIdFromClaims(readH5AuthClaimsMap(request));
 		Long itemId = parseOptionalLong(itemIdRaw);

@@ -44,11 +44,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * 200 oneOf×2（成功/嵌入 422）、401/500 且无 403/422。
  */
 @SpringBootTest(
-		classes = PromotionsFrontMarketingItemListSpecTest.MiniConfig.class,
+		classes = PromotionsFrontMarketingActivitySpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontMarketingItemListSpecTest {
+class PromotionsFrontMarketingActivitySpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -78,7 +78,7 @@ class PromotionsFrontMarketingItemListSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontMarketingItemListOperationContract() throws Exception {
+	void promotionsFrontMarketingActivityOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -193,6 +193,42 @@ class PromotionsFrontMarketingItemListSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "无真实 422（嵌入 200）");
 
 		assertFalse(op.toString().contains("additionalProp1"), "operation 不得含自动占位键");
+
+		// 同控制器的 SKU 营销（1935）
+		JsonNode skuOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/getskumarketing").path("get");
+		assertFalse(skuOp.isMissingNode(), "SKU营销 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.getskumarketing", skuOp.path("operationId").asText());
+		assertEquals("SKU营销", skuOp.path("summary").asText());
+		assertTrue(skuOp.path("security").isArray() && skuOp.path("security").isEmpty(), "security=[]");
+		assertTrue(skuOp.path("requestBody").isMissingNode());
+		Set<String> skuParams = new LinkedHashSet<>();
+		for (JsonNode p : skuOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean());
+			skuParams.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("item_id", "appid", "company_id"), skuParams);
+		assertEquals(
+				Set.of("promotion_activity"),
+				fieldNames(schemas.path("PromotionsFrontSkuMarketingData").path("properties")),
+				"data 恒 1 键");
+		assertTrue(schemas.path("PromotionsFrontSkuMarketingData").path("properties")
+				.path("promotion_activity").path("description").asText().contains("null"));
+		Set<String> skuRowKeys =
+				fieldNames(schemas.path("PromotionsFrontSkuMarketingActivityRow").path("properties"));
+		assertTrue(skuRowKeys.containsAll(Set.of(
+				"marketing_id", "marketing_type", "items", "member_grade", "condition_rules",
+				"status", "last_seconds", "usedCount", "gifts", "giftsItemLists", "plusitems",
+				"timeBackgroundColor", "source_id")));
+		assertTrue(schemas.path("PromotionsFrontSkuMarketingActivityRow").path("properties")
+				.path("items").path("description").asText().contains("动态键"));
+		assertTrue(skuRowKeys.contains("usedCount"));
+		assertEquals(3, schemas.path("PromotionsFrontSkuMarketingActivityRow").path("properties")
+				.path("status").path("enum").size());
+		assertTrue(
+				fieldNames(schemas.path("PromotionsFrontSkuMarketingGiftGroup").path("properties"))
+						.containsAll(Set.of("price", "gift_item", "gift_num", "gift", "filter_full")));
+		assertTrue(skuOp.path("responses").path("422").isMissingNode());
+		assertFalse(skuOp.toString().contains("additionalProp1"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
