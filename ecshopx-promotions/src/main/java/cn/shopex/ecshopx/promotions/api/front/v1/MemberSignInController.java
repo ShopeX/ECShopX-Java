@@ -16,6 +16,8 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRemind
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSaveBodyDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSaveFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInReminderService;
@@ -573,8 +575,125 @@ public class MemberSignInController {
 			value = "/reminder/subscribe-callback",
 			name = "会员签到订阅回写",
 			produces = MediaType.APPLICATION_JSON_VALUE)
+	@Operation(
+			summary = "会员签到订阅回写",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**@FlexibleBody 未设 required=false**：空体 → 嵌入 422「请求体不能为空」；"
+							+ "**非法 JSON → 真实 HTTP 400 标准 ApiResult「请求体格式错误」**。"
+							+ "**读 accepted 与 template_id 两键**：accepted 缺失时**以 template_id 非空白推断**；"
+							+ "给出时按宽松布尔（\"1\"/忽略大小写 \"true\" → true，其余 false）。"
+							+ "判定为 true 但 template_id 空白 → 嵌入 422「缺少订阅消息模板ID」。"
+							+ "**副作用（@Transactional）**：INSERT/UPDATE member_signin_reminder；"
+							+ "**accepted=true 时同时把 enabled 置 true**（无需再 PUT /reminder）并 scheduleNextPush"
+							+ "（再次 UPDATE + 派发延迟推送 Job）；accepted=false 时 enabled 置 false 且清空 next_push_time。"
+							+ "成功 data 恒 4 键（同 GET /reminder）。",
+			operationId = "h5app.wxapp.promotion.member-signin.reminder.subscribe-callback",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "订阅回写入参（accepted/template_id；JSON / form / multipart 均可）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsFrontSignInSubscribeCallbackBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-accept",
+														summary = "接受订阅",
+														value = "{\"accepted\":true,\"template_id\":\"tmpl_abc123\"}"),
+												@ExampleObject(
+														name = "body-template-only",
+														summary = "省略 accepted（由 template_id 推断为接受）",
+														value = "{\"template_id\":\"tmpl_abc123\"}"),
+												@ExampleObject(
+														name = "body-reject",
+														summary = "拒绝订阅（撤销排程）",
+														value = "{\"accepted\":false}")
+											})))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 4 键提醒状态。"
+								+ "失败同 200：{data:{message,status_code:422}}（缺少订阅消息模板ID / 请求体不能为空）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontSignInReminderSuccessEnvelopeDoc.class,
+									PromotionsFrontSignInSubscribeCallbackFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-accepted",
+											summary = "接受订阅（enabled 一并置 true）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":true,"
+															+ "\"subscribe_accepted\":true,\"subscribed\":true,\"next_push_time\":1765200000}}"),
+									@ExampleObject(
+											name = "success-rejected",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"enabled\":false,"
+															+ "\"subscribe_accepted\":false,\"subscribed\":false,\"next_push_time\":null}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "接受但缺模板 ID（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少订阅消息模板ID\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：JSON CT 下请求体非法 JSON → 标准 ApiResult {code:400,msg:\"请求体格式错误\"}（非 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInReminderSaveBody400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "bad-json",
+												value = "{\"code\":400,\"msg\":\"请求体格式错误\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	public ResponseEntity<ApiResult<Map<String, Object>>> subscribeCallback(
-			HttpServletRequest request, @FlexibleBody Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);
 		Locale locale =

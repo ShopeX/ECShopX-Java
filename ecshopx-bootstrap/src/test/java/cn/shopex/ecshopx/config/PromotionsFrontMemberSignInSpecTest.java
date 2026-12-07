@@ -245,6 +245,30 @@ class PromotionsFrontMemberSignInSpecTest {
 				.endsWith("PromotionsFrontSignInReminderSaveBody400Envelope"));
 		assertTrue(putOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(putOp.toString().contains("additionalProp"));
+
+		// 订阅回写（1943）
+		JsonNode cbOp = root.path("paths")
+				.path("/api/v1/h5app/wxapp/promotion/member-signin/reminder/subscribe-callback").path("post");
+		assertFalse(cbOp.isMissingNode(), "订阅回写 POST operation 应存在");
+		assertEquals(
+				"h5app.wxapp.promotion.member-signin.reminder.subscribe-callback",
+				cbOp.path("operationId").asText());
+		assertEquals("会员签到订阅回写", cbOp.path("summary").asText());
+		assertTrue(cbOp.path("security").get(0).has("FrontToken"));
+		assertTrue(cbOp.path("parameters").isMissingNode() || cbOp.path("parameters").isEmpty());
+		assertTrue(cbOp.path("requestBody").path("required").asBoolean());
+		assertEquals(
+				Set.of("accepted", "template_id"),
+				fieldNames(schemas.path("PromotionsFrontSignInSubscribeCallbackBody").path("properties")));
+		assertTrue(schemas.path("PromotionsFrontSignInSubscribeCallbackBody").path("properties")
+				.path("accepted").path("description").asText().contains("推断"));
+		assertEquals(
+				2, schemas.path("PromotionsFrontSignInSubscribeCallbackFailData").path("properties").size());
+		assertEquals(2, cbOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertFalse(cbOp.path("responses").path("400").isMissingNode());
+		assertTrue(cbOp.path("responses").path("422").isMissingNode());
+		assertFalse(cbOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
