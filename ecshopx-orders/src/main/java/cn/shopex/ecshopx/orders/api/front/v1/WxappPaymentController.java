@@ -32,6 +32,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBizFailEnvelo
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentConfigSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentQueryBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentQueryBodyDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentQueryParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentQuerySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPaymentRechargeEnvelopeDoc;
@@ -508,6 +512,106 @@ public class WxappPaymentController {
 		}
 	}
 
+	@Operation(
+			summary = "支付结果查询",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认；本方法无 @FrontAuth、无 claims 读取）。"
+							+ "FrontNoAuth 拦截器匿名公司解析失败 → 真实 401 Dingo 401001；禁用 JWT → 401002。"
+							+ "**双通道**：query 与 body 合并（同名键 body 覆盖 query）；三 mediaType 等价。"
+							+ "trade_id 必填（缺失/宽松 falsy → **嵌入 400** 支付单不存在；trade 查无同文案）。"
+							+ "**三种 data 形态**：trade 已 SUCCESS → 2 键 {status,msg}（不查渠道）；"
+							+ "渠道查询（wxpay 系/alipay 系/doumen_intl）→ {status,msg,pay_type,trade_id}+条件 transaction_id"
+							+ "（USERPAYING 支付中；offline_pay/paypal 恒 FAIL）；其余通道 → 400 支付失败。"
+							+ "**副作用**：渠道 SUCCESS 时 finalizeTradeSuccessAfterChannelQuery（trade 置 SUCCESS + 交易完成后续管线）；否则只读。",
+			operationId = "h5app.wxapp.payment.query",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "支付结果查询入参（@FlexibleBody Map；query/form 等价合并，body 同名键优先；三 mediaType 同 schema）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = OrdersFrontPaymentQueryBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "body",
+														value = "{\"trade_id\":\"202612070001T1\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = OrdersFrontPaymentQueryBodyDoc.class)),
+								@Content(
+										mediaType = "multipart/form-data",
+										schema = @Schema(implementation = OrdersFrontPaymentQueryBodyDoc.class))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data：已 SUCCESS 2 键 / 渠道 4-5 键（USERPAYING/FAIL 见字段说明）。"
+								+ "失败同 200：**嵌入 400**（支付单不存在/支付失败）或嵌入 422 支付失败（渠道返回失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontPaymentQuerySuccessEnvelopeDoc.class,
+									OrdersFrontPaymentQueryParam400EnvelopeDoc.class,
+									OrdersFrontPaymentQueryBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-done",
+											summary = "trade 已 SUCCESS（2 键）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"SUCCESS\",\"msg\":\"支付成功\"}}"),
+									@ExampleObject(
+											name = "success-channel",
+											summary = "渠道查询成功（5 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"wxpayjs\",\"trade_id\":\"202612070001T1\","
+															+ "\"status\":\"SUCCESS\",\"msg\":\"支付成功\",\"transaction_id\":\"4200001234202311010001\"}}"),
+									@ExampleObject(
+											name = "success-paying",
+											summary = "微信支付中（USERPAYING）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"pay_type\":\"wxpaypos\",\"trade_id\":\"202612070001T1\","
+															+ "\"status\":\"USERPAYING\",\"msg\":\"支付处理中\"}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "支付单查无（嵌入 400）",
+											value = "{\"data\":{\"message\":\"支付单不存在\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-channel",
+											summary = "渠道返回失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"支付失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@PostMapping(
 			value = "/payment/query",
 			name = "支付结果查询",
@@ -518,7 +622,8 @@ public class WxappPaymentController {
 			},
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> query(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			merged.putAll(body);
