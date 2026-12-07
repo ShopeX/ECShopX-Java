@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.tdkset.service.TdkGivenSaveService;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBadRequestEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateSetInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkSuccessEnvelopeDoc;
@@ -309,9 +310,75 @@ public class PagesTemplateController {
 		return ApiResult.ok(body);
 	}
 
+	@Operation(
+			summary = "模板设置信息",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 上下文必需**：H5_COMPANY_ID 缺失/空白/非数字/≤0 → 嵌入 400「缺少company_id」。无 body。"
+							+ "regionauth_id 缺省 0，非数字宽松归 0。语言取自 country_code / Accept-Language。"
+							+ "按 (company_id, regionauth_id, **pages_template_id=0**) 查公司级设置行："
+							+ "**命中 → 11 键对象（null 字段省略）+ 条件键 tab_bar_lang；查无 → 空数组 []**（仍成功）。"
+							+ "tab_bar 默认语种取主表；非默认语种且语言分表值非宽松空时取分表值并追加 tab_bar_lang。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.pagestemplate.setinfo",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "regionauth_id", required = false,
+						description = "区域授权 ID（缺省 0；非数字宽松归 0；精确匹配设置行）",
+						example = "0", schema = @Schema(type = "string", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（决定 tab_bar 是否取语言分表覆盖与 tab_bar_lang；缺省取默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为 11 键设置行（+条件 tab_bar_lang）或空数组 []。"
+								+ "失败同 200：{data:{message:\"缺少company_id\",status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPagesTemplateSetInfoSuccessEnvelopeDoc.class,
+									ThemeFrontPagesTemplateDetailBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中公司级设置行（pages_template_id 恒 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":7,\"company_id\":38,"
+															+ "\"regionauth_id\":0,\"index_type\":1,\"pages_template_id\":0,"
+															+ "\"is_enforce_sync\":2,\"is_open_recommend\":2,"
+															+ "\"is_open_wechatapp_location\":1,\"is_open_scan_qrcode\":2,"
+															+ "\"tab_bar\":\"{\\\"list\\\":[{\\\"text\\\":\\\"首页\\\","
+															+ "\\\"pagePath\\\":\\\"/pages/index\\\"}]}\","
+															+ "\"is_open_official_account\":2}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无设置行（**空数组而非 {}**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-no-company",
+											summary = "company 上下文缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少company_id\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/setInfo", name = "模板设置信息")
 	public ApiResult<Object> setInfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "regionauth_id", required = false, defaultValue = "0") String regionauthIdParam) {
 		long companyId = parseCompanyIdForValidator(request);
 		String requestLang = RequestLangTag.current(langueProperties);

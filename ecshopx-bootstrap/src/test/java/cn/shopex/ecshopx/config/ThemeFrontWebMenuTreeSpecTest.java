@@ -413,6 +413,41 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(tdkOp.path("responses").path("500").isMissingNode());
 		assertTrue(tdkOp.path("description").asText().contains("原样作为 Redis 键后缀"));
 		assertFalse(tdkOp.toString().contains("additionalProp"));
+
+		// 同控制器的模板设置信息（2013）：pages_template_id 恒 0，查无为 []
+		JsonNode siOp2 = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/setInfo").path("get");
+		assertFalse(siOp2.isMissingNode(), "模板设置信息 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.setinfo", siOp2.path("operationId").asText());
+		assertEquals("模板设置信息", siOp2.path("summary").asText());
+		assertEquals(0, siOp2.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(siOp2.path("requestBody").isMissingNode());
+
+		Set<String> siQuery2 = new LinkedHashSet<>();
+		for (JsonNode p : siOp2.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			siQuery2.add(p.path("name").asText());
+			if ("regionauth_id".equals(p.path("name").asText())) {
+				assertEquals("0", p.path("schema").path("default").asText());
+			}
+		}
+		assertEquals(Set.of("regionauth_id", "country_code"), siQuery2);
+
+		JsonNode siData2 = schemas.path("ThemeFrontPagesTemplateSetInfoSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals(2, siData2.path("oneOf").size(), "设置行对象 或 空数组");
+		JsonNode siRow2 = schemas.path("ThemeFrontPagesTemplateSetInfoData").path("properties");
+		assertEquals(12, siRow2.size(), "11 键 + 条件 tab_bar_lang");
+		assertEquals("0", siRow2.path("pages_template_id").path("example").asText());
+		assertTrue(siRow2.path("tab_bar_lang").path("description").asText().contains("条件键"));
+
+		JsonNode siOk2 = siOp2.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, siOk2.path("schema").path("oneOf").size());
+		assertEquals(3, siOk2.path("examples").size());
+		assertTrue(siOp2.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertFalse(siOp2.path("responses").path("500").isMissingNode());
+		assertTrue(siOp2.path("description").asText().contains("pages_template_id=0"));
+		assertFalse(siOp2.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
