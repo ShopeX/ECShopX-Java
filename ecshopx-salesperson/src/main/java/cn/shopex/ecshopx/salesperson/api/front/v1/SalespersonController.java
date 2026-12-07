@@ -42,6 +42,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaints
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsListParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontComplaintsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontMemberInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
@@ -560,6 +563,109 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", row));
 	}
 
+	@Operation(
+			summary = "已投诉导购员列表",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body。"
+							+ "claims 无有效 user_id 或超 int 范围 → 嵌入 400「导购更新用户信息错误」；"
+							+ "company 属性缺失/非正 → 真实 401（固定英文文案），超 int 范围亦然。"
+							+ "**page 缺省 1、pageSize 缺省 20**：非整数或 <1 **静默回落默认值**，**无上限校验、无参数失败分支**。"
+							+ "查询限定 **user_id + company_id**（只看自己的投诉），**created DESC**；"
+							+ "total_count=0 时提前返回 {total_count:0,list:[]}。"
+							+ "查询抛异常 → 嵌入 422，**原样透传异常 message**，为空时用「查询失败」。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**；"
+							+ "data 恒 2 键 {total_count(Integer), list}，行 **21 键**（与提交投诉/投诉详情同一转换器）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.salesperson.complaints.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（缺省 1；非整数或 <1 静默按 1）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（缺省 20；非整数或 <1 静默按 20；无上限校验）",
+						example = "20", schema = @Schema(type = "string", defaultValue = "20"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{total_count,list}}（无 code/msg）**，行 21 键。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（导购更新用户信息错误）、422（查询异常 message 或「查询失败」）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontComplaintsListSuccessEnvelopeDoc.class,
+									SalespersonFrontComplaintsListParamFailEnvelopeDoc.class,
+									SalespersonFrontComplaintsListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"total_count\":1,\"list\":[{\"id\":6001,\"user_id\":102,"
+															+ "\"company_id\":38,\"user_name\":\"张三\","
+															+ "\"user_mobile\":\"13800000000\",\"saleman_id\":301,"
+															+ "\"saleman_name\":\"张导购\",\"saleman_avatar\":\"\","
+															+ "\"saleman_mobile\":\"13900000000\",\"distributor_id\":12,"
+															+ "\"saleman_distribution_name\":\"示例店铺\","
+															+ "\"complaints_content\":\"服务态度不佳\",\"complaints_images\":\"\","
+															+ "\"reply_status\":0,\"reply_content\":null,\"reply_time\":0,"
+															+ "\"reply_operator_id\":0,\"reply_operator_name\":\"\","
+															+ "\"reply_operator_mobile\":\"\",\"created\":1765123200,"
+															+ "\"updated\":1765123200}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "本人无投诉记录",
+											value = "{\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "claims 无有效 user_id（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购更新用户信息错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-query",
+											summary = "查询异常且 message 为空（嵌入 422）",
+											value = "{\"data\":{\"message\":\"查询失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正/超 int 范围 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -568,7 +674,7 @@ public class SalespersonController {
 	@FrontAuth
 	@GetMapping(value = "/wxapp/salesperson/complaintsList", name = "已投诉导购员列表")
 	public ResponseEntity<Map<String, Object>> getSalespersonComplaintsList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", required = false, defaultValue = "1") String page,
 			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSize) {
 		long userId = parseMemberUserIdFromRequest(request);

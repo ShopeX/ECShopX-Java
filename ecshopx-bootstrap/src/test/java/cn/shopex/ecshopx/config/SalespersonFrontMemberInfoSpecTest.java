@@ -266,6 +266,51 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(cdOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(cdOp.path("description").asText().contains("查无 → data=[]"));
 		assertFalse(cdOp.toString().contains("additionalProp"));
+
+		// 同控制器的已投诉列表（1982）
+		JsonNode clOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/complaintsList").path("get");
+		assertFalse(clOp.isMissingNode(), "已投诉列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.complaints.list", clOp.path("operationId").asText());
+		assertEquals("已投诉导购员列表", clOp.path("summary").asText());
+		assertTrue(clOp.path("security").get(0).has("FrontToken"));
+		assertTrue(clOp.path("requestBody").isMissingNode());
+
+		Set<String> clQuery = new LinkedHashSet<>();
+		String clPageSizeDefault = null;
+		for (JsonNode p : clOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			clQuery.add(p.path("name").asText());
+			if ("pageSize".equals(p.path("name").asText())) {
+				clPageSizeDefault = p.path("schema").path("default").asText();
+			}
+		}
+		assertEquals(Set.of("page", "pageSize"), clQuery);
+		assertEquals("20", clPageSizeDefault);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontComplaintsListSuccessEnvelope").path("properties")));
+		JsonNode clData = schemas.path("SalespersonFrontComplaintsListData").path("properties");
+		assertEquals(Set.of("total_count", "list"), fieldNames(clData));
+		assertEquals("integer", clData.path("total_count").path("type").asText());
+		assertTrue(clData.path("list").path("items").path("$ref").asText()
+				.endsWith("SalespersonFrontComplaintsCreateData"), "复用投诉记录 schema");
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsListParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontComplaintsListBizFailData").path("properties").size());
+
+		JsonNode clOk = clOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, clOk.path("schema").path("oneOf").size());
+		assertEquals(4, clOk.path("examples").size());
+		assertFalse(clOp.path("responses").path("401").isMissingNode());
+		assertFalse(clOp.path("responses").path("403").isMissingNode());
+		assertFalse(clOp.path("responses").path("500").isMissingNode());
+		assertTrue(clOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(clOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(clOp.path("description").asText().contains("无上限校验"));
+		assertFalse(clOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
