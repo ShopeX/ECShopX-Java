@@ -39,6 +39,7 @@ import cn.shopex.ecshopx.wechat.service.wxa.WxappMemberCenterSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPageParamsSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPagestemplateBaseinfoService;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCartremindSettingBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCommonSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -643,9 +644,94 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "首页配置",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取 H5_COMPANY_ID 属性 → claims.company_id → 请求参数 company_id**，"
+							+ "都取不到正整数 → **真实 401**。无 body。"
+							+ "country_code 仅用于积分名称的语言覆盖（缺省 zh-CN）。"
+							+ "**响应为裸 {\"data\":{...}}，无 code/msg；data 恒 10 键**："
+							+ "meiqia（美洽 4 键，含 6 端链接）、echat（一洽 2 键）、nostores_status、whitelist_status、"
+							+ "distributor_param_status、disk_driver、point_rule_name、category_style、dmcrm_is_open、currency。"
+							+ "各子块读 Redis 失败或非法 JSON 时**各自回落默认值**（不抛错）："
+							+ "nostores/category_style 异常回落 false/category，白名单缺失 false，分类样式缺省 category，"
+							+ "存储驱动 DISK_DRIVER > storage.driver > local。"
+							+ "**currency 取公司默认汇率行，查无时会 INSERT 一条 CNY 默认行**（￥/rate 1/normal），"
+							+ "响应省略 null 字段，rate 为整数时输出整数。"
+							+ "**副作用**：默认货币缺失时的 INSERT；其余只读。",
+			operationId = "h5app.wxapp.common.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（**仅影响 point_rule_name 的语言覆盖**；缺省 zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。**裸 {data:{...}}**（恒 10 键；子块异常各自回落默认值）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontCommonSettingBodyDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "默认态（客服未开启、货币为默认 CNY）",
+											value =
+													"{\"data\":{\"meiqia\":{\"channel\":\"single\",\"meiqia_url\":{"
+															+ "\"common\":\"\",\"wxapp\":\"\",\"h5\":\"\",\"app\":\"\","
+															+ "\"aliapp\":\"\",\"pc\":\"\"},\"is_open\":false,"
+															+ "\"is_distributor_open\":false},\"echat\":{\"is_open\":false,"
+															+ "\"echat_url\":\"\"},\"nostores_status\":false,"
+															+ "\"whitelist_status\":false,\"distributor_param_status\":false,"
+															+ "\"disk_driver\":\"local\",\"point_rule_name\":\"积分\","
+															+ "\"category_style\":\"category\",\"dmcrm_is_open\":false,"
+															+ "\"currency\":{\"id\":1,\"company_id\":38,\"currency\":\"CNY\","
+															+ "\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1,"
+															+ "\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-enabled",
+											summary = "已开启美洽与白名单（节选）",
+											value =
+													"{\"data\":{\"meiqia\":{\"channel\":\"single\",\"meiqia_url\":{"
+															+ "\"common\":\"https://example.com/meiqia\",\"wxapp\":\"\","
+															+ "\"h5\":\"\",\"app\":\"\",\"aliapp\":\"\",\"pc\":\"\"},"
+															+ "\"is_open\":true,\"is_distributor_open\":false},"
+															+ "\"whitelist_status\":true,\"disk_driver\":\"oss\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/common/setting", name = "首页配置")
 	public ResponseEntity<Map<String, Object>> getCommonSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "country_code", required = false) String countryCode) {
 		long companyId = requireCompanyId(request);
 		Map<String, Object> data = wxappCommonSettingFacade.getCommonSetting(companyId, countryCode);

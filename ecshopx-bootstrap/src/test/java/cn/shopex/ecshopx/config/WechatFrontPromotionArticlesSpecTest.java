@@ -230,6 +230,55 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(crOp.path("responses").path("500").isMissingNode());
 		assertTrue(crOp.path("description").asText().contains("wxaCartremind:"));
 		assertFalse(crOp.toString().contains("additionalProp"));
+
+		// 同控制器的首页配置（2025）：data 恒 10 键，聚合多个子块
+		JsonNode csOp = root.path("paths").path("/api/v1/h5app/wxapp/common/setting").path("get");
+		assertFalse(csOp.isMissingNode(), "首页配置 GET operation 应存在");
+		assertEquals("h5app.wxapp.common.setting", csOp.path("operationId").asText());
+		assertEquals("首页配置", csOp.path("summary").asText());
+		assertEquals(0, csOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(csOp.path("requestBody").isMissingNode());
+
+		Set<String> csQuery = new LinkedHashSet<>();
+		for (JsonNode p : csOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			csQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("country_code", "company_id"), csQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontCommonSettingBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode csData = schemas.path("WechatFrontCommonSettingData").path("properties");
+		assertEquals(10, csData.size());
+		assertEquals(
+				Set.of("meiqia", "echat", "nostores_status", "whitelist_status", "distributor_param_status",
+						"disk_driver", "point_rule_name", "category_style", "dmcrm_is_open", "currency"),
+				fieldNames(csData));
+		assertEquals("boolean", csData.path("nostores_status").path("type").asText());
+		assertEquals("boolean", csData.path("dmcrm_is_open").path("type").asText());
+		assertEquals(
+				Set.of("channel", "meiqia_url", "is_open", "is_distributor_open"),
+				fieldNames(schemas.path("WechatFrontCommonSettingMeiqia").path("properties")));
+		assertEquals(
+				6, schemas.path("WechatFrontCommonSettingMeiqiaUrl").path("properties").size());
+		assertEquals(
+				Set.of("is_open", "echat_url"),
+				fieldNames(schemas.path("WechatFrontCommonSettingEchat").path("properties")));
+		assertEquals(
+				8, schemas.path("WechatFrontCommonSettingCurrency").path("properties").size());
+
+		JsonNode csOk = csOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(csOk.path("schema").path("$ref").asText().endsWith("WechatFrontCommonSettingBody"));
+		assertEquals(2, csOk.path("examples").size());
+		assertTrue(csOp.path("responses").path("400").isMissingNode());
+		assertTrue(csOp.path("responses").path("422").isMissingNode());
+		assertFalse(csOp.path("responses").path("401").isMissingNode());
+		assertFalse(csOp.path("responses").path("500").isMissingNode());
+		assertTrue(csOp.path("description").asText().contains("INSERT 一条 CNY 默认行"), "须写明 GET 写副作用");
+		assertFalse(csOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
