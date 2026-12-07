@@ -83,6 +83,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeSuccessEnv
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontTrackerPullSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontZitiCodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontZitiCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -2075,12 +2077,102 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "自提码",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案。无 body。"
+							+ "order_type 缺省 normal（lowercase；13 类白名单外 → 嵌入 422 无此类型订单！）；"
+							+ "order_id 可选（数字字符串〔含小数/科学计数，BigDecimal 取整〕才查订单；非数字/查无 → 空串骨架）。"
+							+ "**data 双形态**：result.user_id 与 claims.user_id 宽松等值 → 基础 4 键 {user_id,barcode_url,qrcode_url,code}"
+							+ "（命中加 ziti_status；**pickup_code 恒追加**——提货码开关开 → 同 12 位码，否则 null）；"
+							+ "不等 → **data=[] 空数组**。code=ziti_code+6 位随机；图片内容 ZT_+code。"
+							+ "**副作用（GET 有写）**：Redis 自提码映射 TTL 1800s；提货码开启时镜像 admin-pickupcode TTL 1800s"
+							+ "（bundle 失败 → 422 订单不存在）。",
+			operationId = "h5app.wxapp.ziticode",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_type", required = false,
+						description = "订单类型（可选；缺省 normal；13 类白名单：normal/bargain/normal_bargain/normal_groups/normal_seckill/"
+								+ "service_seckill/normal_drug/normal_shopguide/normal_pointsmall/normal_excard/normal_community/"
+								+ "normal_shopadmin/normal_employee_purchase；其余 → 422）",
+						schema = @Schema(type = "string", defaultValue = "normal"), example = "normal"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "order_id", required = false,
+						description = "订单号（可选；数字字符串才查订单；非数字/查无 → 空串骨架，claims.user_id 空/0 时展示骨架否则 []）",
+						schema = @Schema(type = "string"), example = "202612070001")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。展示 data 4-6 键（pickup_code 恒追加可 null）；非本人/骨架不匹配 data=[]。失败同 200：嵌入 422（类型/镜像订单不存在）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontZitiCodeSuccessEnvelopeDoc.class,
+									OrdersFrontZitiCodeSuccessEnvelopeDoc.OrdersFrontZitiCodeEmptyEnvelopeDoc.class,
+									OrdersFrontZitiCodeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "自提码（命中 + 提货码开）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":101,"
+															+ "\"barcode_url\":\"data:image/jpg;base64,/9j/4AAQSkZJRg==\","
+															+ "\"qrcode_url\":\"data:image/jpg;base64,/9j/4AAQSkZJRg==\","
+															+ "\"code\":\"123456789012\",\"ziti_status\":\"PENDING\",\"pickup_code\":\"123456789012\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "非本人/骨架不匹配（data=[]）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-type",
+											summary = "类型不支持（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无此类型订单！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/ziticode", name = "自提码", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Object>> getZitiQRCode(
-			HttpServletRequest request,
-			@RequestParam(value = "order_type", defaultValue = "normal") String orderType,
-			@RequestParam(value = "order_id", required = false) String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "order_type", defaultValue = "normal") String orderType,
+			@Parameter(hidden = true) @RequestParam(value = "order_id", required = false) String orderId) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
