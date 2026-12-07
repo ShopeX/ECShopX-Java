@@ -24,11 +24,25 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDashboardBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDashboardSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDashboardService;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDetailService;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageListService;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageMarkReadService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +57,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-UGC消息", description = "H5/wxapp 消息桌面、列表、详情与标记已读")
 @FrontAuth
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -74,8 +89,100 @@ public class MessageController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "消息桌面",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。**无 query、无 body**。"
+							+ "**JWT 会员必需**（≤0 → 嵌入 422「会员id不能为空！」，**无 local 兜底**）；"
+							+ "company_id 取 claims（≤0 归 1）。"
+							+ "**成功为标准 ApiResult，data 恒 2 键**：**dashboard_info 恒 null**（占位），"
+							+ "**message_info 恒 5 元素**，顺序固定 system → reply → like → favoritePost → followerUser。"
+							+ "每元素 3 键 {type, unread_nums, recent_message}；recent_message 恒 2 键 {total_count, list}，"
+							+ "**list 最多 1 条**（该类型 created 最新一条，无消息 → []），消息行恒 11 键"
+							+ "（message_id/from_user_id/to_user_id 为**字符串**，created 数值，另有 created_text=MM-dd 与 created_moment 相对时间）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.ugc.message.dashboard")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={dashboard_info:null, message_info:[5 组]}。"
+								+ "失败同 200：{data:{message:\"会员id不能为空！\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontMessageDashboardSuccessEnvelopeDoc.class,
+									WsugcFrontMessageDashboardBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "reply 有消息、其余为空（节选 2 组，实际恒 5 组）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"dashboard_info\":null,"
+															+ "\"message_info\":[{\"type\":\"system\",\"unread_nums\":0,"
+															+ "\"recent_message\":{\"total_count\":0,\"list\":[]}},"
+															+ "{\"type\":\"reply\",\"unread_nums\":2,\"recent_message\":{"
+															+ "\"total_count\":5,\"list\":[{\"message_id\":\"7001\","
+															+ "\"from_nickname\":\"张三\",\"from_user_id\":\"102\","
+															+ "\"to_nickname\":\"李四\",\"to_user_id\":\"101\","
+															+ "\"title\":\"回复了您\",\"content\":\"写得真好\",\"type\":\"reply\","
+															+ "\"created\":1765123200,\"created_text\":\"12-07\","
+															+ "\"created_moment\":\"5分钟前\"}]}}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无任何消息（5 组的 list 均为 []）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"dashboard_info\":null,"
+															+ "\"message_info\":[{\"type\":\"system\",\"unread_nums\":0,"
+															+ "\"recent_message\":{\"total_count\":0,\"list\":[]}}]}}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "claims 无有效会员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员id不能为空！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/ugc/message/dashboard", name = "消息桌面")
-	public ResponseEntity<ApiResult<Map<String, Object>>> getMessageDashboard(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getMessageDashboard(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {

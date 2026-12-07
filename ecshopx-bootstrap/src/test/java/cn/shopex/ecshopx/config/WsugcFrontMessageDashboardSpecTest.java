@@ -1,0 +1,136 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.MessageController;
+import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDashboardService;
+import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDetailService;
+import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageListService;
+import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageMarkReadService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 消息桌面（GET /api/v1/h5app/wxapp/ugc/message/dashboard）：live /v3/api-docs/front 校验
+ * 类级 @FrontAuth → FrontToken、无入参、data 2 键（dashboard_info 恒 null）、
+ * message_info 5 类型分组、消息行 11 键。
+ */
+@SpringBootTest(
+		classes = WsugcFrontMessageDashboardSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class WsugcFrontMessageDashboardSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		MessageController wsugcFrontV1Message() {
+			return new MessageController(
+					Mockito.mock(FrontUgcMessageMarkReadService.class),
+					Mockito.mock(FrontUgcMessageDashboardService.class),
+					Mockito.mock(FrontUgcMessageDetailService.class),
+					Mockito.mock(FrontUgcMessageListService.class),
+					Mockito.mock(H5BearerJwtClaimsService.class),
+					Mockito.mock(Environment.class));
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void wsugcFrontMessageDashboardOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op = root.path("paths").path("/api/v1/h5app/wxapp/ugc/message/dashboard").path("get");
+		assertFalse(op.isMissingNode(), "消息桌面 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.message.dashboard", op.path("operationId").asText());
+		assertEquals("消息桌面", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("H5-UGC消息"));
+		assertTrue(op.path("security").isArray() && op.path("security").size() == 1);
+		assertTrue(op.path("security").get(0).has("FrontToken"));
+		assertTrue(op.path("requestBody").isMissingNode());
+		assertTrue(op.path("parameters").isMissingNode() || op.path("parameters").size() == 0, "无入参");
+
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(
+				Set.of("code", "msg", "data"),
+				fieldNames(schemas.path("WsugcFrontMessageDashboardSuccessEnvelope").path("properties")));
+		JsonNode data = schemas.path("WsugcFrontMessageDashboardData").path("properties");
+		assertEquals(Set.of("dashboard_info", "message_info"), fieldNames(data));
+		assertTrue(data.path("dashboard_info").path("description").asText().contains("恒 null"));
+		assertEquals(
+				"#/components/schemas/WsugcFrontMessageDashboardGroup",
+				data.path("message_info").path("items").path("$ref").asText());
+
+		JsonNode group = schemas.path("WsugcFrontMessageDashboardGroup").path("properties");
+		assertEquals(Set.of("type", "unread_nums", "recent_message"), fieldNames(group));
+		assertEquals(5, group.path("type").path("enum").size(), "5 种消息类型");
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("WsugcFrontMessageDashboardRecent").path("properties")));
+		JsonNode row = schemas.path("WsugcFrontMessageDashboardRow").path("properties");
+		assertEquals(11, row.size());
+		assertEquals("string", row.path("message_id").path("type").asText(), "ID 为字符串");
+		assertEquals("integer", row.path("created").path("type").asText(), "created 为数值");
+		assertTrue(row.has("created_text") && row.has("created_moment"));
+
+		JsonNode ok = op.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ok.path("schema").path("oneOf").size());
+		assertEquals(3, ok.path("examples").size());
+		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(op.path("responses").path("401").isMissingNode());
+		assertFalse(op.path("responses").path("403").isMissingNode());
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("description").asText().contains("message_info 恒 5 元素"));
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
+	}
+}
