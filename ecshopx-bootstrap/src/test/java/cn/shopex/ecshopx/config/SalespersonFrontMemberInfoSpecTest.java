@@ -476,6 +476,45 @@ class SalespersonFrontMemberInfoSpecTest {
 		assertTrue(rOp.path("responses").path("422").isMissingNode());
 		assertTrue(rOp.path("description").asText().contains("不过滤 salesperson_type / is_valid"));
 		assertFalse(rOp.toString().contains("additionalProp"));
+
+		// 同路径的绑定入口（1994）
+		JsonNode bOp = root.path("paths").path("/api/v1/h5app/wxapp/usersalespersonrel").path("post");
+		assertFalse(bOp.isMissingNode(), "绑定关系 POST operation 应存在");
+		assertEquals("h5app.wxapp.usersalespersonrel.post", bOp.path("operationId").asText());
+		assertEquals("绑定用户导购关系", bOp.path("summary").asText());
+		assertTrue(bOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode bRb = bOp.path("requestBody");
+		assertFalse(bRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(bRb.path("content")));
+		assertEquals(
+				Set.of("salesperson_id"),
+				fieldNames(schemas.path("SalespersonFrontUserRelBindBody").path("properties")));
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontUserRelBindSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("success"),
+				fieldNames(schemas.path("SalespersonFrontUserRelBindData").path("properties")));
+		assertEquals("boolean", schemas.path("SalespersonFrontUserRelBindData").path("properties")
+				.path("success").path("type").asText());
+		assertEquals(
+				2, schemas.path("SalespersonFrontUserRelBindParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontUserRelBindBizFailData").path("properties").size());
+
+		JsonNode bOk = bOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, bOk.path("schema").path("oneOf").size());
+		assertEquals(4, bOk.path("examples").size());
+		assertFalse(bOp.path("responses").path("401").isMissingNode());
+		assertFalse(bOp.path("responses").path("403").isMissingNode());
+		assertFalse(bOp.path("responses").path("500").isMissingNode());
+		assertTrue(bOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(bOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(bOp.path("description").asText().contains("短路不写库"));
+		assertTrue(bOp.path("description").asText().contains("入参 unionid 无效"));
+		assertFalse(bOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

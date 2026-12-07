@@ -56,6 +56,10 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrco
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelBindBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelBindBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelBindParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelBindSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
@@ -954,6 +958,109 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", data));
 	}
 
+	@Operation(
+			summary = "绑定用户导购关系",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；company 请求属性缺失/非正 → 真实 401（固定英文文案）。"
+							+ "claims 无有效 user_id → 嵌入 400「导购更新用户信息错误」。"
+							+ "**双通道无条件合并**：先 toObjectMap(request) 再 putAll(body)，**body 覆盖同名 query**。"
+							+ "**只读 salesperson_id**（取前导数字，非数字/缺省 → 0，**不校验**）；"
+							+ "**unionid 只取 claims.unionid / union_id，入参 unionid 无效**。"
+							+ "**已有任意 is_bind=true 关系（含同一导购）→ data.success=false 且短路不写库**（不报错）。"
+							+ "否则先把该会员全部关系置 is_bind=false，再对目标导购 UPDATE 或 INSERT 绑定行；"
+							+ "UPDATE 影响行数为 0 → 嵌入 422「未查询到更新数据」并回滚。"
+							+ "**外层不是标准 ApiResult**：返回 {data:{success}}，**无 code/msg**。"
+							+ "**副作用（@Transactional rollbackFor=Exception）**：批量解绑 + 绑定目标行"
+							+ "（新建时 is_friend=false、bound_time=当前秒、unionid 取 claims）。",
+			operationId = "h5app.wxapp.usersalespersonrel.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "绑定入参（salesperson_id 单键；JSON / form / multipart 均可，**body 覆盖同名 query**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontUserRelBindBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-salesperson",
+														value = "{\"salesperson_id\":301}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = false,
+						description = "导购员 ID 的等价 query 通道（**body 同名键优先**；取前导数字，非数字 → 0）",
+						example = "301", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{success}}（无 code/msg）**；已有绑定关系时 success=false。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（导购更新用户信息错误）、422（未查询到更新数据）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontUserRelBindSuccessEnvelopeDoc.class,
+									SalespersonFrontUserRelBindParamFailEnvelopeDoc.class,
+									SalespersonFrontUserRelBindBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"success\":true}}"),
+									@ExampleObject(
+											name = "success-already-bound",
+											summary = "已有绑定关系：success=false 且不写库",
+											value = "{\"data\":{\"success\":false}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "claims 无有效 user_id（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购更新用户信息错误\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-update",
+											summary = "绑定行 UPDATE 影响 0 行（嵌入 422，回滚）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/usersalespersonrel", name = "绑定用户导购关系")
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
@@ -962,7 +1069,8 @@ public class SalespersonController {
 			notFound = false)
 	@FrontAuth
 	public ResponseEntity<?> bindUserSalespersonRelationship(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		long userId = parseMemberUserIdFromRequest(request);
 		long companyId = parseCompanyIdFromRequest(request);
 		LinkedHashMap<String, Object> merged = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
