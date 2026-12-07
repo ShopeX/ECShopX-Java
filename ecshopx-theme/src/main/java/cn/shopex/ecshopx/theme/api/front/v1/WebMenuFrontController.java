@@ -149,8 +149,90 @@ public class WebMenuFrontController {
 		return ApiResult.ok(webMenuFrontReadService.byKey(companyId, key));
 	}
 
+	@Operation(
+			summary = "根据ID获取Web导航菜单树",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（不校验会员 JWT，也不校验禁用）。"
+							+ "**company 上下文必需**：H5_COMPANY_ID 缺失/空白/非数字/≤0 → **真实 401**（固定英文文案）。"
+							+ "无 query、无 body。"
+							+ "**path id 宽松解析**：空白/非数字 → 0（不报 400），随后按 (id, company_id, status=1) 查无 → "
+							+ "**嵌入 422「菜单不存在」**（与 byKey 同一文案）。"
+							+ "**成功为标准 ApiResult，data 恒 4 键 {id,name,key,items}**；"
+							+ "items 为顶层节点数组，**节点恒 8 键**，children 递归同构、叶子 []。"
+							+ "菜单项仅取 status=1，按 parent_id → sort → id 升序；"
+							+ "**父不在本菜单 ID 集内的孤儿节点被丢弃**；link_extra 为 DB JSON 解码值（空白/非法/标量 → []）。"
+							+ "**与 byKey 的唯一差异是定位方式**（主键 + 公司 + 启用 vs 标识符 + 公司 + 启用），响应结构完全一致。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.web.menus.byid",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "id", required = true,
+						description = "菜单 ID（web_menu.id；**空白/非数字宽松归 0** → 查无 → 嵌入 422「菜单不存在」）",
+						example = "7", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 4 键（items 节点 8 键，children 递归）。"
+								+ "失败同 200：{data:{message:\"菜单不存在\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontWebMenuTreeSuccessEnvelopeDoc.class,
+									ThemeFrontWebMenuTreeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "按 ID 命中菜单（结构与 byKey 一致）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":7,\"name\":\"顶部导航\","
+															+ "\"key\":\"header\",\"items\":[{\"id\":101,\"name\":\"首页\","
+															+ "\"image_url\":\"https://example.com/menu/home.png\","
+															+ "\"link_type\":\"url\",\"link_value\":\"/index\",\"link_extra\":{},"
+															+ "\"sort\":0,\"children\":[]}]}}"),
+									@ExampleObject(
+											name = "success-empty-items",
+											summary = "菜单存在但无启用菜单项",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":7,\"name\":\"顶部导航\","
+															+ "\"key\":\"header\",\"items\":[]}}"),
+									@ExampleObject(
+											name = "fail-menu-not-found",
+											summary = "id 非数字/0/查无/非本公司/未启用（嵌入 422）",
+											value = "{\"data\":{\"message\":\"菜单不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：缺少 company 上下文 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**与会员登录无关**（@FrontNoAuth）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/web/menus/id/{id}", name = "根据ID获取Web导航菜单树")
-	public ApiResult<Map<String, Object>> byId(HttpServletRequest request, @PathVariable("id") String id) {
+	public ApiResult<Map<String, Object>> byId(
+			@Parameter(hidden = true) HttpServletRequest request, @PathVariable("id") String id) {
 		long companyId = parseCompanyId(request);
 		return ApiResult.ok(webMenuFrontReadService.byId(companyId, parsePathId(id)));
 	}

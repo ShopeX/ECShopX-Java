@@ -724,6 +724,33 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(sbOp.path("responses").path("500").isMissingNode());
 		assertTrue(sbOp.path("description").asText().contains("先于 company 校验"));
 		assertFalse(sbOp.toString().contains("additionalProp"));
+
+		// 同控制器的按 ID 取菜单树（2020）：path id 宽松归 0，结构与 byKey 一致
+		JsonNode midOp = root.path("paths").path("/api/v1/h5app/wxapp/web/menus/id/{id}").path("get");
+		assertFalse(midOp.isMissingNode(), "按 ID 取菜单树 GET operation 应存在");
+		assertEquals("h5app.wxapp.web.menus.byid", midOp.path("operationId").asText());
+		assertEquals("根据ID获取Web导航菜单树", midOp.path("summary").asText());
+		assertEquals(0, midOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(midOp.path("requestBody").isMissingNode());
+		assertEquals(1, midOp.path("parameters").size());
+		JsonNode idParam = midOp.path("parameters").get(0);
+		assertEquals("id", idParam.path("name").asText());
+		assertEquals("path", idParam.path("in").asText());
+		assertTrue(idParam.path("required").asBoolean());
+		assertEquals("string", idParam.path("schema").path("type").asText());
+		assertTrue(idParam.path("description").asText().contains("宽松归 0"));
+
+		JsonNode midOk = midOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, midOk.path("schema").path("oneOf").size());
+		assertEquals(3, midOk.path("examples").size());
+		assertTrue(midOk.path("schema").path("oneOf").get(0).path("$ref").asText()
+				.endsWith("ThemeFrontWebMenuTreeSuccessEnvelope"), "复用 byKey 的成功信封");
+		assertTrue(midOp.path("responses").path("400").isMissingNode(), "宽松解析不产生 400");
+		assertTrue(midOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(midOp.path("responses").path("401").isMissingNode());
+		assertFalse(midOp.path("responses").path("500").isMissingNode());
+		assertTrue(midOp.path("description").asText().contains("与 byKey 的唯一差异是定位方式"));
+		assertFalse(midOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
