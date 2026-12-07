@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDo
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillCancelTicketSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillItemTicketSuccessEnvelopeDoc;
@@ -46,6 +48,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -416,10 +419,194 @@ public class SeckillActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "秒杀详情",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth 覆盖类级 @FrontAuth（security=[]）。"
+							+ "携带合法 Bearer JWT 时按 claims 解析公司与 user_id；否则走匿名公司解析"
+							+ "（appid 或 header authorizer-appid → 固定系统公司配置 → query company_id → Origin 域名），"
+							+ "全失败 → 真实 401 Dingo 401001（固定英文文案）；company 请求属性非正同样 401。"
+							+ "**匿名 user_id=0**，限时特惠人群校验必然不通过。无 body。"
+							+ "**本端点不做参数校验**：seckill_id 缺失/空白/非 long/<1、活动查无、"
+							+ "或 seckill_type=limited_time_sale 且人群不匹配（member_tag_ids 非空且 user_id≤0 或标签不命中，"
+							+ "mode=exclude 时取反）→ **仍返回 200/code 200，data 只有 cur 一键**。"
+							+ "page/pageSize 宽松解析：非整数或 <1 **静默保留默认 1/20**，不报错。"
+							+ "成功 data 为**扁平活动对象**（非 {activity:…} 包装）：26 基础键 + status（in_sale/in_the_notice 时另加 last_seconds）"
+							+ "+ 5 个 *_date + total_count + cur，共 33/34 键；"
+							+ "**distributor_id → 字符串数组、otherext → JSON 对象、is_activity_rebate/is_free_shipping → 字符串 \"true\"/\"false\"**；"
+							+ "activity_name/ad_pic/description 按请求语言覆盖。"
+							+ "items 按 is_show=true 分页（sort DESC → item_id DESC → activity_start_time DESC），"
+							+ "每行 = 关联配置 21 键**再叠加** C 端商品列表行（同名以列表行为准，**activity_price 被覆盖为 null**）；"
+							+ "富化内部固定第 1 页、**上限 50**，超出部分只保留关联侧字段。"
+							+ "副作用：只读 SELECT；**默认币种缺失时会 INSERT 一条 CNY 默认币种**，"
+							+ "初始化后仍查不到 → 嵌入 422「默认货币初始化失败」。",
+			operationId = "h5app.wxapp.promotion.seckillactivity.getinfo",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "seckill_id", required = false,
+						description = "秒杀活动 ID（**非必填且不校验**；缺失/非正 long/查无 → 200 且 data 只有 cur）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "关联商品页码（缺省 1；非整数或 <1 **静默按 1**）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "关联商品每页条数（缺省 20；非整数或 <1 **静默按 20**；无上限校验，但商品富化内部上限 50）",
+						example = "20", schema = @Schema(type = "string", defaultValue = "20")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析；wx 前缀走微信授权方表，否则走支付宝小程序表；解析不到 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；排在固定系统公司配置之后、Origin 域名之前）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "open_id", required = false,
+						description = "匿名 claims 的 open_id/openid（**本端点不读取**，仅写入匿名 claims）",
+						example = "oX1234567890", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "union_id", required = false,
+						description = "匿名 claims 的 unionid（**本端点不读取**，仅写入匿名 claims）",
+						example = "uX1234567890", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Accept-Language", required = false,
+						description = "请求语言（经支持语言归一后决定活动多语言表分片与商品多语言覆盖；缺省取配置默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为扁平活动对象（33/34 键，含 items 与 cur）；"
+								+ "活动未命中时 data 只有 cur。失败同 200：{data:{message,status_code:422}}（默认货币初始化失败）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontSeckillInfoSuccessEnvelopeDoc.class,
+									PromotionsFrontSeckillInfoBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"seckill_id\":12,\"company_id\":38,\"activity_name\":\"双十二秒杀\","
+															+ "\"activity_start_time\":1764806400,\"activity_end_time\":1764892800,"
+															+ "\"activity_release_time\":1764720000,\"distributor_id\":[\"1\",\"2\"],"
+															+ "\"seckill_type\":\"normal\",\"member_tag_ids\":[],\"member_tag_mode\":null,"
+															+ "\"limit_total_money\":0,\"limit_money\":0,\"validity_period\":0,"
+															+ "\"ad_pic\":\"https://cdn.example.com/ad.jpg\",\"description\":\"限时秒杀\","
+															+ "\"is_activity_rebate\":\"false\",\"is_free_shipping\":\"true\","
+															+ "\"item_type\":\"normal\",\"use_bound\":1,\"otherext\":null,"
+															+ "\"source_type\":\"admin\",\"source_id\":0,\"created\":1764720000,"
+															+ "\"updated\":1764720000,\"disabled\":false,\"items\":[{"
+															+ "\"id\":801,\"seckill_id\":12,\"seckill_type\":\"normal\",\"is_show\":true,"
+															+ "\"item_spec_desc\":\"红色 M\",\"activity_start_time\":1764806400,"
+															+ "\"activity_end_time\":1764892800,\"activity_release_time\":1764720000,"
+															+ "\"item_title\":\"秒杀商品\",\"item_pic\":\"https://cdn.example.com/i.jpg\","
+															+ "\"activity_store\":100,\"limit_num\":1,\"sales_store\":0,\"disabled\":false,"
+															+ "\"item_id\":1001,\"goods_id\":2001,\"item_name\":\"示例商品\",\"price\":9900,"
+															+ "\"store\":100,\"logistics_store\":0,\"nospec\":true,\"item_category\":\"1\","
+															+ "\"item_main_cat_id\":1,\"item_cat_id\":[],\"item_type\":\"normal\","
+															+ "\"consume_type\":\"every\",\"pics\":[\"https://cdn.example.com/1.jpg\"],"
+															+ "\"other_product_materials\":[],\"type_labels\":[],\"brand_logo\":\"\","
+															+ "\"goods_brand\":\"\",\"promotion_activity\":[],\"activity_price\":null,"
+															+ "\"tagList\":[],\"operator_name\":\"\",\"distributor_name\":[],"
+															+ "\"item_holder\":\"self\",\"supplier_name\":\"\",\"gross_profit_rate\":\"50.00%\","
+															+ "\"commission_ratio\":0,\"itemMainCatName\":\"\",\"itemCatName\":[],"
+															+ "\"supplier_id\":0,\"distributor_id\":0,\"brand_id\":1,"
+															+ "\"approve_status\":\"onsale\",\"audit_status\":\"approved\",\"audit_reason\":null,"
+															+ "\"item_bn\":\"BN1001\",\"barcode\":\"\",\"brief\":\"\",\"is_default\":true,"
+															+ "\"default_item_id\":1001,\"supplier_item_id\":0,\"market_price\":19900,"
+															+ "\"cost_price\":4950,\"goods_bn\":\"\",\"templates_id\":1,\"sort\":0,"
+															+ "\"weight\":\"0\",\"volume\":0,\"rebate\":\"0\",\"rebate_conf\":null,"
+															+ "\"rebate_type\":\"default\",\"is_gift\":false,\"is_market\":1,"
+															+ "\"pics_create_qrcode\":[],\"video_type\":\"local\",\"videos\":\"\","
+															+ "\"video_pic_url\":\"\",\"intro\":\"\",\"purchase_agreement\":\"\","
+															+ "\"enable_agreement\":false,\"is_show_specimg\":false,\"date_type\":\"\","
+															+ "\"begin_date\":null,\"end_date\":null,\"fixed_term\":null,\"is_point\":false,"
+															+ "\"point\":0,\"item_source\":\"mall\",\"data_source\":\"\",\"tax_rate\":0,"
+															+ "\"crossborder_tax_rate\":\"\",\"origincountry_id\":0,\"taxstrategy_id\":0,"
+															+ "\"taxation_num\":0,\"regions_id\":\"\",\"regions\":\"\",\"special_type\":\"normal\","
+															+ "\"item_address_province\":\"\",\"item_address_city\":\"\",\"profit_type\":0,"
+															+ "\"profit_fee\":0,\"is_profit\":false,\"is_package\":false,\"type\":0,"
+															+ "\"start_num\":1,\"delivery_time\":0,\"item_unit\":\"个\",\"goods_function\":\"\","
+															+ "\"goods_series\":\"\",\"goods_color\":\"\",\"sales\":0,\"created\":1764720000,"
+															+ "\"updated\":1764720000,\"is_medicine\":0,\"is_prescription\":0,"
+															+ "\"tdk_content\":\"\",\"is_epidemic\":0,\"company_id\":38,\"audit_date\":null,"
+															+ "\"is_taobao\":0,\"itemId\":1001,\"consumeType\":\"every\","
+															+ "\"itemName\":\"示例商品\",\"itemBn\":\"BN1001\",\"companyId\":38}],"
+															+ "\"status\":\"in_sale\",\"last_seconds\":3600,"
+															+ "\"activity_start_date\":\"2025-12-04 08:00:00\","
+															+ "\"activity_end_date\":\"2025-12-05 08:00:00\","
+															+ "\"activity_release_date\":\"2025-12-03 08:00:00\","
+															+ "\"created_date\":\"2025-12-03 08:00:00\","
+															+ "\"updated_date\":\"2025-12-03 08:00:00\",\"total_count\":1,"
+															+ "\"cur\":{\"id\":1,\"company_id\":38,\"currency\":\"CNY\","
+															+ "\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1,"
+															+ "\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-activity-missing",
+											summary = "seckill_id 非法/查无/人群不匹配（仍 200，data 只有 cur）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"cur\":{"
+													+ "\"id\":1,\"company_id\":38,\"currency\":\"CNY\",\"title\":\"中国人民币\","
+													+ "\"symbol\":\"￥\",\"rate\":1,\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "success-no-items",
+											summary = "活动存在但无展示中的关联商品（items=[]，total_count=0，无 last_seconds）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{"
+													+ "\"seckill_id\":12,\"company_id\":38,\"activity_name\":\"双十二秒杀\","
+													+ "\"activity_start_time\":1764806400,\"activity_end_time\":1764892800,"
+													+ "\"activity_release_time\":1764720000,\"distributor_id\":null,"
+													+ "\"seckill_type\":\"normal\",\"member_tag_ids\":[],\"member_tag_mode\":null,"
+													+ "\"limit_total_money\":0,\"limit_money\":0,\"validity_period\":0,"
+													+ "\"ad_pic\":\"\",\"description\":\"\",\"is_activity_rebate\":\"false\","
+													+ "\"is_free_shipping\":\"false\",\"item_type\":\"normal\",\"use_bound\":1,"
+													+ "\"otherext\":null,\"source_type\":\"admin\",\"source_id\":0,"
+													+ "\"created\":1764720000,\"updated\":1764720000,\"disabled\":true,"
+													+ "\"items\":[],\"status\":\"it_has_ended\","
+													+ "\"activity_start_date\":\"2025-12-04 08:00:00\","
+													+ "\"activity_end_date\":\"2025-12-05 08:00:00\","
+													+ "\"activity_release_date\":\"2025-12-03 08:00:00\","
+													+ "\"created_date\":\"2025-12-03 08:00:00\","
+													+ "\"updated_date\":\"2025-12-03 08:00:00\",\"total_count\":0,"
+													+ "\"cur\":{\"id\":1,\"company_id\":38,\"currency\":\"CNY\","
+													+ "\"title\":\"中国人民币\",\"symbol\":\"￥\",\"rate\":1,"
+													+ "\"is_default\":true,\"use_platform\":\"normal\"}}}"),
+									@ExampleObject(
+											name = "fail-currency-init",
+											summary = "默认币种初始化失败（嵌入 422）",
+											value = "{\"data\":{\"message\":\"默认货币初始化失败\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：匿名公司解析全失败（appid 查无 / 无固定系统公司 / 无 company_id / Origin 未绑定）直写，"
+								+ "或 company 请求属性缺失/非正 → 类级 unauthorized=true → Dingo "
+								+ "{data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/getinfo", name = "秒杀详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getSeckillInfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "seckill_id", required = false) String seckillIdRaw,
 			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
 			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw) {
