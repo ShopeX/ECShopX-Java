@@ -8,9 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
 import cn.shopex.ecshopx.theme.api.front.v1.MemberCenterShareController;
+import cn.shopex.ecshopx.theme.api.front.v1.OpenScreenAdController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
 import cn.shopex.ecshopx.theme.service.MemberCenterShareSetService;
+import cn.shopex.ecshopx.theme.service.OpenScreenAdWxappGetInfoService;
 import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
 import cn.shopex.ecshopx.theme.service.WebMenuFrontReadService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -60,6 +62,11 @@ class ThemeFrontWebMenuTreeSpecTest {
 		@Bean
 		MemberCenterShareController themeFrontV1MemberCenterShare() {
 			return new MemberCenterShareController(Mockito.mock(MemberCenterShareSetService.class));
+		}
+
+		@Bean
+		OpenScreenAdController themeFrontV1OpenScreenAd() {
+			return new OpenScreenAdController(Mockito.mock(OpenScreenAdWxappGetInfoService.class));
 		}
 
 		@Bean
@@ -243,6 +250,38 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(mcOp.path("responses").path("500").isMissingNode());
 		assertTrue(mcOp.path("description").asText().contains("空数组 []"));
 		assertFalse(mcOp.toString().contains("additionalProp"));
+
+		// 同 bundle 的开屏广告（2010）：无入参，data 双形态，ad_url 解码失败为 null
+		JsonNode osOp = root.path("paths").path("/api/v1/h5app/wxapp/openscreenad").path("get");
+		assertFalse(osOp.isMissingNode(), "开屏广告 GET operation 应存在");
+		assertEquals("h5app.wxapp.openscreenad", osOp.path("operationId").asText());
+		assertEquals("开屏广告", osOp.path("summary").asText());
+		assertTrue(osOp.path("tags").toString().contains("H5-开屏广告"));
+		assertEquals(0, osOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(osOp.path("requestBody").isMissingNode());
+		assertTrue(osOp.path("parameters").isMissingNode() || osOp.path("parameters").size() == 0, "无入参");
+
+		JsonNode osData = schemas.path("ThemeFrontOpenScreenAdSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals(2, osData.path("oneOf").size(), "15 键对象 或 空数组");
+		JsonNode osRow = schemas.path("ThemeFrontOpenScreenAdData").path("properties");
+		assertEquals(15, osRow.size());
+		assertTrue(osRow.path("is_enable").path("description").asText().contains("恒 1"));
+		assertTrue(osRow.path("ad_url").path("description").asText().contains("空白/null/解析失败一律为 null"));
+		assertTrue(osRow.path("end_time").path("description").asText().contains("≥ now"));
+
+		JsonNode osOk = osOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(osOk.path("schema").path("$ref").asText()
+				.endsWith("ThemeFrontOpenScreenAdSuccessEnvelope"), "无失败信封");
+		assertTrue(osOk.path("schema").path("oneOf").isMissingNode());
+		assertEquals(3, osOk.path("examples").size());
+		assertFalse(osOp.path("responses").path("401").isMissingNode());
+		assertFalse(osOp.path("responses").path("500").isMissingNode());
+		assertTrue(osOp.path("responses").path("400").isMissingNode());
+		assertTrue(osOp.path("responses").path("403").isMissingNode());
+		assertTrue(osOp.path("responses").path("422").isMissingNode());
+		assertTrue(osOp.path("description").asText().contains("按 id 倒序取最新一条"));
+		assertFalse(osOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
