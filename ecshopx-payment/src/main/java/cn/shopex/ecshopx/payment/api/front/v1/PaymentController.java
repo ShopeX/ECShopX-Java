@@ -33,6 +33,7 @@ import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontGetSettingSuccessE
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontHfpayVersionStatusSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontListInfoSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontWithdrawListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.service.AlipayH5SyncReturnService;
 import cn.shopex.ecshopx.payment.service.admin.HfpayVersionStatusService;
 import cn.shopex.ecshopx.payment.service.admin.PaymentSettingInputResolver;
@@ -469,10 +470,79 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "提现方式",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 取 H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），缺失/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
+							+ "country_code 空白/\"0\" → zh-CN（en-CN → en-US i18n 名称）。"
+							+ "data=提现方式行数组（2 键）：**alipay 恒首位**；bankcard 仅 adapay 配置非空且开户 step=4；"
+							+ "wechat 仅平台微信支付配置非空；hfpay 仅汇付配置非空。副作用：无（只读）。",
+			operationId = "h5app.wxapp.trade.withdraw.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（可选；空白/\"0\" → zh-CN；en-CN 英文名称）",
+						schema = @Schema(type = "string", defaultValue = "zh-CN"), example = "zh-CN"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司 ID（可选；仅 appid 缺失且无固定租户配置时回退读取；再回退 Origin 域名）",
+						schema = @Schema(type = "string"), example = "38"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Authorization", required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data=提现方式行数组（alipay 恒在；其余条件行）。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PaymentFrontWithdrawListSuccessEnvelopeDoc.class),
+								examples = @ExampleObject(
+										name = "success",
+										value = "{\"code\":200,\"msg\":\"success\",\"data\":[{\"pay_type_code\":\"alipay\",\"pay_type_name\":\"支付宝\"},"
+												+ "{\"pay_type_code\":\"bankcard\",\"pay_type_name\":\"银行卡\"},"
+												+ "{\"pay_type_code\":\"wechat\",\"pay_type_name\":\"微信支付\"}]}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 H5_COMPANY_ID 缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@GetMapping(value = "/withdraw/list", name = "提现方式")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getWithDrawList(
-			HttpServletRequest request,
-			@RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCodeRaw) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "country_code", required = false, defaultValue = "zh-CN") String countryCodeRaw) {
 		Object rawCompany = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;
 		if (rawCompany instanceof Number) {
