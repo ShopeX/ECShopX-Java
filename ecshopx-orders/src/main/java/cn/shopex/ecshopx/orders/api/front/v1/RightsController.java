@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListParam400En
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsCodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsCodeSuccessDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsCodeService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsListService;
@@ -303,12 +305,99 @@ public class RightsController {
 		return ApiResult.ok(rightsFrontWxappGetRightsDetailService.getRightsDetail(rightsId, auth));
 	}
 
+	@Operation(
+			summary = "核销码",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "H5 claims 属性全缺 → 真实 401 固定文案。无 query/body 业务入参。"
+							+ "path rights_id 必填（空白/非 Long/<1 → BadRequestException **嵌入 422 覆写** 获取核销码出错）。"
+							+ "**归属门禁**（ECX-10924）：查无/company 不符/claims.user_id≤0/非本人 → 422 无权访问该权益。"
+							+ "**成功为裸 4 键 Map（无 ApiResult code/msg 包装）**：code 16 位随机数字、barcode_url/qrcode_url "
+							+ "data:image/jpg;base64 数据 URL、_ignore_data 恒 true。"
+							+ "**副作用（GET 有写）**：Redis timescardcode:{code} → rights_id TTL 60s；条码/二维码生成。",
+			operationId = "h5app.wxapp.rightscode",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "rights_id",
+						required = true,
+						description = "权益自增 ID（**必填**；空白/非 Long/<1 → 嵌入 422 获取核销码出错；查无/非本人 → 422 无权访问该权益）",
+						schema = @Schema(type = "string"),
+						example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功为**裸 4 键 Map**（barcode_url/qrcode_url/code/_ignore_data，无 code/msg 信封）。"
+								+ "失败同 200：嵌入 422（无权访问该权益 / path 校验覆写 获取核销码出错）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRightsCodeSuccessDoc.class,
+									OrdersFrontRightsCodeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "裸 4 键（图片 URL 节选）",
+											value =
+													"{\"barcode_url\":\"data:image/jpg;base64,/9j/4AAQSkZJRg==\","
+															+ "\"qrcode_url\":\"data:image/jpg;base64,/9j/4AAQSkZJRg==\","
+															+ "\"code\":\"1234567890123456\",\"_ignore_data\":true}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "归属门禁（嵌入 422）",
+											value = "{\"data\":{\"message\":\"无权访问该权益\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 非法（BadRequest 嵌入 422 覆写）",
+											value = "{\"data\":{\"message\":\"获取核销码出错\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 H5 claims 全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(
 			value = "/rightscode/{rights_id}",
 			name = "核销码",
 			produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getRightsCode(
-			@PathVariable("rights_id") String rightsId, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("rights_id") String rightsId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		// ECX-10924：核销码生成须校验权益归属本人本租户
 		Object rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
