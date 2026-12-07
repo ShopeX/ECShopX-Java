@@ -717,6 +717,48 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ppOp.path("responses").path("500").isMissingNode());
 		assertTrue(ppOp.path("description").asText().contains("data 直接是行数组"));
 		assertFalse(ppOp.toString().contains("additionalProp"));
+
+		// 同控制器的模板基础信息（2036）：color_style/title 恒在 + 设置行平铺
+		JsonNode biOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/baseinfo").path("get");
+		assertFalse(biOp.isMissingNode(), "模板基础信息 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.baseinfo", biOp.path("operationId").asText());
+		assertEquals("模板基础信息", biOp.path("summary").asText());
+		assertEquals(0, biOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(biOp.path("requestBody").isMissingNode());
+
+		Set<String> biQuery = new LinkedHashSet<>();
+		Set<String> biRequired = new LinkedHashSet<>();
+		for (JsonNode p : biOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			biQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				biRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("template_name", "version", "regionauth_id", "country_code", "company_id"), biQuery);
+		assertEquals(Set.of("template_name"), biRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontPagestemplateBaseinfoBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode biData = schemas.path("WechatFrontPagestemplateBaseinfoData").path("properties");
+		assertEquals(14, biData.size(), "color_style/title + 11 设置行键 + 条件 tab_bar_lang");
+		assertTrue(biData.has("color_style") && biData.has("title"));
+		assertTrue(biData.path("id").path("description").asText().contains("条件平铺"));
+		assertEquals(
+				Set.of("primary", "accent", "marketing"),
+				fieldNames(schemas.path("WechatFrontPagestemplateColorStyle").path("properties")));
+
+		JsonNode biOk = biOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, biOk.path("schema").path("oneOf").size());
+		assertEquals(3, biOk.path("examples").size());
+		assertTrue(biOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(biOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(biOp.path("responses").path("401").isMissingNode());
+		assertFalse(biOp.path("responses").path("500").isMissingNode());
+		assertTrue(biOp.path("description").asText().contains("直接平铺进 data"));
+		assertFalse(biOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

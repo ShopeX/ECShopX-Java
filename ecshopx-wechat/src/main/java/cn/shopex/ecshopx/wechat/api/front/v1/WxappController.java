@@ -60,6 +60,7 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBody
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthValidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPageParamsSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPageParamsSettingFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPagestemplateBaseinfoBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -1739,9 +1740,105 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "模板基础信息",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问；claims.user_id/distributor_id 透传）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "**响应为裸 {\"data\":{...}}，无 code/msg**，由三部分组装："
+							+ "**color_style 恒 3 键**（内部以 name=\"\"、page_name=color_style 调页面参数配置，"
+							+ "取 list[0].params.data[0] 的 primary/accent/marketing；任一层缺失 → 三键空串）；"
+							+ "**模板设置行命中时把 11 键 + 条件 tab_bar_lang 直接平铺进 data**"
+							+ "（按 company_id + regionauth_id + pages_template_id=0 查，查无则这些键不出现）；"
+							+ "**title 恒在**（微信小店 brand_name，缺失空串）。"
+							+ "regionauth_id 非数字/≤0 归 0；country_code 缺省 zh-CN；version 缺省 v1.0.0。"
+							+ "**template_name 缺省或未知 → 嵌入 400「小程序模板不存在」**（内部页面参数配置抛出）；"
+							+ "params 解码非对象 → 嵌入 422「装修配置格式无效」。"
+							+ "副作用：无（只读 SELECT/Redis + 语言分表读）。",
+			operationId = "h5app.wxapp.pagestemplate.baseinfo",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "小程序模板标识（**必填语义**；缺省或未知 → 嵌入 400「小程序模板不存在」）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "version", required = false,
+						description = "装修版本（透传给内部页面参数配置；缺省/空白 → v1.0.0）",
+						example = "v1.0.0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "regionauth_id", required = false,
+						description = "区域 ID（非数字/≤0 归 0；用于查模板设置行）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（主题色/设置行/品牌名的语言覆盖；缺省 zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data}**（color_style/title 恒在 + 设置行条件平铺）。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontPagestemplateBaseinfoBodyDoc.class,
+									WechatFrontPageParamsSettingFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "设置行命中：平铺 11 键",
+											value =
+													"{\"data\":{\"color_style\":{\"primary\":\"#FF6600\","
+															+ "\"accent\":\"#00A0E9\",\"marketing\":\"#E4393C\"},"
+															+ "\"id\":7,\"company_id\":38,\"regionauth_id\":0,"
+															+ "\"index_type\":1,\"pages_template_id\":0,"
+															+ "\"is_enforce_sync\":2,\"is_open_recommend\":2,"
+															+ "\"is_open_wechatapp_location\":1,\"is_open_scan_qrcode\":2,"
+															+ "\"tab_bar\":\"{\\\"list\\\":[]}\","
+															+ "\"is_open_official_account\":2,\"title\":\"示例商城\"}}"),
+									@ExampleObject(
+											name = "success-minimal",
+											summary = "设置行查无 + 无主题色配置（仅 color_style/title）",
+											value =
+													"{\"data\":{\"color_style\":{\"primary\":\"\",\"accent\":\"\","
+															+ "\"marketing\":\"\"},\"title\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "template_name 缺省或未知（嵌入 400）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/pagestemplate/baseinfo", name = "模板基础信息")
 	public ResponseEntity<Map<String, Object>> getPagestemplateBaseinfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "template_name", required = false) String templateName,
 			@RequestParam(value = "version", required = false) String version,
 			@RequestParam(value = "regionauth_id", required = false) String regionauthIdRaw,
