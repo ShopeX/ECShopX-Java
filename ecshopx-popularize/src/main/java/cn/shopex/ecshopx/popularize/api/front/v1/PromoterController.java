@@ -42,6 +42,7 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterChil
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterCustompageSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -1145,9 +1146,114 @@ public class PromoterController {
 		}
 	}
 
+	@Operation(
+			summary = "推广员信息",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor）：Bearer H5 JWT（**不检查 disabled**，无效静默降级匿名）→ query appid / header authorizer-appid"
+							+ "（有值但查不到公司 → 401）→ 固定系统公司（默认 system-companys-id=1）→ query company_id → Origin 域名；"
+							+ "全失败 → 类级 unauthorized=true → **真实 401 Dingo 401001**（固定英文文案）。无 body。"
+							+ "**user_id 决定查询对象与响应形状**（真值判定不 trim：null/空串/字面 \"0\" → 查本人；其余 → 查他人）："
+							+ "查本人 → 完整宽行（会员宽切片 35 键 ∪ 推广员 23 键 ∪ 富化 9 键）+ selfInfo=null，nickname/mobile 先被 JWT claims 覆盖；"
+							+ "查他人 → **仅 11 键白名单**（user_id/is_promoter/disabled/grade_level/shop_name/brief/shop_pic/headimgurl/username/nickname/mobile）"
+							+ "+ selfInfo/parentInfo 嵌套（本人有推广员行时）。"
+							+ "目标 id ≤0（含非数字）或无推广员行 → **data=[]**。"
+							+ "country_code 可选（缺省/空白 → zh-CN），仅用于取微信门店设置的 headquarters_logo。"
+							+ "**is_valid 判定含源码拼写 \"fasle\"**（isOpenPopularize 字面 \"fasle\" 才关闭；isOpenShop 用 \"false\"）。"
+							+ "脱敏：顶层 mobile/pmobile 手机脱敏、username/nickname 姓名脱敏（空值置 \"\"）；parent_info 内同规则；**顶层 region_mobile 不脱敏**。"
+							+ "**password 键随会员宽切片原样透传（代码现状，本端未剔除）**。type_promoter 服务写死「商家业务员」。"
+							+ "副作用：无（只读 SELECT + Redis 配置）；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.info",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "查询对象会员 ID（可选；null/空串/字面 \"0\" → 查本人并返回完整宽行；其他值 → 查他人并返回 11 键白名单；非数字/≤0 → data=[]）",
+						schema = @Schema(type = "string"), example = "105"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "微信门店设置的国家/语言码（可选；缺省或空白 → zh-CN；仅影响 headquarters_logo）",
+						schema = @Schema(type = "string", defaultValue = "zh-CN"), example = "zh-CN"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司解析①：小程序授权方 appid（缺省读 header authorizer-appid；有值但查不到公司 → 401）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；appid 与固定系统公司均未命中时读取）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 为宽行对象（查本人完整宽行 / 查他人 11 键白名单 + 嵌套 + 配置标志键），"
+								+ "目标 id ≤0 或无推广员行时为 **[]**。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontPromoterInfoSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-self",
+											summary = "查本人（宽行节选；完整字段见 schema）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":\"102\",\"company_id\":\"38\","
+															+ "\"grade_id\":\"1\",\"id\":\"2\",\"promoter_id\":\"2\",\"identity_id\":\"0\","
+															+ "\"is_subordinates\":0,\"pid\":0,\"pmobile\":\"\",\"pname\":null,"
+															+ "\"shop_name\":\"张三的小店\",\"alipay_name\":\"张三\",\"brief\":\"好物精选\","
+															+ "\"shop_pic\":null,\"alipay_account\":null,\"grade_level\":1,\"is_promoter\":1,"
+															+ "\"shop_status\":1,\"reason\":null,\"disabled\":0,\"is_buy\":1,"
+															+ "\"promoter_name\":null,\"regions_id\":null,\"address\":null,\"created\":1765123200,"
+															+ "\"mobile\":\"138******0000\",\"username\":\"*三\",\"nickname\":\"**昵称\","
+															+ "\"headimgurl\":\"https://cdn.example.com/h.jpg\",\"children_count\":3,"
+															+ "\"bind_date\":\"2026-12-07\",\"promoter_grade_name\":\"初级推广员\","
+															+ "\"is_open_promoter_grade\":\"true\",\"region_mobile\":\"86-13800000000\","
+															+ "\"updated\":\"1765123200\",\"created_date\":\"2026-12-07 20:00:00\","
+															+ "\"parent_info\":{\"mobile\":\"\",\"region_mobile\":\"\",\"username\":\"\",\"nickname\":\"\"},"
+															+ "\"selfInfo\":null,\"isOpenShop\":true,\"isOpenPopularize\":true,"
+															+ "\"qrcode_bg_img\":\"\",\"is_valid\":true,\"type_promoter\":\"商家业务员\"}}"),
+									@ExampleObject(
+											name = "success-others",
+											summary = "查他人（11 键白名单 + selfInfo/parentInfo + 配置标志键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"user_id\":\"105\",\"is_promoter\":1,"
+															+ "\"disabled\":0,\"grade_level\":1,\"shop_name\":\"李四的小店\",\"brief\":null,"
+															+ "\"shop_pic\":null,\"headimgurl\":\"\",\"username\":\"*四\",\"nickname\":\"\","
+															+ "\"mobile\":\"139******0000\",\"selfInfo\":{\"user_id\":\"102\",\"is_valid\":true},"
+															+ "\"parentInfo\":{\"user_id\":101,\"is_valid\":true},"
+															+ "\"isOpenShop\":true,\"isOpenPopularize\":true,\"qrcode_bg_img\":\"\","
+															+ "\"is_valid\":true,\"parent_info\":{\"mobile\":\"\",\"region_mobile\":\"\","
+															+ "\"username\":\"\",\"nickname\":\"\"},\"type_promoter\":\"商家业务员\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "目标非推广员 / user_id 非数字（data 为空数组）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败（或 appid 查不到公司）直写，或方法内 company 属性/claims/query 均非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/promoter/info", name = "推广员信息", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Object>> getPromoterInfo(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Object>> getPromoterInfo(@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyIdForFrontNoAuth(request, claims);
 		long selfId = parsePositiveLongOrZero(claims.get("user_id"));
