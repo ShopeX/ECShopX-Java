@@ -28,6 +28,7 @@ import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCanRightsS
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBodyDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontDateDaySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
@@ -401,9 +402,97 @@ public class ReservationController {
 		return Integer.parseInt(o.toString().trim());
 	}
 
+	@Operation(
+			summary = "获取可预约的具体日期",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链），**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "缺请求头 → HTTP 200 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → HTTP 200 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}；"
+							+ "请求属性非 Map 或 **auth.company_id 空白** → **真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}**。无 body。"
+							+ "**endDate 可选且不校验**：Unix 秒，解析成功且 >now 时把可预约天数收窄为 "
+							+ "min(公司 max_limit_day, (endDate-now)/86400)（**只能收窄不能放宽**）；非数字或 ≤now → 忽略，**不报错**。"
+							+ "**data 直接是行数组**（无 total_count/list 包裹），行恒 4 键 "
+							+ "date_week/date_day/timestamp/date；公司无 reservation_setting 或 max_limit_day 为 0/null → **[]**。"
+							+ "天数为 ceil(max_limit_day)（循环 i<maxLimitDay）；"
+							+ "**timestamp = 当前时刻 + i×86400，不是当日零点**；日期文本按 **Asia/Shanghai** 渲染"
+							+ "（date_day 为 MM月dd日，date 为 yyyy-MM-dd，date_week 为 周一…周日）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "wxapp.reservation.dateday.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "endDate", required = false,
+						description = "截止日期 Unix 秒（可选；**只能收窄可预约天数**，非数字或 ≤now 静默忽略）",
+						example = "1765555200", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult **data 直接为日期行数组**（4 键；无配置 → []）。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（缺少请求头 x-wxapp-session.）、401（Unable to authenticate wxapp user.）。"
+								+ "**本端点无业务 422**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontDateDaySuccessEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":["
+															+ "{\"date_week\":\"周四\",\"date_day\":\"12月10日\","
+															+ "\"timestamp\":1765296000,\"date\":\"2026-12-10\"},"
+															+ "{\"date_week\":\"周五\",\"date_day\":\"12月11日\","
+															+ "\"timestamp\":1765382400,\"date\":\"2026-12-11\"}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "公司未配置预约或可预约天数为 0",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-session-invalid",
+											summary = "session 无效（嵌入 401）",
+											value = "{\"data\":{\"message\":\"Unable to authenticate wxapp user.\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：请求属性非 Map，或 auth.company_id 空白 → "
+								+ "UnauthorizedException(\"未登录\")；类级 @DingoResponse 未设 unauthorized（默认 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/reservation/dateDay", name = "获取可预约的具体日期")
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getReservationDate(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "endDate", required = false) String endDate) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {

@@ -198,6 +198,50 @@ class ReservationFrontCanRightsSpecTest {
 		assertTrue(createOp.path("description").asText().contains("其他 Content-Type → 只用 body"));
 		assertTrue(createOp.path("description").asText().contains("不返回 record_id"));
 		assertFalse(createOp.toString().contains("additionalProp"));
+
+		// 同控制器的可预约日期（1970）：data 直接为数组
+		JsonNode dateOp = root.path("paths").path("/api/v1/wxapp/reservation/dateDay").path("get");
+		assertFalse(dateOp.isMissingNode(), "可预约日期 GET operation 应存在");
+		assertEquals("wxapp.reservation.dateday.list", dateOp.path("operationId").asText());
+		assertEquals("获取可预约的具体日期", dateOp.path("summary").asText());
+		assertTrue(dateOp.path("security").isArray());
+		assertEquals(0, dateOp.path("security").size());
+		assertTrue(dateOp.path("requestBody").isMissingNode());
+
+		Set<String> dateQuery = new LinkedHashSet<>();
+		Set<String> dateHeader = new LinkedHashSet<>();
+		for (JsonNode p : dateOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+				dateHeader.add(p.path("name").asText());
+			} else {
+				assertFalse(p.path("required").asBoolean());
+				dateQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("endDate"), dateQuery);
+		assertEquals(Set.of("x-wxapp-session"), dateHeader);
+
+		JsonNode dateEnvelope = schemas.path("ReservationFrontDateDaySuccessEnvelope").path("properties");
+		assertEquals(Set.of("code", "msg", "data"), fieldNames(dateEnvelope));
+		assertEquals("array", dateEnvelope.path("data").path("type").asText(), "data 直接为数组");
+		assertTrue(dateEnvelope.path("data").path("items").path("$ref").asText()
+				.endsWith("ReservationFrontDateDayRow"));
+		JsonNode dateRow = schemas.path("ReservationFrontDateDayRow").path("properties");
+		assertEquals(Set.of("date_week", "date_day", "timestamp", "date"), fieldNames(dateRow));
+		assertEquals(7, dateRow.path("date_week").path("enum").size());
+		assertTrue(dateRow.path("timestamp").path("description").asText().contains("不是当日零点"));
+		assertTrue(dateRow.path("date_day").path("description").asText().contains("MM月dd日"));
+
+		JsonNode dateOk = dateOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, dateOk.path("schema").path("oneOf").size());
+		assertEquals(4, dateOk.path("examples").size());
+		assertFalse(dateOp.path("responses").path("401").isMissingNode());
+		assertFalse(dateOp.path("responses").path("500").isMissingNode());
+		assertTrue(dateOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(dateOp.path("responses").path("422").isMissingNode(), "本端点无业务 422");
+		assertTrue(dateOp.path("description").asText().contains("只能收窄"));
+		assertFalse(dateOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
