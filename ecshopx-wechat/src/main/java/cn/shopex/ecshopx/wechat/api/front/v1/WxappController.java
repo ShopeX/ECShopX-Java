@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.wechat.service.wxa.WxappPageParamsSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPagestemplateBaseinfoService;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCartremindSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCommonSettingBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetByShareIdBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetByShareIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -826,9 +828,93 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "share_id参数",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**share_id 必填且先于 company 校验**：缺省/空白/字面 \"0\" → 嵌入 400「参数错误」。"
+							+ "company 依次取 H5_COMPANY_ID 属性 → claims.company_id → 请求参数 company_id，都无 → **真实 401**。"
+							+ "数据源 **Redis 键 {company_id}_{share_id}** 的分享载荷 JSON。"
+							+ "**响应为裸 {\"data\": ...}，无 code/msg**；形态：键缺失/空串/解码为空对象 → **[]**；"
+							+ "JSON 解析失败 → **null**；解码非对象 → 原样 JSON 值；对象 → 透传键 + 导购富化键。"
+							+ "**导购富化**：载荷含非 null gu 时取 \"_\" 前段作 work_userid，调营销中心签名接口 "
+							+ "basics.salesperson.info；非空则把 distributor_id/dtid/name 等合并到顶层，"
+							+ "并追加 salespersonInfo（接口原始返回）与 distributorInfo（按 infodata.store_bn 命中的门店行）。"
+							+ "**副作用**：调用外部营销中心 OpenAPI；其余只读 Redis/DB。",
+			operationId = "h5app.wxapp.getbyshareid",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "share_id", required = true,
+						description = "分享 ID（**必填**；缺省/空白/\"0\" → 嵌入 400「参数错误」；trim 后拼 Redis 键）",
+						example = "abc123", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**裸 {data}**（分享载荷对象 / [] / null / 原样 JSON 值）。"
+								+ "参数失败同 200：{data:{message:\"参数错误\",status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontGetByShareIdBodyDoc.class,
+									WechatFrontGetByShareIdBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-salesperson",
+											summary = "含 gu 且导购接口命中（追加富化键）",
+											value =
+													"{\"data\":{\"gu\":\"zhangsan_1\",\"distributor_id\":12,\"dtid\":34,"
+															+ "\"name\":\"张三\",\"salespersonInfo\":{\"work_userid\":\"zhangsan\","
+															+ "\"infodata\":{\"store_bn\":\"S001\"}},"
+															+ "\"distributorInfo\":{\"distributor_id\":12,\"company_id\":38,"
+															+ "\"name\":\"示例门店\"}}}"),
+									@ExampleObject(
+											name = "success-plain",
+											summary = "无 gu：载荷原样透传",
+											value = "{\"data\":{\"distributor_id\":12,\"user_id\":102}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "键缺失 / 空对象（**[]**）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-share-id",
+											summary = "share_id 缺省或 \"0\"（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/getbyshareid", name = "share_id参数")
 	public ResponseEntity<Map<String, Object>> getByShareId(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "share_id", required = false) String shareId) {
 		if (shareId == null
 				|| !StringUtils.hasText(shareId.trim())

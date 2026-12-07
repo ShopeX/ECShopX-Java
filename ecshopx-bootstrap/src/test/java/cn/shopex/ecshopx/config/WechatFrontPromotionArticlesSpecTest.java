@@ -279,6 +279,52 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(csOp.path("responses").path("500").isMissingNode());
 		assertTrue(csOp.path("description").asText().contains("INSERT 一条 CNY 默认行"), "须写明 GET 写副作用");
 		assertFalse(csOp.toString().contains("additionalProp"));
+
+		// 同控制器的 share_id 参数（2026）：data 多形态 + 导购富化键
+		JsonNode gsOp = root.path("paths").path("/api/v1/h5app/wxapp/getbyshareid").path("get");
+		assertFalse(gsOp.isMissingNode(), "share_id 参数 GET operation 应存在");
+		assertEquals("h5app.wxapp.getbyshareid", gsOp.path("operationId").asText());
+		assertEquals("share_id参数", gsOp.path("summary").asText());
+		assertEquals(0, gsOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(gsOp.path("requestBody").isMissingNode());
+
+		Set<String> gsQuery = new LinkedHashSet<>();
+		Set<String> gsRequired = new LinkedHashSet<>();
+		for (JsonNode p : gsOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			gsQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				gsRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("share_id", "company_id"), gsQuery);
+		assertEquals(Set.of("share_id"), gsRequired);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontGetByShareIdBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode gsData = schemas.path("WechatFrontGetByShareIdBody").path("properties").path("data");
+		assertEquals(2, gsData.path("oneOf").size(), "载荷对象 或 空数组（另有 null）");
+		JsonNode gsRow = schemas.path("WechatFrontGetByShareIdData").path("properties");
+		assertEquals(
+				Set.of("gu", "distributor_id", "dtid", "name", "salespersonInfo", "distributorInfo"),
+				fieldNames(gsRow));
+		assertTrue(gsRow.path("salespersonInfo").path("description").asText().contains("basics.salesperson.info"));
+		assertTrue(gsRow.path("distributorInfo").path("description").asText().contains("store_bn"));
+		assertEquals(
+				"参数错误",
+				schemas.path("WechatFrontGetByShareIdBadRequestData").path("properties")
+						.path("message").path("example").asText());
+
+		JsonNode gsOk = gsOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, gsOk.path("schema").path("oneOf").size());
+		assertEquals(4, gsOk.path("examples").size());
+		assertTrue(gsOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertFalse(gsOp.path("responses").path("401").isMissingNode());
+		assertFalse(gsOp.path("responses").path("500").isMissingNode());
+		assertTrue(gsOp.path("description").asText().contains("调用外部营销中心 OpenAPI"), "须写明外部调用副作用");
+		assertFalse(gsOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
