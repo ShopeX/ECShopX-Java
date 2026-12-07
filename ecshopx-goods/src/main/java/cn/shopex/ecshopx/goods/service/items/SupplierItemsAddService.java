@@ -21,6 +21,7 @@ import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.repository.SupplierLinkedItemsSyncPatch;
+import cn.shopex.ecshopx.goods.search.sync.GoodsSearchIndexDirtyFanout;
 import cn.shopex.ecshopx.promotions.service.ItemCreatePromotionGuardService;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
@@ -32,8 +33,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -53,6 +56,7 @@ public class SupplierItemsAddService {
 	private final SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService;
 	private final ItemCreatePromotionGuardService itemCreatePromotionGuardService;
 	private final ObjectMapper objectMapper;
+	private final GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout;
 
 	public SupplierItemsAddService(
 			IntroHtmlDataImageUploadService introHtmlDataImageUploadService,
@@ -66,7 +70,8 @@ public class SupplierItemsAddService {
 			SupplierItemStoreService supplierItemStoreService,
 			SupplierItemsAttrPersistenceService supplierItemsAttrPersistenceService,
 			ItemCreatePromotionGuardService itemCreatePromotionGuardService,
-			ObjectMapper objectMapper) {
+			ObjectMapper objectMapper,
+			GoodsSearchIndexDirtyFanout goodsSearchIndexDirtyFanout) {
 		this.introHtmlDataImageUploadService = introHtmlDataImageUploadService;
 		this.pointMemberRuleReadService = pointMemberRuleReadService;
 		this.itemSpecParamsResolver = itemSpecParamsResolver;
@@ -79,6 +84,7 @@ public class SupplierItemsAddService {
 		this.supplierItemsAttrPersistenceService = supplierItemsAttrPersistenceService;
 		this.itemCreatePromotionGuardService = itemCreatePromotionGuardService;
 		this.objectMapper = objectMapper;
+		this.goodsSearchIndexDirtyFanout = goodsSearchIndexDirtyFanout;
 	}
 
 	@Transactional(rollbackFor = Exception.class)
@@ -314,6 +320,25 @@ public class SupplierItemsAddService {
 				continue;
 			}
 			itemStoreService.overwriteItemStore(itemId, store, 0L);
+		}
+		scheduleSearchIndexUpsertForLinkedPlatformItems(companyId, linked);
+	}
+
+	private void scheduleSearchIndexUpsertForLinkedPlatformItems(long companyId, List<Items> linked) {
+		Set<Long> defaultItemIds = new LinkedHashSet<>();
+		for (Items row : linked) {
+			if (row == null) {
+				continue;
+			}
+			long defaultItemId = row.getDefaultItemId() != null && row.getDefaultItemId() > 0L
+					? row.getDefaultItemId()
+					: row.getItemId() != null ? row.getItemId() : 0L;
+			if (defaultItemId > 0L) {
+				defaultItemIds.add(defaultItemId);
+			}
+		}
+		for (long defaultItemId : defaultItemIds) {
+			goodsSearchIndexDirtyFanout.scheduleUpsertForDefaultItem(companyId, defaultItemId);
 		}
 	}
 
