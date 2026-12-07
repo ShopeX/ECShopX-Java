@@ -292,6 +292,64 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(lOp.path("responses").path("422").isMissingNode());
 		assertTrue(lOp.path("description").asText().contains("只覆盖 activity_name 多语言"));
 		assertFalse(lOp.toString().contains("additionalProp"));
+
+		// 同控制器的报名记录详情（1999）：record_id 宽松解析 → 无真实 400
+		JsonNode rOp = root.path("paths").path("/api/v1/h5app/wxapp/registrationRecordInfo").path("get");
+		assertFalse(rOp.isMissingNode(), "报名记录详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.registrationrecordinfo", rOp.path("operationId").asText());
+		assertEquals("报名记录详情", rOp.path("summary").asText());
+		assertTrue(rOp.path("security").get(0).has("FrontToken"));
+		assertTrue(rOp.path("requestBody").isMissingNode());
+
+		Set<String> rQuery = new LinkedHashSet<>();
+		for (JsonNode p : rOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			rQuery.add(p.path("name").asText());
+			if ("record_id".equals(p.path("name").asText())) {
+				assertEquals("string", p.path("schema").path("type").asText(), "String 绑定 + 前导数字解析");
+			}
+		}
+		assertEquals(Set.of("record_id", "country_code"), rQuery);
+
+		JsonNode rData = schemas.path("SelfserviceFrontRegistrationRecordInfoData").path("properties");
+		assertEquals(35, rData.size(), "24 记录键 + 8 活动摘要 + activity_info + status_name + action");
+		assertEquals("string", rData.path("record_no").path("type").asText(), "record_no 覆盖为字符串");
+		assertEquals("array", rData.path("content").path("type").asText(), "content 覆盖为 JSON 数组");
+		assertEquals(
+				"#/components/schemas/SelfserviceFrontRegistrationContentCard",
+				rData.path("content").path("items").path("$ref").asText());
+		assertEquals(
+				Set.of("title", "formdata"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationContentCard").path("properties")));
+		assertEquals(
+				"#/components/schemas/SelfserviceFrontRegistrationContentLine",
+				schemas.path("SelfserviceFrontRegistrationContentCard").path("properties")
+						.path("formdata").path("items").path("$ref").asText());
+		assertEquals(
+				Set.of("id", "field_title", "field_name", "is_required", "answer"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationContentLine").path("properties")));
+		assertEquals(
+				9, schemas.path("SelfserviceFrontRegistrationRecordActivityInfo").path("properties").size());
+		assertEquals(
+				Set.of("cancel", "edit", "apply"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationRecordAction").path("properties")));
+		assertEquals(
+				2, schemas.path("SelfserviceFrontRegistrationRecordInfoBizFailData").path("properties").size());
+		assertTrue(schemas.path("SelfserviceFrontRegistrationRecordInfoBizFailData").path("properties")
+				.path("message").path("example").asText().equals("信息有误"));
+
+		JsonNode rOk = rOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, rOk.path("schema").path("oneOf").size());
+		assertEquals(3, rOk.path("examples").size());
+		assertTrue(rOp.path("responses").path("400").isMissingNode(), "宽松解析不产生真实 400");
+		assertFalse(rOp.path("responses").path("401").isMissingNode());
+		assertFalse(rOp.path("responses").path("403").isMissingNode());
+		assertFalse(rOp.path("responses").path("500").isMissingNode());
+		assertTrue(rOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(rOp.path("description").asText().contains("不带 company_id 过滤"));
+		assertTrue(rOp.path("description").asText().contains("activity_info 为空对象 {}"));
+		assertFalse(rOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

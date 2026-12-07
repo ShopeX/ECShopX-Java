@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontParamTypeM
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationRecordInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationRecordInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontCancelRecordService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityListService;
@@ -274,9 +276,140 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "报名记录详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。无 body。"
+							+ "**record_id 为 String 绑定 + LeadingNumberParser 宽松解析**（trim 后取前导数字，"
+							+ "非数字/缺省 → 0），因此**无真实 400**。"
+							+ "**按主键 selectById 查记录（不带 company_id 过滤）**；记录查无、user_id 为空、"
+							+ "或 user_id 与 claims.user_id 不一致 → 嵌入 422「信息有误」（**越权读取被此校验拦住**）。"
+							+ "**data 恒 35 键**：记录 24 键（**record_no 覆盖为字符串：不足 4 位左补零**；"
+							+ "**content 覆盖为 JSON 数组**，空白/非数组/解析失败 → []；mobile/form_mobile 解密输出；"
+							+ "reason/remark 多语言覆盖）+ 活动摘要 8 键 + activity_info + status_name + action。"
+							+ "**活动查无（activity_id 为空/≤0/查不到）时**：摘要 8 键仍在但取空值"
+							+ "（activity_name \"\"、start_time/end_time 0、join_limit 0、is_sms_notice/is_wxapp_notice null、"
+							+ "start_date/end_date \"\"），**activity_info 为空对象 {}**；"
+							+ "活动存在时 join_limit 为 null 取 1，activity_info 恒 9 键"
+							+ "（其中 place/area/address/intro/pics 多语言覆盖，activity_name 覆盖的是顶层键）。"
+							+ "**action 恒 3 键 cancel/edit/apply（0/1）**：start_time>now 或 end_time<now → 三者全 0；"
+							+ "否则 cancel=status∈{pending,passed}，edit=form_id>0 且 status∈{pending,rejected}，"
+							+ "apply=活动 is_allow_duplicate 真值（非 0 数字/true/非 \"0\" 非空串）。"
+							+ "status_name 为记录状态 i18n（待审核/已通过/已拒绝/已核销/已取消；未知状态原样返回，空白 → \"\"）；"
+							+ "activity_info.status_name 为活动状态 i18n（待开始/已结束/进行中）。"
+							+ "副作用：无（只读 SELECT；area 中的数字 ID 另查 address 表拼 area_name）。",
+			operationId = "h5app.wxapp.registrationrecordinfo",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "record_id", required = false,
+						description = "报名记录 ID（**String 绑定 + 前导数字解析**：\"9001abc\" → 9001，非数字/缺省 → 0；"
+								+ "查无或非本人 → 嵌入 422「信息有误」，不产生 400）",
+						example = "9001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（决定记录 reason/remark、活动文本的多语言覆盖与状态文案；缺省取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 35 键（activity_info 9 键或 {}，action 3 键，content 为卡片数组）。"
+								+ "失败同 200：{data:{message:\"信息有误\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontRegistrationRecordInfoSuccessEnvelopeDoc.class,
+									SelfserviceFrontRegistrationRecordInfoBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "活动进行中、待审核记录（action.cancel=1）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_id\":9001,"
+															+ "\"activity_id\":12,\"user_id\":102,\"mobile\":\"13800000000\","
+															+ "\"wxapp_appid\":\"wx1234567890abcdef\",\"open_id\":\"oABC1234567890\","
+															+ "\"status\":\"pending\",\"content\":[{\"title\":\"报名信息\","
+															+ "\"formdata\":[{\"id\":1,\"field_title\":\"姓名\","
+															+ "\"field_name\":\"username\",\"is_required\":\"true\","
+															+ "\"answer\":\"张三\"},{\"id\":2,\"field_title\":\"手机号\","
+															+ "\"field_name\":\"mobile\",\"is_required\":\"true\","
+															+ "\"answer\":\"13800000000\"}]}],\"reason\":\"\",\"created\":1765123200,"
+															+ "\"updated\":1765209600,\"company_id\":38,\"verify_time\":0,"
+															+ "\"verify_operator\":\"\",\"true_name\":\"张三\","
+															+ "\"form_mobile\":\"13800000000\",\"group_no\":\"\",\"distributor_id\":0,"
+															+ "\"record_no\":\"0001\",\"form_id\":1,\"get_points\":0,"
+															+ "\"verify_code\":0,\"is_white_list\":0,\"remark\":\"\","
+															+ "\"activity_name\":\"线下沙龙\",\"start_time\":1765296000,"
+															+ "\"end_time\":1765555200,\"join_limit\":10,\"is_sms_notice\":true,"
+															+ "\"is_wxapp_notice\":true,\"start_date\":\"2026-12-10 08:00:00\","
+															+ "\"end_date\":\"2026-12-13 08:00:00\",\"activity_info\":{"
+															+ "\"is_offline_verify\":0,\"is_allow_duplicate\":0,"
+															+ "\"address\":\"示例路 1 号\",\"place\":\"示例会场\",\"intro\":\"\","
+															+ "\"pics\":\"\",\"status_name\":\"进行中\",\"area\":\"上海市\","
+															+ "\"area_name\":\"\"},\"status_name\":\"待审核\","
+															+ "\"action\":{\"cancel\":1,\"edit\":1,\"apply\":0}}}"),
+									@ExampleObject(
+											name = "success-activity-missing",
+											summary = "活动查无：摘要 8 键取空值、activity_info={}、action 全 0",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_id\":9002,"
+															+ "\"activity_id\":99,\"user_id\":102,\"status\":\"passed\","
+															+ "\"content\":[],\"record_no\":\"0002\",\"activity_name\":\"\","
+															+ "\"start_time\":0,\"end_time\":0,\"join_limit\":0,"
+															+ "\"is_sms_notice\":null,\"is_wxapp_notice\":null,"
+															+ "\"start_date\":\"\",\"end_date\":\"\",\"activity_info\":{},"
+															+ "\"status_name\":\"已通过\","
+															+ "\"action\":{\"cancel\":0,\"edit\":0,\"apply\":0}}}"),
+									@ExampleObject(
+											name = "fail-information-error",
+											summary = "记录查无 / 非本人 / record_id 非数字（嵌入 422）",
+											value = "{\"data\":{\"message\":\"信息有误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/registrationRecordInfo", name = "报名记录详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRegistrationRecordInfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "record_id", required = false) String recordIdRaw) {
 		Locale locale = messageLocale(request, null);
 		String requestLangTag = requestLangTag(request, null);
