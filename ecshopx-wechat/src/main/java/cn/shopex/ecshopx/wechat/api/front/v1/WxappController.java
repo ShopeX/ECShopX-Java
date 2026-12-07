@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.wechat.service.wxa.WxaCartremindSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappMemberCenterSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPageParamsSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPagestemplateBaseinfoService;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontCartremindSettingBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -659,8 +660,73 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "购物车提醒",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取 H5_COMPANY_ID 属性 → claims.company_id → 请求参数 company_id**，"
+							+ "都取不到正整数 → **真实 401**（固定英文文案）。**无其它 query、无 body**。"
+							+ "数据源 **Redis Hash wxaCartremind:{company_id} 的 field {company_id}**；"
+							+ "缺失/空白/非法 JSON → 默认 {is_open:false, remind_content:\"\"}。"
+							+ "**响应为裸 {\"data\":{...}}，无 code/msg**；data 至少 2 键，"
+							+ "is_open 恒布尔（数字非 0、字符串 true/1/yes 为真），remind_content 恒字符串；"
+							+ "保存端写入的其它键原样透传。"
+							+ "本方法无业务失败分支（参数错误与业务错误均不产生）。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.cartremind.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（**属性与 claims 都缺失时的兜底来源**；仍取不到正整数 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。**裸 {data:{is_open,remind_content}}**（未配置时为 false/空串）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontCartremindSettingBodyDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "已开启提醒",
+											value =
+													"{\"data\":{\"is_open\":true,\"remind_content\":\"您有商品还未结算哦\"}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "未配置 / 非法 JSON（默认值）",
+											value = "{\"data\":{\"is_open\":false,\"remind_content\":\"\"}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/cartremind/setting", name = "购物车提醒")
-	public ResponseEntity<Map<String, Object>> getCartremindSetting(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getCartremindSetting(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = requireCompanyId(request);
 		Map<String, Object> data = wxaCartremindSettingService.getCartremindSetting(companyId);
 		LinkedHashMap<String, Object> body = new LinkedHashMap<>();

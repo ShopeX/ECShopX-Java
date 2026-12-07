@@ -200,6 +200,36 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(infoOp.path("responses").path("500").isMissingNode());
 		assertTrue(infoOp.path("description").asText().contains("仅移除 viewcontent"));
 		assertFalse(infoOp.toString().contains("additionalProp"));
+
+		// 同控制器的购物车提醒（2024）：裸 {data}，无业务失败分支
+		JsonNode crOp = root.path("paths").path("/api/v1/h5app/wxapp/cartremind/setting").path("get");
+		assertFalse(crOp.isMissingNode(), "购物车提醒 GET operation 应存在");
+		assertEquals("h5app.wxapp.cartremind.setting", crOp.path("operationId").asText());
+		assertEquals("购物车提醒", crOp.path("summary").asText());
+		assertEquals(0, crOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(crOp.path("requestBody").isMissingNode());
+		assertEquals(1, crOp.path("parameters").size());
+		assertEquals("company_id", crOp.path("parameters").get(0).path("name").asText());
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontCartremindSettingBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode crData = schemas.path("WechatFrontCartremindSettingData").path("properties");
+		assertEquals(Set.of("is_open", "remind_content"), fieldNames(crData));
+		assertEquals("boolean", crData.path("is_open").path("type").asText(), "归一为布尔");
+		assertEquals("string", crData.path("remind_content").path("type").asText());
+
+		JsonNode crOk = crOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(crOk.path("schema").path("$ref").asText().endsWith("WechatFrontCartremindSettingBody"));
+		assertTrue(crOk.path("schema").path("oneOf").isMissingNode(), "无失败信封");
+		assertEquals(2, crOk.path("examples").size());
+		assertTrue(crOp.path("responses").path("400").isMissingNode());
+		assertTrue(crOp.path("responses").path("422").isMissingNode());
+		assertFalse(crOp.path("responses").path("401").isMissingNode());
+		assertFalse(crOp.path("responses").path("500").isMissingNode());
+		assertTrue(crOp.path("description").asText().contains("wxaCartremind:"));
+		assertFalse(crOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
