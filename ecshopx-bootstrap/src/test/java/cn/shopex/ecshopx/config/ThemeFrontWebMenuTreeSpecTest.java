@@ -7,8 +7,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.theme.api.front.v1.MemberCenterShareController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
+import cn.shopex.ecshopx.theme.service.MemberCenterShareSetService;
 import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
 import cn.shopex.ecshopx.theme.service.WebMenuFrontReadService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -55,6 +57,11 @@ class ThemeFrontWebMenuTreeSpecTest {
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
+		@Bean
+		MemberCenterShareController themeFrontV1MemberCenterShare() {
+			return new MemberCenterShareController(Mockito.mock(MemberCenterShareSetService.class));
+		}
+
 		@Bean
 		PagesAdPlaceController themeFrontV1PagesAdPlace() {
 			return new PagesAdPlaceController(Mockito.mock(PagesAdPlaceWxappAdListService.class));
@@ -197,6 +204,45 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertTrue(adOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
 		assertTrue(adOp.path("description").asText().contains("匿名时剔除所有带标签的广告"));
 		assertFalse(adOp.toString().contains("additionalProp"));
+
+		// 同 bundle 的会员中心分享（2009）：data 联合形态（对象或 []），同文案两种嵌入码
+		JsonNode mcOp = root.path("paths").path("/api/v1/h5app/wxapp/memberCenterShare/getInfo").path("get");
+		assertFalse(mcOp.isMissingNode(), "会员中心分享 GET operation 应存在");
+		assertEquals("h5app.wxapp.membercentershare.getinfo", mcOp.path("operationId").asText());
+		assertEquals("会员中心分享", mcOp.path("summary").asText());
+		assertTrue(mcOp.path("tags").toString().contains("H5-会员中心分享"));
+		assertEquals(0, mcOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(mcOp.path("requestBody").isMissingNode());
+
+		assertEquals(1, mcOp.path("parameters").size());
+		JsonNode cidParam = mcOp.path("parameters").get(0);
+		assertEquals("company_id", cidParam.path("name").asText());
+		assertEquals("query", cidParam.path("in").asText());
+		assertFalse(cidParam.path("required").asBoolean());
+		assertTrue(cidParam.path("description").asText().contains("仅匿名分支读取"));
+
+		JsonNode mcData = schemas.path("ThemeFrontMemberCenterShareSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals(2, mcData.path("oneOf").size(), "8 键对象 或 空数组");
+		assertEquals(
+				Set.of("theme_member_center_share_id", "company_id", "share_title", "share_description",
+						"share_pic_wechatapp", "share_pic_h5", "created", "updated"),
+				fieldNames(schemas.path("ThemeFrontMemberCenterShareData").path("properties")));
+		JsonNode mcBad = schemas.path("ThemeFrontMemberCenterShareBadRequestData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(mcBad));
+		assertEquals(2, mcBad.path("status_code").path("enum").size(), "同文案 400/422 两种嵌入码");
+		assertEquals("缺少company_id", mcBad.path("message").path("example").asText());
+
+		JsonNode mcOk = mcOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, mcOk.path("schema").path("oneOf").size());
+		assertEquals(4, mcOk.path("examples").size());
+		assertTrue(mcOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertTrue(mcOp.path("responses").path("422").isMissingNode(), "422 亦为嵌入形态");
+		assertTrue(mcOp.path("responses").path("401").isMissingNode(), "本方法不抛 Unauthorized");
+		assertTrue(mcOp.path("responses").path("403").isMissingNode());
+		assertFalse(mcOp.path("responses").path("500").isMissingNode());
+		assertTrue(mcOp.path("description").asText().contains("空数组 []"));
+		assertFalse(mcOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
