@@ -30,6 +30,9 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartAddSuc
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontCartListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth401EnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartAddDataService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartCheckStatusService;
@@ -253,8 +256,124 @@ public class SalespersonCartController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "获取导购员购物车",
+			description =
+					"鉴权面**非分组默认**：**类级 @QywxSalespersonAuth + 请求头 x-wxapp-session**，"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo 401001。"
+							+ "**入参只走 query/form**（不解析 JSON body）；**只读 user_id 一个键**"
+							+ "（宽松 long，非数字 → 0；>0 时才叠加会员价与人群促销）。"
+							+ "salesperson_id / distributor_id / company_id **取自鉴权结果**。"
+							+ "嵌入 400「导购身份无效」/「企业信息有误」；嵌入 422「您的账号有误」。"
+							+ "**本端点是非结算链路**：空车或商品全失效返回 {invalid_cart:[],valid_cart:[]}，"
+							+ "**不抛「购物车为空」/「商品已失效」**（那是结算链路）。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**；"
+							+ "正常形态 data 3 键：valid_cart（**按 shop_id 分组的店铺桶**，桶 24 键含 list 行）、"
+							+ "invalid_cart（**未富化的原始行** 11 键）、is_check_store（恒 true；空车形态无此键）。"
+							+ "**店铺桶合计只累计 is_checked 为真且 num>0 的行**；discount_fee/member_discount 恒 0，"
+							+ "used_activity/activity_grouping/gift_activity/plus_buy_activity 恒 []。"
+							+ "**副作用（GET 但有写）**：失效行批量回写 is_checked=false；num≤0 且仍有库存的行回写 num=1；"
+							+ "num>库存时**仅在内存下调**参与计价，不回写。",
+			operationId = "h5app.wxapp.salesperson.cartdatalist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员用户 ID（可选；宽松解析，非数字 → 0；**>0 时才计算会员价与人群促销**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）** —— 正常 3 键（店铺桶数组 / 失效行数组 / is_check_store），"
+								+ "空车 2 键。失败同 200：{data:{message,status_code}} —— "
+								+ "422（您的账号有误）、400（导购身份无效 / 企业信息有误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontCartListSuccessEnvelopeDoc.class,
+									SalespersonFrontCartListBizFailEnvelopeDoc.class,
+									SalespersonFrontCartListParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"valid_cart\":[{\"shop_id\":12,\"shop_type\":\"distributor\","
+															+ "\"shop_name\":\"示例店铺\",\"address\":\"示例路 1 号\",\"mobile\":\"\","
+															+ "\"lat\":\"\",\"lng\":\"\",\"hour\":\"09:00-18:00\",\"is_ziti\":true,"
+															+ "\"is_delivery\":true,\"item_fee\":19800,\"cart_total_price\":19800,"
+															+ "\"cart_total_num\":2,\"cart_total_count\":1,\"discount_fee\":0,"
+															+ "\"member_discount\":0,\"total_fee\":19800,\"used_activity\":[],"
+															+ "\"used_activity_ids\":[],\"activity_grouping\":[],"
+															+ "\"vipgrade_guide_title\":\"\",\"gift_activity\":[],"
+															+ "\"plus_buy_activity\":[],\"list\":[{\"cart_id\":8001,"
+															+ "\"salesperson_id\":301,\"item_id\":1001,\"package_items\":\"\","
+															+ "\"num\":2,\"company_id\":38,\"is_checked\":true,\"distributor_id\":12,"
+															+ "\"special_type\":\"normal\",\"shop_id\":12,\"shop_type\":\"distributor\","
+															+ "\"sale_price\":9900,\"is_last_price\":false,\"price\":9900,"
+															+ "\"discount_fee\":0,\"total_fee\":19800,\"store\":100,"
+															+ "\"market_price\":19900,\"brief\":\"\",\"item_type\":\"normal\","
+															+ "\"approve_status\":\"onsale\",\"item_name\":\"示例商品\","
+															+ "\"pics\":\"https://cdn.example.com/1.jpg\",\"item_spec_desc\":\"\","
+															+ "\"parent_id\":0,\"goods_id\":2001,\"user_id\":0,"
+															+ "\"item_category\":\"1\",\"type\":0,\"crossborder_tax_rate\":\"0\","
+															+ "\"taxstrategy_id\":0,\"taxation_num\":0,\"origincountry_id\":\"\","
+															+ "\"is_medicine\":0,\"start_num\":0,\"origincountry_name\":\"\","
+															+ "\"origincountry_img_url\":\"\"}]}],\"invalid_cart\":[],"
+															+ "\"is_check_store\":true}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "空车或商品全失效：只有 2 键，无 is_check_store",
+											value = "{\"data\":{\"invalid_cart\":[],\"valid_cart\":[]}}"),
+									@ExampleObject(
+											name = "fail-account",
+											summary = "会话/库表导购 ID 无效（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您的账号有误\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "company_id 无效（嵌入 400）",
+											value = "{\"data\":{\"message\":\"企业信息有误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-session",
+												value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+														+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/salesperson/cartdatalist", name = "获取导购员购物车")
-	public ResponseEntity<Map<String, Object>> getCartdataList(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getCartdataList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.parameterMapToMapLikeResolver(request);
 		Object rawAuth = request.getAttribute(QywxSalespersonAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {

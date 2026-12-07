@@ -176,6 +176,58 @@ class SalespersonFrontCartCountSpecTest {
 		assertTrue(addOp.path("description").asText().contains("副作用（GET 但有写）"));
 		assertTrue(addOp.path("description").asText().contains("不解析 JSON body"));
 		assertFalse(addOp.toString().contains("additionalProp"));
+
+		// 同控制器的购物车列表（1978）：店铺桶结构
+		JsonNode listOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/cartdatalist").path("get");
+		assertFalse(listOp.isMissingNode(), "购物车列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.cartdatalist", listOp.path("operationId").asText());
+		assertEquals("获取导购员购物车", listOp.path("summary").asText());
+		assertTrue(listOp.path("security").isArray());
+		assertEquals(0, listOp.path("security").size());
+		assertTrue(listOp.path("requestBody").isMissingNode());
+
+		Set<String> listQuery = new LinkedHashSet<>();
+		for (JsonNode p : listOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText())) {
+				assertFalse(p.path("required").asBoolean());
+				listQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("user_id"), listQuery, "只读 user_id 一个 query 键");
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontCartListSuccessEnvelope").path("properties")));
+		assertEquals(
+				Set.of("valid_cart", "invalid_cart", "is_check_store"),
+				fieldNames(schemas.path("SalespersonFrontCartListData").path("properties")));
+		assertTrue(schemas.path("SalespersonFrontCartListData").path("properties")
+				.path("is_check_store").path("description").asText().contains("条件键"));
+		assertEquals(24, schemas.path("SalespersonFrontCartListShop").path("properties").size());
+		assertTrue(schemas.path("SalespersonFrontCartListShop").path("properties")
+				.path("list").path("items").path("$ref").asText().endsWith("SalespersonFrontCartListLine"));
+		assertEquals(11, schemas.path("SalespersonFrontCartListInvalidRow").path("properties").size());
+		JsonNode line = schemas.path("SalespersonFrontCartListLine").path("properties");
+		assertEquals(44, line.size(), "37 固定键 + 7 条件键");
+		assertFalse(line.has("info"), "活动 info 不并入行");
+		assertFalse(line.has("groups_list"), "活动 groups_list 不并入行");
+		assertTrue(line.has("activity_type") && line.has("list"));
+		assertTrue(line.path("is_prescription").path("description").asText().contains("条件键"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontCartListBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontCartListParamFailData").path("properties").size());
+
+		JsonNode listOk = listOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, listOk.path("schema").path("oneOf").size());
+		assertEquals(4, listOk.path("examples").size());
+		assertFalse(listOp.path("responses").path("401").isMissingNode());
+		assertFalse(listOp.path("responses").path("500").isMissingNode());
+		assertTrue(listOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(listOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(listOp.path("description").asText().contains("副作用（GET 但有写）"));
+		assertTrue(listOp.path("description").asText().contains("不抛「购物车为空」"));
+		assertFalse(listOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
