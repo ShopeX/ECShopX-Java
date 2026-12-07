@@ -7,10 +7,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.CommentController;
 import cn.shopex.ecshopx.wsugc.api.front.v1.SettingController;
+import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentCreateService;
+import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentDeleteService;
+import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentLikeService;
+import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentListService;
 import cn.shopex.ecshopx.wsugc.service.setting.UgcSettingListReadService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +34,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -49,6 +59,17 @@ class WsugcFrontPullfeedSpecTest {
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
+		@Bean
+		CommentController wsugcFrontV1Comment() {
+			return new CommentController(
+					Mockito.mock(FrontUgcCommentCreateService.class),
+					Mockito.mock(FrontUgcCommentDeleteService.class),
+					Mockito.mock(FrontUgcCommentLikeService.class),
+					Mockito.mock(FrontUgcCommentListService.class),
+					Mockito.mock(H5BearerJwtClaimsService.class),
+					Mockito.mock(Environment.class));
+		}
+
 		@Bean
 		SettingController wsugcFrontV1Setting() {
 			return new SettingController(Mockito.mock(UgcSettingListReadService.class));
@@ -83,5 +104,60 @@ class WsugcFrontPullfeedSpecTest {
 		assertEquals(1, op.path("responses").size(), "占位端点只有 200");
 		assertTrue(op.path("description").asText().contains("空实现占位端点"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同 bundle 的发表评论（2045）：@FrontAuth + CT 分支合并 + 24 键 data
+		JsonNode ccOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/comment/create").path("post");
+		assertFalse(ccOp.isMissingNode(), "发表评论 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.comment.create", ccOp.path("operationId").asText());
+		assertEquals("发表评论", ccOp.path("summary").asText());
+		assertTrue(ccOp.path("tags").toString().contains("H5-UGC评论"));
+		assertTrue(ccOp.path("security").get(0).has("FrontToken"), "方法级 @FrontAuth → 分组默认");
+
+		JsonNode ccRb = ccOp.path("requestBody");
+		assertFalse(ccRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertEquals(Set.of("application/json"), fieldNames(ccRb.path("content")));
+		JsonNode schemas = root.path("components").path("schemas");
+		assertEquals(
+				Set.of("post_id", "content", "parent_comment_id", "reply_comment_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontCommentCreateBody").path("properties")));
+
+		Set<String> ccQuery = new LinkedHashSet<>();
+		for (JsonNode p : ccOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			ccQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "content", "parent_comment_id", "reply_comment_id"), ccQuery);
+
+		JsonNode ccData = schemas.path("WsugcFrontCommentCreateData").path("properties");
+		assertEquals(24, ccData.size(), "23 列 + message");
+		assertEquals("string", ccData.path("comment_id").path("type").asText(), "ID 为十进制字符串");
+		assertEquals("integer", ccData.path("post_id").path("type").asText());
+		assertEquals("integer", ccData.path("disabled").path("type").asText(), "0/1 整数");
+		assertEquals(3, ccData.path("status").path("enum").size());
+		assertEquals(3, ccData.path("message").path("enum").size());
+		assertEquals(
+				7,
+				schemas.path("WsugcFrontCommentCreateBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode ccOk = ccOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ccOk.path("schema").path("oneOf").size());
+		assertEquals(4, ccOk.path("examples").size());
+		assertTrue(ccOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ccOp.path("responses").path("401").isMissingNode());
+		assertFalse(ccOp.path("responses").path("403").isMissingNode());
+		assertFalse(ccOp.path("responses").path("500").isMissingNode());
+		assertTrue(ccOp.path("description").asText().contains("body 覆盖同名 query/form"));
+		assertTrue(ccOp.path("description").asText().contains("msg_sec_check"));
+		assertFalse(ccOp.toString().contains("additionalProp"));
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
 	}
 }

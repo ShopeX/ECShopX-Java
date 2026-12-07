@@ -24,11 +24,26 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontCommentCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentCreateService;
 import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentDeleteService;
 import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentLikeService;
 import cn.shopex.ecshopx.wsugc.service.comment.FrontUgcCommentListService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +57,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-UGC评论", description = "H5/wxapp 笔记评论的发表、列表、点赞与删除")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -72,11 +88,144 @@ public class CommentController {
 		this.environment = environment;
 	}
 
+	@Operation(
+			summary = "发表评论",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；"
+							+ "方法内再自行校验 Bearer JWT（失败 → 真实 401 固定英文文案；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 请求 **body 覆盖同名 query/form**；"
+							+ "非 JSON 请求只用 body（FlexibleBody 已折叠 form）。"
+							+ "**user_id/company_id 取自 claims**；≤0 → 嵌入 422「会员id不能为空！」"
+							+ "（**local profile 下允许 body user_id 兜底，company_id 固定 1**）。"
+							+ "post_id 缺失/非正 → 422「笔记id不能为空！」；content 非字符串/空 → 422「评论内容不能为空！」；"
+							+ "**UTF-8 >15000 字节 → 422「评论内容不超过500个汉字！」**；笔记查无 → 422「关联数据不存在」；"
+							+ "reply_comment_id 优先于 parent_comment_id，目标查无或跨笔记 → 422「回复的评论不存在」/「父评论不存在」。"
+							+ "**成功为标准 ApiResult，data = 评论行 23 键 + message**："
+							+ "多个 ID/计数为**十进制字符串**，status 由微信文本安全检测决定"
+							+ "（pass→1「发表评论成功」/risky→4「评论违规」/其它→0「评论等待管理员审核」）。"
+							+ "**副作用**：INSERT comment；status=1 且非回复时送积分并插入回复消息；"
+							+ "写 Redis 评论计数；开启内容检测时调用微信 msg_sec_check。"
+							+ "客户端 IP 取 X-Forwarded-For 首段，否则 remoteAddr。",
+			operationId = "h5app.wxapp.ugc.comment.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "评论入参（post_id/content/parent_comment_id/reply_comment_id；JSON 下覆盖 query）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontCommentCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "comment-create",
+														summary = "顶层评论",
+														value = "{\"post_id\":8001,\"content\":\"写得真好\"}"),
+												@ExampleObject(
+														name = "comment-reply",
+														summary = "回复某条评论",
+														value =
+																"{\"post_id\":8001,\"content\":\"同意\","
+																		+ "\"reply_comment_id\":9000}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**JSON 请求下被 body 同名键覆盖**；必填语义）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "content", required = false,
+						description = "评论内容（**JSON 请求下被 body 覆盖**；必填语义，UTF-8 ≤15000 字节）",
+						example = "写得真好", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "parent_comment_id", required = false,
+						description = "父评论 ID（可选；须属于同一笔记）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "reply_comment_id", required = false,
+						description = "回复评论 ID（可选；**优先于 parent_comment_id**）",
+						example = "0", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 24 键（含 message）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontCommentCreateSuccessEnvelopeDoc.class,
+									WsugcFrontCommentCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-pass",
+											summary = "内容检测通过（status=1）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"comment_id\":\"9001\","
+															+ "\"post_id\":8001,\"user_id\":\"102\",\"parent_comment_id\":0,"
+															+ "\"reply_comment_id\":0,\"reply_user_id\":\"101\","
+															+ "\"content\":\"写得真好\",\"likes\":\"0\",\"ip\":\"203.0.113.9\","
+															+ "\"province\":null,\"city\":null,\"district\":null,"
+															+ "\"p_order\":\"0\",\"status\":1,\"enable\":\"1\",\"disabled\":0,"
+															+ "\"company_id\":\"38\",\"created\":1765123200,"
+															+ "\"updated\":1765123200,\"ai_verify_time\":null,"
+															+ "\"manual_verify_time\":null,\"ai_refuse_reason\":null,"
+															+ "\"manual_refuse_reason\":null,\"message\":\"发表评论成功\"}}"),
+									@ExampleObject(
+											name = "success-review",
+											summary = "未开启检测/待审核（status=0，仍是 200 成功）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"comment_id\":\"9002\","
+															+ "\"status\":0,\"message\":\"评论等待管理员审核\"}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"笔记id不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-content-length",
+											summary = "内容超长（嵌入 422）",
+											value = "{\"data\":{\"message\":\"评论内容不超过500个汉字！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/comment/create", name = "发表评论")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createComment(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
