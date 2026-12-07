@@ -142,6 +142,62 @@ class ReservationFrontCanRightsSpecTest {
 		assertTrue(op.path("description").asText().contains("分页后再过滤"));
 		assertTrue(op.path("description").asText().contains("无 total_count"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的提交预约（1969）：@FlexibleBody 操作级 requestBody
+		JsonNode createOp = root.path("paths").path("/api/v1/wxapp/reservation").path("post");
+		assertFalse(createOp.isMissingNode(), "提交预约 POST operation 应存在");
+		assertEquals("wxapp.reservation.create", createOp.path("operationId").asText());
+		assertEquals("用户提交预约数据", createOp.path("summary").asText());
+		assertTrue(createOp.path("security").isArray());
+		assertEquals(0, createOp.path("security").size(), "x-wxapp-session 非分组默认");
+
+		JsonNode rb = createOp.path("requestBody");
+		assertFalse(rb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertTrue(rb.path("required").asBoolean());
+		assertEquals(Set.of("application/json"), fieldNames(rb.path("content")));
+		assertTrue(rb.path("content").path("application/json").path("schema").path("$ref").asText()
+				.endsWith("ReservationFrontCreateBody"));
+		assertEquals(2, rb.path("content").path("application/json").path("examples").size());
+		JsonNode body = schemas.path("ReservationFrontCreateBody").path("properties");
+		assertEquals(11, body.size(), "只读 11 个 camelCase 键");
+		Set<String> bodyRequired = new LinkedHashSet<>();
+		for (JsonNode r : schemas.path("ReservationFrontCreateBody").path("required")) {
+			bodyRequired.add(r.asText());
+		}
+		assertEquals(Set.of("shopId", "beginTime", "dateDay"), bodyRequired);
+
+		Set<String> createQuery = new LinkedHashSet<>();
+		Set<String> createHeader = new LinkedHashSet<>();
+		for (JsonNode p : createOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+				createHeader.add(p.path("name").asText());
+			} else {
+				assertFalse(p.path("required").asBoolean(), "query 通道可选");
+				createQuery.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("x-wxapp-session"), createHeader);
+		assertEquals(Set.of("shopId", "beginTime", "dateDay", "rightsId", "labelId"), createQuery);
+
+		assertEquals(
+				Set.of("status"),
+				fieldNames(schemas.path("ReservationFrontCreateData").path("properties")));
+		assertEquals("boolean", schemas.path("ReservationFrontCreateData").path("properties")
+				.path("status").path("type").asText());
+		assertEquals(
+				2, schemas.path("ReservationFrontCreateBizFailData").path("properties").size());
+
+		JsonNode createOk = createOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, createOk.path("schema").path("oneOf").size());
+		assertEquals(6, createOk.path("examples").size());
+		assertFalse(createOp.path("responses").path("401").isMissingNode());
+		assertFalse(createOp.path("responses").path("500").isMissingNode());
+		assertTrue(createOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(createOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(createOp.path("description").asText().contains("其他 Content-Type → 只用 body"));
+		assertTrue(createOp.path("description").asText().contains("不返回 record_id"));
+		assertFalse(createOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

@@ -25,6 +25,9 @@ import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.WxappMemberAuthAttributes;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCanRightsParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCanRightsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateBodyDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
@@ -104,12 +107,147 @@ public class ReservationController {
 		this.reservationWxappTimelistQueryService = reservationWxappTimelistQueryService;
 	}
 
+	@Operation(
+			summary = "用户提交预约数据",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链），**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "缺请求头 → HTTP 200 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → HTTP 200 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}；"
+							+ "过滤器放行后属性非 Map → **真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}**。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)（**body 覆盖 query**）；"
+							+ "**其他 Content-Type → 只用 body，query 完全不参与**。"
+							+ "**只读 11 个 camelCase 键**；company_id/user_id/mobile/user_name/sex/open_id/wxapp_appid "
+							+ "**一律取自 session auth，入参伪造无效**；服务端固定 num=1、status=\"success\"。"
+							+ "**必填**：shopId（空白 → 422「门店必选」）、beginTime（空白 → 422「时段必选」）、"
+							+ "dateDay（空白或既非 yyyy-MM-dd 也非 Unix 秒 → 422「日期必填」）。"
+							+ "**beginTime 还须匹配 H:mm/HH:mm/H:m/HH:m**，否则 422「时段必选」。"
+							+ "其余嵌入 422：预约未配置 / 该时段已过期 / 代客预约时,预约项目必填 / 您预约的项目已失效 / "
+							+ "该课程的预约次数已达上限 / 没有可预约的资源 / 预约失败 / "
+							+ "您已经预约了{日期}的课程,我们建议2次课程间隔至少{N}天 / 该项目一天的预约次数已达上限，不能再预约。"
+							+ "**shopId 非数字会抛 NumberFormatException → 真实 500**（未做宽松解析）。"
+							+ "**data 恒 1 键 status=true**，**不返回 record_id**。"
+							+ "**副作用**：INSERT reservation_record；reservation_mode=1 时校验并可能占用资源；"
+							+ "派发预约完成事件、异步短信/模板消息通知、到点未到店自动取消延迟 Job。",
+			operationId = "wxapp.reservation.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description =
+									"预约入参（11 个可读键；JSON / form / multipart 均可，"
+											+ "**JSON CT 下同名 query 等价但 body 优先，非 JSON CT 只认 body**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = ReservationFrontCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-with-rights",
+														summary = "带权益与标签（走权益校验分支）",
+														value = "{\"shopId\":12,\"shopName\":\"示例门店\",\"dateDay\":\"2026-12-10\","
+																+ "\"beginTime\":\"09:00\",\"endTime\":\"10:00\","
+																+ "\"rightsId\":501,\"rightsName\":\"理疗次卡\","
+																+ "\"labelId\":1,\"labelName\":\"示例标签\"}"),
+												@ExampleObject(
+														name = "body-minimal",
+														summary = "最小入参（dateDay 也可传 Unix 秒）",
+														value = "{\"shopId\":\"12\",\"dateDay\":\"1765296000\",\"beginTime\":\"9:0\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shopId", required = false,
+						description = "门店 ID 的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "beginTime", required = false,
+						description = "开始时段的等价 query 通道（仅 JSON CT 生效）",
+						example = "09:00", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "dateDay", required = false,
+						description = "预约日期的等价 query 通道（仅 JSON CT 生效）",
+						example = "2026-12-10", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "rightsId", required = false,
+						description = "权益 ID 的等价 query 通道（仅 JSON CT 生效）",
+						example = "501", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "labelId", required = false,
+						description = "标签 ID 的等价 query 通道（仅 JSON CT 生效）",
+						example = "1", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={status:true}。"
+								+ "失败同 200：{data:{message,status_code}} —— 422（业务校验，见 schema 说明）、"
+								+ "400（缺少请求头 x-wxapp-session.）、401（Unable to authenticate wxapp user.）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontCreateSuccessEnvelopeDoc.class,
+									ReservationFrontCreateBizFailEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-shop-required",
+											summary = "shopId 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"门店必选\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-date-required",
+											summary = "dateDay 缺失或格式不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"日期必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-slot-expired",
+											summary = "预约时刻已过（嵌入 422）",
+											value = "{\"data\":{\"message\":\"该时段已过期\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-limit-days",
+											summary = "两次课程间隔限制（嵌入 422，文案含动态日期与天数）",
+											value = "{\"data\":{\"message\":\"您已经预约了2026-12-08的课程,我们建议2次课程间隔至少3天\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：过滤器放行后请求属性非 Map → "
+								+ "UnauthorizedException(\"未登录\")；类级 @DingoResponse 未设 unauthorized（默认 false）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description =
+						"未处理异常（GlobalExceptionHandler.handleException），固定文案。"
+								+ "**shopId / resourceLevelId 非数字会抛 NumberFormatException 走此形态**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400)
 	@PostMapping(value = "/reservation", name = "用户提交预约数据")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createReservation(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
 			throw new UnauthorizedException("未登录");
