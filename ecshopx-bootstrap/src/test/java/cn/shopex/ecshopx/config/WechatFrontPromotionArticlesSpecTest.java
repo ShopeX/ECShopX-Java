@@ -836,6 +836,50 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ssOp.path("responses").path("500").isMissingNode());
 		assertTrue(ssOp.path("description").asText().contains("shareSetting:"));
 		assertFalse(ssOp.toString().contains("additionalProp"));
+
+		// 同控制器的小程序 URL Link（2041）：三键必填 + 微信响应透传
+		JsonNode ulOp = root.path("paths").path("/api/v1/h5app/wxapp/urllink").path("post");
+		assertFalse(ulOp.isMissingNode(), "小程序 URL Link POST operation 应存在");
+		assertEquals("h5app.wxapp.urllink", ulOp.path("operationId").asText());
+		assertEquals("小程序url链接", ulOp.path("summary").asText());
+		assertEquals(0, ulOp.path("security").size(), "@FrontNoAuth → security=[]");
+
+		JsonNode ulRb = ulOp.path("requestBody");
+		assertFalse(ulRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertEquals(Set.of("application/json"), fieldNames(ulRb.path("content")));
+		JsonNode ulBody = schemas.path("WechatFrontWxaUrlLinkBody").path("properties");
+		assertEquals(Set.of("path", "query", "env_version"), fieldNames(ulBody));
+		assertEquals(3, ulBody.path("env_version").path("enum").size());
+		assertTrue(ulBody.path("query").path("description").asText().contains("实际发空 query"));
+
+		Set<String> ulQuery = new LinkedHashSet<>();
+		for (JsonNode p : ulOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			ulQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("path", "query", "env_version", "company_id"), ulQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontWxaUrlLinkResp").path("properties")),
+				"裸响应无 code/msg");
+		assertTrue(schemas.path("WechatFrontWxaUrlLinkResp").path("properties")
+				.path("data").path("description").asText().contains("url_link"));
+		JsonNode ulFail = schemas.path("WechatFrontWxaUrlLinkFailData").path("properties");
+		assertEquals(Set.of("message", "code", "status_code"), fieldNames(ulFail));
+		assertEquals(6, ulFail.path("message").path("enum").size());
+		assertEquals(400001, ulFail.path("code").path("example").asInt());
+
+		JsonNode ulOk = ulOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ulOk.path("schema").path("oneOf").size());
+		assertEquals(4, ulOk.path("examples").size());
+		assertTrue(ulOp.path("responses").path("400").isMissingNode(), "微信类为嵌入 400");
+		assertTrue(ulOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(ulOp.path("responses").path("401").isMissingNode());
+		assertFalse(ulOp.path("responses").path("500").isMissingNode());
+		assertTrue(ulOp.path("description").asText().contains("generateUrlLink"));
+		assertFalse(ulOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
