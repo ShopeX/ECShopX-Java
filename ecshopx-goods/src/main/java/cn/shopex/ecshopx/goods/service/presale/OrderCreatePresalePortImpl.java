@@ -5,6 +5,9 @@ import cn.shopex.ecshopx.common.order.normal.OrderCreatePresalePort;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderPrepareParams;
 import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
+import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
@@ -40,6 +43,10 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 
 	private final ItemsRepository itemsRepository;
 
+	private final OperatorCartCompanyProductModelReader productModelReader;
+
+	private final DistributorItemsRepository distributorItemsRepository;
+
 	private final ObjectMapper objectMapper;
 
 	public OrderCreatePresalePortImpl(
@@ -48,12 +55,16 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 			GoodsPresaleMemberGradeChecker memberGradeChecker,
 			PresaleLimitReservationPort limitReservationPort,
 			ItemsRepository itemsRepository,
+			OperatorCartCompanyProductModelReader productModelReader,
+			DistributorItemsRepository distributorItemsRepository,
 			ObjectMapper objectMapper) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.stockService = stockService;
 		this.memberGradeChecker = memberGradeChecker;
 		this.limitReservationPort = limitReservationPort;
 		this.itemsRepository = itemsRepository;
+		this.productModelReader = productModelReader;
+		this.distributorItemsRepository = distributorItemsRepository;
 		this.objectMapper = objectMapper;
 	}
 
@@ -76,7 +87,8 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 
 		Integer limitRemain = checkMemberAndLimit(config, params);
 
-		Map<Long, Integer> itemPrices = loadItemPrices(params.companyId(), params.goodsId(), params.qtyByItemId().keySet());
+		Map<Long, Integer> itemPrices =
+				loadItemPrices(params.companyId(), params.goodsId(), params.qtyByItemId().keySet(), params.distributorId());
 		int itemTotalFee = 0;
 		for (Map.Entry<Long, Integer> e : params.qtyByItemId().entrySet()) {
 			itemTotalFee += itemPrices.get(e.getKey()) * e.getValue();
@@ -218,12 +230,25 @@ public class OrderCreatePresalePortImpl implements OrderCreatePresalePort {
 		}
 	}
 
-	private Map<Long, Integer> loadItemPrices(long companyId, long goodsId, java.util.Set<Long> itemIds) {
+	private Map<Long, Integer> loadItemPrices(long companyId, long goodsId, java.util.Set<Long> itemIds, long distributorId) {
 		List<Items> items = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		boolean storePrice = distributorId > 0 && "standard".equals(productModelReader.getProductModel(companyId));
 		Map<Long, Integer> prices = new HashMap<>();
 		for (Items it : items) {
-			if (it.getItemId() != null && it.getPrice() != null) {
-				prices.put(it.getItemId(), it.getPrice());
+			if (it.getItemId() == null) {
+				continue;
+			}
+			int price = it.getPrice() == null ? 0 : Math.max(0, it.getPrice());
+			if (storePrice) {
+				price = distributorItemsRepository
+						.findByDistributorIdAndCompanyIdAndItemId(distributorId, companyId, it.getItemId())
+						.map(DistributorItems::getPrice)
+						.filter(p -> p != null && p > 0)
+						.map(Long::intValue)
+						.orElse(price);
+			}
+			if (price > 0) {
+				prices.put(it.getItemId(), price);
 			}
 		}
 		for (Long itemId : itemIds) {

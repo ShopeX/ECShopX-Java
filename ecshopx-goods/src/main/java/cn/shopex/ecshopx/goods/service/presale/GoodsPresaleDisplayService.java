@@ -1,5 +1,6 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
+import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
@@ -24,7 +25,7 @@ import org.springframework.util.StringUtils;
  * 可按购买数量计算 SKU 可售状态；普通 {@code store} 不参与预售可售判定；
  * 规则说明（F-105）：定金可退/不可退说明、预计发货规则。
  * 应付拆分（F-101，与结算预览 {@code presale_*_fee} 同源 {@link PresaleNodeMath}，无营销优惠）；
- * 商品详情按当前 SKU 价、列表卡片取 SKU 最低价（分）。
+ * 商品详情按当前 SKU 价、列表卡片取 SKU 最低价（分）；{@code standard} 云店且带 {@code distributor_id} 时用已合并门店价。
  * 预售不享受会员价：挂载 {@code is_presale=true} 时清除 {@code member_price} 等展示字段，与创单拆分口径一致。
  * 订单创建后历史规则由订单快照返回，本服务只输出当前配置。
  */
@@ -35,9 +36,15 @@ public class GoodsPresaleDisplayService {
 
 	private final ItemsRepository itemsRepository;
 
-	public GoodsPresaleDisplayService(GoodsPresaleConfigRepository presaleConfigRepository, ItemsRepository itemsRepository) {
+	private final OperatorCartCompanyProductModelReader productModelReader;
+
+	public GoodsPresaleDisplayService(
+			GoodsPresaleConfigRepository presaleConfigRepository,
+			ItemsRepository itemsRepository,
+			OperatorCartCompanyProductModelReader productModelReader) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.itemsRepository = itemsRepository;
+		this.productModelReader = productModelReader;
 	}
 
 	/** 商品列表展示数据（F-100）：仅返回进行中预售的商品，非预售商品不在结果中。 */
@@ -134,6 +141,7 @@ public class GoodsPresaleDisplayService {
 				row.put("presale_type", presale.get("presale_type"));
 				row.put("presale_status", presale.get("presale_status"));
 				clearInapplicableMemberPriceFields(row);
+				refreshPresalePayableForStoreListRow(companyId, goodsId, row, presale);
 			}
 		}
 	}
@@ -158,12 +166,14 @@ public class GoodsPresaleDisplayService {
 		clearInapplicableMemberPriceFields(detail);
 		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, gid);
 		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, gid, false);
+		long distributorId = toLong(detail.get("distributor_id"));
 		if (isMultiSpec(detail.get("nospec"))) {
-			mergePresaleFieldsIntoDetailSpecItems(detail, skus, config, null);
+			mergePresaleFieldsIntoDetailSpecItems(companyId, detail, skus, config, null);
 		} else {
 			resolveAnchorSku(skus, anchor)
 					.ifPresent(sku -> presale.put("presale_stock", presaleStock(sku)));
 		}
+		refreshPresalePayableForDetailRoot(companyId, distributorId, detail, presale, config, skus, anchor);
 	}
 
 	/**
@@ -195,7 +205,11 @@ public class GoodsPresaleDisplayService {
 	 * 多规格：按 {@code item_id} 将预售库存/应付等字段合并进详情根 {@code spec_items[]}（不修改 {@code store}）。
 	 */
 	void mergePresaleFieldsIntoDetailSpecItems(
-			Map<String, Object> detail, List<Items> skus, GoodsPresaleConfig config, Map<Long, Integer> qtyByItemId) {
+			long companyId,
+			Map<String, Object> detail,
+			List<Items> skus,
+			GoodsPresaleConfig config,
+			Map<Long, Integer> qtyByItemId) {
 		if (detail == null || config == null || skus == null || skus.isEmpty()) {
 			return;
 		}
@@ -220,15 +234,22 @@ public class GoodsPresaleDisplayService {
 			if (sku == null) {
 				continue;
 			}
-			putSkuPresaleFields(row, config, sku, qtyByItemId);
+			long distributorId = toLong(detail.get("distributor_id"));
+			putSkuPresaleFields(row, config, sku, qtyByItemId, companyId, distributorId);
 		}
 	}
 
-	private static void putSkuPresaleFields(
-			Map<String, Object> target, GoodsPresaleConfig config, Items sku, Map<Long, Integer> qtyByItemId) {
+	private void putSkuPresaleFields(
+			Map<String, Object> target,
+			GoodsPresaleConfig config,
+			Items sku,
+			Map<Long, Integer> qtyByItemId,
+			long companyId,
+			long distributorId) {
 		int stock = presaleStock(sku);
 		target.put("presale_stock", stock);
-		putPresalePayableFields(target, config, priceFen(sku));
+		int mergedPrice = toInt(target.get("price"));
+		putPresalePayableFields(target, config, resolvePresalePriceFen(companyId, sku, distributorId, mergedPrice));
 		if (qtyByItemId != null && qtyByItemId.containsKey(sku.getItemId())) {
 			int qty = qtyByItemId.get(sku.getItemId());
 			target.put("purchasable", stock >= qty);
@@ -380,6 +401,81 @@ public class GoodsPresaleDisplayService {
 			}
 		}
 		return skus.stream().min((a, b) -> Integer.compare(priceFen(a), priceFen(b)));
+	}
+
+	private boolean useStorePresalePrice(long companyId, long distributorId) {
+		return distributorId > 0 && "standard".equals(productModelReader.getProductModel(companyId));
+	}
+
+	private int resolvePresalePriceFen(long companyId, Items sku, long distributorId, int mergedPriceFen) {
+		if (useStorePresalePrice(companyId, distributorId) && mergedPriceFen > 0) {
+			return mergedPriceFen;
+		}
+		return priceFen(sku);
+	}
+
+	private void refreshPresalePayableForStoreListRow(
+			long companyId, long goodsId, Map<String, Object> row, Map<String, Object> presale) {
+		long distributorId = toLong(row.get("distributor_id"));
+		int rowPrice = toInt(row.get("price"));
+		if (!useStorePresalePrice(companyId, distributorId) || rowPrice <= 0) {
+			return;
+		}
+		GoodsPresaleConfig config = presaleConfigRepository.findByCompanyAndGoods(companyId, goodsId);
+		putPresalePayableFields(presale, config, rowPrice);
+	}
+
+	private void refreshPresalePayableForDetailRoot(
+			long companyId,
+			long distributorId,
+			Map<String, Object> detail,
+			Map<String, Object> presale,
+			GoodsPresaleConfig config,
+			List<Items> skus,
+			Long anchorItemId) {
+		if (config == null || skus == null || skus.isEmpty()) {
+			return;
+		}
+		resolveAnchorSku(skus, anchorItemId).ifPresent(sku -> {
+			int merged = mergedPriceFenFromDetail(detail, sku.getItemId());
+			putPresalePayableFields(
+					presale, config, resolvePresalePriceFen(companyId, sku, distributorId, merged));
+		});
+	}
+
+	private static int mergedPriceFenFromDetail(Map<String, Object> detail, long itemId) {
+		if (detail == null) {
+			return 0;
+		}
+		if (isMultiSpec(detail.get("nospec"))) {
+			Object raw = detail.get("spec_items");
+			if (raw instanceof List<?> list) {
+				for (Object o : list) {
+					if (!(o instanceof Map<?, ?> rowMap)) {
+						continue;
+					}
+					if (toLong(rowMap.get("item_id")) == itemId) {
+						return toInt(rowMap.get("price"));
+					}
+				}
+			}
+			return 0;
+		}
+		return toInt(detail.get("price"));
+	}
+
+	private static int toInt(Object raw) {
+		if (raw instanceof Number n) {
+			return n.intValue();
+		}
+		if (raw != null && StringUtils.hasText(raw.toString())) {
+			try {
+				return Integer.parseInt(raw.toString().trim());
+			} catch (NumberFormatException ignored) {
+				return 0;
+			}
+		}
+		return 0;
 	}
 
 	private static long toLong(Object raw) {

@@ -72,7 +72,12 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 		assertSinglePresaleGoods(p);
 		return presalePort.preparePresaleOrder(
 				new cn.shopex.ecshopx.common.order.normal.PresaleOrderPrepareParams(
-						companyIdOf(p), userIdOf(p), goodsId, Map.copyOf(extractQtyByItemId(p)), idempotentKeyOf(p)));
+						companyIdOf(p),
+						userIdOf(p),
+						goodsId,
+						Map.copyOf(extractQtyByItemId(p)),
+						idempotentKeyOf(p),
+						distributorIdOf(p)));
 	}
 
 	@Override
@@ -185,6 +190,17 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 	private String idempotentKeyOf(NormalOrderCreateParams p) {
 		Object v = p.getOrderData() == null ? null : p.getOrderData().get("order_id");
 		return v == null ? null : String.valueOf(v);
+	}
+
+	private long distributorIdOf(NormalOrderCreateParams p) {
+		long fromOd = longVal(p.getOrderData() == null ? null : p.getOrderData().get("distributor_id"));
+		if (fromOd > 0L) {
+			return fromOd;
+		}
+		if (p.getParams() != null) {
+			return longVal(p.getParams().get("distributor_id"));
+		}
+		return 0L;
 	}
 
 	private static long longVal(Object v) {

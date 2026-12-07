@@ -10,5 +10,16 @@ public record PresaleOrderPrepareParams(
 		/** 每 SKU 购买数量（itemId → qty），均须大于 0 */
 		Map<Long, Integer> qtyByItemId,
 		/** 下单幂等键（可空） */
-		String idempotentKey) {
+		String idempotentKey,
+		/** 云店下单门店 ID；BBC（platform）为 0 */
+		long distributorId) {
+
+	public PresaleOrderPrepareParams(
+			long companyId,
+			long userId,
+			long goodsId,
+			Map<Long, Integer> qtyByItemId,
+			String idempotentKey) {
+		this(companyId, userId, goodsId, qtyByItemId, idempotentKey, 0L);
+	}
 }

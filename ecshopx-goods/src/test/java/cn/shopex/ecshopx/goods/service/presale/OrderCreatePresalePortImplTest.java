@@ -14,10 +14,14 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderContext;
 import cn.shopex.ecshopx.common.order.normal.PresaleOrderPrepareParams;
 import cn.shopex.ecshopx.common.port.order.PresaleLimitReservationPort;
+import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
+import cn.shopex.ecshopx.distribution.domain.DistributorItems;
+import cn.shopex.ecshopx.distribution.repository.DistributorItemsRepository;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.List;
@@ -50,14 +54,26 @@ class OrderCreatePresalePortImplTest {
 
 	@Mock ItemsRepository itemsRepository;
 
+	@Mock OperatorCartCompanyProductModelReader productModelReader;
+
+	@Mock DistributorItemsRepository distributorItemsRepository;
+
 	OrderCreatePresalePortImpl service;
 
 	private final ObjectMapper objectMapper = new ObjectMapper();
 
 	@BeforeEach
 	void setUp() {
+		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("platform");
 		service = new OrderCreatePresalePortImpl(
-				presaleConfigRepository, stockService, memberGradeChecker, limitReservationPort, itemsRepository, objectMapper);
+				presaleConfigRepository,
+				stockService,
+				memberGradeChecker,
+				limitReservationPort,
+				itemsRepository,
+				productModelReader,
+				distributorItemsRepository,
+				objectMapper);
 	}
 
 	/** 定金比例预售配置（窗口覆盖当前时间）。 */
@@ -222,5 +238,27 @@ class OrderCreatePresalePortImplTest {
 
 		assertThat(ctx.depositAmount()).isEqualTo(500);
 		assertThat(ctx.tailAmount()).isEqualTo(9500);
+	}
+
+	@Test
+	void standardDistributorUsesStorePriceForPresaleAmounts() {
+		int now = (int) java.time.Instant.now().getEpochSecond();
+		GoodsPresaleConfig c = depositConfig(now - 3600, now + 86400);
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(c);
+		when(limitReservationPort.sumActiveQty(COMPANY_ID, USER_ID, GOODS_ID)).thenReturn(0L);
+		when(stockService.tryDecrease(eq(ITEM_A), anyInt())).thenReturn(true);
+		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("standard");
+		mockSku(200);
+		DistributorItems di = new DistributorItems();
+		di.setPrice(300L);
+		when(distributorItemsRepository.findByDistributorIdAndCompanyIdAndItemId(129L, COMPANY_ID, ITEM_A))
+				.thenReturn(Optional.of(di));
+
+		PresaleOrderContext ctx = service.preparePresaleOrder(
+				new PresaleOrderPrepareParams(COMPANY_ID, USER_ID, GOODS_ID, Map.of(ITEM_A, 1), "9000003", 129L));
+
+		assertThat(ctx.itemTotalFee()).isEqualTo(300);
+		assertThat(ctx.depositAmount()).isEqualTo(60);
+		assertThat(ctx.tailAmount()).isEqualTo(240);
 	}
 }

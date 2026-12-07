@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import cn.shopex.ecshopx.companys.service.operatorcart.OperatorCartCompanyProductModelReader;
 import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
@@ -33,11 +34,14 @@ class GoodsPresaleDisplayServiceTest {
 
 	@Mock ItemsRepository itemsRepository;
 
+	@Mock OperatorCartCompanyProductModelReader productModelReader;
+
 	GoodsPresaleDisplayService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new GoodsPresaleDisplayService(presaleConfigRepository, itemsRepository);
+		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("platform");
+		service = new GoodsPresaleDisplayService(presaleConfigRepository, itemsRepository, productModelReader);
 	}
 
 	private GoodsPresaleConfig activeDepositConfig() {
@@ -166,12 +170,35 @@ class GoodsPresaleDisplayServiceTest {
 		specRow.put("store", 999);
 		detail.put("spec_items", List.of(specRow));
 
-		service.mergePresaleFieldsIntoDetailSpecItems(detail, skus, config, Map.of(3001L, 8));
+		service.mergePresaleFieldsIntoDetailSpecItems(COMPANY_ID, detail, skus, config, Map.of(3001L, 8));
 
 		assertThat(specRow).containsEntry("presale_stock", 5)
 				.containsEntry("store", 999)
 				.containsEntry("purchasable", false)
 				.containsEntry("reason", "预售库存不足");
+	}
+
+	/** standard 云店：预售拆分跟门店合并价，不走总部 items.price。 */
+	@Test
+	void applyPresaleToDetailUsesStorePriceForStandardDistributor() {
+		when(productModelReader.getProductModel(COMPANY_ID)).thenReturn("standard");
+		when(presaleConfigRepository.findByCompanyAndGoods(COMPANY_ID, GOODS_ID)).thenReturn(activeDepositConfig());
+		when(itemsRepository.listByCompanyIdAndGoodsId(COMPANY_ID, GOODS_ID, false))
+				.thenReturn(List.of(sku(3001L, 10, 200)));
+
+		Map<String, Object> detail = new LinkedHashMap<>();
+		detail.put("goods_id", GOODS_ID);
+		detail.put("item_id", 3001L);
+		detail.put("nospec", true);
+		detail.put("distributor_id", 129L);
+		detail.put("price", 300);
+		service.applyPresaleToDetail(COMPANY_ID, GOODS_ID, NOW, detail);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> presale = (Map<String, Object>) detail.get("presale");
+		assertThat(presale).containsEntry("presale_item_payable", 300)
+				.containsEntry("presale_deposit_fee", 60)
+				.containsEntry("presale_tail_fee", 240);
 	}
 
 	/** F-101：详情与列表输出应付拆分（分），与 PresaleNodeMath 无优惠口径一致。 */
