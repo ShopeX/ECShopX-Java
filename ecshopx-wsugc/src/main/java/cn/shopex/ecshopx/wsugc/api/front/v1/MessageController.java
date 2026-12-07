@@ -29,6 +29,8 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDashboardBizFai
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDashboardSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontMessageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.message.FrontUgcMessageDashboardService;
@@ -215,9 +217,122 @@ public class MessageController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "消息列表",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。无 body。"
+							+ "**JWT 会员必需**（≤0 → 嵌入 422「会员id不能为空！」）；company_id 取 claims（≤0 归 1）。"
+							+ "**page 缺省 1、pageSize 缺省 30**（非正/非数字回落缺省，**无上限截断**）；"
+							+ "type 非空白时按消息类型精确过滤。"
+							+ "**sort 格式「{字段} [asc|desc]」**，字段白名单 created/updated/message_id；"
+							+ "**created 恒倒序（忽略方向）**；其它字段按方向排序后追加 created 倒序；非法/缺省 → created 倒序。"
+							+ "**成功为标准 ApiResult，data 双形态**：**无命中 → 空数组 []**；否则 {list,total_count}。"
+							+ "行与消息详情格式化行同源（18 固定键 + 条件 from_userInfo/postInfo/commentInfo），"
+							+ "**但本端点把 type 作为 filterTopType**：**type=followerUser 追加 mutal_follow**；"
+							+ "**type=system 且 sub_type=refusePost/refuseComment 时改写 title/content**。"
+							+ "副作用：无（只读 SELECT + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.message.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（缺省 1；非正/非数字回落 1）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（缺省 30；非正/非数字回落 30；**无上限截断**）",
+						example = "30", schema = @Schema(type = "string", defaultValue = "30")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "type", required = false,
+						description = "消息类型过滤（**同时决定行内追加键**：followerUser → mutal_follow；system → 拒绝文案改写）",
+						example = "reply",
+						schema = @Schema(type = "string", allowableValues = {
+							"system", "reply", "like", "favoritePost", "followerUser"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sort", required = false,
+						description = "排序（「{字段} [asc|desc]」；字段白名单 created/updated/message_id；"
+								+ "**created 恒倒序**；非法/缺省 → created 倒序）",
+						example = "updated desc", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={list,total_count} 或空数组 []。"
+								+ "失败同 200：{data:{message:\"会员id不能为空！\",status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontMessageListSuccessEnvelopeDoc.class,
+									WsugcFrontMessageListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "reply 列表（行键按字母序，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"comment_id\":9001,\"company_id\":38,\"content\":\"写得真好\","
+															+ "\"created\":1765123200,\"created_moment\":\"5分钟前\","
+															+ "\"created_text\":\"2026-12-07\",\"from_nickname\":\"张三\","
+															+ "\"from_user_id\":\"102\",\"hasread\":false,"
+															+ "\"message_id\":\"7001\",\"post_id\":8001,\"source\":1,"
+															+ "\"sub_type\":\"replyComment\",\"title\":\"回复了您\","
+															+ "\"to_nickname\":\"李四\",\"to_user_id\":\"101\",\"type\":\"reply\","
+															+ "\"updated\":1765123200}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-follower",
+											summary = "type=followerUser：行内追加 mutal_follow",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"message_id\":\"7002\",\"type\":\"followerUser\","
+															+ "\"mutal_follow\":1}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（**data 为空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-member",
+											summary = "claims 无有效会员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"会员id不能为空！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/ugc/message/list", name = "消息列表")
 	public ResponseEntity<ApiResult<Object>> getMessageList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", required = false) String page,
 			@RequestParam(value = "pageSize", required = false) String pageSize,
 			@RequestParam(value = "type", required = false) String type,

@@ -136,6 +136,13 @@ public class WsugcFrontMessageDetailSuccessEnvelopeDoc {
 				description = "**条件键（comment_id≠0 且评论存在）**：评论详情嵌入（评论主行同构 + like_status=0 + child）",
 				example = "{\"comment_id\":9001,\"content\":\"写得真好\",\"like_status\":0,\"child\":[]}")
 		public Map<String, Object> commentInfo;
+
+		@Schema(
+				description = "**条件键（仅消息列表 type=followerUser 时出现）**：是否互相关注（0/1）；"
+						+ "消息详情端点不输出该键",
+				example = "1",
+				allowableValues = {"0", "1"})
+		public Integer mutal_follow;
 	}
 
 	@Schema(

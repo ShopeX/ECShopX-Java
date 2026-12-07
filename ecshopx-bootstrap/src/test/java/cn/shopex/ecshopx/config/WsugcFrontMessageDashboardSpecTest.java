@@ -143,9 +143,10 @@ class WsugcFrontMessageDashboardSpecTest {
 		assertEquals(2, mi.path("oneOf").size(), "格式化行 或 原始列行（另有 null）");
 		assertTrue(mi.path("description").asText().contains("null"));
 		JsonNode dtRow = schemas.path("WsugcFrontMessageDetailRow").path("properties");
-		assertEquals(21, dtRow.size(), "18 固定 + 3 条件嵌入");
+		assertEquals(22, dtRow.size(), "18 固定 + 3 条件嵌入 + 列表专属 mutal_follow");
 		assertTrue(dtRow.has("from_userInfo") && dtRow.has("postInfo") && dtRow.has("commentInfo"));
-		assertFalse(dtRow.has("mutal_follow"), "本端点 filterTopType=null，不追加互关标记");
+		assertTrue(dtRow.path("mutal_follow").path("description").asText().contains("消息详情端点不输出该键"),
+				"共享 schema 中该键须标注仅列表出现");
 		assertEquals("boolean", dtRow.path("hasread").path("type").asText());
 		assertEquals(
 				16, schemas.path("WsugcFrontMessageDetailRawRow").path("properties").size());
@@ -161,6 +162,53 @@ class WsugcFrontMessageDashboardSpecTest {
 		assertFalse(dtOp.path("responses").path("500").isMissingNode());
 		assertTrue(dtOp.path("description").asText().contains("不标记已读"));
 		assertFalse(dtOp.toString().contains("additionalProp"));
+
+		// 同控制器的消息列表（2054）：data 双形态 + type 决定行内追加键
+		JsonNode mlOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/message/list").path("get");
+		assertFalse(mlOp.isMissingNode(), "消息列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.message.list", mlOp.path("operationId").asText());
+		assertEquals("消息列表", mlOp.path("summary").asText());
+		assertTrue(mlOp.path("security").get(0).has("FrontToken"));
+		assertTrue(mlOp.path("requestBody").isMissingNode());
+
+		Set<String> mlQuery = new LinkedHashSet<>();
+		for (JsonNode p : mlOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			mlQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "page" -> assertEquals("1", p.path("schema").path("default").asText());
+				case "pageSize" -> {
+					assertEquals("30", p.path("schema").path("default").asText());
+					assertTrue(p.path("description").asText().contains("无上限截断"));
+				}
+				case "type" -> assertEquals(5, p.path("schema").path("enum").size());
+				case "sort" -> assertTrue(p.path("description").asText().contains("created 恒倒序"));
+				default -> { }
+			}
+		}
+		assertEquals(Set.of("page", "pageSize", "type", "sort"), mlQuery);
+
+		JsonNode mlData = schemas.path("WsugcFrontMessageListSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, mlData.path("oneOf").size(), "分页对象 或 空数组");
+		assertEquals(
+				Set.of("list", "total_count"),
+				fieldNames(schemas.path("WsugcFrontMessageListData").path("properties")));
+		assertEquals(
+				"#/components/schemas/WsugcFrontMessageDetailRow",
+				schemas.path("WsugcFrontMessageListData").path("properties")
+						.path("list").path("items").path("$ref").asText(),
+				"复用消息详情格式化行");
+
+		JsonNode mlOk = mlOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, mlOk.path("schema").path("oneOf").size());
+		assertEquals(4, mlOk.path("examples").size());
+		assertTrue(mlOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(mlOp.path("responses").path("401").isMissingNode());
+		assertFalse(mlOp.path("responses").path("403").isMissingNode());
+		assertFalse(mlOp.path("responses").path("500").isMissingNode());
+		assertTrue(mlOp.path("description").asText().contains("type=followerUser 追加 mutal_follow"));
+		assertFalse(mlOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
