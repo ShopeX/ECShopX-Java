@@ -11,6 +11,7 @@ import cn.shopex.ecshopx.theme.api.front.v1.MemberCenterShareController;
 import cn.shopex.ecshopx.theme.api.front.v1.OpenScreenAdController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesAdPlaceController;
 import cn.shopex.ecshopx.theme.api.front.v1.PagesTemplateController;
+import cn.shopex.ecshopx.theme.api.front.v1.PcTemplateController;
 import cn.shopex.ecshopx.theme.api.front.v1.WebMenuFrontController;
 import cn.shopex.ecshopx.theme.service.MemberCenterShareSetService;
 import cn.shopex.ecshopx.theme.service.OpenScreenAdWxappGetInfoService;
@@ -18,6 +19,9 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.distribution.service.DistributorRepositoryGetInfoSimpleService;
 import cn.shopex.ecshopx.tdkset.service.TdkGivenSaveService;
 import cn.shopex.ecshopx.theme.service.PagesAdPlaceWxappAdListService;
+import cn.shopex.ecshopx.theme.service.PcLoginPageSettingGetService;
+import cn.shopex.ecshopx.theme.service.PcTemplateGetDecorationContentService;
+import cn.shopex.ecshopx.theme.service.PcTemplateGetHeaderOrFooterService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontShopDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateSetGetInfoService;
@@ -75,6 +79,15 @@ class ThemeFrontWebMenuTreeSpecTest {
 		@Bean
 		OpenScreenAdController themeFrontV1OpenScreenAd() {
 			return new OpenScreenAdController(Mockito.mock(OpenScreenAdWxappGetInfoService.class));
+		}
+
+		@Bean
+		PcTemplateController themeFrontV1PcTemplate() {
+			return new PcTemplateController(
+					Mockito.mock(PcTemplateGetHeaderOrFooterService.class),
+					Mockito.mock(PcTemplateGetDecorationContentService.class),
+					new LangueProperties(),
+					Mockito.mock(PcLoginPageSettingGetService.class));
 		}
 
 		@Bean
@@ -548,6 +561,48 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(wiOp.path("responses").path("500").isMissingNode());
 		assertTrue(wiOp.path("description").asText().contains("上限截断 50"));
 		assertFalse(wiOp.toString().contains("additionalProp"));
+
+		// 同 bundle 的 PC 头尾部（2016）：DINGO_422，非数字 company_id 直接空数组
+		JsonNode pcOp = root.path("paths").path("/api/v1/h5app/wxapp/pctemplate/getHeaderOrFooter").path("get");
+		assertFalse(pcOp.isMissingNode(), "PC 头尾部 GET operation 应存在");
+		assertEquals("h5app.wxapp.pctemplate.getheaderorfooter", pcOp.path("operationId").asText());
+		assertEquals("PC头尾部", pcOp.path("summary").asText());
+		assertTrue(pcOp.path("tags").toString().contains("H5-PC模板"));
+		assertEquals(0, pcOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(pcOp.path("requestBody").isMissingNode());
+
+		Set<String> pcQuery = new LinkedHashSet<>();
+		Set<String> pcRequired = new LinkedHashSet<>();
+		for (JsonNode p : pcOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			pcQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				pcRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("page_name", "company_id", "country_code"), pcQuery);
+		assertEquals(Set.of("page_name"), pcRequired);
+
+		JsonNode pcData = schemas.path("ThemeFrontPcHeaderOrFooterSuccessEnvelope")
+				.path("properties").path("data");
+		assertEquals(2, pcData.path("oneOf").size(), "配置行 或 空数组");
+		JsonNode pcRow = schemas.path("ThemeFrontPcHeaderOrFooterData").path("properties");
+		assertEquals(10, pcRow.size(), "8 列 + name_lang/params_lang");
+		assertTrue(pcRow.has("name_lang") && pcRow.has("params_lang"));
+		assertEquals("string", pcRow.path("params").path("type").asText(), "params 为 JSON 文本");
+		JsonNode pcBad = schemas.path("ThemeFrontPcHeaderOrFooterBadRequestData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(pcBad));
+		assertEquals(2, pcBad.path("message").path("enum").size());
+		assertEquals(422, pcBad.path("status_code").path("example").asInt());
+
+		JsonNode pcOk = pcOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, pcOk.path("schema").path("oneOf").size());
+		assertEquals(4, pcOk.path("examples").size());
+		assertTrue(pcOp.path("responses").path("400").isMissingNode());
+		assertTrue(pcOp.path("responses").path("422").isMissingNode(), "DINGO_422 为嵌入形态");
+		assertFalse(pcOp.path("responses").path("500").isMissingNode());
+		assertTrue(pcOp.path("description").asText().contains("非数字 → 直接返回 data=[]"));
+		assertFalse(pcOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

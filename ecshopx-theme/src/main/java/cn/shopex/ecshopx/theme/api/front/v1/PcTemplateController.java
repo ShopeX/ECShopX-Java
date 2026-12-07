@@ -23,10 +23,23 @@ import cn.shopex.ecshopx.common.exception.BadRequestException;
 import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPcHeaderOrFooterSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.theme.service.PcLoginPageSettingGetService;
 import cn.shopex.ecshopx.theme.service.PcTemplateGetDecorationContentService;
 import cn.shopex.ecshopx.theme.service.PcTemplateGetHeaderOrFooterService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -37,6 +50,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-PC模板", description = "PC 站点头尾部、装修内容与登录页设置查询")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -57,9 +71,89 @@ public class PcTemplateController {
 	private final LangueProperties langueProperties;
 	private final PcLoginPageSettingGetService pcLoginPageSettingGetService;
 
+	@Operation(
+			summary = "PC头尾部",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。无 body。"
+							+ "**company_id 显式传入优先**：空白 → 嵌入 422「缺少company_id」；"
+							+ "**非数字 → 直接返回 data=[]（不报错）**；未传则取 claims.company_id"
+							+ "（缺失/非数字/<1 → 嵌入 422），无 claims 同样 422。"
+							+ "**page_name 必填**（trim 后为空 → 嵌入 422「缺少page_name」）。"
+							+ "类级 badRequest=DINGO_422，**参数错误一律 HTTP 200 嵌入 422**。"
+							+ "匹配口径：先按请求语言在 outside 语言分表对 name 做 **LIKE %page_name%** 取 ID 集合，"
+							+ "命中则按该集合取最小内容 ID 一行；无命中回落主表 **name 精确等于 page_name**；"
+							+ "均按内容 ID 升序 LIMIT 1；查无 → **data=[]**。"
+							+ "**成功为标准 ApiResult，命中时 data 恒 10 键**（8 列 + 恒追加 name_lang/params_lang，"
+							+ "name/params 被请求语言分表非空值覆盖）。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxapp.pctemplate.getheaderorfooter",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_name", required = true,
+						description = "配置名称（**必填**，如 header/footer；缺省/空白 → 嵌入 422「缺少page_name」）",
+						example = "header", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（**显式传入优先于 claims**；空白 → 嵌入 422；**非数字 → data=[]**；"
+								+ "未传时用 claims.company_id）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（决定 name 的 LIKE 匹配分表与 name/params 覆盖；缺省取默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为 10 键配置行或空数组 []。"
+								+ "参数失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontPcHeaderOrFooterSuccessEnvelopeDoc.class,
+									ThemeFrontPcHeaderOrFooterBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中 header 配置（恒 10 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"theme_pc_template_content_id\":3001,\"company_id\":38,"
+															+ "\"theme_pc_template_id\":0,\"name\":\"header\","
+															+ "\"params\":\"{\\\"marker\\\":\\\"ECX_SP_WEB_DECORATION_DSL_V1\\\","
+															+ "\\\"components\\\":[]}\",\"created\":1764892800,"
+															+ "\"updated\":1764892800,\"sort_by\":0,"
+															+ "\"name_lang\":{\"zh-CN\":\"header\"},"
+															+ "\"params_lang\":{\"zh-CN\":\"{}\"}}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "查无配置 / 显式非数字 company_id（**空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-page-name",
+											summary = "page_name 缺省（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少page_name\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-company",
+											summary = "无 company 上下文（嵌入 422）",
+											value = "{\"data\":{\"message\":\"缺少company_id\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/getHeaderOrFooter", name = "PC头尾部")
 	public ApiResult<Object> getHeaderOrFooter(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page_name", required = false) String pageName) {
 		CompanyIdResolve companyIdResolve = resolveCompanyIdForGetHeaderOrFooter(request);
 		if (companyIdResolve.nonNumericExplicitQuery()) {

@@ -1,0 +1,53 @@
+/**
+ * Copyright 2019-2026 ShopeX
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cn.shopex.ecshopx.theme.api.front.v1.doc;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * 仅 OpenAPI 文档；PC 头尾部**参数错误**信封（**HTTP 仍 200**，类级 {@code badRequest = DINGO_422}
+ * → {@code {"data":{message,status_code:422}}}，无 code 键；文案硬编码中文）。
+ *
+ * <ul>
+ *   <li>**缺少company_id** —— 显式传了 company_id 但为空白；或无 query 且无 claims；
+ *       或 claims 公司缺失/非数字/&lt;1</li>
+ *   <li>**缺少page_name** —— page_name 缺省/空白</li>
+ * </ul>
+ *
+ * <p>**显式传入非数字 company_id 不报错**，直接返回 data=[]。
+ */
+@Schema(
+		name = "ThemeFrontPcHeaderOrFooterBadRequestEnvelope",
+		description = "PC 头尾部参数错误信封（HTTP 200，data.status_code=422）")
+public class ThemeFrontPcHeaderOrFooterBadRequestEnvelopeDoc {
+
+	@Schema(description = "错误详情")
+	public ThemeFrontPcHeaderOrFooterBadRequestDataDoc data;
+
+	@Schema(name = "ThemeFrontPcHeaderOrFooterBadRequestData")
+	public static class ThemeFrontPcHeaderOrFooterBadRequestDataDoc {
+
+		@Schema(
+				description = "错误文案",
+				example = "缺少page_name",
+				allowableValues = {"缺少company_id", "缺少page_name"})
+		public String message;
+
+		@Schema(description = "嵌入状态码，固定 422（HTTP 仍为 200）", example = "422")
+		public Integer status_code;
+	}
+}
