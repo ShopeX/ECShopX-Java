@@ -40,6 +40,7 @@ import cn.shopex.ecshopx.wechat.service.wxa.WxappPageParamsSettingService;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPagestemplateBaseinfoService;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wechat.service.wxa.WxappPromotionArticlesService;
@@ -377,9 +378,103 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "推广文章详情",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取 H5_COMPANY_ID 属性 → claims.company_id → 请求参数 company_id**，"
+							+ "都取不到正整数 → **真实 401**。无 body。"
+							+ "template_name / name / page_name / country_code 语义与列表端点一致"
+							+ "（**template_name 缺省或未知 → 嵌入 400「小程序模板不存在」**；version 恒 v1.0.0；"
+							+ "params 解码非对象 → 嵌入 422「装修配置格式无效」）。"
+							+ "**index 按首行 params 形态分流**：数组 → 整数下标（0 起）；"
+							+ "对象 → 依次尝试原始字符串键、String.valueOf、整数键。"
+							+ "**响应为裸 {\"data\": ...}，三形态**：列表无命中 → **[]**；"
+							+ "取不到目标块（index 缺失/非整数/越界/键不存在/元素非对象/params 非容器）→ **null**；"
+							+ "命中 → 目标块浅拷贝，**仅移除 viewcontent，保留 content**"
+							+ "（列表端点是首行同时移除 viewcontent 与 content）。"
+							+ "副作用：无（只读 SELECT + 语言分表读）。",
+			operationId = "h5app.wxa.promotion.articles.info",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "template_name", required = true,
+						description = "小程序模板标识（**必填语义**；缺省或未知 → 嵌入 400「小程序模板不存在」）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "index", required = false,
+						description = "目标块定位（**params 为数组时是整数下标；为对象时是键名**；缺失/非法 → data=null）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "name", required = false,
+						description = "配置名精确过滤（空白视为不过滤）",
+						example = "promotionArticles", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_name", required = false,
+						description = "页面标识（缺省 index；精确匹配）",
+						example = "index", schema = @Schema(type = "string", defaultValue = "index")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（params 语言分表覆盖；缺省 zh-CN）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data}**（对象 / null / []）。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontPromotionArticlesInfoBodyDoc.class,
+									WechatFrontPromotionArticlesFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中块（viewcontent 已移除，content 保留）",
+											value = "{\"data\":{\"content\":\"<p>正文</p>\",\"title\":\"活动说明\"}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "index 缺失/越界/键不存在（**data 为 null**）",
+											value = "{\"data\":null}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "列表本身无命中（**data 为 []**）",
+											value = "{\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-template",
+											summary = "template_name 缺省或未知（嵌入 400）",
+											value = "{\"data\":{\"message\":\"小程序模板不存在\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxa/promotion/articles/info", name = "推广文章详情")
 	public ResponseEntity<Map<String, Object>> getPromotionArticlesInfo(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "template_name", required = false) String templateName,
 			@RequestParam(name = "name", required = false) String name,
 			@RequestParam(name = "page_name", defaultValue = "index") String pageName,

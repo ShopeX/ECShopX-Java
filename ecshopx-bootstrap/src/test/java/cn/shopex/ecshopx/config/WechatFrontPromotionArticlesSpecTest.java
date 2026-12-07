@@ -157,6 +157,49 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertTrue(op.path("description").asText().contains("version=v1.0.0"));
 		assertTrue(op.path("description").asText().contains("首行裁剪"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的推广文章详情（2023）：data 三形态，仅移除 viewcontent
+		JsonNode infoOp = root.path("paths").path("/api/v1/h5app/wxa/promotion/articles/info").path("get");
+		assertFalse(infoOp.isMissingNode(), "推广文章详情 GET operation 应存在");
+		assertEquals("h5app.wxa.promotion.articles.info", infoOp.path("operationId").asText());
+		assertEquals("推广文章详情", infoOp.path("summary").asText());
+		assertEquals(0, infoOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(infoOp.path("requestBody").isMissingNode());
+
+		Set<String> infoQuery = new LinkedHashSet<>();
+		Set<String> infoRequired = new LinkedHashSet<>();
+		for (JsonNode p : infoOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			infoQuery.add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				infoRequired.add(p.path("name").asText());
+			}
+			if ("index".equals(p.path("name").asText())) {
+				assertTrue(p.path("description").asText().contains("为对象时是键名"));
+			}
+		}
+		assertEquals(
+				Set.of("template_name", "index", "name", "page_name", "country_code", "company_id"), infoQuery);
+		assertEquals(Set.of("template_name"), infoRequired);
+
+		JsonNode infoData = schemas.path("WechatFrontPromotionArticlesInfoBody").path("properties").path("data");
+		assertEquals(2, infoData.path("oneOf").size(), "块对象 或 空数组（另有 null）");
+		assertTrue(infoData.path("description").asText().contains("取不到 → null"), "null 形态须在描述中说明");
+		assertTrue(infoData.path("description").asText().contains("保留 content"));
+		assertEquals(
+				"#/components/schemas/WechatFrontPromotionArticlesParams",
+				infoData.path("oneOf").get(0).path("$ref").asText(),
+				"复用列表端点的 params schema");
+
+		JsonNode infoOk = infoOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, infoOk.path("schema").path("oneOf").size());
+		assertEquals(4, infoOk.path("examples").size());
+		assertTrue(infoOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(infoOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(infoOp.path("responses").path("401").isMissingNode());
+		assertFalse(infoOp.path("responses").path("500").isMissingNode());
+		assertTrue(infoOp.path("description").asText().contains("仅移除 viewcontent"));
+		assertFalse(infoOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
