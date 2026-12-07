@@ -24,10 +24,25 @@ import cn.shopex.ecshopx.common.exception.ResourceException;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
 import cn.shopex.ecshopx.members.service.h5.H5BearerJwtClaimsService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontFollowerCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.follower.FrontUgcFollowerCreateService;
 import cn.shopex.ecshopx.wsugc.service.follower.FrontUgcFollowerListService;
 import cn.shopex.ecshopx.wsugc.service.follower.FrontUgcFollowerStatService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.core.env.Environment;
@@ -39,6 +54,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-UGC关注", description = "H5/wxapp 博主关注/取消关注、粉丝列表与统计")
 @FrontAuth
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
@@ -67,10 +83,117 @@ public class FollowerController {
 		this.frontUgcFollowerStatService = frontUgcFollowerStatService;
 	}
 
+	@Operation(
+			summary = "关注取消关注",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "**粉丝 ID 取自 claims**（≤0 → 嵌入 422「粉丝id不能为空！」；"
+							+ "local profile 下允许 body follower_user_id 兜底，company_id 固定 1）。"
+							+ "**user_id 是被关注的博主 ID，键必须存在**（缺失 → **嵌入 400「缺少必填字段: user_id」**）；"
+							+ "等于自己 → 422「不能关注自己！」。"
+							+ "**切换语义**：无记录 → INSERT 并 action=follow；已有未禁用 → disabled=true 并 unfollow；"
+							+ "已有已禁用 → disabled=false 并 follow；切换回读为空 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data 恒 2 键 {action, followers}**（followers 为该博主有效粉丝总数）。"
+							+ "**副作用**：写 follower 表；首次关注插「关注了您」消息（异常吞掉）；增减 Redis 粉丝计数。",
+			operationId = "h5app.wxapp.ugc.follower.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "关注入参（user_id=博主；local 下可带 follower_user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontFollowerCreateBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "follower-create",
+															value = "{\"user_id\":101}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "**被关注的博主会员 ID**（JSON 请求下被 body 覆盖；键必须存在，否则嵌入 400）",
+						example = "101", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "follower_user_id", required = false,
+						description = "粉丝会员 ID（**仅 local profile 且 claims 无有效 user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={action,followers}。"
+								+ "失败同 200：{data:{message,status_code:400|422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontFollowerCreateSuccessEnvelopeDoc.class,
+									WsugcFrontFollowerCreateFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-follow",
+											summary = "首次关注",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"follow\",\"followers\":12}}"),
+									@ExampleObject(
+											name = "success-unfollow",
+											summary = "再次调用取消关注",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"unfollow\",\"followers\":11}}"),
+									@ExampleObject(
+											name = "fail-missing-user-id",
+											summary = "缺 user_id（**嵌入 400**）",
+											value = "{\"data\":{\"message\":\"缺少必填字段: user_id\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-self",
+											summary = "关注自己（嵌入 422）",
+											value = "{\"data\":{\"message\":\"不能关注自己！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/ugc/follower/create", name = "关注取消关注")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createFollow(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
 		if (isAccountDisabled(claims.get("disabled"))) {
