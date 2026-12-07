@@ -269,6 +269,38 @@ class PromotionsFrontMemberSignInSpecTest {
 		assertFalse(cbOp.path("responses").path("400").isMissingNode());
 		assertTrue(cbOp.path("responses").path("422").isMissingNode());
 		assertFalse(cbOp.toString().contains("additionalProp"));
+
+		// 奖励记录（1944）
+		JsonNode rwOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/rewards").path("get");
+		assertFalse(rwOp.isMissingNode(), "奖励记录 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.member-signin.rewards", rwOp.path("operationId").asText());
+		assertEquals("会员签到奖励记录", rwOp.path("summary").asText());
+		assertTrue(rwOp.path("security").get(0).has("FrontToken"));
+		assertTrue(rwOp.path("requestBody").isMissingNode());
+		Set<String> rwParams = new LinkedHashSet<>();
+		for (JsonNode p : rwOp.path("parameters")) {
+			assertFalse(p.path("required").asBoolean());
+			rwParams.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("activity_id", "page", "page_size"), rwParams);
+		assertEquals(
+				Set.of("list", "total_count", "page", "page_size"),
+				fieldNames(schemas.path("PromotionsFrontSignInRewardsData").path("properties")),
+				"data 恒 4 键");
+		assertEquals(
+				Set.of("id", "record_type", "activity_id", "activity_name", "title", "tier_count",
+						"reward_items", "created"),
+				fieldNames(schemas.path("PromotionsFrontSignInRewardRow").path("properties")),
+				"行 8 声明键（4 固定 + 4 条件）");
+		assertEquals(2, schemas.path("PromotionsFrontSignInRewardRow").path("properties")
+				.path("record_type").path("enum").size());
+		assertEquals(
+				Set.of("type", "amount", "coupon_id", "title"),
+				fieldNames(schemas.path("PromotionsFrontSignInRewardItem").path("properties")));
+		assertFalse(rwOp.path("responses").path("400").isMissingNode(), "activity_id 类型错误 → 真实 400");
+		assertTrue(rwOp.path("responses").path("422").isMissingNode());
+		assertFalse(rwOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

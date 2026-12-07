@@ -17,6 +17,8 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRemind
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSaveFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInReminderSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackBodyDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainListParam400EnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRewardsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInSubscribeCallbackFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
@@ -355,9 +357,109 @@ public class MemberSignInController {
 				ApiResult.ok(queryService.getMonthlyRecords(companyId, userId, month, locale)));
 	}
 
+	@Operation(
+			summary = "会员签到奖励记录",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "activity_id 可选（**声明为 Long，非整数 → 真实 HTTP 400 标准 ApiResult「参数类型错误: activity_id」**；>0 才作为过滤条件）。"
+							+ "page/page_size 宽松解析：空白/非整数 → 1/20；page=max(1,…)；**page_size=min(100,max(1,…))，超限截断不报错**。"
+							+ "查询 member_signin_reward_grant：company_id+user_id+**status 恒 GRANTED（只返回已发放）**，id DESC 分页。"
+							+ "data 恒 4 键 {list,total_count,page,page_size}；行 4 固定键 + 4 条件键"
+							+ "（activity_id/activity_name/title/tier_count）；record_type 空值回落 tier。"
+							+ "reward_items 由快照 JSON 解析（旧格式由 points/coupon_id 合成；解析失败 → []），"
+							+ "**type=coupon 且缺 title 时按 coupon_id 回填券名**。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promotion.member-signin.rewards",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_id", required = false,
+						description = "活动 ID 过滤（可选；**非整数 → 真实 400「参数类型错误: activity_id」**；≤0 时忽略该过滤）",
+						schema = @Schema(type = "integer", format = "int64"), example = "8"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选；缺省 1；空白/非整数 → 1；负数/0 → 1）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（可选；缺省 20；空白/非整数 → 20；**上限 100，超限截断**）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,total_count,page,page_size}（只含已发放奖励；无记录 → list=[]）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSignInRewardsSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"id\":9001,\"record_type\":\"tier\",\"activity_id\":8,"
+															+ "\"activity_name\":\"双十二签到\",\"title\":\"连续签到3天\",\"tier_count\":3,"
+															+ "\"reward_items\":[{\"type\":\"points\",\"amount\":100},"
+															+ "{\"type\":\"coupon\",\"coupon_id\":20,\"title\":\"满100减10\"}],"
+															+ "\"created\":1765123200}],\"total_count\":1,\"page\":1,\"page_size\":20}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无已发放奖励",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0,"
+															+ "\"page\":1,\"page_size\":20}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400：activity_id 非整数 → MethodArgumentTypeMismatchException → "
+								+ "标准 ApiResult {code:400,msg:\"参数类型错误: activity_id\"}（data 省略，非 Dingo 包装）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontBargainListParam400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: activity_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/rewards", name = "会员签到奖励记录", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRewards(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "activity_id", required = false) Long activityId,
 			@RequestParam(name = "page", required = false) String page,
 			@RequestParam(name = "page_size", required = false) String pageSize) {
