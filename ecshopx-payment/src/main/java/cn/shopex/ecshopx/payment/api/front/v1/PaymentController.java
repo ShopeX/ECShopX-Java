@@ -23,12 +23,25 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.payment.FrontWithdrawPayTypeListPort;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultParam400EnvelopeDoc;
+import cn.shopex.ecshopx.payment.api.front.v1.doc.PaymentFrontAlipayResultSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.payment.service.AlipayH5SyncReturnService;
 import cn.shopex.ecshopx.payment.service.admin.HfpayVersionStatusService;
 import cn.shopex.ecshopx.payment.service.admin.PaymentSettingInputResolver;
 import cn.shopex.ecshopx.payment.service.front.FrontPaymentSettingReadService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +58,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-支付方式", description = "H5/wxapp 支付方式列表、支付配置、提现方式、汇付状态与支付宝结果页")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -218,11 +232,109 @@ public class PaymentController {
 		return ResponseEntity.ok(ApiResult.ok(hfpayVersionStatusService.getHfpayVersionStatus()));
 	}
 
+	@Operation(
+			summary = "支付宝结果页",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认）。支付宝 H5 同步回跳携带签名参数；"
+							+ "company_id 取 H5_COMPANY_ID 属性（FrontNoAuth 匿名链：query appid → header authorizer-appid → "
+							+ "固定租户配置 → query company_id → Origin 域名），缺失/≤0 → 真实 401 Dingo 401001 固定文案；禁用 JWT → 401002。"
+							+ "入参为支付宝回跳 query 参数集（经 FlexibleParameterMap 平铺）：out_trade_no 必填（缺失 → **嵌入 400** 缺少 out_trade_no）、"
+							+ "charset 可选（缺省 gb2312，值按源编码转 UTF-8）、sign/sign_type 验签必需（缺失 → 400 支付宝通知缺少签名字段）、"
+							+ "其余支付宝通知参数参与验签。"
+							+ "流程：配置校验（不完整 → 嵌入 422）→ 验签（失败 → 400）→ 支付宝查单（失败 → 400）→ "
+							+ "trade_status 归一（TRADE_SUCCESS/TRADE_FINISHED → SUCCESS）→ passback attach=depositRecharge 分流储值回调，"
+							+ "否则订单回调（企业比对不一致 → 400）。data 恒 {status}。"
+							+ "**副作用（GET 有写）**：储值充值回调 / 订单支付回调 applyTradePaymentAfterAlipay（trade 完结 + dispatch 管线）。",
+			operationId = "h5app.wxapp.trade.payment.alipay.result",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "out_trade_no", required = true,
+						description = "商户订单号/支付单号（**必填**；缺失 → 嵌入 400 缺少 out_trade_no）",
+						schema = @Schema(type = "string"), example = "202612070001T1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "charset", required = false,
+						description = "回跳参数编码（可选；缺省 gb2312；非法回退 GB2312；值按源编码转 UTF-8 后验签）",
+						schema = @Schema(type = "string"), example = "utf-8"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sign", required = true,
+						description = "支付宝签名（**验签必需**；缺失 → 400 支付宝通知缺少签名字段）",
+						schema = @Schema(type = "string"), example = "base64sign=="),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "sign_type", required = true,
+						description = "签名类型（**验签必需**；RSA2 等）",
+						schema = @Schema(type = "string"), example = "RSA2"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司 appid（可选；FrontNoAuth 匿名链，优先于 header authorizer-appid）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司 ID（可选；匿名链回退；须与支付单/储值单企业一致，否则 400）",
+						schema = @Schema(type = "string"), example = "38")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 {status}（SUCCESS/查单原样）。失败同 200：**嵌入 400**（参数/验签/查单/企业比对系列）"
+								+ "或嵌入 422（店铺/平台支付宝配置不完整）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PaymentFrontAlipayResultSuccessEnvelopeDoc.class,
+									PaymentFrontAlipayResultParam400EnvelopeDoc.class,
+									PaymentFrontAlipayResultBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"SUCCESS\"}}"),
+									@ExampleObject(
+											name = "success-paying",
+											summary = "查单原样（未支付）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":\"WAIT_BUYER_PAY\"}}"),
+									@ExampleObject(
+											name = "fail-sign",
+											summary = "验签失败（嵌入 400）",
+											value = "{\"data\":{\"message\":\"支付宝异步通知验签失败\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-config",
+											summary = "配置不完整（嵌入 422）",
+											value = "{\"data\":{\"message\":\"平台支付宝配置不完整，请先完成配置后再切换收款主体\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 H5_COMPANY_ID 缺失/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@GetMapping(
 			value = "/payment/alipay/result",
 			name = "支付宝结果页",
 			produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> alipayResult(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> alipayResult(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		String status = alipayH5SyncReturnService.alipayResult(request);
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("status", status);
