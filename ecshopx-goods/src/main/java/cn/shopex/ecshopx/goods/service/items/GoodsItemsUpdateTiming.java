@@ -32,6 +32,9 @@ public final class GoodsItemsUpdateTiming {
 
 	public static final String LOG_MARKER = "[goods-items-update-timing]";
 
+	/** 与 timing 独立 grep；请求未结束时也能看到最后一段 phase_done。 */
+	public static final String PROGRESS_MARKER = "[goods-items-update-progress]";
+
 	private static final Logger log = LoggerFactory.getLogger(GoodsItemsUpdateTiming.class);
 	private static final ThreadLocal<Session> SESSION = new ThreadLocal<>();
 
@@ -40,6 +43,12 @@ public final class GoodsItemsUpdateTiming {
 	public static void begin(long companyId, long pathItemId, Boolean presaleEnabledHint) {
 		endQuietly();
 		SESSION.set(new Session(companyId, pathItemId, presaleEnabledHint, System.nanoTime()));
+		log.info(
+				"{} PUT_start companyId={} itemId={} presaleHint={}",
+				PROGRESS_MARKER,
+				companyId,
+				pathItemId,
+				presaleEnabledHint);
 		mark("begin");
 	}
 
@@ -52,6 +61,14 @@ public final class GoodsItemsUpdateTiming {
 		if (s.lastPhase != null) {
 			long segMs = (now - s.lastMarkNanos) / 1_000_000L;
 			s.segments.add(new Segment(s.lastPhase, segMs));
+			log.info(
+					"{} phase_done={} durationMs={} companyId={} itemId={} next={}",
+					PROGRESS_MARKER,
+					s.lastPhase,
+					segMs,
+					s.companyId,
+					s.pathItemId,
+					phase);
 			if (segMs >= 3_000L) {
 				log.warn(
 						"{} SLOW_SEGMENT companyId={} itemId={} phase={} durationMs={}",

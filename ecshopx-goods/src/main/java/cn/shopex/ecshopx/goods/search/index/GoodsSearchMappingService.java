@@ -27,6 +27,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -37,11 +41,15 @@ import org.springframework.stereotype.Service;
 @Service
 public class GoodsSearchMappingService {
 
+	private static final Logger log = LoggerFactory.getLogger(GoodsSearchMappingService.class);
+
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	private final ElasticsearchClient client;
 
 	private final SearchEsProperties properties;
+
+	private final AtomicBoolean runtimePresaleMappingApplied = new AtomicBoolean(false);
 
 	public GoodsSearchMappingService(ElasticsearchClient client, SearchEsProperties properties) {
 		this.client = client;
@@ -80,12 +88,48 @@ public class GoodsSearchMappingService {
 	public String ensureWritableAlias() throws IOException {
 		String aliasName = GoodsSearchIndexNames.alias(properties);
 		if (aliasExists()) {
+			ensurePresaleFieldsOnWritableAlias();
 			return aliasName;
 		}
 		String physicalIndex = GoodsSearchIndexNames.physicalIndex(System.currentTimeMillis());
 		createIndex(physicalIndex);
 		putAlias(physicalIndex);
+		runtimePresaleMappingApplied.set(true);
 		return aliasName;
+	}
+
+	/**
+	 * 老索引在 ECX-10653 预售字段接入前已创建时，补齐 {@code presale_*} mapping，避免 bulk 因未知/严格字段被拒。
+	 */
+	public void ensurePresaleFieldsOnWritableAlias() throws IOException {
+		if (!properties.isEnabled()) {
+			return;
+		}
+		if (!runtimePresaleMappingApplied.compareAndSet(false, true)) {
+			return;
+		}
+		if (!aliasExists()) {
+			runtimePresaleMappingApplied.set(false);
+			return;
+		}
+		String aliasName = GoodsSearchIndexNames.alias(properties);
+		Set<String> indices = client.indices().getAlias(g -> g.name(aliasName)).result().keySet();
+		if (indices.isEmpty()) {
+			runtimePresaleMappingApplied.set(false);
+			return;
+		}
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("properties", presaleFieldProperties());
+		String json = toJson(body);
+		for (String index : indices) {
+			try {
+				client.indices().putMapping(p -> p.index(index).withJson(new StringReader(json)));
+			} catch (IOException e) {
+				runtimePresaleMappingApplied.set(false);
+				throw e;
+			}
+		}
+		log.info("goods search index presale mapping applied alias={} indices={}", aliasName, indices);
 	}
 
 	/**
@@ -228,6 +272,14 @@ public class GoodsSearchMappingService {
 		props.put("goods_id", scalar("long"));
 		props.put("store_listable", scalar("boolean"));
 		props.put("item_distributor_id", scalar("long"));
+		props.putAll(presaleFieldProperties());
+		return props;
+	}
+
+	private static Map<String, Object> presaleFieldProperties() {
+		Map<String, Object> props = new LinkedHashMap<>();
+		props.put("presale_payment_in_progress", scalar("boolean"));
+		props.put("presale_stock_total", scalar("long"));
 		return props;
 	}
 

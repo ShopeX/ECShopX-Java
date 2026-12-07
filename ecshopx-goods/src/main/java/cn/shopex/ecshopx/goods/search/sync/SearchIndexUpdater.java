@@ -23,6 +23,7 @@ import cn.shopex.ecshopx.goods.search.index.GoodsSearchIndexNames;
 import cn.shopex.ecshopx.goods.search.index.GoodsSearchIndexRepository;
 import cn.shopex.ecshopx.goods.search.index.SearchIndexMapper;
 import cn.shopex.ecshopx.goods.search.index.SearchIndexSource;
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsUpdateTiming;
 import cn.shopex.ecshopx.goods.search.index.SearchIndexSourceLoader;
 import java.io.IOException;
 import java.util.List;
@@ -57,6 +58,12 @@ public class SearchIndexUpdater {
 		if (!properties.isEnabled()) {
 			return;
 		}
+		log.info(
+				"{} search_index_upsert_begin companyId={} distributorId={} defaultItemId={}",
+				GoodsItemsUpdateTiming.PROGRESS_MARKER,
+				companyId,
+				distributorId,
+				defaultItemId);
 		String index = GoodsSearchIndexNames.alias(properties);
 		try {
 			runWithRetry(

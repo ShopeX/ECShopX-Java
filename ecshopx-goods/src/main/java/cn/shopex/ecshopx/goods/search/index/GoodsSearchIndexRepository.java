@@ -47,6 +47,7 @@ public class GoodsSearchIndexRepository {
 		if (documents.isEmpty()) {
 			return;
 		}
+		mappingService.ensurePresaleFieldsOnWritableAlias();
 		List<BulkOperation> ops = new ArrayList<>(documents.size());
 		for (GoodsSearchDocument doc : documents) {
 			ops.add(BulkOperation.of(b -> b.index(i -> i.index(physicalIndex)
@@ -58,9 +59,20 @@ public class GoodsSearchIndexRepository {
 	}
 
 	static void assertBulkSucceeded(BulkResponse response) throws IOException {
-		if (response.errors()) {
-			throw new IOException("Elasticsearch bulk index failed: one or more items were rejected");
+		if (!response.errors()) {
+			return;
 		}
+		StringBuilder detail = new StringBuilder("Elasticsearch bulk index failed: one or more items were rejected");
+		response.items().stream()
+				.filter(item -> item.error() != null)
+				.limit(5)
+				.forEach(item -> detail.append(" | id=")
+						.append(item.id())
+						.append(" type=")
+						.append(item.error().type())
+						.append(" reason=")
+						.append(item.error().reason()));
+		throw new IOException(detail.toString());
 	}
 
 	public void delete(String physicalIndex, String documentId) throws IOException {

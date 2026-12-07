@@ -74,6 +74,24 @@ public class MarketingCenterOpenApiSignedFormClient {
 		this.restTemplate = new RestTemplate(factory);
 	}
 
+	private ResponseEntity<String> postOpenApiEntity(
+			long companyId, String openApiMethod, String url, HttpEntity<MultiValueMap<String, String>> entity) {
+		long httpBegin = System.nanoTime();
+		log.info(
+				"[goods-items-update-progress] marketing_center_http_begin companyId={} method={} url={}",
+				companyId,
+				openApiMethod,
+				url);
+		ResponseEntity<String> resp = restTemplate.postForEntity(url, entity, String.class);
+		log.info(
+				"[goods-items-update-progress] marketing_center_http_end companyId={} method={} durationMs={} status={}",
+				companyId,
+				openApiMethod,
+				(System.nanoTime() - httpBegin) / 1_000_000L,
+				resp.getStatusCode().value());
+		return resp;
+	}
+
 	/**
 	 * Signed POST to marketing center OpenAPI and parse JSON {@code data} object; failures return empty map.
 	 */
@@ -137,7 +155,7 @@ public class MarketingCenterOpenApiSignedFormClient {
 			HttpHeaders headers = new HttpHeaders();
 			headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
 			HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(form, headers);
-			ResponseEntity<String> resp = restTemplate.postForEntity(url, entity, String.class);
+			ResponseEntity<String> resp = postOpenApiEntity(companyId, openApiMethod, url, entity);
 			HttpStatusCode st = resp.getStatusCode();
 			if (!st.is2xxSuccessful()) {
 				return new LinkedHashMap<>();
@@ -215,7 +233,7 @@ public class MarketingCenterOpenApiSignedFormClient {
 			HttpHeaders headers = new HttpHeaders();
 			headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
 			HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(form, headers);
-			ResponseEntity<String> resp = restTemplate.postForEntity(url, entity, String.class);
+			ResponseEntity<String> resp = postOpenApiEntity(companyId, openApiMethod, url, entity);
 			HttpStatusCode st = resp.getStatusCode();
 			if (!st.is2xxSuccessful()) {
 				return new LinkedHashMap<>();
@@ -294,7 +312,7 @@ public class MarketingCenterOpenApiSignedFormClient {
 			HttpHeaders headers = new HttpHeaders();
 			headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
 			HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(form, headers);
-			ResponseEntity<String> resp = restTemplate.postForEntity(url, entity, String.class);
+			ResponseEntity<String> resp = postOpenApiEntity(companyId, openApiMethod, url, entity);
 			HttpStatusCode st = resp.getStatusCode();
 			if (!st.is2xxSuccessful()) {
 				return new LinkedHashMap<>();
@@ -451,7 +469,7 @@ public class MarketingCenterOpenApiSignedFormClient {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
 		HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(form, headers);
-		ResponseEntity<String> resp = restTemplate.postForEntity(url, entity, String.class);
+		ResponseEntity<String> resp = postOpenApiEntity(companyId, openApiMethod, url, entity);
 		String body = resp.getBody();
 		if (log.isDebugEnabled()) {
 			String snippet = body == null ? "" : body.length() > 2000 ? body.substring(0, 2000) + "..." : body;

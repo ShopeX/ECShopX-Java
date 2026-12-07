@@ -16,6 +16,7 @@
 
 package cn.shopex.ecshopx.goods.search.sync;
 
+import cn.shopex.ecshopx.goods.service.items.GoodsItemsUpdateTiming;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -35,6 +36,13 @@ public class SearchIndexSyncListeners {
 
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
 	public void onGoodsSearchDirty(GoodsSearchDirtyEvent event) {
+		log.info(
+				"{} search_index_after_commit op={} companyId={} distributorId={} defaultItemId={}",
+				GoodsItemsUpdateTiming.PROGRESS_MARKER,
+				event.op(),
+				event.companyId(),
+				event.distributorId(),
+				event.defaultItemId());
 		try {
 			if (event.op() == GoodsSearchDirtyEvent.Op.DELETE) {
 				searchIndexUpdater.delete(event.companyId(), event.distributorId(), event.defaultItemId());
