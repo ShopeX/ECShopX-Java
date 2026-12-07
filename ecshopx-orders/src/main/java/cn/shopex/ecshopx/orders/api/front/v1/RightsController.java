@@ -26,6 +26,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeD
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListParam400EnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontRightsDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsCodeService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsDetailService;
 import cn.shopex.ecshopx.orders.service.front.wxapp.RightsFrontWxappGetRightsListService;
@@ -198,9 +200,98 @@ public class RightsController {
 		return ApiResult.ok(rightsFrontWxappGetRightsListService.getRightsList(request, auth));
 	}
 
+	@Operation(
+			summary = "权益详情",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "H5 claims 属性全缺 → 真实 401 固定文案。无 query/body 业务入参。"
+							+ "path rights_id 必填（空白/非 Long/<1 → BadRequestException **嵌入 422 覆写** 获取权益详情出错）。"
+							+ "查无 → 422 rights_id={N}的权益不存在；**归属校验在解密组装前**：company 不符/claims.user_id≤0/非本人 → "
+							+ "422 获取权益信息有误，请确认权益 ID。"
+							+ "data 21 键 + 条件 total_surplus_num（限次=2 剩余/不限次=1 → -1/其余不输出）；"
+							+ "can_reservation **布尔**（区别列表 0/1）；order_id 域 Long 原样可 null；server_time 服务端秒。只读无副作用。",
+			operationId = "h5app.wxapp.rights.detail",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "rights_id",
+						required = true,
+						description = "权益自增 ID（**必填**；空白/非 Long/<1 → 嵌入 422 获取权益详情出错；查无 → 422 权益不存在）",
+						schema = @Schema(type = "string"),
+						example = "1")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 21 键 + 条件 total_surplus_num。失败同 200：嵌入 422（path 校验覆写/权益不存在/归属校验）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontRightsDetailSuccessEnvelopeDoc.class,
+									OrdersFrontRightsDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "权益详情（21 键 + 条件剩余次数）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"rights_id\":1,\"user_id\":101,\"company_id\":38,"
+															+ "\"can_reservation\":true,\"rights_name\":\"洗车次卡\",\"rights_subname\":\"10 次\",\"total_num\":10,"
+															+ "\"total_consum_num\":2,\"is_not_limit_num\":2,\"status\":\"normal\",\"start_time\":1765000000,"
+															+ "\"end_time\":1795000000,\"created\":1765000000,\"updated\":1765000000,\"order_id\":202612070001,"
+															+ "\"rights_from\":\"order\",\"operator_desc\":\"\",\"label_infos\":[],\"total_surplus_num\":8,"
+															+ "\"is_valid\":true,\"server_time\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-owner",
+											summary = "非本人/租户不符（嵌入 422）",
+											value = "{\"data\":{\"message\":\"获取权益信息有误，请确认权益 ID\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "path 非法（BadRequest 嵌入 422 覆写）",
+											value = "{\"data\":{\"message\":\"获取权益详情出错\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 H5 claims 全缺 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/rights/{rights_id}", name = "权益详情")
 	public ApiResult<Map<String, Object>> getRightsDetail(
-			@PathVariable("rights_id") String rightsId, HttpServletRequest request) {
+			@Parameter(hidden = true) @PathVariable("rights_id") String rightsId,
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
 		if (!(rawAuth instanceof Map<?, ?> authRaw)) {
 			throw new UnauthorizedException("未登录");
