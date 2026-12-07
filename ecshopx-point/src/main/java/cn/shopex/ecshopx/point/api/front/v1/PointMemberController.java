@@ -21,8 +21,19 @@ import cn.shopex.ecshopx.common.annotation.FrontAuth;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.point.api.front.v1.doc.PointFrontMemberListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.point.service.PointMemberInfoService;
 import cn.shopex.ecshopx.point.service.PointMemberListService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-会员积分", description = "H5/wxapp 会员积分明细与总数")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -51,11 +63,98 @@ public class PointMemberController {
 		this.pointMemberInfoService = pointMemberInfoService;
 	}
 
+	@Operation(
+			summary = "获取会员积分记录列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "H5_COMPANY_ID 缺失/非数字/≤0 或 claims.user_id 缺失解析失败/≤0 → 真实 401 固定文案。无 body。"
+							+ "page_no 默认 1、page_size 默认 10（<1 归一 1；**int 绑定，非数字 → Spring 400**）；"
+							+ "outin_type 可选（outcome → 支出；其余非空 → 收入；Hope 分支仅 outcome/income 精确匹配页内过滤）。"
+							+ "**行双分支**：对接开关关 → 本地 point_member_log 17 键行（created DESC）；"
+							+ "开关开 → Hope/DmCrm 第三方分页 17 键行（effect_time→effectTime、未生效行剔除、updated 空串）。"
+							+ "data 恒 {total_count,list}。副作用：无（只读；Hope 分支第三方 HTTP 查询）。",
+			operationId = "h5app.wxapp.point.member",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_no", required = false,
+						description = "页码（可选；默认 1；<1 归一 1；int 绑定）",
+						schema = @Schema(type = "integer", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（可选；默认 10；<1 归一 1；无上限）",
+						schema = @Schema(type = "integer", defaultValue = "10"), example = "10"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "outin_type", required = false,
+						description = "收支过滤（可选；outcome → 支出>0；其余非空 → 收入>0；Hope 分支仅 outcome/income 生效）",
+						schema = @Schema(type = "string"), example = "income")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。data 恒 {total_count,list}（行双分支 oneOf：本地 17 键 / Hope 17 键差集）。无业务失败信封。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PointFrontMemberListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success-local",
+											summary = "本地行（17 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":20,\"list\":[{\"id\":1,\"user_id\":101,"
+															+ "\"company_id\":38,\"journal_type\":\"order\",\"point_desc\":\"购物赠送\",\"income\":100,\"outcome\":0,"
+															+ "\"order_id\":\"202612070001\",\"outin_type\":\"in\",\"point\":100,\"created\":1765123200,"
+															+ "\"updated\":1765123200,\"operater\":\"\",\"operater_remark\":\"\",\"external_id\":\"\","
+															+ "\"journal_type_desc\":\"购物赠送\",\"s_point\":0}]}}"),
+									@ExampleObject(
+											name = "success-hope",
+											summary = "Hope 行（effectTime/updated 空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":20,\"list\":[{\"user_id\":101,\"company_id\":38,"
+															+ "\"journal_type\":\"购物赠送\",\"point_desc\":\"购物赠送\",\"income\":100,\"outcome\":0,"
+															+ "\"order_id\":\"202612070001\",\"created\":1765123200,\"updated\":\"\",\"external_id\":\"\","
+															+ "\"operater\":\"\",\"operater_remark\":\"\",\"s_point\":0,\"point\":100,"
+															+ "\"effectTime\":1765123200,\"order_remark\":\"202612070001--R1\",\"remark\":\"\"}]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 H5_COMPANY_ID/claims.user_id 缺失/非法/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/wxapp/point/member", name = "获取会员积分记录列表")
-	public ResponseEntity<ApiResult<Map<String, Object>>> lists(HttpServletRequest request,
-			@RequestParam(value = "page_no", defaultValue = "1") int pageNo,
-			@RequestParam(value = "page_size", defaultValue = "10") int pageSize,
-			@RequestParam(value = "outin_type", required = false) String outinType) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> lists(
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @RequestParam(value = "page_no", defaultValue = "1") int pageNo,
+			@Parameter(hidden = true) @RequestParam(value = "page_size", defaultValue = "10") int pageSize,
+			@Parameter(hidden = true) @RequestParam(value = "outin_type", required = false) String outinType) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseUserIdFromRequest(request);
 		int pn = pageNo < 1 ? 1 : pageNo;
