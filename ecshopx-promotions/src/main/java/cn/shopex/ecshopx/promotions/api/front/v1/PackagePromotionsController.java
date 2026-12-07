@@ -24,6 +24,8 @@ import cn.shopex.ecshopx.common.util.LeadingNumberParser;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontPackageInfoBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontPackageInfoSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontPackageListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.PackagePromotionFrontPackageInfoService;
 import cn.shopex.ecshopx.promotions.service.PackagePromotionFrontPackageListService;
@@ -197,9 +199,124 @@ public class PackagePromotionsController {
 		return ResponseEntity.ok(ApiResult.ok(result));
 	}
 
+	@Operation(
+			summary = "组合商品详情",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。无 body、无 query。"
+							+ "**packageId 取前导数字**（非数字 → 0），按 (package_id, company_id) 查无 → "
+							+ "嵌入 422「未查到相关组合商品」（服务内硬编码文案）。"
+							+ "**与列表不同：详情不过滤 package_status 与时间窗**，未审核/已取消/已结束的活动同样返回。"
+							+ "data 恒 22 键 = 活动 18 键 + mainItem + main_package_price + package_price + itemLists。"
+							+ "**mainItem / itemLists 元素为商品详情对象**（PlatformItemsDetailCoreService + "
+							+ "PackagePromotionFrontItemsDetailWireService：剔除 13 个列表占位键、brand_logo/spec_pics 归一为数组、"
+							+ "rebate/weight 数字串归一为数值、point_num 条件删除）；商品查无 → **{}**。"
+							+ "主 SKU 关联按 main_item_id ASC LIMIT 1000 取**第一组**；子商品关联按 created DESC LIMIT 1000 **每组一个对象**。"
+							+ "**price / package_price 被覆写为对应聚合的最小值**。"
+							+ "**两个价格映射为动态键（item_id 字符串）**：main_package_price 仅收录 SKU 加载成功项；"
+							+ "package_price 的 market_price 对每个非空 item_id 都写入，price 仅 SKU 命中时写入。"
+							+ "authorizer_appid 取 claims.woa_appid（影响图文详情与视频地址解析）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.promotions.package.info",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "packageId", required = true,
+						description = "组合促销规则 ID（**取前导数字解析**，非数字 → 0 → 查无 → 嵌入 422「未查到相关组合商品」）",
+						example = "301", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；排在固定系统公司配置之后、Origin 域名之前）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 22 键。"
+								+ "失败同 200：{data:{message,status_code:422}}（未查到相关组合商品）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontPackageInfoSuccessEnvelopeDoc.class,
+									PromotionsFrontPackageInfoBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"package_id\":301,"
+															+ "\"company_id\":38,\"goods_id\":2001,\"main_item_id\":1001,"
+															+ "\"main_item_price\":9900,\"package_name\":\"双十一组合装\","
+															+ "\"valid_grade\":[\"1\",\"2\"],\"used_platform\":0,"
+															+ "\"free_postage\":false,\"package_total_price\":19800,"
+															+ "\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"package_status\":\"AGREE\",\"reason\":\"\",\"created\":1764806400,"
+															+ "\"updated\":1764806400,\"source_type\":\"distributor\",\"source_id\":5,"
+															+ "\"mainItem\":{\"item_id\":1001,\"item_name\":\"示例商品\",\"price\":9900,"
+															+ "\"package_price\":8800,\"nospec\":true,\"spec_items\":[],"
+															+ "\"brand_logo\":[],\"spec_pics\":[],\"item_spec_desc\":[],"
+															+ "\"item_total_store\":100,\"item_total_sales\":0,"
+															+ "\"distributor_info\":[],\"templates_name\":\"\",\"cross_border_tax\":0},"
+															+ "\"main_package_price\":{\"1001\":{\"market_price\":9900,\"price\":8800}},"
+															+ "\"package_price\":{\"1002\":{\"market_price\":5900,\"price\":4900}},"
+															+ "\"itemLists\":[{\"item_id\":1002,\"item_name\":\"子商品\","
+															+ "\"price\":5900,\"package_price\":4900,\"nospec\":true,"
+															+ "\"spec_items\":[],\"brand_logo\":[],\"spec_pics\":[],"
+															+ "\"item_spec_desc\":[],\"item_total_store\":50,"
+															+ "\"item_total_sales\":0,\"distributor_info\":[],"
+															+ "\"templates_name\":\"\",\"cross_border_tax\":0}]}}"),
+									@ExampleObject(
+											name = "success-no-items",
+											summary = "无可用主/子 SKU：mainItem 为 {}，itemLists 为 []，价格映射为 {}",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"package_id\":302,"
+															+ "\"company_id\":38,\"goods_id\":2002,\"main_item_id\":1010,"
+															+ "\"main_item_price\":0,\"package_name\":\"空组合\",\"valid_grade\":[],"
+															+ "\"used_platform\":0,\"free_postage\":false,\"package_total_price\":0,"
+															+ "\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"package_status\":\"NO_REVIEWED\",\"reason\":\"\",\"created\":1764806400,"
+															+ "\"updated\":1764806400,\"source_type\":null,\"source_id\":0,"
+															+ "\"mainItem\":{},\"main_package_price\":{},\"package_price\":{},"
+															+ "\"itemLists\":[]}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "packageId 非法或跨公司查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查到相关组合商品\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/package/{packageId}", name = "组合商品详情", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> info(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@PathVariable("packageId") String packageIdRaw) {
 		long companyId = parseCompanyIdFromRequest(request);
 		String authorizerAppId =
