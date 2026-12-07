@@ -39,6 +39,7 @@ import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontJoinActivi
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontParamTypeMismatch400EnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationActivityListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontCancelRecordService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityListService;
@@ -57,6 +58,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Locale;
 import java.util.Map;
@@ -672,10 +674,119 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "报名活动列表",
+			description =
+					"鉴权面**公开**：方法级 @FrontNoAuth 覆盖类级 @FrontAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。无 body。"
+							+ "**page / pageSize 缺省均为 1**（取前导数字，非数字 → 0）；**无参数校验失败分支**。"
+							+ "**status 为 Tab**：空白 → 全部；取前导数字后 0 未开始 / 1 进行中 / 2 已结束；"
+							+ "其他值（含非数字 → 0）按对应 Tab 处理，超 int 范围 → 视为全部。"
+							+ "**排序**：status 空白（全部）时按「进行中 → 未开始 → 已结束」分组再 activity_id DESC；"
+							+ "指定 Tab 时仅 activity_id DESC。"
+							+ "**activity_name 为 LIKE %…% 模糊匹配**。"
+							+ "**data 恒 2 键 {total_count(Integer), list}**；行 **36 固定键**"
+							+ "（基础 31 + start_date/end_date + status/status_name + area_name）"
+							+ "+ **条件 total_join_num（join_limit 非 0）** + **条件 record_info（claims.user_id>0）**。"
+							+ "**与详情端点差异**：列表**只覆盖 activity_name 多语言**、**不输出 formdata**，"
+							+ "但额外给出 **area_name**（area 的 ID 串查 address.label 直接拼接，无分隔符）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.registrationactivity.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**缺省 1**；取前导数字，非数字 → 0）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**缺省 1**；取前导数字，非数字 → 0；无上限校验）",
+						example = "10", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "status", required = false,
+						description = "状态 Tab（空白 → 全部；0 未开始 / 1 进行中 / 2 已结束；其他值不加时间过滤）",
+						example = "1", schema = @Schema(type = "string", allowableValues = {"0", "1", "2"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_name", required = false,
+						description = "活动名称模糊筛选（LIKE %…%；空白不筛选）",
+						example = "沙龙", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（决定 activity_name 多语言覆盖与状态文案；缺省取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 2 键（行 36 固定键 + 2 条件键）。"
+								+ "**本端点无业务失败信封**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontRegistrationActivityListSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"activity_id\":12,\"temp_id\":0,\"activity_name\":\"线下沙龙\","
+															+ "\"start_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"join_limit\":10,\"is_sms_notice\":true,\"is_wxapp_notice\":true,"
+															+ "\"created\":1764806400,\"updated\":1764806400,\"company_id\":38,"
+															+ "\"area\":\"1\",\"place\":\"示例会场\",\"address\":\"示例路 1 号\","
+															+ "\"intro\":\"\",\"show_fields\":\"\",\"pics\":\"\",\"gift_points\":0,"
+															+ "\"is_allow_duplicate\":0,\"is_allow_cancel\":1,"
+															+ "\"is_offline_verify\":0,\"is_need_check\":0,\"is_white_list\":0,"
+															+ "\"enterprise_ids\":\"\",\"group_no\":\"\",\"member_level\":\"\","
+															+ "\"distributor_ids\":\"\",\"join_tips\":\"\",\"submit_form_tips\":\"\","
+															+ "\"content\":\"\",\"distributor_id\":0,"
+															+ "\"start_date\":\"2026-12-10 08:00:00\","
+															+ "\"end_date\":\"2026-12-13 08:00:00\",\"status\":\"ongoing\","
+															+ "\"status_name\":\"进行中\",\"area_name\":\"上海市\","
+															+ "\"total_join_num\":3,\"record_info\":[{\"record_id\":9001,"
+															+ "\"status\":\"pending\",\"reason\":\"\",\"remark\":null,"
+															+ "\"created\":1765123200,\"created_date\":\"2026-12-07 20:00:00\"}]}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无匹配活动",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/registrationActivityList", name = "报名活动列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRegistrationActivityList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "page", required = false) String pageRaw,
 			@RequestParam(name = "pageSize", required = false) String pageSizeRaw,
 			@RequestParam(name = "status", required = false) String statusRaw,

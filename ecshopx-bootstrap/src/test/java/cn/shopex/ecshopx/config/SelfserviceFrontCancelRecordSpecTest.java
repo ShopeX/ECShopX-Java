@@ -243,6 +243,55 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(dOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(dOp.path("description").asText().contains("仅在 join_limit 非 0 时真实统计"));
 		assertFalse(dOp.toString().contains("additionalProp"));
+
+		// 同控制器的报名活动列表（1998）：@FrontNoAuth → security=[]
+		JsonNode lOp = root.path("paths").path("/api/v1/h5app/wxapp/registrationActivityList").path("get");
+		assertFalse(lOp.isMissingNode(), "报名活动列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.registrationactivity.list", lOp.path("operationId").asText());
+		assertEquals("报名活动列表", lOp.path("summary").asText());
+		assertTrue(lOp.path("security").isArray());
+		assertEquals(0, lOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(lOp.path("requestBody").isMissingNode());
+
+		Set<String> lQuery = new LinkedHashSet<>();
+		String lPageSizeDefault = null;
+		for (JsonNode p : lOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText())) {
+				assertFalse(p.path("required").asBoolean());
+				lQuery.add(p.path("name").asText());
+				if ("pageSize".equals(p.path("name").asText())) {
+					lPageSizeDefault = p.path("schema").path("default").asText();
+				}
+			}
+		}
+		assertEquals(
+				Set.of("page", "pageSize", "status", "activity_name", "country_code", "appid", "company_id"),
+				lQuery);
+		assertEquals("1", lPageSizeDefault, "pageSize 缺省 1");
+
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationActivityListData").path("properties")));
+		JsonNode lRow = schemas.path("SelfserviceFrontRegistrationActivityListRow").path("properties");
+		assertEquals(38, lRow.size(), "36 固定键 + total_join_num + record_info");
+		assertTrue(lRow.has("area_name"));
+		assertFalse(lRow.has("formdata"), "列表不输出 formdata");
+		assertTrue(lRow.path("total_join_num").path("description").asText().contains("条件键"));
+		assertTrue(lRow.path("record_info").path("items").path("$ref").asText()
+				.endsWith("SelfserviceFrontRegistrationRecordBrief"), "复用记录摘要");
+
+		JsonNode lOk = lOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(lOk.path("schema").path("$ref").asText()
+				.endsWith("SelfserviceFrontRegistrationActivityListSuccessEnvelope"), "无失败信封");
+		assertTrue(lOk.path("schema").path("oneOf").isMissingNode());
+		assertEquals(2, lOk.path("examples").size());
+		assertFalse(lOp.path("responses").path("401").isMissingNode());
+		assertFalse(lOp.path("responses").path("500").isMissingNode());
+		assertTrue(lOp.path("responses").path("400").isMissingNode());
+		assertTrue(lOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(lOp.path("responses").path("422").isMissingNode());
+		assertTrue(lOp.path("description").asText().contains("只覆盖 activity_name 多语言"));
+		assertFalse(lOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
