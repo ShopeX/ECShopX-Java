@@ -49,6 +49,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterQrco
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodePngBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodePngParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogBodyDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontQrcodeLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -1587,10 +1589,80 @@ public class PromoterController {
 		return ApiResult.ok(data);
 	}
 
+	@Operation(
+			summary = "推广码日志",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]）。"
+							+ "**本方法不解析 company_id、不读 claims**，因此即使匿名公司解析失败也照常返回成功"
+							+ "（FrontNoAuthInterceptor 仍会先跑公司解析链，失败时直写真实 401 Dingo 401001）。"
+							+ "**双通道**：inputData = toObjectMap(request) 后 putAll(body) —— 同名 body 覆盖 query；"
+							+ "非 JSON CT 走 form/multipart（required=false，空体/非法 JSON 回落 null）。"
+							+ "**无固定业务入参**：合并后的任意键值仅整体写一行 DEBUG 日志「推荐关系跟踪 inputData：{}」，"
+							+ "**不读取具体键、不校验、不写库、不调第三方**。"
+							+ "成功 data 恒 {status:true}（**布尔**，与入参无关）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.qrcode.log",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "任意键值对象（仅写 DEBUG 日志；示例键非契约，服务端不解析）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PopularizeFrontQrcodeLogBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-track",
+														summary = "推荐关系跟踪样例",
+														value = "{\"uid\":\"102\",\"dtid\":\"5\",\"qr\":\"1\"}"),
+												@ExampleObject(
+														name = "body-empty",
+														summary = "空对象（同样返回 status=true）",
+														value = "{}")
+											})))
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data 恒 {status:true}（布尔）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontQrcodeLogSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuthInterceptor 公司解析链全失败（或 appid 查不到公司）直写 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**方法体自身不抛 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@PostMapping(value = "/promoter/qrcode/log", name = "推广码日志", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> logPromoterQrcode(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> inputData = new LinkedHashMap<>(FlexibleHttpServletParameterMap.toObjectMap(request));
 		if (body != null) {
 			inputData.putAll(body);
