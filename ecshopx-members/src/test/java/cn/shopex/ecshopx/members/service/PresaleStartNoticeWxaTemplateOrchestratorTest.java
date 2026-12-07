@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.goods.PresaleStartNoticeScheduleReadPort;
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
+import cn.shopex.ecshopx.common.goods.PresaleSubscribeWxaDetailLink;
 import cn.shopex.ecshopx.common.port.members.PresaleStartNoticeWxaSubscribeSendPort;
 import cn.shopex.ecshopx.members.domain.SubscribeNotice;
 import cn.shopex.ecshopx.wechat.repository.WeappAuthorizerAppidRepository;
@@ -82,6 +83,8 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 		when(weappAuthorizerAppidRepository.findAuthorizerAppid(1L, "yykweishop"))
 				.thenReturn(Optional.of("wxapp"));
 		when(presaleSubscribeGoodsPort.resolveGoodsName(1L, 88L, "zh-CN")).thenReturn("预售商品");
+		when(presaleSubscribeGoodsPort.resolveWxaDetailLink(1L, 88L))
+				.thenReturn(new PresaleSubscribeWxaDetailLink(10685L, 0L));
 		when(sharedStringRedisTemplate.opsForHash()).thenReturn(hashOperations);
 		when(hashOperations.get(any(), eq("9"))).thenReturn(null);
 		when(sendPort.send(any(), eq(true))).thenReturn(true);
@@ -98,7 +101,7 @@ class PresaleStartNoticeWxaTemplateOrchestratorTest {
 									if (!"wxapp".equals(m.get("appid")) || !"oid".equals(m.get("openid"))) {
 										return false;
 									}
-									if (!"goods_id=88".equals(m.get("page_query_str"))) {
+									if (!"id=10685&dtid=0".equals(m.get("page_query_str"))) {
 										return false;
 									}
 									@SuppressWarnings("unchecked")

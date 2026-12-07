@@ -22,4 +22,11 @@ public interface PresaleSubscribeGoodsPort {
 	boolean goodsExists(long companyId, long goodsId);
 
 	String resolveGoodsName(long companyId, long goodsId, String acceptLanguageHeader);
+
+	/**
+	 * 小程序 {@code pages/item/espier-detail} 所需 query（与 vshop {@code id}/{@code dtid} 一致）。
+	 *
+	 * @return 无可用 SKU 时 null
+	 */
+	PresaleSubscribeWxaDetailLink resolveWxaDetailLink(long companyId, long goodsId);
 }

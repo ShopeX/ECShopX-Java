@@ -17,6 +17,7 @@
 package cn.shopex.ecshopx.goods.service.members;
 
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
+import cn.shopex.ecshopx.common.goods.PresaleSubscribeWxaDetailLink;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
 import cn.shopex.ecshopx.goods.service.ItemsListMultiLangApplier;
@@ -44,25 +45,14 @@ public class PresaleSubscribeGoodsPortImpl implements PresaleSubscribeGoodsPort 
 		if (goodsId <= 0L) {
 			return false;
 		}
-		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-		return skus != null && !skus.isEmpty();
+		return pickDefaultSku(companyId, goodsId) != null;
 	}
 
 	@Override
 	public String resolveGoodsName(long companyId, long goodsId, String acceptLanguageHeader) {
-		if (goodsId <= 0L) {
+		Items pick = pickDefaultSku(companyId, goodsId);
+		if (pick == null) {
 			return "";
-		}
-		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
-		if (skus == null || skus.isEmpty()) {
-			return "";
-		}
-		Items pick = skus.get(0);
-		for (Items sku : skus) {
-			if (Boolean.TRUE.equals(sku.getIsDefault())) {
-				pick = sku;
-				break;
-			}
 		}
 		String lang = StringUtils.hasText(acceptLanguageHeader) ? acceptLanguageHeader.trim() : "zh-CN";
 		Map<String, Object> row = new LinkedHashMap<>();
@@ -73,5 +63,32 @@ public class PresaleSubscribeGoodsPortImpl implements PresaleSubscribeGoodsPort 
 		itemsListMultiLangApplier.applyToRows(companyId, lang, rows);
 		Object name = rows.get(0).get("item_name");
 		return name == null ? "" : String.valueOf(name);
+	}
+
+	@Override
+	public PresaleSubscribeWxaDetailLink resolveWxaDetailLink(long companyId, long goodsId) {
+		Items pick = pickDefaultSku(companyId, goodsId);
+		if (pick == null || pick.getItemId() == null || pick.getItemId() <= 0L) {
+			return null;
+		}
+		long dtid = pick.getDistributorId() == null ? 0L : Math.max(0L, pick.getDistributorId());
+		return new PresaleSubscribeWxaDetailLink(pick.getItemId(), dtid);
+	}
+
+	private Items pickDefaultSku(long companyId, long goodsId) {
+		if (goodsId <= 0L) {
+			return null;
+		}
+		List<Items> skus = itemsRepository.listByCompanyIdAndGoodsId(companyId, goodsId, false);
+		if (skus == null || skus.isEmpty()) {
+			return null;
+		}
+		Items pick = skus.get(0);
+		for (Items sku : skus) {
+			if (Boolean.TRUE.equals(sku.getIsDefault())) {
+				return sku;
+			}
+		}
+		return pick;
 	}
 }

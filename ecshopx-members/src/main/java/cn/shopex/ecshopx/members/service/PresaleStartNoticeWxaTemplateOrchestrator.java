@@ -18,6 +18,7 @@ package cn.shopex.ecshopx.members.service;
 
 import cn.shopex.ecshopx.common.goods.PresaleStartNoticeScheduleReadPort;
 import cn.shopex.ecshopx.common.goods.PresaleSubscribeGoodsPort;
+import cn.shopex.ecshopx.common.goods.PresaleSubscribeWxaDetailLink;
 import cn.shopex.ecshopx.common.port.members.PresaleStartNoticeWxaSubscribeSendPort;
 import cn.shopex.ecshopx.members.domain.SubscribeNotice;
 import cn.shopex.ecshopx.members.service.wxapp.PresaleStartNoticeSubscribeRedisKeys;
@@ -109,6 +110,17 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 			if (!StringUtils.hasText(goodsName)) {
 				goodsName = "预售商品";
 			}
+			PresaleSubscribeWxaDetailLink detailLink =
+					presaleSubscribeGoodsPort.resolveWxaDetailLink(companyId, goodsId);
+			if (detailLink == null || detailLink.itemId() <= 0L) {
+				log.warn(
+						"[presaleStartNotice] skipped reason=no_wxa_detail_link companyId={} goodsId={} targetEpoch={}",
+						companyId,
+						goodsId,
+						targetEpochSeconds);
+				return;
+			}
+			String pageQueryStr = "id=" + detailLink.itemId() + "&dtid=" + detailLink.distributorId();
 			String displayName = truncateByCodePoints(goodsName, 20);
 			Map<String, Object> dataFields = new LinkedHashMap<>();
 			dataFields.put("sale_start_time", formatSaleStartTime(targetEpochSeconds));
@@ -137,7 +149,7 @@ public class PresaleStartNoticeWxaTemplateOrchestrator {
 				send.put("appid", appid);
 				send.put("openid", row.getOpenId().trim());
 				send.put("data", dataFields);
-				send.put("page_query_str", "goods_id=" + goodsId);
+				send.put("page_query_str", pageQueryStr);
 				sendInvoked++;
 				if (sendPort.send(send, true)) {
 					sendDelivered++;
