@@ -25,9 +25,22 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.util.ValuePresence;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontCheckInCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontCheckInCreateSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.checkin.CheckInFrontCreateService;
 import cn.shopex.ecshopx.promotions.service.checkin.CheckInFrontListService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -46,6 +59,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-签到", description = "H5/wxapp 每日签到与签到记录")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -74,9 +88,94 @@ public class CheckInController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "签到",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。"
+							+ "**入参只有 check_day（@RequestParam，query 或 form 表单，不读 JSON body）**。"
+							+ "**check_day 归一化为 yyyyMMdd（Asia/Shanghai）**：缺省/空白 → 今天；"
+							+ "依次尝试 8 位数字 yyyyMMdd、yyyy-MM-dd、10 位 Unix 秒；"
+							+ "**全部不匹配或非法日期 → 回落 1970-01-01（不报错）**。"
+							+ "**副作用（@Transactional）**：同 company_id+user_id+create_time 查重（命中 → 嵌入 422「您已签到，无需重复操作」）→ "
+							+ "统计**当月**签到数 → INSERT promotion_check_in（tag=当月数+1 的字符串）→ 回读（缺失 → 422「签到失败，请稍后重试」，回滚）。"
+							+ "成功 data 恒 6 键（**id/company_id/user_id 为 int 窄化；create_time 是 yyyyMMdd 整数；tag 为字符串；无 updated**）。",
+			operationId = "h5app.wxapp.promotion.checkin.create",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "check_day", required = false,
+						description = "签到日（可选；缺省今天〔Asia/Shanghai〕）。接受 yyyyMMdd / yyyy-MM-dd / 10 位 Unix 秒；"
+								+ "**其他格式或非法日期回落 1970-01-01，不报错**",
+						example = "20261207", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 6 键签到记录。"
+								+ "业务失败同 200：{data:{message,status_code:422}}（您已签到，无需重复操作 / 签到失败，请稍后重试）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontCheckInCreateSuccessEnvelopeDoc.class,
+									PromotionsFrontCheckInCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"id\":501,\"company_id\":38,"
+															+ "\"user_id\":102,\"create_time\":20261207,\"tag\":\"3\",\"created\":1765123200}}"),
+									@ExampleObject(
+											name = "fail-repeat",
+											summary = "当日重复签到（嵌入 422）",
+											value = "{\"data\":{\"message\":\"您已签到，无需重复操作\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-persist",
+											summary = "回读缺失（嵌入 422，事务回滚）",
+											value = "{\"data\":{\"message\":\"签到失败，请稍后重试\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/create", name = "签到", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> createCheckIn(
-			HttpServletRequest request, @RequestParam(name = "check_day", required = false) String checkDay) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestParam(name = "check_day", required = false) String checkDay) {
 		long companyId = parseCompanyIdFromRequest(request);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long userId = parseAuthUserIdFromClaims(claims);
