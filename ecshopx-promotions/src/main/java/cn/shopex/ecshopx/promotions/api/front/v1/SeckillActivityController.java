@@ -27,11 +27,23 @@ import cn.shopex.ecshopx.common.config.LangueProperties;
 import cn.shopex.ecshopx.common.companys.language.CompanyLanguageResolver;
 import cn.shopex.ecshopx.common.web.locale.RequestLangTag;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSeckillCancelTicketSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityInfoService;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityListService;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillItemTicketService;
 import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillStoreTicketService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -47,6 +59,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-秒杀", description = "H5/wxapp 秒杀活动列表、详情、资格票据与取消")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -175,9 +188,74 @@ public class SeckillActivityController {
 		}
 	}
 
+	@Operation(
+			summary = "取消秒杀资格",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**seckill_ticket 为 Hashids 串**（解码得 [buyNum, seckillId, itemId, ts]）；"
+							+ "**解码不足 3 段、或 Redis 中该用户票据与入参不一致 → 不做任何改动但仍返回 status=true**。"
+							+ "**副作用（条件写 Redis）**：匹配时删除 seckillTicketCompany{companyId}:actid{seckillId}:itemid{itemId} 的用户字段，"
+							+ "并把 seckillActivityItemStore:{companyId}:{seckillId} 的 store_{itemId} **回补 buyNum**（为负则置 0）。无写库。"
+							+ "data 恒 {status:true}（**不代表一定取消成功**）。无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promotion.seckillactivity.cancelTicket",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "seckill_ticket", required = false,
+						description = "秒杀资格票据（Hashids 串；缺失/解码不足 3 段/与 Redis 记录不一致 → 静默忽略，仍返回 true）",
+						example = "Ab3xY9kZ", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。恒成功：标准 ApiResult data={status:true}。无业务失败分支（票据无效静默忽略）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PromotionsFrontSeckillCancelTicketSuccessEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "success",
+												value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DeleteMapping(value = "/cancelTicket", name = "取消秒杀资格")
 	public ResponseEntity<ApiResult<Map<String, Object>>> cancelSeckillTicket(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "seckill_ticket", required = false) String seckillTicket) {
 		long companyId = parseCompanyIdFromRequest(request);
 		long userId = parseAuthUserIdFromClaims(readH5AuthClaimsMap(request));

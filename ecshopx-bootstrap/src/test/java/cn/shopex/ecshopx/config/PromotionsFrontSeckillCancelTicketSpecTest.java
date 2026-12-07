@@ -1,0 +1,131 @@
+package cn.shopex.ecshopx.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.common.companys.language.CompanyLanguageResolver;
+import cn.shopex.ecshopx.common.config.LangueProperties;
+import cn.shopex.ecshopx.promotions.api.front.v1.SeckillActivityController;
+import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityInfoService;
+import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillActivityListService;
+import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillItemTicketService;
+import cn.shopex.ecshopx.promotions.service.wxapp.WxappSeckillStoreTicketService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.MessageSource;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * ECX-11429 取消秒杀资格（DELETE /api/v1/h5app/wxapp/promotion/seckillactivity/cancelTicket）：
+ * live /v3/api-docs/front 校验 分组默认 FrontToken、仅 seckill_ticket 可选 query、无 requestBody、
+ * data 恒 1 键 status（布尔）、200/401/403/500 且无 422。
+ */
+@SpringBootTest(
+		classes = PromotionsFrontSeckillCancelTicketSpecTest.MiniConfig.class,
+		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+class PromotionsFrontSeckillCancelTicketSpecTest {
+
+	@Configuration
+	@EnableAutoConfiguration(
+			exclude = {
+				DataSourceAutoConfiguration.class,
+				DataSourceTransactionManagerAutoConfiguration.class,
+				HibernateJpaAutoConfiguration.class,
+				SecurityAutoConfiguration.class,
+				UserDetailsServiceAutoConfiguration.class
+			})
+	@Import(OpenApiConfig.class)
+	static class MiniConfig {
+		@Bean
+		SeckillActivityController promotionsFrontV1SeckillActivity() {
+			return new SeckillActivityController(
+					Mockito.mock(WxappSeckillItemTicketService.class),
+					Mockito.mock(WxappSeckillActivityInfoService.class),
+					Mockito.mock(WxappSeckillActivityListService.class),
+					Mockito.mock(WxappSeckillStoreTicketService.class),
+					Mockito.mock(MessageSource.class),
+					new LangueProperties(),
+					Mockito.mock(CompanyLanguageResolver.class));
+		}
+	}
+
+	@Autowired MockMvc mockMvc;
+
+	@Test
+	void promotionsFrontSeckillCancelTicketOperationContract() throws Exception {
+		String json =
+				mockMvc
+						.perform(get("/v3/api-docs/front"))
+						.andExpect(status().isOk())
+						.andReturn()
+						.getResponse()
+						.getContentAsString();
+		JsonNode root = new ObjectMapper().readTree(json);
+		JsonNode op =
+				root.path("paths")
+						.path("/api/v1/h5app/wxapp/promotion/seckillactivity/cancelTicket")
+						.path("delete");
+		assertFalse(op.isMissingNode(), "DELETE operation 应存在");
+		assertEquals(
+				"h5app.wxapp.promotion.seckillactivity.cancelTicket", op.path("operationId").asText());
+		assertEquals("取消秒杀资格", op.path("summary").asText());
+		assertTrue(op.path("tags").toString().contains("H5-秒杀"));
+
+		JsonNode security = op.path("security");
+		assertTrue(security.isArray() && security.size() == 1, "分组默认 FrontToken");
+		assertTrue(security.get(0).has("FrontToken"));
+
+		assertTrue(op.path("requestBody").isMissingNode(), "DELETE 无 requestBody");
+		JsonNode params = op.path("parameters");
+		assertEquals(1, params.size(), "仅 seckill_ticket");
+		assertEquals("seckill_ticket", params.get(0).path("name").asText());
+		assertEquals("query", params.get(0).path("in").asText());
+		assertFalse(params.get(0).path("required").asBoolean());
+
+		JsonNode schemas = root.path("components").path("schemas");
+		JsonNode dataProps = schemas.path("PromotionsFrontSeckillCancelTicketData").path("properties");
+		assertEquals(Set.of("status"), fieldNames(dataProps));
+		assertEquals("boolean", dataProps.path("status").path("type").asText());
+		assertTrue(dataProps.path("status").path("description").asText().contains("同样返回 true"));
+
+		assertTrue(op.path("responses").path("401").path("content").path("application/json")
+				.path("schema").toString().contains("EspierFrontUnauthorizedDingoEnvelope"));
+		assertTrue(op.path("responses").path("403").path("content").path("application/json")
+				.path("schema").toString().contains("EspierFrontDisabled403Envelope"));
+		assertFalse(op.path("responses").path("500").isMissingNode());
+		assertTrue(op.path("responses").path("422").isMissingNode(), "票据无效静默忽略，无 422");
+
+		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+	}
+
+	private static Set<String> fieldNames(JsonNode properties) {
+		Set<String> names = new LinkedHashSet<>();
+		for (Iterator<String> it = properties.fieldNames(); it.hasNext(); ) {
+			names.add(it.next());
+		}
+		return names;
+	}
+}
