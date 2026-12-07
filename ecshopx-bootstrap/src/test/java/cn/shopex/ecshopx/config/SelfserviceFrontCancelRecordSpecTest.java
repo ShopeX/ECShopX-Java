@@ -421,6 +421,71 @@ class SelfserviceFrontCancelRecordSpecTest {
 		assertTrue(rlOp.path("description").asText().contains(">200 截断为 200"));
 		assertTrue(rlOp.path("description").asText().contains("不做活动详情多语言覆盖"));
 		assertFalse(rlOp.toString().contains("additionalProp"));
+
+		// 同控制器的报名提交（2001）：@FlexibleBody → 操作级 requestBody；表单内容双通道
+		JsonNode sOp = root.path("paths").path("/api/v1/h5app/wxapp/registrationSubmit").path("post");
+		assertFalse(sOp.isMissingNode(), "报名提交 POST operation 应存在");
+		assertEquals("h5app.wxapp.registrationsubmit", sOp.path("operationId").asText());
+		assertEquals("报名提交", sOp.path("summary").asText());
+		assertTrue(sOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode sRb = sOp.path("requestBody");
+		assertFalse(sRb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertFalse(sRb.path("required").asBoolean());
+		assertEquals(Set.of("application/json"), fieldNames(sRb.path("content")));
+		assertEquals(
+				Set.of("activity_id", "record_id", "distributor_id", "formdata", "country_code"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationSubmitBody").path("properties")));
+		assertEquals(
+				Set.of("content"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationSubmitFormdata").path("properties")));
+		JsonNode contentSchema = schemas.path("SelfserviceFrontRegistrationSubmitFormdata")
+				.path("properties").path("content");
+		assertEquals(2, contentSchema.path("oneOf").size(), "卡片数组 或 JSON 字符串");
+		assertEquals("array", contentSchema.path("oneOf").get(0).path("type").asText());
+		assertEquals(
+				"#/components/schemas/SelfserviceFrontRegistrationContentCard",
+				contentSchema.path("oneOf").get(0).path("items").path("$ref").asText());
+		assertEquals("string", contentSchema.path("oneOf").get(1).path("type").asText());
+
+		Set<String> sQuery = new LinkedHashSet<>();
+		for (JsonNode p : sOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			sQuery.add(p.path("name").asText());
+			switch (p.path("name").asText()) {
+				case "activity_id", "record_id", "distributor_id" ->
+						assertEquals("integer", p.path("schema").path("type").asText(), "long 绑定");
+				case "formdata[content]" ->
+						assertTrue(p.path("description").asText().contains("优先于 body.formdata.content"));
+				default -> { }
+			}
+		}
+		assertEquals(
+				Set.of("activity_id", "record_id", "distributor_id", "true_name", "formdata[content]", "country_code"),
+				sQuery);
+
+		assertEquals(
+				Set.of("record_data", "activity_info"),
+				fieldNames(schemas.path("SelfserviceFrontRegistrationSubmitData").path("properties")));
+		assertTrue(schemas.path("SelfserviceFrontRegistrationSubmitData").path("properties")
+				.path("record_data").path("$ref").asText().endsWith("SelfserviceFrontCancelRecordData"));
+		assertTrue(schemas.path("SelfserviceFrontRegistrationSubmitData").path("properties")
+				.path("activity_info").path("$ref").asText().endsWith("SelfserviceFrontJoinActivityInfo"));
+		assertEquals(
+				2, schemas.path("SelfserviceFrontRegistrationSubmitBizFailData").path("properties").size());
+
+		JsonNode sOk = sOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, sOk.path("schema").path("oneOf").size());
+		assertEquals(5, sOk.path("examples").size());
+		assertFalse(sOp.path("responses").path("400").isMissingNode(), "long 绑定有真实 400");
+		assertFalse(sOp.path("responses").path("401").isMissingNode());
+		assertFalse(sOp.path("responses").path("403").isMissingNode());
+		assertFalse(sOp.path("responses").path("500").isMissingNode());
+		assertTrue(sOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(sOp.path("description").asText().contains("嵌入 422「只有会员才可以参与报名」"));
+		assertTrue(sOp.path("description").asText().contains("不校验 temp_id"));
+		assertFalse(sOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

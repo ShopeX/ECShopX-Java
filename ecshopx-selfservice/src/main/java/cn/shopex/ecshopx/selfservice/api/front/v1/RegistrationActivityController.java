@@ -45,6 +45,9 @@ import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrati
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationRecordListBadRequest400EnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationRecordListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationRecordListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationSubmitBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationSubmitBodyDoc;
+import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontRegistrationSubmitSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.api.front.v1.doc.SelfserviceFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontCancelRecordService;
 import cn.shopex.ecshopx.selfservice.service.RegistrationActivityFrontGetRegistrationActivityListService;
@@ -581,14 +584,201 @@ public class RegistrationActivityController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "报名提交",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）。"
+							+ "**claims 无有效 user_id → 嵌入 422「只有会员才可以参与报名」**（与 joinActivity 的真实 401 不同）。"
+							+ "**合并规则：query 非 0 优先**（activity_id/record_id/distributor_id 三个 long，缺省 0），"
+							+ "为 0 时才取 body 同名键（前导数字）；**非数字 query 触发真实 400「参数类型错误」**。"
+							+ "**表单内容双通道且 query 优先**：先取 request 参数 formdata[content]（query 或 form，非空白即用），"
+							+ "否则取 body.formdata.content；**JSON 请求下只能走 body**。"
+							+ "内容可为卡片数组或其 JSON 字符串；卡片 formdata 必须为数组，"
+							+ "行内 is_required 为字符串 \"true\" 且答案为空 → 422「{字段}必填」/「{卡片}下的{字段}必填」；"
+							+ "field_name=mobile 的非空答案须匹配中国手机号，否则 422「请填写正确的手机号」；"
+							+ "**数组答案入库前逗号拼接为字符串**；field_name=username 的答案在 true_name 为空时回填姓名。"
+							+ "**与 joinActivity 的差异**：本入口**允许 record_id>0 修改自己的 pending/rejected 记录**，"
+							+ "且**不校验 temp_id**（配置了表单的活动正走本入口）。"
+							+ "activity_id 为 0 → 422「请指定报名活动」；record_id=0 时校验重复报名与名额（join_limit>0 按活动全量记录数）。"
+							+ "**成功为标准 ApiResult**，data 恒 2 键 {record_data(24 键 DB 原值), activity_info(31 键 DB 原值)}；"
+							+ "record_data.status：is_need_check=1 → pending，否则 passed。"
+							+ "**副作用**：Redis 抢锁 registrationSubmit:{userId}（3s）与 genRecordNo:{activityId}:{分组}（10s）；"
+							+ "INSERT 或 UPDATE registration_record（手机号加密存储、verify_code 随机 6 位）；"
+							+ "passed 分支同步发放 gift_points 积分并回写 get_points、按 is_white_list+enterprise_ids 申请企业白名单。"
+							+ "会员手机号取 claims.mobile，缺失时回查会员 region_mobile/mobile。",
+			operationId = "h5app.wxapp.registrationsubmit",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "报名入参（activity_id/record_id/distributor_id/formdata.content/country_code；**query 非 0 时优先**）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SelfserviceFrontRegistrationSubmitBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "submit-body",
+														summary = "新建报名（表单内容为卡片数组）",
+														value =
+																"{\"activity_id\":12,\"distributor_id\":0,\"formdata\":{\"content\":[{"
+																		+ "\"title\":\"报名信息\",\"formdata\":[{\"id\":1,"
+																		+ "\"field_title\":\"姓名\",\"field_name\":\"username\","
+																		+ "\"is_required\":\"true\",\"answer\":\"张三\"},{\"id\":2,"
+																		+ "\"field_title\":\"手机号\",\"field_name\":\"mobile\","
+																		+ "\"is_required\":\"true\",\"answer\":\"13800000000\"}]}]}}"),
+												@ExampleObject(
+														name = "submit-body-json-string",
+														summary = "内容为 JSON 字符串（与数组等价）",
+														value =
+																"{\"activity_id\":12,\"formdata\":{\"content\":\"[{\\\"formdata\\\":[{"
+																		+ "\\\"field_title\\\":\\\"姓名\\\",\\\"field_name\\\":\\\"username\\\","
+																		+ "\\\"answer\\\":\\\"张三\\\"}]}]\"}}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_id", required = false,
+						description = "报名活动 ID（**long 绑定，缺省 0；非 0 时优先于 body**；非数字 → 真实 400）",
+						example = "12", schema = @Schema(type = "integer", format = "int64", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "record_id", required = false,
+						description = "报名记录 ID（**long 绑定，缺省 0；非 0 时优先于 body**）；>0 为修改自己的 pending/rejected 记录",
+						example = "0", schema = @Schema(type = "integer", format = "int64", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（**long 绑定，缺省 0；非 0 时优先于 body**）；>0 时校验活动关联店铺",
+						example = "0", schema = @Schema(type = "integer", format = "int64", defaultValue = "0")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "true_name", required = false,
+						description = "真实姓名（**仅 query/form，body 不读**；trim 后为空时由表单 field_name=username 的答案回填）",
+						example = "张三", schema = @Schema(type = "string")),
+				@Parameter(name = "formdata[content]", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+						required = false,
+						description = "表单内容的扁平通道（**优先于 body.formdata.content**；query 或 form 皆可，"
+								+ "非空白即用；值须为卡片数组的 JSON 字符串，否则 422「报名数据格式错误」）",
+						example = "[{\"formdata\":[{\"field_title\":\"姓名\",\"field_name\":\"username\",\"answer\":\"张三\"}]}]",
+						schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "文案语言（**优先于 body.country_code**；都无则取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={record_data,activity_info}。"
+								+ "失败同 200：{data:{message,status_code:422}}（文案清单见 SelfserviceFrontRegistrationSubmitBizFailData）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SelfserviceFrontRegistrationSubmitSuccessEnvelopeDoc.class,
+									SelfserviceFrontRegistrationSubmitBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "免审核活动：status=passed，赠送积分已回写",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"record_data\":{"
+															+ "\"record_id\":9001,\"activity_id\":12,\"user_id\":102,"
+															+ "\"mobile\":\"13800000000\",\"wxapp_appid\":\"wx1234567890abcdef\","
+															+ "\"open_id\":\"oABC1234567890\",\"status\":\"passed\","
+															+ "\"content\":\"[{\\\"title\\\":\\\"报名信息\\\",\\\"formdata\\\":[{"
+															+ "\\\"id\\\":1,\\\"field_title\\\":\\\"姓名\\\","
+															+ "\\\"field_name\\\":\\\"username\\\",\\\"answer\\\":\\\"张三\\\"}]}]\","
+															+ "\"reason\":\"\",\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"company_id\":38,\"verify_time\":0,\"verify_operator\":\"\","
+															+ "\"true_name\":\"张三\",\"form_mobile\":\"13800000000\","
+															+ "\"group_no\":\"\",\"distributor_id\":0,\"record_no\":1,"
+															+ "\"form_id\":1,\"get_points\":10,\"verify_code\":526431,"
+															+ "\"is_white_list\":0,\"remark\":\"\"},\"activity_info\":{"
+															+ "\"activity_id\":12,\"distributor_id\":0,\"temp_id\":1,"
+															+ "\"activity_name\":\"线下沙龙\",\"area\":\"上海市\",\"place\":\"示例会场\","
+															+ "\"address\":\"示例路 1 号\",\"intro\":\"\",\"show_fields\":\"\","
+															+ "\"pics\":\"\",\"gift_points\":10,\"is_allow_duplicate\":0,"
+															+ "\"is_allow_cancel\":1,\"is_offline_verify\":0,\"is_need_check\":0,"
+															+ "\"is_white_list\":0,\"enterprise_ids\":\"\",\"group_no\":\"\","
+															+ "\"member_level\":\"\",\"distributor_ids\":\"\",\"join_tips\":\"\","
+															+ "\"submit_form_tips\":\"\",\"content\":\"\",\"start_time\":1765296000,"
+															+ "\"end_time\":1765555200,\"join_limit\":10,\"is_sms_notice\":true,"
+															+ "\"is_wxapp_notice\":true,\"created\":1764806400,"
+															+ "\"updated\":1764806400,\"company_id\":38}}}"),
+									@ExampleObject(
+											name = "fail-not-member",
+											summary = "claims 无 user_id（**嵌入 422，非 401**）",
+											value = "{\"data\":{\"message\":\"只有会员才可以参与报名\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-field-required",
+											summary = "必填项为空（带卡片标题）",
+											value = "{\"data\":{\"message\":\"报名信息下的姓名必填\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-content-empty",
+											summary = "未传表单内容",
+											value = "{\"data\":{\"message\":\"报名数据不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-rate-limit",
+											summary = "3s 内重复提交",
+											value = "{\"data\":{\"message\":\"活动太火爆了，请稍后再试\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "400",
+				description =
+						"真实 HTTP 400（**标准 ApiResult，非 Dingo**）：activity_id/record_id/distributor_id 为 long 绑定，"
+								+ "传非数字 → {code:400,msg:\"参数类型错误: {参数名}\"}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontParamTypeMismatch400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "type-mismatch",
+												value = "{\"code\":400,\"msg\":\"参数类型错误: activity_id\"}"))),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法）→ "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}；"
+								+ "**方法体的「只有会员才可以参与报名」走嵌入 422，不产生 401**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = SelfserviceFrontCancelRecordUnauthorizedEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(
+										implementation = cn.shopex.ecshopx.espier.api.front.v1.doc
+												.EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SelfserviceFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/registrationSubmit", name = "报名提交")
 	public ResponseEntity<ApiResult<Map<String, Object>>> registrationSubmit(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "activity_id", defaultValue = "0") long activityIdParam,
 			@RequestParam(name = "record_id", defaultValue = "0") long recordIdParam,
 			@RequestParam(name = "distributor_id", defaultValue = "0") long distributorIdParam,
 			@RequestParam(name = "true_name", required = false) String trueName,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Locale locale = messageLocale(request, body);
 		long activityId = coalesceLong(activityIdParam, body, "activity_id");
 		long recordId = coalesceLong(recordIdParam, body, "record_id");
