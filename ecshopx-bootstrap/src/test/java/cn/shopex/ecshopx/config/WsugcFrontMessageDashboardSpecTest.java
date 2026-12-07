@@ -124,6 +124,43 @@ class WsugcFrontMessageDashboardSpecTest {
 		assertFalse(op.path("responses").path("500").isMissingNode());
 		assertTrue(op.path("description").asText().contains("message_info 恒 5 元素"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的消息详情（2053）：message_info 三形态 + 条件嵌入
+		JsonNode dtOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/message/detail").path("get");
+		assertFalse(dtOp.isMissingNode(), "消息详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.message.detail", dtOp.path("operationId").asText());
+		assertEquals("消息详情", dtOp.path("summary").asText());
+		assertTrue(dtOp.path("security").get(0).has("FrontToken"));
+		assertTrue(dtOp.path("requestBody").isMissingNode());
+		assertEquals(1, dtOp.path("parameters").size());
+		assertEquals("message_id", dtOp.path("parameters").get(0).path("name").asText());
+		assertFalse(dtOp.path("parameters").get(0).path("required").asBoolean(), "缺省返回 null 而非报错");
+
+		assertEquals(
+				Set.of("message_info"),
+				fieldNames(schemas.path("WsugcFrontMessageDetailData").path("properties")));
+		JsonNode mi = schemas.path("WsugcFrontMessageDetailData").path("properties").path("message_info");
+		assertEquals(2, mi.path("oneOf").size(), "格式化行 或 原始列行（另有 null）");
+		assertTrue(mi.path("description").asText().contains("null"));
+		JsonNode dtRow = schemas.path("WsugcFrontMessageDetailRow").path("properties");
+		assertEquals(21, dtRow.size(), "18 固定 + 3 条件嵌入");
+		assertTrue(dtRow.has("from_userInfo") && dtRow.has("postInfo") && dtRow.has("commentInfo"));
+		assertFalse(dtRow.has("mutal_follow"), "本端点 filterTopType=null，不追加互关标记");
+		assertEquals("boolean", dtRow.path("hasread").path("type").asText());
+		assertEquals(
+				16, schemas.path("WsugcFrontMessageDetailRawRow").path("properties").size());
+		assertFalse(schemas.path("WsugcFrontMessageDetailRawRow").path("properties").has("created_text"),
+				"原始列形态无展示派生键");
+
+		JsonNode dtOk = dtOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, dtOk.path("schema").path("oneOf").size());
+		assertEquals(3, dtOk.path("examples").size());
+		assertTrue(dtOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(dtOp.path("responses").path("401").isMissingNode());
+		assertFalse(dtOp.path("responses").path("403").isMissingNode());
+		assertFalse(dtOp.path("responses").path("500").isMissingNode());
+		assertTrue(dtOp.path("description").asText().contains("不标记已读"));
+		assertFalse(dtOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
