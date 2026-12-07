@@ -138,6 +138,66 @@ class PromotionsFrontBargainLogSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "无真实 422（嵌入 200）");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的砍价详情（1959）：类级 @FrontNoAuth → security=[]
+		JsonNode detailOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/userbargain").path("get");
+		assertFalse(detailOp.isMissingNode(), "砍价详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.userbargain.get", detailOp.path("operationId").asText());
+		assertEquals("砍价详情", detailOp.path("summary").asText());
+		assertTrue(detailOp.path("security").isArray());
+		assertEquals(0, detailOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(detailOp.path("requestBody").isMissingNode(), "GET 无 requestBody");
+
+		Set<String> detailQuery = new LinkedHashSet<>();
+		Set<String> detailHeader = new LinkedHashSet<>();
+		Set<String> detailRequired = new LinkedHashSet<>();
+		for (JsonNode p : detailOp.path("parameters")) {
+			("header".equals(p.path("in").asText()) ? detailHeader : detailQuery).add(p.path("name").asText());
+			if (p.path("required").asBoolean()) {
+				detailRequired.add(p.path("name").asText());
+			}
+		}
+		assertEquals(Set.of("bargain_id", "user_id", "has_order", "appid", "company_id"), detailQuery);
+		assertEquals(Set.of("authorizer-appid", "Accept-Language"), detailHeader);
+		assertEquals(Set.of("bargain_id"), detailRequired);
+
+		assertEquals(
+				Set.of("bargain_info", "user_bargain_info", "user_info", "bargain_log", "bargain_order"),
+				fieldNames(schemas.path("PromotionsFrontUserBargainDetailData").path("properties")));
+		assertEquals(24, schemas.path("PromotionsFrontUserBargainInfo").path("properties").size());
+		assertTrue(schemas.path("PromotionsFrontUserBargainInfo").path("properties")
+				.path("left_micro_second").path("description").asText().contains("已过期为负"));
+		JsonNode ubRow = schemas.path("PromotionsFrontUserBargainRow").path("properties");
+		assertEquals(14, ubRow.size());
+		assertEquals("integer", ubRow.path("mkt_price").path("type").asText(), "详情保持原生数值，不转字符串");
+		assertEquals("boolean", ubRow.path("is_ordered").path("type").asText());
+		assertEquals(12, schemas.path("PromotionsFrontUserBargainWechatUser").path("properties").size());
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("PromotionsFrontUserBargainLogPage").path("properties")));
+		assertTrue(schemas.path("PromotionsFrontUserBargainLogPage").path("properties")
+				.path("list").path("description").asText().contains("条件键"));
+		assertEquals(
+				Set.of("order_id", "order_status"),
+				fieldNames(schemas.path("PromotionsFrontUserBargainOrderSnapshot").path("properties")));
+		assertEquals(38, schemas.path("PromotionsFrontUserBargainOrder").path("properties").size());
+		assertEquals(3, schemas.path("PromotionsFrontUserBargainDetailData").path("properties")
+				.path("bargain_order").path("oneOf").size(), "布尔 false / 2 键快照 / 38 键订单");
+		assertTrue(schemas.path("PromotionsFrontUserBargainDetailData").path("properties")
+				.path("bargain_order").path("oneOf").toString().contains("boolean"));
+		assertEquals(
+				2, schemas.path("PromotionsFrontUserBargainDetailBizFailData").path("properties").size());
+
+		JsonNode detailOk = detailOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, detailOk.path("schema").path("oneOf").size());
+		assertEquals(6, detailOk.path("examples").size());
+		assertFalse(detailOp.path("responses").path("401").isMissingNode());
+		assertFalse(detailOp.path("responses").path("500").isMissingNode());
+		assertTrue(detailOp.path("responses").path("403").isMissingNode(), "@FrontNoAuth 不校验禁用");
+		assertTrue(detailOp.path("responses").path("400").isMissingNode(), "类级 badRequest=NONE 且本方法不抛 BadRequest");
+		assertTrue(detailOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(detailOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

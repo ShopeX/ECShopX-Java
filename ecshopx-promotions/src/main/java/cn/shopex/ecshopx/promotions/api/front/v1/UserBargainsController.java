@@ -41,6 +41,8 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainFrien
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogBodyDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontBargainLogSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainDetailBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontUserBargainDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateBargainLogService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainCreateUserBargainService;
 import cn.shopex.ecshopx.promotions.service.bargain.UserBargainFriendWxaCodeService;
@@ -53,6 +55,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -258,8 +261,168 @@ public class UserBargainsController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "砍价详情",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth 且方法无覆盖（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。"
+							+ "**不校验 claims.user_id**（匿名 authUserId=0）。无 body，入参全部走 query。"
+							+ "**bargain_id 必填**：缺失/空白 → 嵌入 422「助力活动id不能为空.」；"
+							+ "**非数字不报错**——bargain_id 与 user_id 都走 LeadingNumberParser 取前导数字（无前导数字 → 0，溢出 → Long.MAX/MIN），"
+							+ "因此格式问题只会导致查无活动 → 嵌入 422「此活动不存在！」。"
+							+ "**user_id 是被查看的发起人**，缺省取 claims.user_id；与 authUserId 分别传入服务（助力记录按 resolvedUserId 统计）。"
+							+ "**has_order 严格等于字符串 \"true\" 才生效**（\"1\"/\"TRUE\" 均为 false）。"
+							+ "**data 键数随分支变化**：未参与（无 user_bargains 行）→ **只有 bargain_info 与 user_bargain_info=[] 两键并提前返回**；"
+							+ "已参与 → bargain_info(24 键) + user_bargain_info(14 键) + user_info(12 键或 []) + bargain_log。"
+							+ "**bargain_order 为条件键且有三形态**：is_ordered=true 但 normal_orders 查无 → **布尔 false**；"
+							+ "命中 → **2 键快照 {order_id,order_status}**；has_order=true 且 bargain_orders 有记录 → **38 键完整订单（覆盖前两者）**。"
+							+ "**bargain_log.list 也是条件键**（total_count>0 才出现），且**不分页全量返回**（created DESC）。"
+							+ "**与「参与砍价」POST 不同：本端点 user_bargain_info 的 id/金额/时间戳保持原生数值类型**（POST 会转字符串）。"
+							+ "bargain_info.item_intro 在 item_id 可解析且 items 表命中时被覆盖；title/ad_pic 按请求语言覆盖；"
+							+ "left_micro_second = (end_time-now)*1000，**已过期为负**。"
+							+ "JSON 列（cutprice_range/people_range/help_pics/*_discount_desc）非法 → 嵌入 422「数据解析失败」。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.promotion.userbargain.get",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "bargain_id", required = true,
+						description = "砍价活动 ID（**必填语义**；缺失/空白 → 嵌入 422「助力活动id不能为空.」；"
+								+ "取前导数字解析，非数字 → 0 → 查无活动 422「此活动不存在！」）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "**被查看的发起人用户 ID**（缺省取 claims.user_id；同样取前导数字解析，非数字 → 0）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "has_order", required = false,
+						description = "是否附带完整砍价订单（**严格等于字符串 \"true\" 才为真**；其余值/缺省 → false）。"
+								+ "为真且 bargain_orders 有记录时，bargain_order 被 38 键完整订单覆盖",
+						example = "true", schema = @Schema(type = "string", allowableValues = {"true", "false"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序/生活号 appid（**仅匿名分支**参与公司解析；本方法不读取其业务值）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数；排在固定系统公司配置之后、Origin 域名之前）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "appid 的 header 等价来源（query appid 优先；仅匿名分支）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Accept-Language", required = false,
+						description = "请求语言（决定活动 title/ad_pic 多语言分片与错误文案语言；缺省取公司默认语言）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult（未参与仅 2 键；已参与 4–5 键）。"
+								+ "失败同 200：{data:{message,status_code:422}} —— "
+								+ "助力活动id不能为空. / 此活动不存在！ / 数据解析失败。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontUserBargainDetailSuccessEnvelopeDoc.class,
+									PromotionsFrontUserBargainDetailBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-joined",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_info\":{"
+															+ "\"bargain_id\":12,\"company_id\":38,\"title\":\"双十一砍价\","
+															+ "\"ad_pic\":\"https://cdn.example.com/ad.jpg\",\"item_name\":\"示例商品\","
+															+ "\"item_pics\":\"https://cdn.example.com/item.jpg\",\"item_intro\":\"商品介绍\","
+															+ "\"mkt_price\":19900,\"price\":9900,\"limit_num\":1,\"order_num\":0,"
+															+ "\"bargain_rules\":\"邀请好友助力砍价\",\"bargain_range\":[],"
+															+ "\"people_range\":{\"min\":2,\"max\":5},\"min_price\":100,"
+															+ "\"begin_time\":1765296000,\"end_time\":1765555200,"
+															+ "\"share_msg\":\"快来帮我砍价\",\"help_pics\":[],\"created\":1765123200,"
+															+ "\"updated\":1765123200,\"is_expired\":false,\"item_id\":\"1001\","
+															+ "\"left_micro_second\":3600000},\"user_bargain_info\":{"
+															+ "\"company_id\":38,\"authorizer_appid\":\"wx0987654321fedcba\","
+															+ "\"wxa_appid\":\"wx1234567890abcdef\",\"bargain_id\":12,\"user_id\":102,"
+															+ "\"item_name\":\"示例商品\",\"mkt_price\":19900,\"price\":9900,"
+															+ "\"cutprice_num\":2,\"cutprice_range\":[{\"cut\":4900,\"used\":1},"
+															+ "{\"cut\":4900,\"used\":0}],\"cutdown_amount\":4900,\"is_ordered\":false,"
+															+ "\"created\":1765123200,\"updated\":1765123200},\"user_info\":{"
+															+ "\"company_id\":38,\"authorizer_appid\":\"wx0987654321fedcba\","
+															+ "\"open_id\":\"oABC1234567890\",\"unionid\":\"uABC1234567890\","
+															+ "\"nickname\":\"微信昵称\",\"headimgurl\":\"https://cdn.example.com/h.jpg\","
+															+ "\"inviter_id\":0,\"source_from\":\"default\",\"need_transfer\":false,"
+															+ "\"created\":1765123200,\"updated\":1765123200,\"user_id\":102},"
+															+ "\"bargain_log\":{\"total_count\":1,\"list\":[{\"bargain_log_id\":501,"
+															+ "\"company_id\":38,\"authorizer_appid\":\"wx0987654321fedcba\","
+															+ "\"wxa_appid\":\"wx1234567890abcdef\",\"bargain_id\":12,\"user_id\":102,"
+															+ "\"open_id\":\"oDEF1234567890\",\"nickname\":\"好友昵称\","
+															+ "\"headimgurl\":\"https://cdn.example.com/f.jpg\",\"cutdown_num\":4900,"
+															+ "\"created\":1765123200,\"updated\":1765123200}]}}}"),
+									@ExampleObject(
+											name = "success-not-joined",
+											summary = "未参与：只有 2 键，user_bargain_info 为空数组",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_info\":{"
+															+ "\"bargain_id\":12,\"company_id\":38,\"title\":\"双十一砍价\","
+															+ "\"ad_pic\":\"\",\"item_name\":\"示例商品\",\"item_pics\":\"\","
+															+ "\"item_intro\":null,\"mkt_price\":19900,\"price\":9900,\"limit_num\":1,"
+															+ "\"order_num\":0,\"bargain_rules\":null,\"bargain_range\":[],"
+															+ "\"people_range\":null,\"min_price\":100,\"begin_time\":1765296000,"
+															+ "\"end_time\":1765555200,\"share_msg\":\"\",\"help_pics\":[],"
+															+ "\"created\":1765123200,\"updated\":1765123200,\"is_expired\":false,"
+															+ "\"item_id\":\"1001\",\"left_micro_second\":3600000},"
+															+ "\"user_bargain_info\":[]}}"),
+									@ExampleObject(
+											name = "success-order-snapshot",
+											summary = "已下单：bargain_order 为 2 键快照（未传 has_order）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_info\":{\"bargain_id\":12,"
+															+ "\"left_micro_second\":3600000},\"user_bargain_info\":{\"bargain_id\":12,"
+															+ "\"user_id\":102,\"is_ordered\":true},\"user_info\":[],"
+															+ "\"bargain_log\":{\"total_count\":0},"
+															+ "\"bargain_order\":{\"order_id\":7001,\"order_status\":\"NOT_PAY\"}}}"),
+									@ExampleObject(
+											name = "success-order-missing",
+											summary = "is_ordered=true 但普通订单查无：bargain_order 为布尔 false",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"bargain_info\":{\"bargain_id\":12,"
+															+ "\"left_micro_second\":3600000},\"user_bargain_info\":{\"bargain_id\":12,"
+															+ "\"user_id\":102,\"is_ordered\":true},\"user_info\":[],"
+															+ "\"bargain_log\":{\"total_count\":0},\"bargain_order\":false}}"),
+									@ExampleObject(
+											name = "fail-bargain-id",
+											summary = "bargain_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"助力活动id不能为空.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "活动查无或跨公司（嵌入 422）",
+											value = "{\"data\":{\"message\":\"此活动不存在！\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析全失败直写，或 company 请求属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/userbargain", name = "砍价详情", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getUserBargain(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getUserBargain(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> query = FlexibleHttpServletParameterMap.toObjectMap(request);
 		long companyId = parseCompanyIdFromRequest(request);
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
