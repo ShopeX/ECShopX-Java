@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontBrokerageQrcodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.mapper.PromoterWithdrawalHfpayGateMapper;
@@ -236,9 +237,93 @@ public class BrokerageController {
 				.body(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "佣金统计",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 属性/claims.company_id 均非正，或 claims.user_id 非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**distributor_id 被服务忽略**：brokerageCount 收到该参数后直接走推广员分支，取值不影响结果。"
+							+ "查询（只读）：popularize_brokerage_statistics 单行（无行/null → 0）+ task_brokerage_count SUM(rebate_money) "
+							+ "+ brokerage SUM(rebate) 四次聚合（commission_type=money，source=order|order_team × is_close=false|true）"
+							+ "+ Redis popularizeConfig:{companyId} 的 limit_time。"
+							+ "data 恒 14 键（**camelCase，仅 limit_time 为 snake_case**），金额单位**分**；"
+							+ "统计表字段与聚合值均 (int) 窄化，合计为 int 相加。副作用：无；无业务 400/422 分支。",
+			operationId = "h5app.wxapp.promoter.brokerage.count",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "distributor_id", required = false,
+						description = "门店 ID（可选，缺省 \"0\"；**服务层忽略该参数**，不影响统计结果）",
+						schema = @Schema(type = "string", defaultValue = "0"), example = "0")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult data 恒 14 键（金额单位分；无统计行时各金额为 0）。无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = PopularizeFrontBrokerageCountSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "有佣金数据",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"payedRebate\":0,\"itemTotalPrice\":19900,"
+															+ "\"cashWithdrawalRebate\":1500,\"noCloseRebate\":500,\"rebateTotal\":2000,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"taskBrokerageItemTotalFee\":0,"
+															+ "\"orderNoCloseRebate\":300,\"orderCloseRebate\":1200,\"orderRebate\":1500,"
+															+ "\"orderTeamNoCloseRebate\":200,\"orderTeamCloseRebate\":300,\"orderTeamRebate\":500,"
+															+ "\"limit_time\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无统计行/无佣金（全 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"payedRebate\":0,\"itemTotalPrice\":0,"
+															+ "\"cashWithdrawalRebate\":0,\"noCloseRebate\":0,\"rebateTotal\":0,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"taskBrokerageItemTotalFee\":0,"
+															+ "\"orderNoCloseRebate\":0,\"orderCloseRebate\":0,\"orderRebate\":0,"
+															+ "\"orderTeamNoCloseRebate\":0,\"orderTeamCloseRebate\":0,\"orderTeamRebate\":0,"
+															+ "\"limit_time\":0}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB/Redis 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/brokerage/count", name = "佣金统计", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ApiResult<Map<String, Object>> brokerageCount(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "distributor_id", required = false, defaultValue = "0") String distributorId) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
