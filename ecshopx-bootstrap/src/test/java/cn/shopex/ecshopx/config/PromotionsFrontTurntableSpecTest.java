@@ -190,6 +190,53 @@ class PromotionsFrontTurntableSpecTest {
 		assertFalse(stubOp.path("responses").path("403").isMissingNode());
 		assertTrue(stubOp.path("responses").path("422").isMissingNode());
 		assertFalse(stubOp.toString().contains("additionalProp"));
+
+		// 同控制器的参与大转盘 GET 兼容入口（1955）
+		JsonNode joinOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/turntable").path("get");
+		assertFalse(joinOp.isMissingNode(), "参与大转盘 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.turntable.get", joinOp.path("operationId").asText());
+		assertEquals("参与大转盘(兼容)", joinOp.path("summary").asText());
+		assertTrue(joinOp.path("security").isArray() && joinOp.path("security").size() == 1);
+		assertTrue(joinOp.path("security").get(0).has("FrontToken"), "类级 @FrontAuth 沿用分组默认");
+		assertTrue(joinOp.path("requestBody").isMissingNode(), "GET 无 requestBody");
+
+		Set<String> joinRequired = new LinkedHashSet<>();
+		for (JsonNode p : joinOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertTrue(p.path("required").asBoolean(), "activity_id / requestId 均必填语义");
+			joinRequired.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("activity_id", "requestId"), joinRequired, "GET 分支不认 id / request_id 别名");
+
+		JsonNode joinData = schemas.path("PromotionsFrontTurntableJoinData").path("properties");
+		assertEquals(
+				Set.of(
+						"activityId", "recordId", "requestId", "status", "prizeId", "sectorIndex",
+						"prizeType", "prizeTitle", "costPoints", "remainPoints", "isWin", "messageCode"),
+				fieldNames(joinData));
+		assertEquals(4, joinData.path("status").path("enum").size(), "含 PROCESSING");
+		assertTrue(joinData.path("status").path("description").asText().contains("只有 4 键"));
+		assertTrue(joinData.path("remainPoints").path("description").asText().contains("条件键"));
+		assertTrue(joinData.path("messageCode").path("description").asText().contains("条件键"));
+		assertEquals("boolean", joinData.path("isWin").path("type").asText());
+		assertEquals("string", joinData.path("prizeId").path("type").asText());
+		assertEquals(4, joinData.path("prizeType").path("enum").size());
+		assertEquals(
+				2, schemas.path("PromotionsFrontTurntableJoinParamFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("PromotionsFrontTurntableJoinBizFailData").path("properties").size());
+
+		assertEquals(3, joinOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertEquals(7, joinOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertFalse(joinOp.path("responses").path("401").isMissingNode());
+		assertFalse(joinOp.path("responses").path("403").isMissingNode());
+		assertFalse(joinOp.path("responses").path("500").isMissingNode());
+		assertTrue(joinOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(joinOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(joinOp.path("description").asText().contains("副作用（GET 但有写）"));
+		assertFalse(joinOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
