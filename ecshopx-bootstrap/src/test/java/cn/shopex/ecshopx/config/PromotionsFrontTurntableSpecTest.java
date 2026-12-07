@@ -36,17 +36,16 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * ECX-11429 大转盘活动数据（GET /api/v1/h5app/wxapp/promotion/getLuckyDrawData）：
- * live /v3/api-docs/front 校验 方法级 @FrontNoAuth → security=[]、仅 id 必填语义 query、
- * data 恒 18 键、prize_data 12 声明键且不含概率/库存、user_info 3 键、
- * 200 oneOf×3（成功/嵌入 400/嵌入 422）、401/500 且无 403。
+ * ECX-11429 大转盘活动数据（GET /getLuckyDrawData）与抽奖记录（GET /getLuckyDrawLog）：
+ * live /v3/api-docs/front 校验 前者 security=[]、data 18 键、奖项脱敏；
+ * 后者分组默认 FrontToken、data 直接为数组、行 13 键、status 仅 SUCCESS/GRANT_FAILED、page/page_size 被忽略。
  */
 @SpringBootTest(
-		classes = PromotionsFrontLuckyDrawDataSpecTest.MiniConfig.class,
+		classes = PromotionsFrontTurntableSpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontLuckyDrawDataSpecTest {
+class PromotionsFrontTurntableSpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -74,7 +73,7 @@ class PromotionsFrontLuckyDrawDataSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontLuckyDrawDataOperationContract() throws Exception {
+	void promotionsFrontTurntableOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -141,6 +140,42 @@ class PromotionsFrontLuckyDrawDataSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的抽奖记录（1933）
+		JsonNode logOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/getLuckyDrawLog").path("get");
+		assertFalse(logOp.isMissingNode(), "抽奖记录 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.getLuckyDrawLog", logOp.path("operationId").asText());
+		assertEquals("获取大转盘抽奖记录", logOp.path("summary").asText());
+		assertTrue(logOp.path("security").get(0).has("FrontToken"), "类级 FrontAuth → 分组默认");
+		assertTrue(logOp.path("requestBody").isMissingNode());
+		Set<String> logParams = new LinkedHashSet<>();
+		for (JsonNode p : logOp.path("parameters")) {
+			logParams.add(p.path("name").asText());
+			if ("id".equals(p.path("name").asText())) {
+				assertTrue(p.path("required").asBoolean());
+			} else {
+				assertTrue(p.path("description").asText().contains("忽略"), "page/page_size 须标注被忽略");
+			}
+		}
+		assertEquals(Set.of("id", "page", "page_size"), logParams);
+		JsonNode logData = schemas.path("PromotionsFrontLuckyDrawLogSuccessEnvelope").path("properties").path("data");
+		assertEquals("array", logData.path("type").asText(), "data 直接为数组");
+		Set<String> logRowKeys =
+				fieldNames(schemas.path("PromotionsFrontLuckyDrawLogRow").path("properties"));
+		assertEquals(
+				Set.of("id", "company_id", "user_id", "prize_title", "prize_type", "prize_value",
+						"prize_id", "status", "request_id", "sector_index", "created", "updated", "act_id"),
+				logRowKeys,
+				"记录行 13 键");
+		assertEquals(2, schemas.path("PromotionsFrontLuckyDrawLogRow").path("properties")
+				.path("status").path("enum").size(), "仅 SUCCESS/GRANT_FAILED");
+		assertEquals(
+				2, schemas.path("PromotionsFrontLuckyDrawLogParamFailData").path("properties").size());
+		assertEquals(2, logOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertFalse(logOp.path("responses").path("403").isMissingNode());
+		assertTrue(logOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(logOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

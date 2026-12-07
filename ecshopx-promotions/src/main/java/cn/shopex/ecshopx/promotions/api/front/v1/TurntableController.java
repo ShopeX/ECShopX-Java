@@ -30,10 +30,13 @@ import cn.shopex.ecshopx.promotions.domain.turntable.TurntableErrorMessages;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontDrawResultService;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontJoinTurntableService;
 import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontDisabled403EnvelopeDoc;
 import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDataSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawLogParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontLuckyDrawActInfoService;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontLuckyDrawLogService;
 import cn.shopex.ecshopx.common.exception.BadRequestException;
@@ -233,9 +236,105 @@ public class TurntableController {
 	}
 
 	@SuppressWarnings("unused")
+	@Operation(
+			summary = "获取大转盘抽奖记录",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**id 必填**，且**同文案分两种嵌入码**：null/空白/字面 \"0\" → 嵌入 **422**「错误，活动id必传」；"
+							+ "非 long → 嵌入 **400**「活动ID格式错误」；可解析但 ≤0（负数）→ 嵌入 **400**「错误，活动id必传」。"
+							+ "**page 与 page_size 被声明但完全忽略**（服务签名只接收 userId 与 id）——**结果不分页**。"
+							+ "查询 turntable_log：user_id + act_id，**status 仅 SUCCESS / GRANT_FAILED**（不含 PROCESSING / COST_FAILED），"
+							+ "**ORDER BY id ASC**。"
+							+ "**data 直接是行数组**（无 total_count/list 包裹；无记录 → []），行恒 13 键，奖项四键均为字符串。副作用：无（只读）。",
+			operationId = "h5app.wxapp.promotion.getLuckyDrawLog",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = true,
+						description = "大转盘活动 ID（**必填**；缺失/空白/\"0\" → 嵌入 422；非 long 或 ≤0 → 嵌入 400）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（**声明但被忽略**：服务不接收，结果不分页）",
+						schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = false,
+						description = "每页条数（**声明但被忽略**：服务不接收，结果不分页）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult **data 直接为行数组**（13 键，id ASC，不分页；无记录 → []）。"
+								+ "参数失败同 200：{data:{message,status_code}} —— 422（错误，活动id必传〔缺失/空白/\"0\"〕）、"
+								+ "400（活动ID格式错误 / 错误，活动id必传〔负数〕）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontLuckyDrawLogSuccessEnvelopeDoc.class,
+									PromotionsFrontLuckyDrawLogParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":[{"
+															+ "\"id\":9001,\"company_id\":38,\"user_id\":102,\"prize_title\":\"10 积分\","
+															+ "\"prize_type\":\"point\",\"prize_value\":\"10\",\"prize_id\":\"1\","
+															+ "\"status\":\"SUCCESS\",\"request_id\":\"req-20261207-0001\","
+															+ "\"sector_index\":0,\"created\":1765123200,\"updated\":1765123200,\"act_id\":12}]}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无记录",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-id-required-422",
+											summary = "id 缺失/空白/\"0\"（嵌入 422）",
+											value = "{\"data\":{\"message\":\"错误，活动id必传\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-id-format-400",
+											summary = "id 非 long（嵌入 400）",
+											value = "{\"data\":{\"message\":\"活动ID格式错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promotion/getLuckyDrawLog", name = "获取大转盘抽奖记录", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<List<Map<String, Object>>>> getTurnLog(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "id", required = false) String id,
 			@RequestParam(value = "page", required = false) String page,
 			@RequestParam(value = "page_size", required = false) String pageSize) {
