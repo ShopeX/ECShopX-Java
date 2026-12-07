@@ -29,13 +29,17 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 
 	private final ItemsRepository itemsRepository;
 
+	private final GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
+
 	public OrderCreatePresaleCartPortImpl(
 			GoodsPresaleConfigRepository presaleConfigRepository,
 			OrderCreatePresalePortImpl presalePort,
-			ItemsRepository itemsRepository) {
+			ItemsRepository itemsRepository,
+			GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver) {
 		this.presaleConfigRepository = presaleConfigRepository;
 		this.presalePort = presalePort;
 		this.itemsRepository = itemsRepository;
+		this.goodsPresaleConfigGoodsIdResolver = goodsPresaleConfigGoodsIdResolver;
 	}
 
 	@Override
@@ -127,6 +131,14 @@ public class OrderCreatePresaleCartPortImpl implements OrderCreatePresaleCartPor
 	 * 优先用行上 {@code goods_id}；缺失或与 item 不一致时回表 items，避免 format 仅以 item_id 占位导致预售未识别。
 	 */
 	long resolveGoodsIdForPresale(long companyId, Map<?, ?> line) {
+		if (line instanceof Map<?, ?> rowMap) {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> row = (Map<String, Object>) rowMap;
+			long configGoodsId = goodsPresaleConfigGoodsIdResolver.resolveActiveConfigGoodsId(companyId, row);
+			if (configGoodsId > 0L) {
+				return configGoodsId;
+			}
+		}
 		long itemId = longVal(line.get("item_id"));
 		if (itemId > 0L) {
 			Items row = itemsRepository.getByItemIdAndCompany(itemId, companyId);

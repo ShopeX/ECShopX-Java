@@ -2,12 +2,14 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigGoodsIdResolver;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleEmbedGoodsIdResolver;
 import java.util.LinkedHashMap;
@@ -19,9 +21,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 /** ECX-10967 C 端列表/详情挂载 presale。 */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class WxappGoodsPresaleEnricherTest {
 
 	private static final long COMPANY_ID = 38L;
@@ -30,11 +35,15 @@ class WxappGoodsPresaleEnricherTest {
 	@Mock ItemsRepository itemsRepository;
 	@Mock GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver;
 
+	@Mock GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
+
 	WxappGoodsPresaleEnricher enricher;
 
 	@BeforeEach
 	void setUp() {
-		enricher = new WxappGoodsPresaleEnricher(displayService, itemsRepository, goodsPresaleEmbedGoodsIdResolver);
+		enricher = new WxappGoodsPresaleEnricher(
+				displayService, itemsRepository, goodsPresaleEmbedGoodsIdResolver, goodsPresaleConfigGoodsIdResolver);
+		when(goodsPresaleConfigGoodsIdResolver.resolveActiveConfigGoodsId(anyLong(), any())).thenReturn(0L);
 	}
 
 	@Test
@@ -72,6 +81,17 @@ class WxappGoodsPresaleEnricherTest {
 		row.put("supplier_item_id", 9001L);
 
 		assertThat(enricher.resolveGoodsId(38L, row)).isEqualTo(5500L);
+	}
+
+	@Test
+	void resolveGoodsIdPrefersConfigGoodsIdOverMallGoodsId() {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("goods_id", 10667L);
+		row.put("item_id", 10667L);
+		row.put("supplier_item_id", 499L);
+		when(goodsPresaleConfigGoodsIdResolver.resolveActiveConfigGoodsId(141L, row)).thenReturn(10665L);
+
+		assertThat(enricher.resolveGoodsId(141L, row)).isEqualTo(10665L);
 	}
 
 	@Test

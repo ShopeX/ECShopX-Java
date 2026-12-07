@@ -9,6 +9,7 @@ import cn.shopex.ecshopx.goods.domain.GoodsPresaleConfig;
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.GoodsPresaleConfigRepository;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigGoodsIdResolver;
 import cn.shopex.ecshopx.supplier.domain.SupplierItems;
 import cn.shopex.ecshopx.supplier.repository.SupplierItemsRepository;
 import java.util.LinkedHashMap;
@@ -36,7 +37,8 @@ class GoodsItemsListPresaleMarkerEnricherTest {
 	@BeforeEach
 	void setUp() {
 		enricher = new GoodsItemsListPresaleMarkerEnricher(
-				goodsPresaleConfigRepository, itemsRepository, supplierItemsRepository);
+				new GoodsPresaleConfigGoodsIdResolver(
+						goodsPresaleConfigRepository, itemsRepository, supplierItemsRepository));
 	}
 
 	@Test

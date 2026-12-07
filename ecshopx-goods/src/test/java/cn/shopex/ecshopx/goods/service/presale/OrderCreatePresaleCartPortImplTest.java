@@ -1,6 +1,8 @@
 package cn.shopex.ecshopx.goods.service.presale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 
 import cn.shopex.ecshopx.common.order.normal.NormalOrderCreateParams;
@@ -28,11 +30,15 @@ class OrderCreatePresaleCartPortImplTest {
 	@Mock OrderCreatePresalePortImpl presalePort;
 	@Mock ItemsRepository itemsRepository;
 
+	@Mock GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
+
 	OrderCreatePresaleCartPortImpl port;
 
 	@BeforeEach
 	void setUp() {
-		port = new OrderCreatePresaleCartPortImpl(presaleConfigRepository, presalePort, itemsRepository);
+		port = new OrderCreatePresaleCartPortImpl(
+				presaleConfigRepository, presalePort, itemsRepository, goodsPresaleConfigGoodsIdResolver);
+		when(goodsPresaleConfigGoodsIdResolver.resolveActiveConfigGoodsId(anyLong(), any())).thenReturn(0L);
 	}
 
 	@Test

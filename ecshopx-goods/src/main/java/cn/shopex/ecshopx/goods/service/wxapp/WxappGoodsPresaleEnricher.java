@@ -2,6 +2,7 @@ package cn.shopex.ecshopx.goods.service.wxapp;
 
 import cn.shopex.ecshopx.goods.domain.Items;
 import cn.shopex.ecshopx.goods.repository.ItemsRepository;
+import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleConfigGoodsIdResolver;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleDisplayService;
 import cn.shopex.ecshopx.goods.service.presale.GoodsPresaleEmbedGoodsIdResolver;
 import java.time.Instant;
@@ -18,13 +19,17 @@ public class WxappGoodsPresaleEnricher {
 	private final ItemsRepository itemsRepository;
 	private final GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver;
 
+	private final GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver;
+
 	public WxappGoodsPresaleEnricher(
 			GoodsPresaleDisplayService goodsPresaleDisplayService,
 			ItemsRepository itemsRepository,
-			GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver) {
+			GoodsPresaleEmbedGoodsIdResolver goodsPresaleEmbedGoodsIdResolver,
+			GoodsPresaleConfigGoodsIdResolver goodsPresaleConfigGoodsIdResolver) {
 		this.goodsPresaleDisplayService = goodsPresaleDisplayService;
 		this.itemsRepository = itemsRepository;
 		this.goodsPresaleEmbedGoodsIdResolver = goodsPresaleEmbedGoodsIdResolver;
+		this.goodsPresaleConfigGoodsIdResolver = goodsPresaleConfigGoodsIdResolver;
 	}
 
 	public void enrichListRows(long companyId, List<Map<String, Object>> rows) {
@@ -45,6 +50,10 @@ public class WxappGoodsPresaleEnricher {
 	}
 
 	long resolveGoodsId(long companyId, Map<String, Object> row) {
+		long configGoodsId = goodsPresaleConfigGoodsIdResolver.resolveActiveConfigGoodsId(companyId, row);
+		if (configGoodsId > 0) {
+			return configGoodsId;
+		}
 		long goodsId = toLong(row.get("goods_id"));
 		if (goodsId > 0) {
 			return goodsId;
