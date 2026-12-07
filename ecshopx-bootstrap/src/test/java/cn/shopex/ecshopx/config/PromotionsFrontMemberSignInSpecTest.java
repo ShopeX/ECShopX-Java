@@ -162,6 +162,42 @@ class PromotionsFrontMemberSignInSpecTest {
 				.path("application/json").path("schema").path("oneOf").size());
 		assertTrue(calOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertFalse(calOp.toString().contains("additionalProp"));
+
+		// 同控制器的月记录（1940）
+		JsonNode recOp =
+				root.path("paths").path("/api/v1/h5app/wxapp/promotion/member-signin/records").path("get");
+		assertFalse(recOp.isMissingNode(), "月记录 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.member-signin.records", recOp.path("operationId").asText());
+		assertEquals("会员签到月记录", recOp.path("summary").asText());
+		assertTrue(recOp.path("security").get(0).has("FrontToken"));
+		assertTrue(recOp.path("requestBody").isMissingNode());
+		assertEquals(1, recOp.path("parameters").size());
+		assertEquals("month", recOp.path("parameters").get(0).path("name").asText());
+		assertTrue(recOp.path("parameters").get(0).path("required").asBoolean(), "month 必填");
+		assertEquals(
+				Set.of("month", "days"),
+				fieldNames(schemas.path("PromotionsFrontSignInRecordsData").path("properties")));
+		JsonNode recDays = schemas.path("PromotionsFrontSignInRecordsData").path("properties").path("days");
+		assertEquals(28, recDays.path("minItems").asInt());
+		assertEquals(31, recDays.path("maxItems").asInt());
+		Set<String> recDayKeys =
+				fieldNames(schemas.path("PromotionsFrontSignInRecordDay").path("properties"));
+		assertEquals(
+				Set.of("date", "signed", "daily_points", "display", "day_status", "activity_seq"),
+				recDayKeys,
+				"月记录日元素比日历多 day_status");
+		assertEquals(4, schemas.path("PromotionsFrontSignInRecordDay").path("properties")
+				.path("day_status").path("enum").size());
+		assertFalse(
+				fieldNames(schemas.path("PromotionsFrontSignInCalendarDay").path("properties"))
+						.contains("day_status"),
+				"日历端不应有 day_status");
+		assertEquals(
+				2, schemas.path("PromotionsFrontSignInRecordsMonthFailData").path("properties").size());
+		assertEquals(2, recOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertTrue(recOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(recOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

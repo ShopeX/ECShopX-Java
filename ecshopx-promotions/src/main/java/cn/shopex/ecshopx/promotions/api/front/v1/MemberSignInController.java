@@ -10,6 +10,8 @@ import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnv
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInCalendarSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInCalendarWeekFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInProgressSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRecordsMonthFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontSignInRecordsSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInCalendarService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInQueryService;
 import cn.shopex.ecshopx.promotions.service.membersignin.MemberSignInReminderService;
@@ -251,9 +253,94 @@ public class MemberSignInController {
 		return ResponseEntity.ok(ApiResult.ok(queryService.getActivityProgress(companyId, userId)));
 	}
 
+	@Operation(
+			summary = "会员签到月记录",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 请求属性缺失/非正、claims.user_id 缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "**month 必填**（yyyy-MM）：缺失/空白/格式非法 → 嵌入 422「月份参数无效」。"
+							+ "data 恒 2 键 {month,days}；**days 覆盖该月每一天**（28–31 元素，日期升序）。"
+							+ "**与 /calendar 的差异**：本端点日元素**多 day_status**（future/signed/today/missed），"
+							+ "且**不触发提醒兜底写**（纯只读）。"
+							+ "daily_points 与 display 均可为 null（积分>0 → \"+{积分}\"；已签无积分 → \"已签\"；其余 null）；"
+							+ "activity_seq 为条件键。副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.promotion.member-signin.records",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "month", required = true,
+						description = "月份（**必填**；yyyy-MM，否则嵌入 422「月份参数无效」）",
+						example = "2026-12", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={month,days}（days 覆盖整月）。"
+								+ "参数失败同 200：{data:{message:月份参数无效,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontSignInRecordsSuccessEnvelopeDoc.class,
+									PromotionsFrontSignInRecordsMonthFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "月记录（days 节选 3 天，实际覆盖整月）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"month\":\"2026-12\",\"days\":["
+															+ "{\"date\":\"2026-12-01\",\"signed\":true,\"daily_points\":10,"
+															+ "\"display\":\"+10\",\"day_status\":\"signed\",\"activity_seq\":1},"
+															+ "{\"date\":\"2026-12-02\",\"signed\":false,\"daily_points\":null,"
+															+ "\"display\":null,\"day_status\":\"missed\"},"
+															+ "{\"date\":\"2026-12-31\",\"signed\":false,\"daily_points\":5,"
+															+ "\"display\":\"+5\",\"day_status\":\"future\"}]}}"),
+									@ExampleObject(
+											name = "fail-month",
+											summary = "month 缺失/格式非法（嵌入 422）",
+											value = "{\"data\":{\"message\":\"月份参数无效\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正、claims.user_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/records", name = "会员签到月记录", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRecords(
-			HttpServletRequest request, @RequestParam(name = "month") String month) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@RequestParam(name = "month") String month) {
 		long companyId = MemberSignInFrontSupport.readCompanyId(request);
 		long userId = MemberSignInFrontSupport.readUserId(request);
 		Locale locale =
