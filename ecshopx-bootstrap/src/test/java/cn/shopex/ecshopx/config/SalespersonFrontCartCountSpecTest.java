@@ -324,6 +324,44 @@ class SalespersonFrontCartCountSpecTest {
 		assertTrue(spOp.path("description").asText().contains("只取 is_checked=true 的行"));
 		assertTrue(spOp.path("description").asText().contains("幂等 upsert 促销单"));
 		assertFalse(spOp.toString().contains("additionalProp"));
+
+		// 同控制器的扫码加购（1988）
+		JsonNode scOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/scancodeAddcart").path("post");
+		assertFalse(scOp.isMissingNode(), "扫码加购 POST operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.scancodeaddcart", scOp.path("operationId").asText());
+		assertEquals("扫条形码加入购物车", scOp.path("summary").asText());
+		assertTrue(scOp.path("security").isArray());
+		assertEquals(0, scOp.path("security").size());
+
+		JsonNode scRb = scOp.path("requestBody");
+		assertFalse(scRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(scRb.path("content")));
+		assertEquals(
+				Set.of("barcode"),
+				fieldNames(schemas.path("SalespersonFrontScancodeAddcartBody").path("properties")));
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontScancodeAddcartSuccessEnvelope").path("properties")),
+				"外层只有 data");
+		JsonNode scData = schemas.path("SalespersonFrontScancodeAddcartData").path("properties");
+		assertEquals(Set.of("status", "msg"), fieldNames(scData), "业务文案在 data.msg");
+		assertEquals("boolean", scData.path("status").path("type").asText());
+		assertEquals(2, scData.path("msg").path("enum").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontScancodeAddcartBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontScancodeAddcartParamFailData").path("properties").size());
+
+		JsonNode scOk = scOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, scOk.path("schema").path("oneOf").size());
+		assertEquals(4, scOk.path("examples").size());
+		assertFalse(scOp.path("responses").path("401").isMissingNode());
+		assertFalse(scOp.path("responses").path("500").isMissingNode());
+		assertTrue(scOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(scOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(scOp.path("description").asText().contains("num 固定 1"));
+		assertFalse(scOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

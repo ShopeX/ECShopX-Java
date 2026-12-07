@@ -41,6 +41,10 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontQywxAuth40
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSalesPromotionSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontScancodeAddcartBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontScancodeAddcartBodyDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontScancodeAddcartParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontScancodeAddcartSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartAddDataService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartCheckStatusService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonCartCountService;
@@ -249,9 +253,113 @@ public class SalespersonCartController {
 		return ResponseEntity.ok(Map.of("data", result));
 	}
 
+	@Operation(
+			summary = "扫条形码加入购物车",
+			description =
+					"鉴权面**非分组默认**：**类级 @QywxSalespersonAuth + 请求头 x-wxapp-session**，"
+							+ "**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "可选请求头 **salesperson-type** 限定允许的导购类型（缺省允许 admin / verification_clerk）。"
+							+ "鉴权失败由拦截器直写 **真实 HTTP 401** Dingo 401001。"
+							+ "**双通道按 Content-Type 分叉**：含 application/json → query/form 后 putAll(body)；其他 CT → 只用 body。"
+							+ "**只读 barcode 一个键**（缺失/null 按 \"0\"）；"
+							+ "company_id / distributor_id / salesperson_id 取自鉴权结果；"
+							+ "**num 固定 1、is_checked 固定 true、按累加入库**，入参不可指定。"
+							+ "按 (company_id, distributor_id, barcode) 查商品，查无或 item 行缺失 → 嵌入 422「商品找不到.」；"
+							+ "其余复用购物车新增服务的校验（无效商品 / 库存不足 / 未查询到更新数据 等）。"
+							+ "鉴权属性非 Map → 嵌入 400「导购身份无效」。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无外层 code/msg**；"
+							+ "**data 恒 2 键 status/msg**（业务文案在 data.msg）："
+							+ "cart_id 非空且非 0 → true/「加入购物车成功」，否则 false/「加入购物车失败」。"
+							+ "**副作用**：INSERT 或 UPDATE companys_saleperson_cart（累加 1 件）。",
+			operationId = "h5app.wxapp.salesperson.scancodeaddcart",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "扫码加购入参（barcode 单键；JSON CT 下 body 覆盖同名 query，非 JSON CT 只认 body）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = SalespersonFrontScancodeAddcartBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-barcode",
+														value = "{\"barcode\":\"6901234567890\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "企微导购会话 key（**真实鉴权凭据**；缺失或无效 → 真实 HTTP 401 Dingo 401001）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "salesperson-type", required = false,
+						description = "限定允许的导购类型（有值时只允许该类型；缺省允许 admin / verification_clerk）",
+						example = "admin", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "barcode", required = false,
+						description = "条码的等价 query 通道（**仅 JSON Content-Type 生效，body 同名键优先**）",
+						example = "6901234567890", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:{status,msg}}（无外层 code/msg）**。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "422（商品找不到. / 无效商品 / 库存不足 / 未查询到更新数据 等）、400（导购身份无效）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontScancodeAddcartSuccessEnvelopeDoc.class,
+									SalespersonFrontScancodeAddcartBizFailEnvelopeDoc.class,
+									SalespersonFrontScancodeAddcartParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"data\":{\"status\":true,\"msg\":\"加入购物车成功\"}}"),
+									@ExampleObject(
+											name = "success-failed",
+											summary = "加购结果无有效 cart_id",
+											value = "{\"data\":{\"status\":false,\"msg\":\"加入购物车失败\"}}"),
+									@ExampleObject(
+											name = "fail-item-not-found",
+											summary = "条码查无商品（嵌入 422）",
+											value = "{\"data\":{\"message\":\"商品找不到.\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-store",
+											summary = "库存不足（嵌入 422）",
+											value = "{\"data\":{\"message\":\"库存不足\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（QywxSalespersonAuthInterceptor 直写 Dingo）：缺 x-wxapp-session、"
+								+ "会话缺失/非法、company_id 非正、work_userid/salesperson_type 空白、"
+								+ "按允许类型查无导购行（当前手机号无权限）、会话与库不一致。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = SalespersonFrontQywxAuth401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-session",
+												value = "{\"data\":{\"message\":\"Failed to authenticate because of bad credentials "
+														+ "or an invalid authorization header.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/salesperson/scancodeAddcart", name = "扫条形码加入购物车")
 	public ResponseEntity<?> scanCodeSales(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = ShopSalespersonFrontRequestMerge.mergeInputLikeFlexibleResolver(request, body);
 		Object rawAuth = request.getAttribute(QywxSalespersonAuthAttributes.REQUEST_ATTR);
 		if (!(rawAuth instanceof Map<?, ?>)) {
