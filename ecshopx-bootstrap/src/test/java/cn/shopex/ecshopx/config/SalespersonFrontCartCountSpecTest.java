@@ -126,6 +126,56 @@ class SalespersonFrontCartCountSpecTest {
 		assertTrue(op.path("description").asText().contains("会话原值与库表写回值分别校验"));
 		assertTrue(op.path("description").asText().contains("无 code/msg"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的购物车新增（1977）：GET 但写库，只读 query
+		JsonNode addOp = root.path("paths").path("/api/v1/h5app/wxapp/salesperson/cartdataadd").path("get");
+		assertFalse(addOp.isMissingNode(), "购物车新增 GET operation 应存在");
+		assertEquals("h5app.wxapp.salesperson.cartdataadd", addOp.path("operationId").asText());
+		assertEquals("导购员购物车新增", addOp.path("summary").asText());
+		assertTrue(addOp.path("security").isArray());
+		assertEquals(0, addOp.path("security").size());
+		assertTrue(addOp.path("requestBody").isMissingNode(), "不解析 JSON body");
+
+		Set<String> addQuery = new LinkedHashSet<>();
+		Set<String> addRequired = new LinkedHashSet<>();
+		String numDefault = null;
+		for (JsonNode p : addOp.path("parameters")) {
+			if ("query".equals(p.path("in").asText())) {
+				addQuery.add(p.path("name").asText());
+				if (p.path("required").asBoolean()) {
+					addRequired.add(p.path("name").asText());
+				}
+				if ("num".equals(p.path("name").asText())) {
+					numDefault = p.path("schema").path("default").asText();
+				}
+			}
+		}
+		assertEquals(Set.of("item_id", "num", "is_checked", "is_accumulate"), addQuery);
+		assertEquals(Set.of("item_id"), addRequired);
+		assertEquals("0", numDefault, "num 缺省 0（触发删除语义）");
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SalespersonFrontCartAddSuccessEnvelope").path("properties")));
+		JsonNode addData = schemas.path("SalespersonFrontCartAddData").path("properties");
+		assertEquals(9, addData.size());
+		assertTrue(addData.has("cart_id") && addData.has("special_type"));
+		assertTrue(addData.path("package_items").path("description").asText().contains("恒空串"));
+		assertEquals(
+				2, schemas.path("SalespersonFrontCartAddBizFailData").path("properties").size());
+		assertEquals(
+				2, schemas.path("SalespersonFrontCartAddParamFailData").path("properties").size());
+
+		JsonNode addOk = addOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(3, addOk.path("schema").path("oneOf").size());
+		assertEquals(5, addOk.path("examples").size());
+		assertFalse(addOp.path("responses").path("401").isMissingNode());
+		assertFalse(addOp.path("responses").path("500").isMissingNode());
+		assertTrue(addOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(addOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(addOp.path("description").asText().contains("副作用（GET 但有写）"));
+		assertTrue(addOp.path("description").asText().contains("不解析 JSON body"));
+		assertFalse(addOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
