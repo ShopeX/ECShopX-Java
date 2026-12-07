@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.shopex.ecshopx.bootstrap.config.OpenApiConfig;
+import cn.shopex.ecshopx.supplier.api.front.v1.SupplierController;
 import cn.shopex.ecshopx.supplier.api.front.v1.SupplierOrderController;
+import cn.shopex.ecshopx.supplier.service.SupplierInfoService;
 import cn.shopex.ecshopx.supplier.service.front.SupplierBuyerOrderPayStatusService;
 import cn.shopex.ecshopx.supplier.service.front.SupplierOrderOfflinePayInfoService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -54,6 +56,11 @@ class SupplierFrontOfflinePayInfoSpecTest {
 			})
 	@Import(OpenApiConfig.class)
 	static class MiniConfig {
+		@Bean
+		SupplierController supplierFrontV1Supplier() {
+			return new SupplierController(Mockito.mock(SupplierInfoService.class));
+		}
+
 		@Bean
 		SupplierOrderController supplierFrontV1SupplierOrder() {
 			return new SupplierOrderController(
@@ -133,6 +140,47 @@ class SupplierFrontOfflinePayInfoSpecTest {
 		assertTrue(op.path("description").asText().contains("响应根为数组"));
 		assertTrue(op.path("description").asText().contains("一次性计入的运费"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同 bundle 的供应商信息（2005）：裸 data 信封，无 code/msg
+		JsonNode siOp = root.path("paths").path("/api/v1/h5app/wxapp/supplier/get_supplier_info").path("get");
+		assertFalse(siOp.isMissingNode(), "供应商信息 GET operation 应存在");
+		assertEquals("h5app.wxapp.supplier.get_supplier_info", siOp.path("operationId").asText());
+		assertEquals("供应商信息", siOp.path("summary").asText());
+		assertTrue(siOp.path("tags").toString().contains("H5-供应商"));
+		assertTrue(siOp.path("security").get(0).has("FrontToken"));
+		assertTrue(siOp.path("requestBody").isMissingNode());
+
+		Set<String> siQuery = new LinkedHashSet<>();
+		for (JsonNode p : siOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			assertEquals("string", p.path("schema").path("type").asText());
+			siQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("supplier_id"), siQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("SupplierFrontSupplierInfoSuccessEnvelope").path("properties")),
+				"裸 data 信封，无 code/msg");
+		assertEquals(
+				Set.of("wechat_qrcode", "service_tel", "supplier_name"),
+				fieldNames(schemas.path("SupplierFrontSupplierInfoData").path("properties")));
+		JsonNode siBiz = schemas.path("SupplierFrontSupplierInfoBizFailData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(siBiz));
+		assertEquals("供应商ID错误", siBiz.path("message").path("example").asText());
+
+		JsonNode siOk = siOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, siOk.path("schema").path("oneOf").size());
+		assertEquals(3, siOk.path("examples").size());
+		assertTrue(siOp.path("responses").path("400").isMissingNode());
+		assertTrue(siOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(siOp.path("responses").path("401").isMissingNode());
+		assertFalse(siOp.path("responses").path("403").isMissingNode());
+		assertFalse(siOp.path("responses").path("500").isMissingNode());
+		assertTrue(siOp.path("description").asText().contains("实为 supplier.operator_id"));
+		assertTrue(siOp.path("description").asText().contains("不校验 user_id"));
+		assertFalse(siOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
