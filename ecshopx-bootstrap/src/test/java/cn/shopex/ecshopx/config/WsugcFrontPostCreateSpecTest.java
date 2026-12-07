@@ -137,6 +137,45 @@ class WsugcFrontPostCreateSpecTest {
 		assertTrue(op.path("description").asText().contains("无 local 兜底"));
 		assertTrue(op.path("description").asText().contains("is_top 恒写 0"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的删除笔记（2057）：标量/批量双形态，软删不校验行数
+		JsonNode pdOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/delete").path("post");
+		assertFalse(pdOp.isMissingNode(), "删除笔记 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.delete", pdOp.path("operationId").asText());
+		assertEquals("删除笔记", pdOp.path("summary").asText());
+		assertTrue(pdOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode pdRb = pdOp.path("requestBody");
+		assertFalse(pdRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(pdRb.path("content")));
+		assertEquals(2, pdRb.path("content").path("application/json").path("examples").size());
+		assertEquals(
+				Set.of("post_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontPostDeleteBody").path("properties")));
+		Set<String> pdQuery = new LinkedHashSet<>();
+		for (JsonNode p : pdOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			pdQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "user_id"), pdQuery);
+
+		JsonNode pdData = schemas.path("WsugcFrontPostDeleteData").path("properties");
+		assertEquals(Set.of("post_id", "message"), fieldNames(pdData));
+		assertEquals(2, pdData.path("post_id").path("oneOf").size(), "标量数值 或 数组");
+		assertEquals("删除成功", pdData.path("message").path("example").asText());
+		assertTrue(schemas.path("WsugcFrontPostDeleteBizFailData").path("properties")
+				.path("message").path("description").asText().contains("不属于您"));
+
+		JsonNode pdOk = pdOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, pdOk.path("schema").path("oneOf").size());
+		assertEquals(4, pdOk.path("examples").size());
+		assertTrue(pdOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(pdOp.path("responses").path("401").isMissingNode(), "无会员为真实 401");
+		assertFalse(pdOp.path("responses").path("403").isMissingNode());
+		assertFalse(pdOp.path("responses").path("500").isMissingNode());
+		assertTrue(pdOp.path("description").asText().contains("不校验影响行数"));
+		assertTrue(pdOp.path("description").asText().contains("查不到的 ID 被忽略"));
+		assertFalse(pdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
