@@ -37,6 +37,8 @@ import cn.shopex.ecshopx.members.service.account.MemberAccountService;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterListParam400EnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterNullEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontNewQrcodePngBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontNewQrcodePngParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterBannerSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterChildrenListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterCustompageSuccessEnvelopeDoc;
@@ -1552,12 +1554,105 @@ public class PromoterController {
 				.body(png);
 	}
 
+	@Operation(
+			summary = "邀请码PNG",
+			description =
+					"鉴权面公开：**方法级 @FrontNoAuth 覆盖类级 @FrontAuth**（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "公司解析链（FrontNoAuthInterceptor）：Bearer H5 JWT（不检查 disabled，无效静默降级匿名）→ query appid / header authorizer-appid"
+							+ "（有值但查不到公司 → 401）→ 固定系统公司（默认 system-companys-id=1）→ query company_id → Origin 域名；"
+							+ "全失败 → 真实 401 Dingo 401001（固定英文文案）。无 body。"
+							+ "**company_id 非空白但解析非正 → 嵌入 400「非法的 company_id」**（先于公司解析链）。"
+							+ "appid 缺省/空串/字面 \"0\" → 按 company_id 查 yykweishop 授权方 appid；仍为空 → 嵌入 400「缺少小程序 appid」；"
+							+ "appid 未绑定到该公司 → **嵌入 400001「小程序未绑定，请重新绑定」**（嵌入码直接作 status_code）。"
+							+ "puid 原样拼进 scene（`puid={值}`，缺省空串）；path 缺省 pages/index，trim 后去掉前导 /。"
+							+ "**成功为 image/png 二进制流**（微信 getwxacodeunlimit，宽 430px、auto_color、env release），**无 ApiResult 包装**。"
+							+ "**第三方副作用**：调用微信接口生成小程序码（请求/响应写 INFO 日志）；无写库。"
+							+ "微信侧失败 → 嵌入 422（小程序页面尚未发布或未通过审核 / 获取小程序码失败：响应为空 / 获取小程序码失败 / errmsg 原样透传）。",
+			operationId = "h5app.wxapp.promoter.new_qrcode.png",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序授权方 appid（可选；缺省/空串/\"0\" → 按公司查 yykweishop 授权方；未绑定该公司 → 嵌入 400001；同时参与匿名公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "puid", required = false,
+						description = "邀请人标识（可选；原样拼进小程序码 scene=\"puid={值}\"，缺省空串；不做数字校验）",
+						example = "102", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "path", required = false,
+						description = "小程序落地页（可选；缺省 pages/index；trim 后去掉前导 /；页面未发布 → 嵌入 422）",
+						schema = @Schema(type = "string", defaultValue = "pages/index"), example = "pages/index"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 id（可选；匿名公司解析兜底；**非空白但非正整数 → 嵌入 400「非法的 company_id」**）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。**成功：image/png 二进制流**（无 ApiResult 包装）。"
+								+ "失败走 HTTP 200 application/json（Dingo {data:{message,status_code}}）："
+								+ "400（非法的 company_id / 缺少小程序 appid）、**400001**（小程序未绑定，请重新绑定）、"
+								+ "422（小程序 AppId 无效 / 小程序码 page 无效 / 小程序码 scene 无效 / 小程序页面尚未发布或未通过审核 / "
+								+ "获取小程序码失败：响应为空 / 获取小程序码失败 / 微信 errmsg 动态透传）。",
+				content = {
+					@Content(
+							mediaType = "image/png",
+							schema = @Schema(type = "string", format = "binary", description = "小程序邀请码 PNG 二进制（宽 430px）")),
+					@Content(
+							mediaType = "application/json",
+							schema = @Schema(oneOf = {
+								PopularizeFrontNewQrcodePngParamFailEnvelopeDoc.class,
+								PopularizeFrontNewQrcodePngBizFailEnvelopeDoc.class
+							}),
+							examples = {
+								@ExampleObject(
+										name = "fail-company",
+										summary = "company_id 非法（嵌入 400）",
+										value = "{\"data\":{\"message\":\"非法的 company_id\",\"status_code\":400}}"),
+								@ExampleObject(
+										name = "fail-appid",
+										summary = "无可用 appid（嵌入 400）",
+										value = "{\"data\":{\"message\":\"缺少小程序 appid\",\"status_code\":400}}"),
+								@ExampleObject(
+										name = "fail-unbound",
+										summary = "小程序未绑定（嵌入 400001）",
+										value = "{\"data\":{\"message\":\"小程序未绑定，请重新绑定\",\"status_code\":400001}}"),
+								@ExampleObject(
+										name = "fail-page",
+										summary = "页面未发布（嵌入 422）",
+										value = "{\"data\":{\"message\":\"小程序页面尚未发布或未通过审核\",\"status_code\":422}}")
+							})
+				}),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败（或 appid 查不到公司）直写，或方法内 company 属性/claims/query 均非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontNoAuth
 	@GetMapping(
 			value = "/promoter/new_qrcode.png",
 			name = "邀请码PNG",
 			produces = MediaType.IMAGE_PNG_VALUE)
-	public ResponseEntity<byte[]> getPromoterNewQrcodePng(HttpServletRequest request) {
+	public ResponseEntity<byte[]> getPromoterNewQrcodePng(@Parameter(hidden = true) HttpServletRequest request) {
 		Object rawCompany = FlexibleHttpServletParameterMap.toObjectMap(request).get("company_id");
 		if (rawCompany != null
 				&& StringUtils.hasText(String.valueOf(rawCompany).trim())
