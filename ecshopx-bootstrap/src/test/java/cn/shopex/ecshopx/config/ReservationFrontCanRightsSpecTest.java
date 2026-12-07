@@ -284,6 +284,53 @@ class ReservationFrontCanRightsSpecTest {
 		assertTrue(countOp.path("description").asText().contains("不是统计全部"));
 		assertTrue(countOp.path("description").asText().contains("不含 not_to_shop / system"));
 		assertFalse(countOp.toString().contains("additionalProp"));
+
+		// 同控制器的预约记录列表（1972）
+		JsonNode listOp = root.path("paths").path("/api/v1/wxapp/reservation/recordlist").path("get");
+		assertFalse(listOp.isMissingNode(), "预约记录列表 GET operation 应存在");
+		assertEquals("wxapp.reservation.recordlist", listOp.path("operationId").asText());
+		assertEquals("获取预约记录列表", listOp.path("summary").asText());
+		assertTrue(listOp.path("security").isArray());
+		assertEquals(0, listOp.path("security").size());
+		assertTrue(listOp.path("requestBody").isMissingNode());
+
+		String listPageSizeDefault = null;
+		Set<String> listQuery = new LinkedHashSet<>();
+		for (JsonNode p : listOp.path("parameters")) {
+			if ("header".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+			} else {
+				assertFalse(p.path("required").asBoolean());
+				listQuery.add(p.path("name").asText());
+				if ("pageSize".equals(p.path("name").asText())) {
+					listPageSizeDefault = p.path("schema").path("default").asText();
+				}
+			}
+		}
+		assertEquals(Set.of("page", "pageSize"), listQuery);
+		assertEquals("1", listPageSizeDefault, "pageSize 缺省 1");
+
+		assertEquals(
+				Set.of("total_count", "list"),
+				fieldNames(schemas.path("ReservationFrontRecordListData").path("properties")));
+		assertEquals("integer", schemas.path("ReservationFrontRecordListData").path("properties")
+				.path("total_count").path("type").asText());
+		JsonNode listRow = schemas.path("ReservationFrontRecordListRow").path("properties");
+		assertEquals(23, listRow.size(), "22 固定键 + 条件 imageUrl");
+		assertTrue(listRow.has("recordId") && listRow.has("resourceLevelId"), "camelCase 键");
+		assertEquals(5, listRow.path("status").path("enum").size(), "不过滤 status");
+		assertTrue(listRow.path("imageUrl").path("description").asText().contains("条件键"));
+		assertTrue(listRow.path("imageUrl").path("description").asText().contains("不带 company_id"));
+
+		JsonNode listOk = listOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, listOk.path("schema").path("oneOf").size());
+		assertEquals(4, listOk.path("examples").size());
+		assertFalse(listOp.path("responses").path("401").isMissingNode());
+		assertFalse(listOp.path("responses").path("500").isMissingNode());
+		assertTrue(listOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(listOp.path("responses").path("422").isMissingNode(), "无参数失败与业务 422");
+		assertTrue(listOp.path("description").asText().contains("pageSize 缺省 1"));
+		assertFalse(listOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

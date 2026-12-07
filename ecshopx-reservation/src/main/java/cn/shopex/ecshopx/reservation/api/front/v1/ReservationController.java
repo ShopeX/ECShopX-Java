@@ -31,6 +31,7 @@ import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontCreateSucc
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontDateDaySuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCountParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordCountSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontRecordListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.reservation.api.front.v1.doc.ReservationFrontWxappSessionFailEnvelopeDoc;
@@ -512,9 +513,106 @@ public class ReservationController {
 		return ResponseEntity.ok(ApiResult.ok(rows));
 	}
 
+	@Operation(
+			summary = "获取预约记录列表",
+			description =
+					"鉴权面**非分组默认**：**请求头 x-wxapp-session**（Spring Security "
+							+ "securityMatcher(\"/api/v1/wxapp/**\") 链），**不是 Authorization Bearer FrontToken**，故 security=[]。"
+							+ "缺请求头 → HTTP 200 且 {data:{message:\"缺少请求头 x-wxapp-session.\",status_code:400}}；"
+							+ "session 无效 → HTTP 200 且 {data:{message:\"Unable to authenticate wxapp user.\",status_code:401}}。"
+							+ "**真实 HTTP 401 标准 ApiResult {code:401,msg:\"未登录\"}** 有三条触发："
+							+ "请求属性非 Map、auth.company_id 空白、auth.user_id 缺失/空白/非数字。无 body。"
+							+ "**page 缺省 1，pageSize 缺省 1**（不是 10/20）；非整数或 <1 静默回落默认值，**无上限校验、无参数失败分支**。"
+							+ "查询 reservation_record：company_id + user_id，**不过滤 status**（含 cancel/system），"
+							+ "**agreement_date DESC → to_shop_time ASC**；total_count=0 时提前返回 list=[]。"
+							+ "data 恒 2 键 {total_count(Integer), list}；行 **22 键 camelCase** + "
+							+ "**条件键 imageUrl**（资源等级图，按 resourceLevelId 命中时追加；"
+							+ "该资源等级查询**不带 company_id 且只取前 100 条**）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "wxapp.reservation.recordlist",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "x-wxapp-session", required = true,
+						description = "小程序会员 session key（**真实鉴权凭据**；缺失 → 嵌入 400，无效 → 嵌入 401，HTTP 均 200）",
+						example = "3f2a9c1e8b7d4f60", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（缺省 1；非整数或 <1 静默按 1）",
+						example = "1", schema = @Schema(type = "string", defaultValue = "1")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（**缺省 1**；非整数或 <1 静默按 1；无上限校验）",
+						example = "10", schema = @Schema(type = "string", defaultValue = "1"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={total_count,list}（行 22 键 + 条件 imageUrl）。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（缺少请求头 x-wxapp-session.）、401（Unable to authenticate wxapp user.）。"
+								+ "**本端点无参数失败与业务 422**。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ReservationFrontRecordListSuccessEnvelopeDoc.class,
+									ReservationFrontWxappSessionFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":1,\"list\":[{"
+															+ "\"recordId\":9001,\"companyId\":38,\"shopId\":12,"
+															+ "\"shopName\":\"示例门店\",\"agreementDate\":1765296000,"
+															+ "\"toShopTime\":1765328400,\"beginTime\":\"09:00\","
+															+ "\"endTime\":\"10:00\",\"status\":\"success\",\"num\":1,"
+															+ "\"userId\":102,\"userName\":\"张三\",\"sex\":0,"
+															+ "\"mobile\":\"13800000000\",\"resourceLevelId\":3,"
+															+ "\"resourceLevelName\":\"高级理疗师\",\"rightsId\":501,"
+															+ "\"rightsName\":\"理疗次卡\",\"labelId\":1,\"labelName\":\"示例标签\","
+															+ "\"created\":1765123200,\"updated\":1765123200,"
+															+ "\"imageUrl\":\"https://cdn.example.com/level.jpg\"}]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无预约记录（total_count=0 提前返回）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "fail-session-missing",
+											summary = "缺 x-wxapp-session（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少请求头 x-wxapp-session.\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-session-invalid",
+											summary = "session 无效（嵌入 401）",
+											value = "{\"data\":{\"message\":\"Unable to authenticate wxapp user.\",\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401（**标准 ApiResult，非 Dingo**）：请求属性非 Map、auth.company_id 空白、"
+								+ "或 auth.user_id 缺失/空白/非数字 → UnauthorizedException(\"未登录\")。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"code\":401,\"msg\":\"未登录\"}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ReservationFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/reservation/recordlist", name = "获取预约记录列表")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getRecordList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "page", required = false) String page,
 			@RequestParam(value = "pageSize", required = false) String pageSize) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
