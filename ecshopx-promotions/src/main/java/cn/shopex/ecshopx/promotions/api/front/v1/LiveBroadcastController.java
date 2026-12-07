@@ -26,8 +26,22 @@ import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleHttpServletParameterMap;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
 import cn.shopex.ecshopx.common.web.locale.RequestMessageLocale;
+import cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.espier.api.front.v1.doc.EspierFrontUnauthorizedDingoEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLiveListBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLiveListParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLiveListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.LiveRoomListService;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
@@ -40,6 +54,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-微信直播", description = "H5/wxapp 微信直播间与回放列表")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -66,9 +81,103 @@ public class LiveBroadcastController {
 		this.companyLanguageResolver = companyLanguageResolver;
 	}
 
+	@Operation(
+			summary = "直播列表",
+			description =
+					"鉴权面公开：类级 @FrontNoAuth（security=[]；匿名可访问但须能解析 company_id）。"
+							+ "company 请求属性缺失/非正 → 真实 401 Dingo 401001（固定英文文案）。无 body。"
+							+ "**authorizer appid 解析顺序**：claims 非空时**只取 claims.wxapp_appid**；"
+							+ "claims 为空时才回退 query appid → header authorizer-appid。全都拿不到 → 嵌入 400「请在微信小程序中使用微信直播功能」。"
+							+ "**page 与 page_size 均必填**（先经 toObjectMap 归一再校验）：缺失/非整数/<1 → 嵌入 400「未传必填参数」"
+							+ "且带 errors（validation.required / validation.integer / validation.min.numeric）；"
+							+ "**page_size 上限 20**，超出 → errors.validation.max.numeric。"
+							+ "**实时调用微信 wxa/business/getliveinfo**（action=\"\"、roomid=\"\"、start=(page-1)*page_size、limit=page_size），"
+							+ "取 room_info **逐键透传**（键集由微信运行时决定），total → total_count。"
+							+ "本服务只读 live_status/start_time/end_time 并写入 **live_time_text**（103 已结束 → 时长分级文本，其余空串）。"
+							+ "微信侧失败 → 嵌入 422（请求体序列化失败 / 微信接口返回无法解析 / errmsg 透传）。**无本地库读写**。",
+			operationId = "h5app.wxapp.promotion.live.list",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = true,
+						description = "页码（**必填**；整数 ≥1，否则嵌入 400 且 errors.page 为 required/integer/min.numeric）",
+						example = "1", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page_size", required = true,
+						description = "每页条数（**必填**；整数 1–20，否则嵌入 400 且 errors.page_size 为 required/integer/min.numeric/max.numeric）",
+						example = "10", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "小程序 appid（**仅在 claims 为空时**作为 authorizer 回退来源；同时参与匿名公司解析）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司解析③：公司 id 兜底（正整数）", example = "38", schema = @Schema(type = "string"))
+			})
+	@SecurityRequirements
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data={list,total_count}（微信 room_info 透传 + live_time_text）。"
+								+ "失败同 200：{data:{message[,errors],status_code}} —— 400（请在微信小程序中使用微信直播功能 / 未传必填参数〔带 errors〕）、"
+								+ "422（请求体序列化失败 / 微信接口返回无法解析 / 微信 errmsg 透传）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontLiveListSuccessEnvelopeDoc.class,
+									PromotionsFrontLiveListParamFailEnvelopeDoc.class,
+									PromotionsFrontLiveListBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[{"
+															+ "\"live_status\":103,\"start_time\":1764806400,\"end_time\":1764813600,"
+															+ "\"live_time_text\":\"2小时00分00秒\"}],\"total_count\":1}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无直播间",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"list\":[],\"total_count\":0}}"),
+									@ExampleObject(
+											name = "fail-page-size",
+											summary = "page_size 超上限（嵌入 400，带 errors）",
+											value = "{\"data\":{\"message\":\"未传必填参数\","
+													+ "\"errors\":{\"page_size\":[\"validation.max.numeric\"]},\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-appid",
+											summary = "无 authorizer appid（嵌入 400，无 errors）",
+											value = "{\"data\":{\"message\":\"请在微信小程序中使用微信直播功能\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-wx",
+											summary = "微信侧错误（嵌入 422）",
+											value = "{\"data\":{\"message\":\"微信直播接口错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：拦截器匿名公司解析全失败直写，或 company 属性缺失/非正 → "
+								+ "类级 unauthorized=true → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/live/list", name = "直播列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getLiveList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "page", required = false) String pageRaw,
 			@RequestParam(name = "page_size", required = false) String pageSizeRaw) {
 		long companyId = parseCompanyIdFromRequest(request);
