@@ -28,6 +28,8 @@ import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontItemsListPar
 import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontItemsListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontItemsDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontItemsDetailSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontLovelyListParam422EnvelopeDoc;
+import cn.shopex.ecshopx.pointsmall.api.front.v1.doc.PointsmallFrontLovelyListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsFrontDetailService;
 import cn.shopex.ecshopx.pointsmall.service.PointsmallItemsFrontListService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -345,8 +347,98 @@ public class ItemsController {
 		}
 	}
 
+	@Operation(
+			summary = "猜你喜欢商品列表",
+			description =
+					"鉴权面**公开**：类级 @FrontNoAuth（security=[] 覆盖分组默认）。可选 Authorization Bearer JWT；"
+							+ "company_id 取 H5_COMPANY_ID 属性（匿名链），缺失/非法/≤0 → 真实 401 Dingo 401001；禁用 JWT → 401002。"
+							+ "item_id query **必填正整数**（排除当前商品；缺失/非正整数/<1 → **局部 handler 嵌入 422** "
+							+ "获取商品列表出错. + errors 校验码展开）。"
+							+ "固定过滤：approve_status onsale,only_show/audit_status approved/item_type=normal/is_default=true，"
+							+ "销量 DESC 前 10 条。data 恒 4 键 {total_count,list,brand_list,cur}（行与商品列表默认分支同构；无 tdk_data）。"
+							+ "副作用：无（只读）。",
+			operationId = "h5app.wxapp.pointsmall.lovely.goods.items",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "item_id", required = true,
+						description = "排除商品 ID（**必填**正整数；缺失/非正整数/<1 → 嵌入 422 errors.validation.*）",
+						schema = @Schema(type = "integer"), example = "1001"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（可选；缺省请求语言/JWT country_code/zh-CN；多语言切片）",
+						schema = @Schema(type = "string"), example = "zh-CN"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "appid", required = false,
+						description = "匿名公司 appid（可选；优先于 header authorizer-appid；查无 → 真实 401）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "authorizer-appid", required = false,
+						description = "匿名公司 appid（可选；query appid 缺失时读取）",
+						schema = @Schema(type = "string"), example = "wx1234567890"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "匿名公司 ID（可选；匿名链回退）",
+						schema = @Schema(type = "string"), example = "38"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Authorization", required = false,
+						description = "可选会员 JWT（Bearer <token>；验签通过 → claims company；缺失/非法 → 匿名链路；禁用 → 401002）",
+						schema = @Schema(type = "string"), example = "Bearer eyJhbGciOiJIUzI1NiJ9...")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。data 恒 {total_count,list,brand_list,cur}（销量降序前 10）。失败同 200：**嵌入 422** 获取商品列表出错.（errors 展开）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PointsmallFrontLovelyListSuccessEnvelopeDoc.class,
+									PointsmallFrontLovelyListParam422EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "猜你喜欢（行节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":30,\"list\":[{\"item_id\":1002,"
+															+ "\"item_name\":\"保养套餐\",\"itemName\":\"保养套餐\",\"point\":2000,\"store\":50,"
+															+ "\"goods_store\":\"50\",\"item_cat_id\":[6],\"type_labels\":[],\"pics\":[]}],"
+															+ "\"brand_list\":{\"total_count\":0,\"list\":[]},"
+															+ "\"cur\":{\"company_id\":\"38\",\"currency\":\"CNY\",\"title\":\"人民币\","
+															+ "\"symbol\":\"￥\",\"rate\":1.0,\"is_default\":true}}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "item_id 缺失（嵌入 422 + errors）",
+											value = "{\"data\":{\"message\":\"获取商品列表出错.\",\"status_code\":422,"
+													+ "\"errors\":{\"item_id\":[\"validation.required\"]}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontNoAuth 拦截器匿名公司解析失败直写，或 H5_COMPANY_ID 缺失/非法/≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）；禁用 JWT → 401002（HTTP 仍 401）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "unauthorized",
+											value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "disabled",
+											value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":401002,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = cn.shopex.ecshopx.companys.api.admin.v1.doc.CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@io.swagger.v3.oas.annotations.security.SecurityRequirements
 	@GetMapping(value = "/wxapp/pointsmall/lovely/goods/items", name = "猜你喜欢商品列表", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<Map<String, Object>>> getLovelyItemsList(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> getLovelyItemsList(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		long companyId = parseCompanyIdFromRequest(request);
 
 		Map<String, List<String>> fieldErrors = new LinkedHashMap<>();
