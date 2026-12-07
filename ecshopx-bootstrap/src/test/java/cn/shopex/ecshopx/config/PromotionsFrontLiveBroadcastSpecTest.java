@@ -40,11 +40,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * 200 oneOf×3（成功/嵌入 400 带 errors/嵌入 422）、401/500 且无 403。
  */
 @SpringBootTest(
-		classes = PromotionsFrontLiveListSpecTest.MiniConfig.class,
+		classes = PromotionsFrontLiveBroadcastSpecTest.MiniConfig.class,
 		webEnvironment = SpringBootTest.WebEnvironment.MOCK,
 		properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
-class PromotionsFrontLiveListSpecTest {
+class PromotionsFrontLiveBroadcastSpecTest {
 
 	@Configuration
 	@EnableAutoConfiguration(
@@ -70,7 +70,7 @@ class PromotionsFrontLiveListSpecTest {
 	@Autowired MockMvc mockMvc;
 
 	@Test
-	void promotionsFrontLiveListOperationContract() throws Exception {
+	void promotionsFrontLiveBroadcastOperationContract() throws Exception {
 		String json =
 				mockMvc
 						.perform(get("/v3/api-docs/front"))
@@ -128,6 +128,37 @@ class PromotionsFrontLiveListSpecTest {
 		assertTrue(op.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的回放列表（1950）
+		JsonNode rpOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/replay/list").path("get");
+		assertFalse(rpOp.isMissingNode(), "回放列表 GET operation 应存在");
+		assertEquals("h5app.wxapp.promotion.replay.list", rpOp.path("operationId").asText());
+		assertEquals("回放列表", rpOp.path("summary").asText());
+		assertTrue(rpOp.path("security").isArray() && rpOp.path("security").isEmpty());
+		assertTrue(rpOp.path("requestBody").isMissingNode());
+		Set<String> rpRequired = new LinkedHashSet<>();
+		Set<String> rpOptional = new LinkedHashSet<>();
+		for (JsonNode p : rpOp.path("parameters")) {
+			(p.path("required").asBoolean() ? rpRequired : rpOptional).add(p.path("name").asText());
+		}
+		assertEquals(Set.of("room_id", "page", "page_size"), rpRequired, "三者必填");
+		assertEquals(Set.of("appid", "company_id"), rpOptional);
+		assertEquals(
+				Set.of("list", "total_count"),
+				fieldNames(schemas.path("PromotionsFrontReplayListData").path("properties")));
+		assertTrue(schemas.path("PromotionsFrontReplayListData").path("properties")
+				.path("list").path("description").asText().contains("live_time_text"),
+				"须说明本端点不写 live_time_text");
+		assertEquals(
+				Set.of("message", "errors", "status_code"),
+				fieldNames(schemas.path("PromotionsFrontReplayListParamFailData").path("properties")));
+		assertEquals(3, rpOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertEquals(5, rpOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertTrue(rpOp.path("responses").path("400").isMissingNode(), "400 为嵌入形态");
+		assertTrue(rpOp.path("responses").path("403").isMissingNode());
+		assertFalse(rpOp.toString().contains("additionalProp1"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
