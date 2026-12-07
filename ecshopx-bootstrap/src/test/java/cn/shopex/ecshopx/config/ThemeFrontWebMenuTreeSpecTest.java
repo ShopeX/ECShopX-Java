@@ -376,6 +376,43 @@ class ThemeFrontWebMenuTreeSpecTest {
 		assertFalse(ptOp.path("responses").path("500").isMissingNode());
 		assertTrue(ptOp.path("description").asText().contains("config 只收 params 同时含 name 与 base"));
 		assertFalse(ptOp.toString().contains("additionalProp"));
+
+		// 同控制器的 TDK 配置（2012）：company_id 优先且原样作 Redis 后缀，data 三形态
+		JsonNode tdkOp = root.path("paths").path("/api/v1/h5app/wxapp/pagestemplate/gettdk").path("get");
+		assertFalse(tdkOp.isMissingNode(), "TDK 配置 GET operation 应存在");
+		assertEquals("h5app.wxapp.pagestemplate.gettdk", tdkOp.path("operationId").asText());
+		assertEquals("tdk配置", tdkOp.path("summary").asText());
+		assertEquals(0, tdkOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(tdkOp.path("requestBody").isMissingNode());
+
+		Set<String> tdkQuery = new LinkedHashSet<>();
+		for (JsonNode p : tdkOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean());
+			tdkQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("company_id", "country_code"), tdkQuery);
+
+		JsonNode tdkData = schemas.path("ThemeFrontTdkSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, tdkData.path("oneOf").size(), "切片对象 或 空数组");
+		assertEquals(
+				Set.of("title", "mate_description", "mate_keywords", "update_time"),
+				fieldNames(schemas.path("ThemeFrontTdkData").path("properties")));
+		assertTrue(schemas.path("ThemeFrontTdkData").path("properties")
+				.path("update_time").path("description").asText().contains("条件键"));
+		JsonNode tdkFail = schemas.path("ThemeFrontTdkFailData").path("properties");
+		assertEquals(Set.of("message", "status_code"), fieldNames(tdkFail));
+		assertEquals(2, tdkFail.path("message").path("enum").size());
+		assertEquals(2, tdkFail.path("status_code").path("enum").size());
+
+		JsonNode tdkOk = tdkOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, tdkOk.path("schema").path("oneOf").size());
+		assertEquals(4, tdkOk.path("examples").size());
+		assertTrue(tdkOp.path("responses").path("400").isMissingNode(), "嵌入 400");
+		assertTrue(tdkOp.path("responses").path("422").isMissingNode(), "嵌入 422");
+		assertFalse(tdkOp.path("responses").path("500").isMissingNode());
+		assertTrue(tdkOp.path("description").asText().contains("原样作为 Redis 键后缀"));
+		assertFalse(tdkOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

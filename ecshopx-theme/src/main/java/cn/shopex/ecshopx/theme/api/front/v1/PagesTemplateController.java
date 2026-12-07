@@ -31,6 +31,8 @@ import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBad
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontPagesTemplateDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkFailEnvelopeDoc;
+import cn.shopex.ecshopx.theme.api.front.v1.doc.ThemeFrontTdkSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateFrontShopDetailService;
 import cn.shopex.ecshopx.theme.service.PagesTemplateSetGetInfoService;
@@ -321,8 +323,81 @@ public class PagesTemplateController {
 				: ApiResult.<Object>ok(Collections.emptyList());
 	}
 
+	@Operation(
+			summary = "tdk配置",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。无 body。"
+							+ "**company 后缀三态**：query company_id 非空白 → **原样作为 Redis 键后缀（不校验数字）**；"
+							+ "否则请求带 H5 claims → 用解析出的 company_id（缺失/非数字/≤0 → 嵌入 400「缺少company_id」）；"
+							+ "两者都无 → **空后缀**（读 TdkGlobal_ 键，不报错）。"
+							+ "语言取自 country_code query（CountryCodeLocaleFilter 设置）或 Accept-Language，缺省公司默认语种。"
+							+ "**成功为标准 ApiResult，data 三形态**：命中语言切片 → 4 键对象"
+							+ "（title/mate_description/mate_keywords/update_time）；"
+							+ "**Redis 键缺失/空/\"null\"/非法 JSON → 3 键空串对象（无 update_time）**；"
+							+ "**键存在但该语言切片缺失或为空 → 空数组 []**。"
+							+ "键命中且 JSON 合法但服务未配置多语言列表 → 嵌入 422「不存在的多语言配置…」。"
+							+ "副作用：无（只读 Redis）。",
+			operationId = "h5app.wxapp.pagestemplate.gettdk",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（**优先于 claims**，原样拼进 Redis 键 TdkGlobal_{值}，不做数字校验；"
+								+ "不传且有 claims 时用 claims 公司；都不传用空后缀）",
+						example = "38", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "country_code", required = false,
+						description = "语言标签（由 CountryCodeLocaleFilter 解析；缺省回落 Accept-Language 或默认语种）",
+						example = "zh-CN", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 为 4 键切片 / 3 键空串对象 / 空数组 []。"
+								+ "失败同 200：data.status_code=400（缺 company）或 422（多语言未配置）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									ThemeFrontTdkSuccessEnvelopeDoc.class,
+									ThemeFrontTdkFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中语言切片（4 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"title\":\"示例商城\","
+															+ "\"mate_description\":\"精选好物\",\"mate_keywords\":\"好物,精选\","
+															+ "\"update_time\":1764892800}}"),
+									@ExampleObject(
+											name = "success-default",
+											summary = "Redis 键缺失/非法（3 键空串，无 update_time）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"title\":\"\","
+															+ "\"mate_description\":\"\",\"mate_keywords\":\"\"}}"),
+									@ExampleObject(
+											name = "success-empty-slice",
+											summary = "键存在但该语言切片缺失（**空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}"),
+									@ExampleObject(
+											name = "fail-no-company",
+											summary = "有 claims 但公司属性缺失（嵌入 400）",
+											value = "{\"data\":{\"message\":\"缺少company_id\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = ThemeFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/gettdk", name = "tdk配置")
-	public ApiResult<Object> getTdk(HttpServletRequest request) {
+	public ApiResult<Object> getTdk(@Parameter(hidden = true) HttpServletRequest request) {
 		String cc = RequestLangTag.current(langueProperties);
 		String suffix;
 		String q = request.getParameter("company_id");
