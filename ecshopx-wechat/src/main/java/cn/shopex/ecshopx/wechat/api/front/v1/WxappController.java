@@ -46,6 +46,7 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontGetOpenidUnionidFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontMemberCenterSettingBodyDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontNewTemplateBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -693,9 +694,82 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "订阅消息模板",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**短路空态先于 company 校验**：source_type 或 temp_name 为 null/空串/字面 \"0\"（**不 trim**）→ "
+							+ "直接返回 {\"data\":{\"template_id\":[]}}；否则 company 依次取属性 → claims → 请求参数，都无 → **真实 401**。"
+							+ "查询：company_id + template_name=temp_name + is_open=true + "
+							+ "scenes_name ∈ source_type 映射集合（未知 source_type → []）。"
+							+ "**source_type 允许值**：logistics_order / ziti_order / after_refund / activity / member / "
+							+ "coupon / goods / member_signin（各自映射到固定 scenes，见 schema 描述）。"
+							+ "**响应为裸 {\"data\":{\"template_id\":[...]}}，无 code/msg**；无命中 → []。"
+							+ "本方法无参数/业务失败分支（缺参走空态而非报错）。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.newtemplate",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "source_type", required = false,
+						description = "来源类型（**null/空串/\"0\" → 空态短路**；未知值 → template_id=[]）",
+						example = "logistics_order",
+						schema = @Schema(type = "string", allowableValues = {
+							"logistics_order", "ziti_order", "after_refund", "activity", "member",
+							"coupon", "goods", "member_signin"})),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "temp_name", required = false,
+						description = "小程序模板标识（**null/空串/\"0\" → 空态短路**；否则精确匹配 template_name）",
+						example = "default", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；短路空态时不校验）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。**裸 {data:{template_id:[...]}}**（短路/未知类型/无命中均为 []）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontNewTemplateBodyDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "物流订单场景命中两个模板",
+											value =
+													"{\"data\":{\"template_id\":[\"tmplAAA111\",\"tmplBBB222\"]}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "缺参短路 / 未知 source_type / 无命中",
+											value = "{\"data\":{\"template_id\":[]}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：非短路分支且属性/claims/参数都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/newtemplate", name = "订阅消息模板")
 	public ResponseEntity<Map<String, Object>> getWxaNewTmpl(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(name = "source_type", required = false) String sourceType,
 			@RequestParam(name = "temp_name", required = false) String tempName) {
 		if (isAbsentOrZeroLikeString(sourceType) || isAbsentOrZeroLikeString(tempName)) {

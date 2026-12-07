@@ -422,6 +422,44 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertTrue(mcOp.path("description").asText().contains("list 恒 1 元素"));
 		assertTrue(mcOp.path("description").asText().contains("member_center_menu_setting"));
 		assertFalse(mcOp.toString().contains("additionalProp"));
+
+		// 同控制器的订阅消息模板（2029）：缺参短路空态，先于 company 校验
+		JsonNode ntOp = root.path("paths").path("/api/v1/h5app/wxapp/newtemplate").path("get");
+		assertFalse(ntOp.isMissingNode(), "订阅消息模板 GET operation 应存在");
+		assertEquals("h5app.wxapp.newtemplate", ntOp.path("operationId").asText());
+		assertEquals("订阅消息模板", ntOp.path("summary").asText());
+		assertEquals(0, ntOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ntOp.path("requestBody").isMissingNode());
+
+		Set<String> ntQuery = new LinkedHashSet<>();
+		for (JsonNode p : ntOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "缺参走空态而非必填");
+			ntQuery.add(p.path("name").asText());
+			if ("source_type".equals(p.path("name").asText())) {
+				assertEquals(8, p.path("schema").path("enum").size());
+			}
+		}
+		assertEquals(Set.of("source_type", "temp_name", "company_id"), ntQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontNewTemplateBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode ntData = schemas.path("WechatFrontNewTemplateData").path("properties");
+		assertEquals(Set.of("template_id"), fieldNames(ntData));
+		assertEquals("array", ntData.path("template_id").path("type").asText());
+		assertEquals("string", ntData.path("template_id").path("items").path("type").asText());
+
+		JsonNode ntOk = ntOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(ntOk.path("schema").path("$ref").asText().endsWith("WechatFrontNewTemplateBody"));
+		assertEquals(2, ntOk.path("examples").size());
+		assertTrue(ntOp.path("responses").path("400").isMissingNode(), "缺参不报错");
+		assertTrue(ntOp.path("responses").path("422").isMissingNode());
+		assertFalse(ntOp.path("responses").path("401").isMissingNode());
+		assertFalse(ntOp.path("responses").path("500").isMissingNode());
+		assertTrue(ntOp.path("description").asText().contains("短路空态先于 company 校验"));
+		assertFalse(ntOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
