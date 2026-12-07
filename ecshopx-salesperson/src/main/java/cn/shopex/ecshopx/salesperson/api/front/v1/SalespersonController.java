@@ -56,6 +56,8 @@ import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninQrco
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidBodyDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontSigninValidSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelParamFailEnvelopeDoc;
+import cn.shopex.ecshopx.salesperson.api.front.v1.doc.SalespersonFrontUserRelSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.salesperson.service.BindUserSalespersonRelationshipService;
 import cn.shopex.ecshopx.salesperson.service.MemberH5SalespersonInfoService;
 import cn.shopex.ecshopx.salesperson.service.SalespersonBaInfoUpdateService;
@@ -836,6 +838,104 @@ public class SalespersonController {
 		return ResponseEntity.ok(Map.of("data", row));
 	}
 
+	@Operation(
+			summary = "用户与导购员关系",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；"
+							+ "claims.disabled → 真实 403 Dingo 403001）；company 请求属性缺失/非正 → 真实 401（固定英文文案）。无 body。"
+							+ "claims 无有效 user_id → 嵌入 400「导购更新用户信息错误」。"
+							+ "**salesperson_id 不校验**：缺省 \"0\"，取前导数字（非数字 → 0）；"
+							+ "**本端点查导购不过滤 salesperson_type / is_valid**（与免登/详情端点不同）。"
+							+ "**外层不是标准 ApiResult**：返回 {data:…}，**无 code/msg**。"
+							+ "**data 键数随分支变化**：恒有 is_friend / is_bind（**数值 0/1**）与 bound（布尔）；"
+							+ "导购行存在再追加详情 23 键 + shop_ids/distributor_ids/distributor_id + 条件 store_type/store_name/shop_code；"
+							+ "**bound=true 且绑定行 salesperson_id 非 null 时追加 bound_salesperson**。"
+							+ "上限 33 键；**导购查无（默认 id=0）时只有 3 键**。"
+							+ "副作用：无（只读 SELECT；name/mobile 解密后输出）。",
+			operationId = "h5app.wxapp.usersalespersonrel.get",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "salesperson_id", required = false,
+						description = "导购员 ID（**缺省 \"0\"**；取前导数字，非数字 → 0；查无导购时 data 仅 is_friend/is_bind/bound 三键）",
+						example = "301", schema = @Schema(type = "string", defaultValue = "0"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**{data:…}（无 code/msg）**，上限 33 键；导购查无时 3 键。"
+								+ "失败同 200：{data:{message,status_code:400}}（导购更新用户信息错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									SalespersonFrontUserRelSuccessEnvelopeDoc.class,
+									SalespersonFrontUserRelParamFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"data\":{\"is_friend\":1,\"is_bind\":1,\"salesperson_id\":\"301\","
+															+ "\"name\":\"张导购\",\"mobile\":\"13800000000\","
+															+ "\"created_time\":\"2026-12-01 10:00:00\","
+															+ "\"salesperson_type\":\"shopping_guide\",\"company_id\":\"38\","
+															+ "\"user_id\":\"102\",\"child_count\":0,\"is_valid\":\"true\","
+															+ "\"shop_id\":\"12\",\"shop_name\":\"示例门店\",\"number\":\"S001\","
+															+ "\"friend_count\":12,\"avatar\":\"\","
+															+ "\"work_userid\":\"zhangsan\",\"work_configid\":\"cfg1\","
+															+ "\"work_qrcode_configid\":\"qr1\",\"role\":\"guide\","
+															+ "\"salesperson_job\":\"高级导购\",\"employee_status\":1,"
+															+ "\"created\":1764806400,\"updated\":1764806400,"
+															+ "\"work_clear_userid\":\"zhangsan\",\"store_type\":\"distributor\","
+															+ "\"shop_ids\":[],\"distributor_ids\":[12],\"distributor_id\":\"12\","
+															+ "\"store_name\":\"示例店铺\",\"shop_code\":\"SH001\","
+															+ "\"bound\":true,\"bound_salesperson\":301}}"),
+									@ExampleObject(
+											name = "success-no-salesperson",
+											summary = "salesperson_id 缺省 0 / 查无导购：只有 3 键",
+											value = "{\"data\":{\"is_friend\":0,\"is_bind\":0,\"bound\":false}}"),
+									@ExampleObject(
+											name = "fail-user-id",
+											summary = "claims 无有效 user_id（嵌入 400）",
+											value = "{\"data\":{\"message\":\"导购更新用户信息错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 属性缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@DingoResponse(
 			resource = DingoResponse.ResourceStyle.DINGO,
 			badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -844,7 +944,7 @@ public class SalespersonController {
 	@FrontAuth
 	@GetMapping(value = "/wxapp/usersalespersonrel", name = "用户与导购员关系")
 	public ResponseEntity<Map<String, Object>> userSalespersonRelationship(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "salesperson_id", required = false, defaultValue = "0") String salespersonIdRaw) {
 		long userId = parseMemberUserIdFromRequest(request);
 		long companyId = parseCompanyIdFromRequest(request);
