@@ -30,6 +30,12 @@ import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostDetailEmbedService;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostFavoriteService;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostListService;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostLikeService;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontDisabled403EnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostCreateBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostCreateBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostDeleteService;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostShareService;
@@ -37,6 +43,15 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -58,6 +73,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "H5-UGC笔记", description = "H5/wxapp 笔记发布、编辑、删除、列表、详情与互动")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_400,
@@ -111,10 +127,145 @@ public class PostController {
 	}
 
 	@FrontAuth
+	@Operation(
+			summary = "发布笔记",
+			description =
+					"鉴权面 front：**类级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则**：JSON 与非 JSON 都是 **body 覆盖同名 query/form**；"
+							+ "**只保留白名单 19 键**，images/image_path/topics/badges/goods 规整为字符串数组、image_tag 单独规整。"
+							+ "**会员 ID 恒取 claims**（≤0 → 嵌入 422「只有会员才可以发布笔记」，**无 local 兜底**）；"
+							+ "company_id 取 claims，≤0 归 1。"
+							+ "**post_id 给出且可解析 → 编辑**（查无 → 422「笔记不存在」；非本人 → 422「非法操作：不能编辑别人的笔记」）；否则新建。"
+							+ "**is_draft 解析为 1 才视作草稿**：跳过封面/图片校验且 status 强制 0；"
+							+ "否则 cover/images/image_path 必填非空（各自 422 文案）。"
+							+ "**is_top 恒写 0**（入参不生效）；p_order 解析失败 → 0。"
+							+ "标题/正文送微信文本安全检测，图片走异步送审并回写 trace；"
+							+ "**聚合 status**：三者皆 1 → 1；任一 4 → 4；否则 0（草稿强制 0）。"
+							+ "**成功为标准 ApiResult，data = 笔记行 42 键 + message = 43 键**（键按字母序；"
+							+ "**share_nums/ai_verify_time/manual_verify_time 的 0/null 归一为 null**）；"
+							+ "message 四态：草稿已保存 / 发布成功 / 笔记内容违规… / 笔记已提交，人工审核中。"
+							+ "**副作用**：INSERT/UPDATE post、trace 回写、topics 关联重建、"
+							+ "新建非草稿且 status=1 时送积分（异常吞掉）、调用微信内容安全接口。",
+			operationId = "h5app.wxapp.ugc.post.create",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "发布/编辑入参（白名单 19 键；post_id 决定新建或编辑）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontPostCreateBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "post-create",
+														summary = "新建已发布笔记",
+														value =
+																"{\"title\":\"示例笔记\",\"content\":\"正文内容\","
+																		+ "\"cover\":\"https://cdn.example.com/cover.jpg\","
+																		+ "\"images\":[\"https://cdn.example.com/1.jpg\"],"
+																		+ "\"image_path\":[\"/1.jpg\"],\"topics\":[\"3\"]}"),
+												@ExampleObject(
+														name = "post-draft",
+														summary = "存草稿（免封面/图片校验）",
+														value = "{\"title\":\"未完成的笔记\",\"is_draft\":1}"),
+												@ExampleObject(
+														name = "post-edit",
+														summary = "编辑本人笔记",
+														value = "{\"post_id\":8001,\"title\":\"改标题\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**被 body 同名键覆盖**；给出即编辑本人笔记）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "is_draft", required = false,
+						description = "是否草稿（**被 body 覆盖**；解析为 1 才免封面/图片校验）",
+						example = "0", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "title", required = false,
+						description = "标题（**被 body 覆盖**）", example = "示例笔记", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "cover", required = false,
+						description = "封面图（**被 body 覆盖**；非草稿必填）",
+						example = "https://cdn.example.com/cover.jpg", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 43 键（含 message）。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontPostCreateSuccessEnvelopeDoc.class,
+									WsugcFrontPostCreateBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-published",
+											summary = "发布成功（节选关键字段，实际 43 键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":8001,"
+															+ "\"user_id\":102,\"title\":\"示例笔记\",\"status\":1,"
+															+ "\"is_draft\":0,\"is_top\":0,\"share_nums\":null,"
+															+ "\"ai_verify_time\":null,\"manual_verify_time\":null,"
+															+ "\"message\":\"发布成功\"}}"),
+									@ExampleObject(
+											name = "success-draft",
+											summary = "草稿（status 强制 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":8010,"
+															+ "\"is_draft\":1,\"status\":0,\"message\":\"草稿已保存\"}}"),
+									@ExampleObject(
+											name = "fail-cover",
+											summary = "非草稿缺封面（嵌入 422）",
+											value = "{\"data\":{\"message\":\"封面图不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-owner",
+											summary = "编辑他人笔记（嵌入 422）",
+											value = "{\"data\":{\"message\":\"非法操作：不能编辑别人的笔记\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/wxapp/ugc/post/create", name = "发布笔记")
 	public ResponseEntity<ApiResult<Map<String, Object>>> createPost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeCreatePostInput(request, body);
 		normalizeCreatePostArrayKeys(merged, objectMapper);
 
