@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawDat
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawLogParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontLuckyDrawLogSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontTurntableJoinBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontTurntableJoinBodyDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontTurntableJoinParamFailEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.api.front.v1.doc.PromotionsFrontTurntableJoinSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.promotions.service.TurntableFrontLuckyDrawActInfoService;
@@ -350,9 +351,170 @@ public class TurntableController {
 	}
 
 	/** 新客户端：POST body activity_id + requestId */
+	@Operation(
+			summary = "参与大转盘",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "**claims.user_id 或 claims.company_id 缺失/非正 → 真实 401**（固定英文文案）。"
+							+ "**双通道**：@FlexibleBody(required=false) Map —— JSON / form-urlencoded / multipart 均可；"
+							+ "合并顺序为「全部非空白 query 参数 → putAll(body)」，**body 覆盖同名 query**。"
+							+ "**required=false**：空体或非法 JSON 都解析为 null，**不报「请求体不能为空」**，此时完全依赖 query。"
+							+ "**只读 4 个键**：activity_id（优先）→ id；requestId（优先）→ request_id；"
+							+ "别名仅在优先键**不存在或为 null**时取用。"
+							+ "**requestId 必填**：空白 → 嵌入 400「requestId 缺失或格式不正确」；trim 后长度 >64 同样 400。"
+							+ "**活动 ID 必填**：缺失/空白/非 long → 嵌入 **400**「错误，活动不存在或id错误」；"
+							+ "按 id+company_id 查无 → 嵌入 **422**（同文案不同码）；activity_type 非 wheel → 嵌入 400。"
+							+ "其余嵌入 400：抽奖活动已结束 / 抽奖活动未开始 / 已达到活动抽奖次数上限 / 已达到每日抽奖次数上限 / "
+							+ "用户积分不足 / 积分扣减失败，请稍后重试；嵌入 422：奖项数据格式错误。"
+							+ "**幂等**：同 (company_id,user_id,act_id,requestId) 已有记录 → 直接回放，"
+							+ "**不再校验活动状态/次数/积分**（活动已结束也能回放旧结果）；插入撞唯一键同样回放。"
+							+ "**data 两种形态**：终态 10 固定键（activityId/recordId/requestId/status/prizeId/sectorIndex/"
+							+ "prizeType/prizeTitle/costPoints/isWin）+ 条件 remainPoints（有积分账户）+ 条件 messageCode（error_code 非空）；"
+							+ "**status=PROCESSING 时只有 4 键**（activityId/recordId/requestId/status），须用 requestId 调抽奖结果查询续查。"
+							+ "券/券包不可发放或当日库存耗尽会**降级为谢谢惠顾**（sectorIndex 改为 thanks 扇区，isWin=false）。"
+							+ "**副作用**：写 turntable_log 并分步推进；CAS 预占次数表 turntable_user_count / "
+							+ "turntable_user_day_count（失败回滚）；预占奖项当日库存（失败回滚）；**扣减积分**；"
+							+ "中奖发奖（加积分 / 发优惠券 / 发券包，均为本地服务调用）。",
+			operationId = "h5app.wxapp.promotion.turntable.post",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description =
+									"抽奖入参（activity_id/id + requestId/request_id；JSON / form / multipart 均可，"
+											+ "**同名 query 等价但 body 优先**；空体时全部走 query）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = PromotionsFrontTurntableJoinBodyDoc.class),
+											examples = {
+												@ExampleObject(
+														name = "body-primary",
+														summary = "优先键",
+														value = "{\"activity_id\":12,\"requestId\":\"req-20261207-0001\"}"),
+												@ExampleObject(
+														name = "body-alias",
+														summary = "别名键（activity_id/requestId 缺省时生效）",
+														value = "{\"id\":\"12\",\"request_id\":\"req-20261207-0002\"}")
+											})),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "activity_id", required = false,
+						description = "活动 ID 的等价 query 通道（**body 同名键优先**）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "id", required = false,
+						description = "活动 ID 别名的等价 query 通道（activity_id 不存在或为 null 时才取用）",
+						example = "12", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "requestId", required = false,
+						description = "幂等请求号的等价 query 通道（**body 同名键优先**；两处都没有 → 嵌入 400）",
+						example = "req-20261207-0001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "request_id", required = false,
+						description = "幂等请求号别名的等价 query 通道（requestId 不存在或为 null 时才取用）",
+						example = "req-20261207-0001", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 终态 10–12 键或在途 4 键。"
+								+ "失败同 200：{data:{message,status_code}} —— "
+								+ "400（requestId 缺失或格式不正确 / 错误，活动不存在或id错误〔非 long、非 wheel〕/ 抽奖活动已结束 / "
+								+ "抽奖活动未开始 / 已达到活动抽奖次数上限 / 已达到每日抽奖次数上限 / 用户积分不足 / 积分扣减失败，请稍后重试）、"
+								+ "422（错误，活动不存在或id错误〔查无〕/ 奖项数据格式错误）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PromotionsFrontTurntableJoinSuccessEnvelopeDoc.class,
+									PromotionsFrontTurntableJoinParamFailEnvelopeDoc.class,
+									PromotionsFrontTurntableJoinBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-win",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activityId\":12,"
+															+ "\"recordId\":9001,\"requestId\":\"req-20261207-0001\","
+															+ "\"status\":\"SUCCESS\",\"prizeId\":\"1\",\"sectorIndex\":0,"
+															+ "\"prizeType\":\"points\",\"prizeTitle\":\"10 积分\","
+															+ "\"costPoints\":10,\"remainPoints\":1000,\"isWin\":true}}"),
+									@ExampleObject(
+											name = "success-thanks",
+											summary = "谢谢惠顾（或券不可发放/库存耗尽降级）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activityId\":12,"
+															+ "\"recordId\":9002,\"requestId\":\"req-20261207-0002\","
+															+ "\"status\":\"SUCCESS\",\"prizeId\":\"6\",\"sectorIndex\":5,"
+															+ "\"prizeType\":\"thanks\",\"prizeTitle\":\"谢谢惠顾\","
+															+ "\"costPoints\":10,\"remainPoints\":990,\"isWin\":false}}"),
+									@ExampleObject(
+											name = "success-idempotent-replay",
+											summary = "同 requestId 重复提交：回放首次记录，不再扣次数/积分",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activityId\":12,"
+															+ "\"recordId\":9001,\"requestId\":\"req-20261207-0001\","
+															+ "\"status\":\"SUCCESS\",\"prizeId\":\"1\",\"sectorIndex\":0,"
+															+ "\"prizeType\":\"points\",\"prizeTitle\":\"10 积分\","
+															+ "\"costPoints\":10,\"remainPoints\":1000,\"isWin\":true}}"),
+									@ExampleObject(
+											name = "success-processing",
+											summary = "在途（发奖结果 UNKNOWN）：data 只有 4 键",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"activityId\":12,"
+															+ "\"recordId\":9004,\"requestId\":\"req-20261207-0004\","
+															+ "\"status\":\"PROCESSING\"}}"),
+									@ExampleObject(
+											name = "fail-request-id",
+											summary = "body 与 query 都无 requestId（嵌入 400）",
+											value = "{\"data\":{\"message\":\"requestId 缺失或格式不正确\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-daily-limit",
+											summary = "每日次数上限（嵌入 400）",
+											value = "{\"data\":{\"message\":\"已达到每日抽奖次数上限\",\"status_code\":400}}"),
+									@ExampleObject(
+											name = "fail-activity-not-found",
+											summary = "活动查无（嵌入 422，与 400 同文案）",
+											value = "{\"data\":{\"message\":\"错误，活动不存在或id错误\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（JWT 缺失/非法），或 claims.user_id / claims.company_id 缺失/非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/promotion/turntable", name = "参与大转盘", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> joinTurntablePost(
-			HttpServletRequest request, @FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long userId = parseAuthUserIdFromClaims(claims);
 		if (userId <= 0L) {

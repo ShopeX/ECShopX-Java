@@ -237,6 +237,48 @@ class PromotionsFrontTurntableSpecTest {
 		assertTrue(joinOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
 		assertTrue(joinOp.path("description").asText().contains("副作用（GET 但有写）"));
 		assertFalse(joinOp.toString().contains("additionalProp"));
+
+		// 同控制器的参与大转盘 POST 入口（1956）：@FlexibleBody 操作级 requestBody
+		JsonNode postOp = root.path("paths").path("/api/v1/h5app/wxapp/promotion/turntable").path("post");
+		assertFalse(postOp.isMissingNode(), "参与大转盘 POST operation 应存在");
+		assertEquals("h5app.wxapp.promotion.turntable.post", postOp.path("operationId").asText());
+		assertEquals("参与大转盘", postOp.path("summary").asText());
+		assertTrue(postOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode rb = postOp.path("requestBody");
+		assertFalse(rb.isMissingNode(), "@FlexibleBody 须落到操作级 requestBody");
+		assertFalse(rb.path("required").asBoolean(), "required=false");
+		JsonNode rbContent = rb.path("content");
+		assertEquals(Set.of("application/json"), fieldNames(rbContent), "不得残留 multipart/form 通道");
+		assertTrue(rbContent.path("application/json").path("schema").path("$ref").asText()
+				.endsWith("PromotionsFrontTurntableJoinBody"));
+		assertEquals(2, rbContent.path("application/json").path("examples").size());
+		assertEquals(
+				Set.of("activity_id", "id", "requestId", "request_id"),
+				fieldNames(schemas.path("PromotionsFrontTurntableJoinBody").path("properties")));
+
+		Set<String> postQuery = new LinkedHashSet<>();
+		for (JsonNode p : postOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "query 通道均可选");
+			postQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("activity_id", "id", "requestId", "request_id"), postQuery, "双通道等价 query");
+
+		// 与 GET 复用同一组响应 schema
+		assertTrue(postOp.path("responses").path("200").path("content").path("application/json")
+				.path("schema").path("oneOf").toString().contains("PromotionsFrontTurntableJoinSuccessEnvelope"));
+		assertEquals(3, postOp.path("responses").path("200").path("content")
+				.path("application/json").path("schema").path("oneOf").size());
+		assertEquals(7, postOp.path("responses").path("200").path("content")
+				.path("application/json").path("examples").size());
+		assertFalse(postOp.path("responses").path("401").isMissingNode());
+		assertFalse(postOp.path("responses").path("403").isMissingNode());
+		assertFalse(postOp.path("responses").path("500").isMissingNode());
+		assertTrue(postOp.path("responses").path("400").isMissingNode(), "required=false，非法 JSON 不产生真实 400");
+		assertTrue(postOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertTrue(postOp.path("description").asText().contains("body 覆盖同名 query"));
+		assertFalse(postOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
