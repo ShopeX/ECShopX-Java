@@ -76,6 +76,10 @@ import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrderListSuccessEnve
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrdersCountSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrdersCountTwoKeyEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontOrdersCountTabsSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeForbidden403EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeParam400EnvelopeDoc;
+import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontPickupCodeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeBodyDoc;
 import cn.shopex.ecshopx.orders.api.front.v1.doc.OrdersFrontFreightFeeParam400EnvelopeDoc;
@@ -3321,10 +3325,100 @@ public class WxappOrderController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "提货码",
+			description =
+					"鉴权面 front：方法级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "claims 属性全缺或 company_id≤0 → 真实 401 固定文案；claims.user_id≤0 → 嵌入 422 还未授权，请授权手机号！。无 body。"
+							+ "path order_id 必填（空串/\"0\" → **嵌入 400** 订单号必填；纯空白/非 Long/assoc 查无 → 400 此订单不存在！）。"
+							+ "**本人 gate**：assoc.user_id≠claims.user_id → **嵌入 403 操作失败**（HTTP 仍 200）。"
+							+ "校验链：仅 normal 实体管线（否则 422 无此类型订单！）→ 提货码开关（关/community 单 → 422 商家未开启订单提货码）→ "
+							+ "PAYED+ziti PENDING（否则 422 订单不在待核销状态，无法获取提货码！）→ mobile 非空白 → Redis 频控（TTL>240s → 422 发送过于频繁）。"
+							+ "**副作用（GET 有写）**：12 位提货码（ziti_code+6 位随机）写 Redis TTL 1800s + 自提二维码映射；"
+							+ "场景短信 order_pickup 发送至订单 mobile（**提货码不在响应中**）。data 恒 {status:true}。",
+			operationId = "h5app.wxapp.pickupcode",
+			parameters = {
+				@Parameter(
+						in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH,
+						name = "order_id",
+						required = true,
+						description = "订单号（**必填**；空串/\"0\" → 嵌入 400 订单号必填；纯空白/非 Long/查无 → 400 此订单不存在！）",
+						schema = @Schema(type = "string"),
+						example = "202612070001")
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功 data 恒 {status:true}（提货码经短信发送）。失败同 200：**嵌入 400**（订单号）、"
+								+ "嵌入 422（授权/类型/开关/状态/手机/频控 7 条）或**嵌入 403 操作失败**（非本人）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									OrdersFrontPickupCodeSuccessEnvelopeDoc.class,
+									OrdersFrontPickupCodeParam400EnvelopeDoc.class,
+									OrdersFrontPickupCodeBizFailEnvelopeDoc.class,
+									OrdersFrontPickupCodeForbidden403EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"status\":true}}"),
+									@ExampleObject(
+											name = "fail-status",
+											summary = "非待核销（嵌入 422）",
+											value = "{\"data\":{\"message\":\"订单不在待核销状态，无法获取提货码！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-throttle",
+											summary = "频控（嵌入 422）",
+											value = "{\"data\":{\"message\":\"发送过于频繁，请 1200 秒后再试\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-forbidden",
+											summary = "非本人（嵌入 403）",
+											value = "{\"data\":{\"message\":\"操作失败\",\"status_code\":403}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 claims 全缺/company_id≤0 → Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。业务权限 403 走 HTTP 200 嵌入（见 200 examples）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@GetMapping(value = "/pickupcode/{order_id}", name = "提货码", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getOrderPickupCode(
-			HttpServletRequest request, @PathVariable("order_id") String orderId) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @PathVariable("order_id") String orderId) {
 		Object rawAuth = request.getAttribute(WxappMemberAuthAttributes.REQUEST_ATTR);
 		if (rawAuth == null) {
 			rawAuth = request.getAttribute(H5FrontAuthAttributes.H5_AUTH_CLAIMS);
