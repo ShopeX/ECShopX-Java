@@ -49,6 +49,8 @@ import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontMemberCenterSettingB
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontNewTemplateBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthOpenIdFailEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontOauthRedirectUrlBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesBodyDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesFailEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.api.front.v1.doc.WechatFrontPromotionArticlesInfoBodyDoc;
@@ -252,9 +254,90 @@ public class WxappController {
 			unauthorized = true,
 			notFound = false)
 	@FrontNoAuth
+	@Operation(
+			summary = "微信登录跳转",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）。"
+							+ "**company 依次取属性 → claims → 请求参数 company_id**，都无 → **真实 401**。无 body。"
+							+ "按公司查公众号授权行：查无或 authorizer_appid 空白 → "
+							+ "**嵌入 400「当前账号未绑定公众号或小程序，请先授权绑定」**。"
+							+ "**is_direct≠0 → direct 模式**（app_id+secret）；否则 authorized 模式（URL 带 component_appid）。"
+							+ "生成 **snsapi_base** 授权页 URL（随机 state、connect_redirect=1#wechat_redirect）。"
+							+ "**url 缺省/空白不报错**，此时 redirect_url 为空串；appid 或平台 component_appid 缺失同样返回空串。"
+							+ "**响应为裸 {\"data\":{\"redirect_url\":...}}，无 code/msg**。"
+							+ "副作用：无（只读 DB/配置，纯 URL 拼接，不调用微信）。",
+			operationId = "h5app.wxapp.oauth.getredirecturl",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "url", required = false,
+						description = "授权完成后的回跳地址（**空白不报错，返回 redirect_url=\"\"**；非空时 trim 后 URL 编码）",
+						example = "https://m.example.com/member", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "company_id", required = false,
+						description = "公司 ID（属性与 claims 都缺失时的兜底来源；仍无 → 真实 401）",
+						example = "38", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：**裸 {data:{redirect_url}}**（可为空串）。"
+								+ "失败同 200：{data:{message,status_code:400}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WechatFrontOauthRedirectUrlBodyDoc.class,
+									WechatFrontOauthRedirectUrlBadRequestEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "第三方平台授权模式（带 component_appid）",
+											value =
+													"{\"data\":{\"redirect_url\":\"https://open.weixin.qq.com/connect/oauth2/"
+															+ "authorize?appid=wx1234567890abcdef&redirect_uri="
+															+ "https%3A%2F%2Fm.example.com%2Fmember&response_type=code"
+															+ "&scope=snsapi_base&component_appid=wxCOMPONENT&state=uuid"
+															+ "&connect_redirect=1#wechat_redirect\"}}"),
+									@ExampleObject(
+											name = "success-empty-url",
+											summary = "url 空白 / appid 缺失（空串，不报错）",
+											value = "{\"data\":{\"redirect_url\":\"\"}}"),
+									@ExampleObject(
+											name = "fail-unbound",
+											summary = "未绑定公众号（嵌入 400）",
+											value =
+													"{\"data\":{\"message\":\"当前账号未绑定公众号或小程序，请先授权绑定\","
+															+ "\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：属性/claims/参数三处都取不到正整数 company_id → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/oauth/getredirecturl", name = "微信登录跳转")
 	public ResponseEntity<Map<String, Object>> oauthRedirectUrl(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "url", required = false) String url) {
 		long companyId = requireCompanyId(request);
 		String redirectUrl = wxappOAuthRedirectUrlService.oauthRedirectUrl(companyId, url);

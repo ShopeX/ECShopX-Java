@@ -503,6 +503,44 @@ class WechatFrontPromotionArticlesSpecTest {
 		assertFalse(ooOp.path("responses").path("500").isMissingNode());
 		assertTrue(ooOp.path("description").asText().contains("sns/oauth2/access_token"));
 		assertFalse(ooOp.toString().contains("additionalProp"));
+
+		// 同控制器的微信登录跳转（2031）：url 空白返回空串而非报错
+		JsonNode ruOp = root.path("paths").path("/api/v1/h5app/wxapp/oauth/getredirecturl").path("get");
+		assertFalse(ruOp.isMissingNode(), "微信登录跳转 GET operation 应存在");
+		assertEquals("h5app.wxapp.oauth.getredirecturl", ruOp.path("operationId").asText());
+		assertEquals("微信登录跳转", ruOp.path("summary").asText());
+		assertEquals(0, ruOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(ruOp.path("requestBody").isMissingNode());
+
+		Set<String> ruQuery = new LinkedHashSet<>();
+		for (JsonNode p : ruOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			assertFalse(p.path("required").asBoolean(), "url 空白不报错");
+			ruQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("url", "company_id"), ruQuery);
+
+		assertEquals(
+				Set.of("data"),
+				fieldNames(schemas.path("WechatFrontOauthRedirectUrlBody").path("properties")),
+				"裸响应无 code/msg");
+		JsonNode ruData = schemas.path("WechatFrontOauthRedirectUrlData").path("properties");
+		assertEquals(Set.of("redirect_url"), fieldNames(ruData));
+		assertTrue(ruData.path("redirect_url").path("description").asText().contains("空串"));
+		assertEquals(
+				"当前账号未绑定公众号或小程序，请先授权绑定",
+				schemas.path("WechatFrontOauthRedirectUrlBadRequestData").path("properties")
+						.path("message").path("example").asText());
+
+		JsonNode ruOk = ruOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, ruOk.path("schema").path("oneOf").size());
+		assertEquals(3, ruOk.path("examples").size());
+		assertTrue(ruOp.path("responses").path("400").isMissingNode(), "DINGO_400 为嵌入形态");
+		assertFalse(ruOp.path("responses").path("401").isMissingNode());
+		assertFalse(ruOp.path("responses").path("500").isMissingNode());
+		assertTrue(ruOp.path("description").asText().contains("snsapi_base"));
+		assertTrue(ruOp.path("description").asText().contains("不调用微信"));
+		assertFalse(ruOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
