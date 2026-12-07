@@ -38,6 +38,7 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenProm
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenPromoterNullEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterBannerSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterChildrenListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -522,10 +523,133 @@ public class PromoterController {
 				.body(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "下级列表",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 均非正或 claims.user_id 缺失/非 Long/≤0 → 真实 401（固定英文文案，「还未授权，请授权手机号」不透出）。无 body。"
+							+ "**userName / mobile / shopName 三个筛选键被忽略**（控制器注释明示：接受但不作为列表过滤条件）。"
+							+ "pageSize 缺省 20、page 缺省 1；非整数/<1 → **嵌入 400「参数错误」**（DINGO_400，HTTP 仍 200）。"
+							+ "**buy_type 只影响 page 归属与外层形状**：buy → page 作用于已购段（未购段固定第 1 页）；not_buy 反之；其他 → 两段都取第 1 页。"
+							+ "**isBuy 决定外层**（直接读 query，无 Spring 默认值）：缺省 → 真；trim 后空串或 \"0\" → 假；其余非空 → 真。"
+							+ "真 → data={buy,not_buy,all}（**all 实为 not_buy 段覆盖 buy 段的结果，非合并**）；"
+							+ "假 + buy_type=buy|not_buy → data 直接为对应单段；假 + 其他 → data={buy,not_buy}。"
+							+ "查询：以本人推广员 id 为根 **2 层 BFS**（relationship_depth 1/2），company_id + disabled=0 + is_buy=1|0"
+							+ "（数云 OEM 追加 is_promoter=0），created DESC 后**内存分页**，再剔除 disabled≠0/user_id≤0/非活跃会员；"
+							+ "本人无推广员行 → {total_count:0,list:[]}。"
+							+ "行 22 基础键 + 条件 identity_name；**username/nickname 姓名脱敏、mobile/pmobile/region_mobile 手机脱敏**，headimgurl 不脱敏。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.promoter.children",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "page", required = false,
+						description = "页码（可选，缺省 1；非整数/<1 → 嵌入 400 参数错误；仅作用于 buy_type 指定的段）",
+						schema = @Schema(type = "string", defaultValue = "1"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "pageSize", required = false,
+						description = "每页条数（可选，缺省 20；非整数/<1 → 嵌入 400；**无上限**；两段共用）",
+						schema = @Schema(type = "string", defaultValue = "20"), example = "20"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "buy_type", required = false,
+						description = "购买分组（可选；buy → page 作用于已购段；not_buy → 作用于未购段；其他 → 两段均第 1 页。isBuy 假值时还决定 data 是否退化为单段）",
+						schema = @Schema(type = "string", allowableValues = {"buy", "not_buy"}), example = "buy"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "isBuy", required = false,
+						description = "是否返回 all 汇总键（可选；**缺省视为真**；trim 后空串或 \"0\" → 假；其余非空字符串 → 真）",
+						schema = @Schema(type = "string"), example = "1"),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "userName", required = false,
+						description = "用户名筛选（可选；**控制器忽略**，不参与过滤）",
+						schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "mobile", required = false,
+						description = "手机号筛选（可选；**控制器忽略**，不参与过滤）",
+						schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "shopName", required = false,
+						description = "店铺名筛选（可选；**控制器忽略**，不参与过滤）",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；data 缺省为 {buy,not_buy,all}（all 内容等同 not_buy 段），"
+								+ "isBuy 假值时为 {buy,not_buy} 或对应单段 {total_count,list}。"
+								+ "参数失败同 200：{data:{message:参数错误,status_code:400}}（page/pageSize 非整数或 <1）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontPromoterChildrenListSuccessEnvelopeDoc.class,
+									PopularizeFrontChildrenPromoterListParam400EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-default",
+											summary = "缺省（isBuy 真）三段；all 内容等同 not_buy",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"buy\":{\"total_count\":1,\"list\":[{"
+															+ "\"username\":\"*三\",\"mobile\":\"139******0000\",\"relationship_depth\":1,"
+															+ "\"id\":5,\"promoter_id\":5,\"company_id\":38,\"user_id\":105,\"pid\":2,"
+															+ "\"grade_level\":1,\"shop_status\":0,\"is_promoter\":1,\"disabled\":0,\"is_buy\":1,"
+															+ "\"created\":1765123200,\"identity_id\":0,\"pmobile\":\"138******0000\","
+															+ "\"children_count\":0,\"bind_date\":\"2026-12-07\","
+															+ "\"promoter_grade_name\":\"初级推广员\",\"is_open_promoter_grade\":\"true\","
+															+ "\"nickname\":\"**昵称\",\"headimgurl\":\"https://cdn.example.com/h.jpg\","
+															+ "\"region_mobile\":\"\"}]},"
+															+ "\"not_buy\":{\"total_count\":0,\"list\":[]},"
+															+ "\"all\":{\"total_count\":0,\"list\":[]}}}"),
+									@ExampleObject(
+											name = "success-buy-only",
+											summary = "isBuy=0 且 buy_type=buy（单段）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"total_count\":0,\"list\":[]}}"),
+									@ExampleObject(
+											name = "success-pair",
+											summary = "isBuy=0 且 buy_type 缺省（双段）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"buy\":{\"total_count\":0,\"list\":[]},"
+															+ "\"not_buy\":{\"total_count\":0,\"list\":[]}}}"),
+									@ExampleObject(
+											name = "fail-param",
+											summary = "page/pageSize 非法（嵌入 400）",
+											value = "{\"data\":{\"message\":\"参数错误\",\"status_code\":400}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 缺失或非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@SuppressWarnings("unused")
 	@GetMapping(value = "/promoter/children", name = "下级列表", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResult<Map<String, Object>>> getPromoterchildrenList(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "pageSize", required = false, defaultValue = "20") String pageSizeRaw,
 			@RequestParam(value = "page", required = false, defaultValue = "1") String pageRaw,
 			@RequestParam(value = "buy_type", required = false) String buyType,
