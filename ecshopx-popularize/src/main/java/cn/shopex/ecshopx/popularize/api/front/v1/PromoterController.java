@@ -40,6 +40,8 @@ import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChildrenProm
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterBannerSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterChildrenListSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterCustompageSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontPromoterIndexSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontChangePromoterSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.popularize.api.front.v1.doc.PopularizeFrontUpdatePromoterBizFailEnvelopeDoc;
@@ -501,8 +503,96 @@ public class PromoterController {
 		return ResponseEntity.ok(ApiResult.ok(payload));
 	}
 
+	@Operation(
+			summary = "推广员首页",
+			description =
+					"鉴权面 front：类级 @FrontAuth（分组默认 FrontToken；拦截器 JWT 缺失/非法 → 真实 401 Dingo 401001；claims.disabled → 真实 403 Dingo 403001）；"
+							+ "company 均非正或 claims.user_id 缺失/非 Long/≤0 → 真实 401（固定英文文案，「还未授权，请授权手机号」不透出）。**无入参**（无 query/body 业务键）。"
+							+ "前置：company_id+user_id LIMIT 1 查无推广员行 → 嵌入 422「当前用户不是推广员」。"
+							+ "查询（只读）：popularize_brokerage 计数两次（source=order|order_team 且 **price>0**）"
+							+ "+ popularize_brokerage_statistics 单行（无行/null → 0）+ task_brokerage_count SUM(rebate_money)"
+							+ "+ 关系树 **2 层 BFS** 下级计数两次（is_buy=1|0，含 disabled=0 与非活跃会员剔除）。"
+							+ "data 恒 12 键（**snake_case 与 camelCase 混用**），**全部整数**（long 截断到 [0, Integer.MAX_VALUE]）；"
+							+ "金额单位**分**；**taskBrokerageItemTotalPoint 服务写死 0**。副作用：无。",
+			operationId = "h5app.wxapp.promoter.index")
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult data 恒 12 键（全部整数；无统计行时金额为 0）。"
+								+ "业务失败同 200：{data:{message:当前用户不是推广员,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									PopularizeFrontPromoterIndexSuccessEnvelopeDoc.class,
+									PopularizeFrontPromoterIndexBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"promoter_order_count\":3,"
+															+ "\"promoter_grade_order_count\":1,\"itemTotalPrice\":19900,"
+															+ "\"cashWithdrawalRebate\":1500,\"noCloseRebate\":500,\"rebateTotal\":2000,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"taskBrokerageItemTotalFee\":0,"
+															+ "\"taskBrokerageItemTotalPoint\":0,\"isbuy_promoter\":1,"
+															+ "\"notbuy_promoter\":2,\"pointTotal\":0}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "是推广员但无业绩（全 0）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"promoter_order_count\":0,"
+															+ "\"promoter_grade_order_count\":0,\"itemTotalPrice\":0,"
+															+ "\"cashWithdrawalRebate\":0,\"noCloseRebate\":0,\"rebateTotal\":0,"
+															+ "\"freezeCashWithdrawalRebate\":0,\"taskBrokerageItemTotalFee\":0,"
+															+ "\"taskBrokerageItemTotalPoint\":0,\"isbuy_promoter\":0,"
+															+ "\"notbuy_promoter\":0,\"pointTotal\":0}}"),
+									@ExampleObject(
+											name = "fail-not-promoter",
+											summary = "非推广员（嵌入 422）",
+											value = "{\"data\":{\"message\":\"当前用户不是推广员\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：FrontAuth 拦截器直写（401001），或 company 均非正 / claims.user_id 缺失或非正 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}（固定文案）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontUnauthorizedDingoEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403（FrontAuth 拦截器直写）：JWT claims.disabled → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = EspierFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案；DB 异常未捕获走此形态。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/promoter/index", name = "推广员首页", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<ApiResult<LinkedHashMap<String, Object>>> indexCount(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<LinkedHashMap<String, Object>>> indexCount(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Map<String, Object> claims = readH5AuthClaimsMap(request);
 		long companyId = resolveCompanyId(request, claims);
 		String userIdStr = Objects.toString(claims.get("user_id"), "").trim();
