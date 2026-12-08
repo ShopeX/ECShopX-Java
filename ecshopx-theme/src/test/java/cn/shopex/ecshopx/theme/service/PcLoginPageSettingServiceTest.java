@@ -44,6 +44,7 @@ class PcLoginPageSettingServiceTest {
 		body.setLogoLight("https://example.com/light.jpg");
 		body.setLogoDark("https://example.com/dark.png");
 		body.setBackground("https://example.com/bg.png");
+		body.setThemeColor("#298dff");
 
 		saveService.saveLoginPageSetting(38L, body);
 
@@ -54,6 +55,7 @@ class PcLoginPageSettingServiceTest {
 		assertThat(stored.get("logo_light")).isEqualTo("https://example.com/light.jpg");
 		assertThat(stored.get("logo_dark")).isEqualTo("https://example.com/dark.png");
 		assertThat(stored.get("background")).isEqualTo("https://example.com/bg.png");
+		assertThat(stored.get("theme_color")).isEqualTo("#298dff");
 	}
 
 	@Test
@@ -79,5 +81,6 @@ class PcLoginPageSettingServiceTest {
 		assertThat(data).containsEntry("logo_light", "");
 		assertThat(data).containsEntry("logo_dark", "");
 		assertThat(data).containsEntry("background", "");
+		assertThat(data).containsEntry("theme_color", "");
 	}
 }

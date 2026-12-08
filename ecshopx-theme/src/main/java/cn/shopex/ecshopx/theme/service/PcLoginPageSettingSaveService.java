@@ -54,6 +54,7 @@ public class PcLoginPageSettingSaveService {
 		params.put("logo_light", logoLight);
 		params.put("logo_dark", logoDark);
 		params.put("background", body.getBackground() != null ? body.getBackground() : "");
+		params.put("theme_color", body.getThemeColor() != null ? body.getThemeColor() : "");
 		String json;
 		try {
 			json = objectMapper.writeValueAsString(params);

@@ -33,4 +33,7 @@ public class PcLoginPageSettingSaveRequest {
 	private String logoDark;
 
 	private String background;
+
+	@JsonProperty("theme_color")
+	private String themeColor;
 }

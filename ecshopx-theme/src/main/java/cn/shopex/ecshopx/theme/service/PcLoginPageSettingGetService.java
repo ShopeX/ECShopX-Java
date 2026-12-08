@@ -51,6 +51,7 @@ public class PcLoginPageSettingGetService {
 		m.put("logo_light", "");
 		m.put("logo_dark", "");
 		m.put("background", "");
+		m.put("theme_color", "");
 		return m;
 	}
 
@@ -75,6 +76,7 @@ public class PcLoginPageSettingGetService {
 		m.put("logo_light", logoLight);
 		m.put("logo_dark", logoDark);
 		m.put("background", stringOrEmpty(raw.get("background")));
+		m.put("theme_color", stringOrEmpty(raw.get("theme_color")));
 		return m;
 	}
 
