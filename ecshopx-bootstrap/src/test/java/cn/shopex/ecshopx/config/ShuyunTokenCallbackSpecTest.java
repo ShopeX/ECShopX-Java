@@ -130,6 +130,19 @@ class ShuyunTokenCallbackSpecTest {
 				root.path("paths").path("/api/v1/third/shuyun/open-platform/callback/token").path("post");
 		assertFalse(alias.isMissingNode(), "third 别名路径应同样出现在规格中");
 		assertEquals(op.path("summary").asText(), alias.path("summary").asText());
+		assertEquals(op.path("description").asText(), alias.path("description").asText());
+		assertEquals(op.path("tags").toString(), alias.path("tags").toString());
+		assertEquals(op.path("parameters").toString(), alias.path("parameters").toString());
+		assertEquals(
+				op.path("requestBody").path("content").toString(),
+				alias.path("requestBody").path("content").toString(),
+				"三种报文形状样例一致");
+		assertEquals(op.path("responses").toString(), alias.path("responses").toString());
+		String tokenBaseId = "shuyun.open-platform.callback.token";
+		assertEquals(
+				Set.of(tokenBaseId, tokenBaseId + "_1"),
+				Set.of(op.path("operationId").asText(), alias.path("operationId").asText()));
+		assertFalse(alias.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
