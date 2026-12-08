@@ -41,6 +41,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostDetailSuccessEnvel
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostFavoriteSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
@@ -544,11 +547,117 @@ public class PostController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "笔记点赞",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "**user_id 与 company_id 都取自 claims**（任一 ≤0 → 嵌入 422「会员id不能为空！」；"
+							+ "local 下允许 body user_id 兜底且 company 固定 1）—— **与收藏端点不同，这里 company 也参与校验**。"
+							+ "**post_id 键必须存在且解析为正整数**，否则 422「笔记id不能为空！」；笔记查无 → 422「关联数据不存在」。"
+							+ "**切换语义**：无记录 → INSERT 并 action=like；已赞 → disabled=true 并 unlike；"
+							+ "曾取消 → disabled=false 并 like；INSERT 影响 0 行 → 422「点赞失败！」；"
+							+ "切换回读为空或 UPDATE 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data 恒 2 键 {action, likes}**（likes 为该笔记有效点赞总数）。"
+							+ "**副作用**：写 post_like；首次点赞送积分并插「赞了您的笔记」消息（均异常吞掉）；"
+							+ "增减 Redis 点赞计数；**回写 post.likes**（影响 0 行仅记日志）。",
+			operationId = "h5app.wxapp.ugc.post.like",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "点赞入参（post_id；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontPostLikeBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-like",
+															value = "{\"post_id\":8001}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**JSON 请求下被 body 覆盖**；必填语义，须为正整数）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且 claims 无有效 user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data={action,likes}。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontPostLikeSuccessEnvelopeDoc.class,
+									WsugcFrontPostLikeBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success-like",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"like\",\"likes\":5}}"),
+									@ExampleObject(
+											name = "success-unlike",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":"
+															+ "{\"action\":\"unlike\",\"likes\":4}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"笔记id不能为空！\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-not-found",
+											summary = "笔记查无（嵌入 422）",
+											value = "{\"data\":{\"message\":\"关联数据不存在\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/post/like", name = "笔记点赞")
 	public ResponseEntity<ApiResult<Map<String, Object>>> likePost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));

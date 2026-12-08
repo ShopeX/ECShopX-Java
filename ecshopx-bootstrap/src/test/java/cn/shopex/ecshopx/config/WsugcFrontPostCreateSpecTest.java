@@ -247,6 +247,46 @@ class WsugcFrontPostCreateSpecTest {
 		assertFalse(pfOp.path("responses").path("500").isMissingNode());
 		assertTrue(pfOp.path("description").asText().contains("不是 401"));
 		assertFalse(pfOp.toString().contains("additionalProp"));
+
+		// 同控制器的笔记点赞（2060）：@FrontAuth，company 也参与校验
+		JsonNode plOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/like").path("post");
+		assertFalse(plOp.isMissingNode(), "笔记点赞 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.like", plOp.path("operationId").asText());
+		assertEquals("笔记点赞", plOp.path("summary").asText());
+		assertTrue(plOp.path("security").get(0).has("FrontToken"), "方法级 @FrontAuth → 分组默认");
+
+		JsonNode plRb = plOp.path("requestBody");
+		assertFalse(plRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(plRb.path("content")));
+		assertEquals(
+				Set.of("post_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontPostLikeBody").path("properties")));
+		Set<String> plQuery = new LinkedHashSet<>();
+		for (JsonNode p : plOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			plQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "user_id"), plQuery);
+
+		JsonNode plData = schemas.path("WsugcFrontPostLikeData").path("properties");
+		assertEquals(Set.of("action", "likes"), fieldNames(plData));
+		assertEquals(2, plData.path("action").path("enum").size());
+		assertEquals("int64", plData.path("likes").path("format").asText());
+		assertEquals(
+				5,
+				schemas.path("WsugcFrontPostLikeBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode plOk = plOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, plOk.path("schema").path("oneOf").size());
+		assertEquals(4, plOk.path("examples").size());
+		assertTrue(plOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(plOp.path("responses").path("401").isMissingNode());
+		assertFalse(plOp.path("responses").path("403").isMissingNode());
+		assertFalse(plOp.path("responses").path("500").isMissingNode());
+		assertTrue(plOp.path("description").asText().contains("company 也参与校验"));
+		assertTrue(plOp.path("description").asText().contains("回写 post.likes"));
+		assertFalse(plOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
