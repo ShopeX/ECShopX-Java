@@ -20,8 +20,18 @@ import cn.shopex.ecshopx.common.dispatch.WechatSubscribeDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.WxShopsAddDispatchPublisher;
 import cn.shopex.ecshopx.common.dispatch.WxShopsUpdateDispatchPublisher;
 import cn.shopex.ecshopx.common.exception.ResourceException;
+import cn.shopex.ecshopx.wechat.api.open.doc.WechatOpenCallbackMissingParam400EnvelopeDoc;
+import cn.shopex.ecshopx.wechat.api.open.doc.WechatOpenCallbackServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wechat.domain.WechatAuth;
 import cn.shopex.ecshopx.wechat.mapper.WechatAuthMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -44,6 +54,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "微信-开放平台回调", description = "微信开放平台授权方消息与事件回调（URL 校验 + 事件推送）")
 @RestController
 @RequestMapping("/wechatAuth/callback")
 public class WechatOpenPlatformMessageCallbackController {
@@ -69,6 +80,71 @@ public class WechatOpenPlatformMessageCallbackController {
 		this.callbackVerifyToken = callbackVerifyToken == null ? "" : callbackVerifyToken.trim();
 	}
 
+	@Operation(
+			summary = "微信开放平台回调URL校验",
+			description =
+					"鉴权面：**公开端点**（`/wechatAuth/**` 被 OperatorJwtAuthenticationFilter 直接放行）；"
+							+ "`api.open` 包不属任何 springdoc 分组，仅出现在默认规格 `/v3/api-docs`。"
+							+ "**四个 query 全部必填**（缺失 → 真实 400「缺少参数: {名}」）。"
+							+ "**路径 authorizerAppId 在本 GET 中不参与任何逻辑**（仅用于路由区分授权方）。"
+							+ "**校验算法**：把 **token、timestamp、nonce、echostr 四者字典序排序后拼接**取 SHA-1 小写，"
+							+ "与 signature **忽略大小写**比较（注意：**echostr 参与签名**，与常规微信 three-arg 校验不同）。"
+							+ "**平台配置 `ecshopx.wechat.open-platform-message.callback-token` 为空时跳过校验**，直接回显。"
+							+ "**成功 HTTP 200，text/plain，原样回显 echostr**；校验不通过 → **HTTP 403 且响应体为空串**。"
+							+ "副作用：无。",
+			operationId = "wechatAuth.callback.verify",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "authorizerAppId",
+						required = true,
+						description = "授权方 appid（**本 GET 不读取其值**，仅路由占位）",
+						example = "wx1234567890abcdef", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "signature", required = true,
+						description = "微信签名（SHA-1(sort(token,timestamp,nonce,echostr))，忽略大小写比较）",
+						example = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "timestamp", required = true,
+						description = "时间戳（参与签名排序）", example = "1765123200", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "nonce", required = true,
+						description = "随机串（参与签名排序）", example = "nonce-001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "echostr", required = true,
+						description = "随机回显串（**参与签名**；校验通过后原样返回）",
+						example = "1234567890123456", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200，**text/plain，body 即 echostr 原值**（未配置 token 时无条件回显）。",
+				content =
+						@Content(
+								mediaType = "text/plain",
+								schema = @Schema(type = "string", description = "原样回显的 echostr"),
+								examples = @ExampleObject(name = "echo", value = "1234567890123456"))),
+		@ApiResponse(
+				responseCode = "400",
+				description = "真实 HTTP 400（标准 ApiResult）：四个必填 query 任一缺失 → 「缺少参数: {名}」。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatOpenCallbackMissingParam400EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "missing-echostr",
+												value = "{\"code\":400,\"msg\":\"缺少参数: echostr\"}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description = "**HTTP 403 且响应体为空串**：已配置 token 且签名不匹配。",
+				content = @Content),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WechatOpenCallbackServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping("/{authorizerAppId}")
 	public ResponseEntity<String> verifyCallbackUrl(
 			@PathVariable String authorizerAppId,
