@@ -145,6 +145,20 @@ class ShuyunOfflineBenefitBatchSendSpecTest {
 						.path("post");
 		assertFalse(alias.isMissingNode(), "third 别名路径应同样出现在规格中");
 		assertEquals(op.path("summary").asText(), alias.path("summary").asText());
+		assertEquals(op.path("description").asText(), alias.path("description").asText());
+		assertEquals(op.path("tags").toString(), alias.path("tags").toString());
+		assertEquals(op.path("parameters").toString(), alias.path("parameters").toString(), "签名参数一致");
+		assertEquals(
+				op.path("requestBody").path("content").toString(),
+				alias.path("requestBody").path("content").toString(),
+				"请求体契约一致");
+		assertEquals(op.path("responses").toString(), alias.path("responses").toString(), "四态应答一致");
+		String batchBaseId = "shuyun.open-platform.callback.offline-benefit.batch-send";
+		assertEquals(
+				Set.of(batchBaseId, batchBaseId + "_1"),
+				Set.of(op.path("operationId").asText(), alias.path("operationId").asText()),
+				"同方法两路径：其中一个 operationId 带 _1 后缀");
+		assertFalse(alias.toString().contains("additionalProp"));
 
 		// 同控制器的权益创建（2076）：benefitId 由本地券模板反查，422 的 data 为空对象
 		JsonNode crOp =
