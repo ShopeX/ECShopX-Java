@@ -119,6 +119,52 @@ class ThirdPartySaasCertValidateSpecTest {
 				Set.of("third.saascert.cert.validate", "third.saascert.cert.validate_1"),
 				Set.of(op.path("operationId").asText(), post.path("operationId").asText()));
 		assertFalse(post.toString().contains("additionalProp"));
+
+		// 同控制器的矩阵绑定回打（2086）：text/plain 纯文本，path companyId + 5 个签名/业务参数
+		JsonNode mxPath = root.path("paths").path("/api/third/saascert/matrix/callback/{companyId}");
+		JsonNode mx = mxPath.path("get");
+		assertFalse(mx.isMissingNode(), "矩阵回打 GET operation 应存在");
+		assertTrue(mx.path("operationId").asText().startsWith("third.saascert.matrix.callback"));
+		assertEquals("矩阵绑定节点回打", mx.path("summary").asText());
+		assertTrue(mx.path("requestBody").isMissingNode());
+		assertTrue(mx.path("security").isMissingNode() || mx.path("security").size() == 0);
+
+		Set<String> mxQuery = new LinkedHashSet<>();
+		Set<String> mxPathParams = new LinkedHashSet<>();
+		for (JsonNode p : mx.path("parameters")) {
+			if ("path".equals(p.path("in").asText())) {
+				assertTrue(p.path("required").asBoolean());
+				assertEquals("int64", p.path("schema").path("format").asText());
+				mxPathParams.add(p.path("name").asText());
+			} else {
+				assertEquals("query", p.path("in").asText());
+				mxQuery.add(p.path("name").asText());
+				if ("status".equals(p.path("name").asText())) {
+					assertEquals(2, p.path("schema").path("enum").size());
+				}
+			}
+		}
+		assertEquals(Set.of("companyId"), mxPathParams);
+		assertEquals(Set.of("certi_ac", "status", "node_type", "node_id", "shop_name"), mxQuery);
+
+		JsonNode mxOk = mx.path("responses").path("200").path("content");
+		assertEquals(Set.of("text/plain"), fieldNames(mxOk), "应答为纯文本");
+		JsonNode plain = mxOk.path("text/plain");
+		assertEquals("string", plain.path("schema").path("type").asText());
+		assertEquals(4, plain.path("schema").path("enum").size(), "succ/sign error/node_type is exists/error");
+		assertEquals(4, plain.path("examples").size());
+		assertFalse(mx.path("responses").path("400").isMissingNode(), "long 路径绑定有真实 400");
+		assertFalse(mx.path("responses").path("500").isMissingNode());
+		assertTrue(mx.path("description").asText().contains("按公司取"));
+		assertTrue(mx.path("description").asText().contains("其它 status（含缺失）也返回 succ"));
+		assertTrue(mx.path("description").asText().contains("回填 Redis"));
+		assertFalse(mx.toString().contains("additionalProp"));
+
+		JsonNode mxPost = mxPath.path("post");
+		assertFalse(mxPost.isMissingNode(), "矩阵回打 POST 映射应存在");
+		assertEquals(mx.path("summary").asText(), mxPost.path("summary").asText());
+		assertEquals(mx.path("parameters").toString(), mxPost.path("parameters").toString());
+		assertEquals(mx.path("responses").toString(), mxPost.path("responses").toString());
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
