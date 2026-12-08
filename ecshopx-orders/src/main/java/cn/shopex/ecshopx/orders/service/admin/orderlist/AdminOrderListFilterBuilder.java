@@ -352,7 +352,6 @@ public class AdminOrderListFilterBuilder {
 				f.put("receipt_type", "logistics");
 			}
 			case "cancelapply" -> {
-				f.put("order_status", "PAYED");
 				f.put("cancel_status", "WAIT_PROCESS");
 			}
 			case "ziti" -> {

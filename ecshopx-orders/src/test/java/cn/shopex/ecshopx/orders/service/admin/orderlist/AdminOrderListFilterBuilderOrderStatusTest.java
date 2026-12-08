@@ -29,6 +29,17 @@ class AdminOrderListFilterBuilderOrderStatusTest {
 	}
 
 	@Test
+	void cancelApply_filtersByCancelStatusWithoutFulfillmentStatus() {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.setParameter("order_status", "cancelapply");
+
+		Map<String, Object> filter = builder.build(38L, Map.of("operator_type", "admin"), request).filter();
+
+		assertEquals("WAIT_PROCESS", filter.get("cancel_status"));
+		assertFalse(filter.containsKey("order_status"));
+	}
+
+	@Test
 	void isOnlineOrderFilter_acceptsZeroOrOneOnly() {
 		MockHttpServletRequest request = new MockHttpServletRequest();
 		request.setParameter("is_online_order", "0");
