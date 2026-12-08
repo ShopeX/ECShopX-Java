@@ -42,7 +42,16 @@ public class UserDepositBalanceReadService {
 		String field = String.valueOf(userId);
 		Object raw = redis.opsForHash().get(redisKey, field);
 		if (raw == null) {
-			return readMoneyFenFromDb(companyId, userId);
+			UserDeposit row =
+					userDepositMapper.selectOne(
+							new LambdaQueryWrapper<UserDeposit>()
+									.eq(UserDeposit::getCompanyId, companyId)
+									.eq(UserDeposit::getUserId, userId)
+									.last("LIMIT 1"));
+			if (row == null || row.getMoney() == null) {
+				return 0L;
+			}
+			return row.getMoney();
 		}
 		try {
 			long deposit = new BigDecimal(raw.toString().trim()).longValue();
@@ -50,35 +59,5 @@ public class UserDepositBalanceReadService {
 		} catch (NumberFormatException e) {
 			return 0L;
 		}
-	}
-
-	/**
-	 * 储值消费扣款前余额校验：与 {@link UserDepositBalanceMutationService} 同以 DB {@code user_deposit.money} 为准；
-	 * 无行时再回退 {@link #getUserDepositTotal}（Redis/DB）。
-	 */
-	public long getBalanceForConsumeDeduction(long companyId, long userId) {
-		UserDeposit row =
-				userDepositMapper.selectOne(
-						new LambdaQueryWrapper<UserDeposit>()
-								.eq(UserDeposit::getCompanyId, companyId)
-								.eq(UserDeposit::getUserId, userId)
-								.last("LIMIT 1"));
-		if (row != null && row.getMoney() != null) {
-			return Math.max(0L, row.getMoney());
-		}
-		return getUserDepositTotal(companyId, userId);
-	}
-
-	private long readMoneyFenFromDb(long companyId, long userId) {
-		UserDeposit row =
-				userDepositMapper.selectOne(
-						new LambdaQueryWrapper<UserDeposit>()
-								.eq(UserDeposit::getCompanyId, companyId)
-								.eq(UserDeposit::getUserId, userId)
-								.last("LIMIT 1"));
-		if (row == null || row.getMoney() == null) {
-			return 0L;
-		}
-		return row.getMoney();
 	}
 }
