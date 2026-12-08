@@ -131,6 +131,44 @@ class WsugcFrontTopicCreateSpecTest {
 		assertTrue(op.path("description").asText().contains("company_id IS NULL"));
 		assertTrue(op.path("description").asText().contains("写库 company_id 取 claims"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
+
+		// 同控制器的话题详情（2068）：security=[]，topic_info 三形态
+		JsonNode tdOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/topic/detail").path("get");
+		assertFalse(tdOp.isMissingNode(), "话题详情 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.topic.detail", tdOp.path("operationId").asText());
+		assertEquals("话题详情", tdOp.path("summary").asText());
+		assertEquals(0, tdOp.path("security").size(), "方法级 @FrontNoAuth → security=[]");
+		assertTrue(tdOp.path("requestBody").isMissingNode());
+		assertEquals(1, tdOp.path("parameters").size());
+		assertEquals("topic_id", tdOp.path("parameters").get(0).path("name").asText());
+		assertTrue(tdOp.path("parameters").get(0).path("description").asText().contains("不查库"));
+
+		JsonNode tdData = schemas.path("WsugcFrontTopicDetailData").path("properties");
+		assertEquals(Set.of("topic_info", "message"), fieldNames(tdData));
+		assertEquals(2, tdData.path("topic_info").path("oneOf").size(), "详情对象 或 空数组（另有 null）");
+		assertEquals(
+				"话题的状态不是已审核", tdData.path("message").path("example").asText());
+
+		JsonNode info = schemas.path("WsugcFrontTopicDetailInfo").path("properties");
+		assertEquals(23, info.size(), "17 基础 + created_text/status_text/userInfo + 3 个 _lang");
+		assertFalse(info.has("updated_text"), "话题详情无 updated_text");
+		assertTrue(info.has("topic_name_lang") && info.has("ai_refuse_reason_lang")
+				&& info.has("manual_refuse_reason_lang"));
+		assertTrue(info.path("manual_verify_time").path("description").asText().contains("十进制秒字符串"));
+		assertTrue(info.path("ai_verify_time").path("description").asText().contains("原样数值"));
+		assertTrue(info.path("mobile").path("description").asText().contains("被移除"));
+		assertTrue(info.path("userInfo").path("description").asText().contains("透传微信用户全字段"));
+
+		JsonNode tdOk = tdOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(tdOk.path("schema").path("$ref").asText().endsWith("WsugcFrontTopicDetailSuccessEnvelope"));
+		assertEquals(3, tdOk.path("examples").size());
+		assertFalse(tdOp.path("responses").path("401").isMissingNode(), "company 缺失为真实 401");
+		assertTrue(tdOp.path("responses").path("403").isMissingNode(), "免登不校验禁用");
+		assertTrue(tdOp.path("responses").path("422").isMissingNode(), "status≠1 走 200 + message");
+		assertFalse(tdOp.path("responses").path("500").isMissingNode());
+		assertTrue(tdOp.path("description").asText().contains("硬编码 zh-CN"));
+		assertTrue(tdOp.path("description").asText().contains("不按 enabled 过滤"));
+		assertFalse(tdOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

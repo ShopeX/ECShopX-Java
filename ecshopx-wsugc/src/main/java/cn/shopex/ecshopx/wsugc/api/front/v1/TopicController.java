@@ -30,6 +30,7 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateBodyDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicCreateSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontTopicDetailSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicCreateService;
 import cn.shopex.ecshopx.wsugc.service.topic.FrontUgcTopicListService;
@@ -41,6 +42,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
@@ -328,10 +330,94 @@ public class TopicController {
 		}
 	}
 
+	@Operation(
+			summary = "话题详情",
+			description =
+					"鉴权面：**方法级 @FrontNoAuth → security=[]**（匿名可访问）；"
+							+ "**company 属性须为正整数 Integer/Long**，否则真实 401。无 body。"
+							+ "**topic_id 缺省/空白/非数字 → 直接 topic_info=null**（不查库）；数字 → 按 company_id 精确查 LIMIT 1。"
+							+ "**成功为标准 ApiResult；data.topic_info 三形态**："
+							+ "查无 → **null**；命中但 **status≠1 → 空数组 [] 且 data 追加 message「话题的状态不是已审核」**；"
+							+ "status=1 → 详情对象（17 基础键 + 派生/条件键，键按字母序）。"
+							+ "**不按 enabled 过滤**。派生：created>0 追加 **created_text（无 updated_text）**；"
+							+ "**manual_verify_time>0 转为十进制秒字符串**（非日期文本）；"
+							+ "**ai_verify_time 原样数值**（0 仍是数值 0，不转字符串）；status_text 恒「审核通过」；"
+							+ "user_id≠0 追加 userInfo（会员资料非空走 H5 白名单不含 mobile；"
+							+ "**会员资料为空则透传微信用户全字段**）；**user_id 为 0/null 时移除 mobile 键**。"
+							+ "**语言切片硬编码 zh-CN**：命中多语言表则覆盖 topic_name/ai_refuse_reason/manual_refuse_reason，"
+							+ "并追加对应 **_lang** 键（{\"zh-CN\":值}）。"
+							+ "副作用：无（只读 SELECT + 多语言表 + 会员资料）。",
+			operationId = "h5app.wxapp.ugc.topic.detail",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "topic_id", required = false,
+						description = "话题 ID（**缺省/空白/非数字 → topic_info=null，不查库**；查无同样为 null）",
+						example = "7", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult；topic_info 为详情对象 / 空数组（status≠1，另带 message）/ null。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontTopicDetailSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中且已审核（节选派生键）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_info\":{"
+															+ "\"topic_id\":7,\"topic_name\":\"夏日穿搭\",\"user_id\":102,"
+															+ "\"company_id\":38,\"enabled\":1,\"status\":1,"
+															+ "\"status_text\":\"审核通过\",\"is_top\":0,\"p_order\":0,"
+															+ "\"created\":1765123200,"
+															+ "\"created_text\":\"2026-12-07 20:00:00\","
+															+ "\"ai_verify_time\":0,\"manual_verify_time\":\"1765123200\","
+															+ "\"mobile\":\"13800000000\","
+															+ "\"topic_name_lang\":{\"zh-CN\":\"夏日穿搭\"},"
+															+ "\"userInfo\":{\"nickname\":\"张三\",\"user_id\":102}}}}"),
+									@ExampleObject(
+											name = "success-not-approved",
+											summary = "命中但 status≠1（topic_info 为空数组 + message）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"message\":\"话题的状态不是已审核\",\"topic_info\":[]}}"),
+									@ExampleObject(
+											name = "success-null",
+											summary = "查无或 topic_id 非法（topic_info=null）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":{\"topic_info\":null}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：company 属性缺失或非正整数 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "no-company",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@FrontNoAuth
 	@GetMapping(value = "/wxapp/ugc/topic/detail", name = "话题详情")
 	public ResponseEntity<ApiResult<Map<String, Object>>> getTopicDetail(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "topic_id", required = false) String topicId) {
 		Object cidAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;
