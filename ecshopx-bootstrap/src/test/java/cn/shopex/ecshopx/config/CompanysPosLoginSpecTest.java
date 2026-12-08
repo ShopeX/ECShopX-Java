@@ -167,6 +167,40 @@ class CompanysPosLoginSpecTest {
 		assertTrue(loOp.path("description").asText().contains("加入 POS JWT 黑名单"));
 		assertTrue(loOp.path("description").asText().contains("会话仍有效"));
 		assertFalse(loOp.toString().contains("additionalProp"));
+
+		// 同控制器的 POS 角色权限（2072）：data 14 键，permissions 8 布尔 + doc_policy 2 键
+		JsonNode meOp = root.path("paths").path("/api/v1/pos/auth/me").path("get");
+		assertFalse(meOp.isMissingNode(), "POS 角色权限 GET operation 应存在");
+		assertEquals("pos.auth.me", meOp.path("operationId").asText());
+		assertEquals("POS账号角色及权限", meOp.path("summary").asText());
+		assertTrue(meOp.path("requestBody").isMissingNode());
+		assertEquals(1, meOp.path("parameters").size());
+		assertEquals("header", meOp.path("parameters").get(0).path("in").asText());
+		assertEquals("Authorization", meOp.path("parameters").get(0).path("name").asText());
+
+		JsonNode meData = schemas.path("CompanysPosMeData").path("properties");
+		assertEquals(14, meData.size());
+		assertTrue(meData.has("mobile") && meData.has("email"), "me 返回 mobile/email");
+		assertTrue(meData.path("shop_code").path("description").asText().contains("空串"));
+		assertEquals(3, meData.path("role").path("enum").size());
+		JsonNode perms = schemas.path("CompanysPosMePermissions").path("properties");
+		assertEquals(8, perms.size());
+		assertEquals("boolean", perms.path("cashier").path("type").asText());
+		assertTrue(perms.path("store_setting").path("description").asText().contains("仅 store_manager"));
+		JsonNode policy = schemas.path("CompanysPosMeDocPolicy").path("properties");
+		assertEquals(Set.of("view", "operate"), fieldNames(policy));
+		assertEquals(2, policy.path("operate").path("enum").size());
+
+		JsonNode meOk = meOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(meOk.path("schema").path("$ref").asText().endsWith("CompanysPosMeSuccessEnvelope"));
+		assertEquals(2, meOk.path("examples").size());
+		assertEquals(
+				2,
+				meOp.path("responses").path("401").path("content").path("application/json")
+						.path("schema").path("oneOf").size());
+		assertFalse(meOp.path("responses").path("500").isMissingNode());
+		assertTrue(meOp.path("description").asText().contains("permissions 恒 8 个布尔键"));
+		assertFalse(meOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

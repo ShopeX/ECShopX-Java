@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosFilter401EnvelopeDoc
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginBodyDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLogoutSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosMeSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.posauth.PosAuthMessages;
@@ -272,9 +273,106 @@ public class PosAuthController {
 		return ResponseEntity.ok(ApiResult.ok(Map.of("status", true)));
 	}
 
+	@Operation(
+			summary = "POS账号角色及权限",
+			description =
+					"鉴权面：**POS JWT（Authorization: Bearer {token}）**，由 PosJwtAuthenticationFilter 校验"
+							+ "（GET /pos/auth/me 在路径白名单内，含黑名单/exp/会话有效性检查）；"
+							+ "`api.pos` 包**不属于 admin/front/openapi 分组**，仅出现在默认规格 `/v3/api-docs`。"
+							+ "无 body、无 query。账号 ID 取 claims.pos_store_account_id，缺失回落 claims.id；"
+							+ "**≤0 / 账号不存在 / status≠enabled → 真实 401「登录验证错误」**。"
+							+ "**成功为标准 ApiResult，data 恒 14 键**：**含 mobile 与 email**（与登录不同，null → 空串）；"
+							+ "role_name：store_manager→店长、supervisor→主管、clerk→店员、其它原样返回角色码；"
+							+ "**门店仅在 company_id 非空且 distributor_id>0 时查询，查不到 → shop_code/shop_name 空串**"
+							+ "（不校验 is_valid）；status 恒 enabled。"
+							+ "**permissions 恒 8 个布尔键**：store_manager 全 true、supervisor 除 store_setting 外全 true、"
+							+ "clerk 仅 cashier/shift_handover/member_query 为 true、其它角色全 false；"
+							+ "**doc_policy 恒 2 键**：view 恒 store_all，operate 为 clerk→own_only 否则 store_all。"
+							+ "副作用：无（只读账号表与门店表）。",
+			operationId = "pos.auth.me",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER, name = "Authorization",
+						required = true,
+						description = "POS JWT：`Bearer {token}`（登录返回的 POS 专用 JWT）",
+						example = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ0b2tlbl9raW5kIjoicG9zIn0.signature",
+						schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult，data 恒 14 键（含 permissions 8 键与 doc_policy 2 键）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosMeSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "clerk",
+											summary = "店员（3 项权限为 true，operate=own_only）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":12,\"employee_no\":\"A01\",\"name\":\"张三\","
+															+ "\"mobile\":\"13800000000\",\"email\":\"clerk@example.com\","
+															+ "\"role\":\"clerk\",\"role_name\":\"店员\",\"company_id\":38,"
+															+ "\"distributor_id\":1024,\"shop_code\":\"S001\","
+															+ "\"shop_name\":\"南京西路店\",\"status\":\"enabled\","
+															+ "\"permissions\":{\"cashier\":true,\"refund\":false,"
+															+ "\"day_close\":false,\"shift_handover\":true,"
+															+ "\"member_query\":true,\"stock_check\":false,"
+															+ "\"report\":false,\"store_setting\":false},"
+															+ "\"doc_policy\":{\"view\":\"store_all\",\"operate\":\"own_only\"}}}"),
+									@ExampleObject(
+											name = "store-manager",
+											summary = "店长（全权限；门店查不到时 shop_* 为空串）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"id\":3,\"employee_no\":\"M01\",\"role\":\"store_manager\","
+															+ "\"role_name\":\"店长\",\"shop_code\":\"\",\"shop_name\":\"\","
+															+ "\"status\":\"enabled\","
+															+ "\"permissions\":{\"cashier\":true,\"refund\":true,"
+															+ "\"day_close\":true,\"shift_handover\":true,"
+															+ "\"member_query\":true,\"stock_check\":true,"
+															+ "\"report\":true,\"store_setting\":true},"
+															+ "\"doc_policy\":{\"view\":\"store_all\",\"operate\":\"store_all\"}}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401，**两种信封**：过滤器拦截 → {data:{message,status_code}}（**无 code**）；"
+								+ "方法/服务内账号校验失败 → {data:{message:登录验证错误,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									CompanysPosFilter401EnvelopeDoc.class,
+									CompanysPosUnauthorized401EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "filter-denied",
+											summary = "过滤器拦截（无 code）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"status_code\":401}}"),
+									@ExampleObject(
+											name = "account-invalid",
+											summary = "账号不存在或已禁用（含 code 401001）",
+											value = "{\"data\":{\"message\":\"登录验证错误\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@GetMapping(value = "/me", name = "POS账号角色及权限")
 	@SuppressWarnings("unchecked")
-	public ResponseEntity<ApiResult<Map<String, Object>>> me(HttpServletRequest request) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> me(
+			@Parameter(hidden = true) HttpServletRequest request) {
 		Object raw = request.getAttribute(PosJwtRequestAttributes.POS_JWT_USER_DATA);
 		if (!(raw instanceof Map<?, ?>)) {
 			throw new UnauthorizedException(PosAuthMessages.loginInvalid(messageSource));
