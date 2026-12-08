@@ -26,11 +26,25 @@ class OrderPresaleCreatePaymentMountServiceTest {
 	@Mock
 	OrderPresaleNodePaymentService nodePaymentService;
 
+	@Mock
+	OrderPresalePaymentStateService paymentStateService;
+
 	OrderPresaleCreatePaymentMountService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new OrderPresaleCreatePaymentMountService(nodePaymentService, new ObjectMapper());
+		service = new OrderPresaleCreatePaymentMountService(nodePaymentService, paymentStateService, new ObjectMapper());
+	}
+
+	@Test
+	void completesZeroCashDepositAfterPointAllocation() {
+		PresaleOrderContext ctx = ctx("deposit", 200, 0, 0);
+		NormalOrderCreateParams p = params(200, 0, 0, 0, 0, "express");
+		p.getOrderData().put("point_fee", 60);
+
+		service.applyFromCreatedOrder(p, ctx, ORDER_ID);
+
+		verify(paymentStateService).completeZeroCashNodeIfNeeded(COMPANY_ID, ORDER_ID, "deposit");
 	}
 
 	@Test

@@ -149,6 +149,20 @@ public class OrderPresalePaymentStateService {
 		return node == null ? 0 : cashPayable(node);
 	}
 
+	/** 创建订单后完成无需现金支付的节点，不创建渠道支付单。 */
+	@Transactional(rollbackFor = Exception.class)
+	public void completeZeroCashNodeIfNeeded(long companyId, long orderId, String nodeType) {
+		OrderPresalePaymentNode node = requireNode(companyId, orderId, nodeType);
+		if ("PAYED".equals(node.getPayStatus()) || cashPayable(node) > 0) {
+			return;
+		}
+		if ("deposit".equals(nodeType)) {
+			completeDeposit(companyId, orderId);
+		} else if ("full".equals(nodeType)) {
+			completeFull(companyId, orderId);
+		}
+	}
+
 	private void completeTailIfFullyCovered(long companyId, long orderId) {
 		OrderPresalePaymentNode tail = nodeMapper.selectOne(new LambdaQueryWrapper<OrderPresalePaymentNode>()
 				.eq(OrderPresalePaymentNode::getCompanyId, companyId)

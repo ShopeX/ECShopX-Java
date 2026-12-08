@@ -19,11 +19,15 @@ import org.springframework.util.StringUtils;
 public class OrderPresaleCreatePaymentMountService {
 
 	private final OrderPresaleNodePaymentService nodePaymentService;
+	private final OrderPresalePaymentStateService paymentStateService;
 	private final ObjectMapper objectMapper;
 
 	public OrderPresaleCreatePaymentMountService(
-			OrderPresaleNodePaymentService nodePaymentService, ObjectMapper objectMapper) {
+			OrderPresaleNodePaymentService nodePaymentService,
+			OrderPresalePaymentStateService paymentStateService,
+			ObjectMapper objectMapper) {
 		this.nodePaymentService = nodePaymentService;
+		this.paymentStateService = paymentStateService;
 		this.objectMapper = objectMapper;
 	}
 
@@ -49,13 +53,17 @@ public class OrderPresaleCreatePaymentMountService {
 				payable[0], payable[1], payable[2], freight, deliveryType);
 
 		int pointFee = intVal(od.get("point_fee"), 0);
-		if (pointFee <= 0) {
-			return;
+		if (pointFee > 0) {
+			int[] points = PresaleNodeMath.splitPoints(payable[0], pointFee, payable[1]);
+			nodePaymentService.applyDeductions(
+					ctx.companyId(), orderId, ctx.presaleType(),
+					payable[1], payable[2], points[0], points[1], 0, 0);
 		}
-		int[] points = PresaleNodeMath.splitPoints(payable[0], pointFee, payable[1]);
-		nodePaymentService.applyDeductions(
-				ctx.companyId(), orderId, ctx.presaleType(),
-				payable[1], payable[2], points[0], points[1], 0, 0);
+		if ("deposit".equals(ctx.presaleType())) {
+			paymentStateService.completeZeroCashNodeIfNeeded(ctx.companyId(), orderId, "deposit");
+		} else if ("full".equals(ctx.presaleType())) {
+			paymentStateService.completeZeroCashNodeIfNeeded(ctx.companyId(), orderId, "full");
+		}
 	}
 
 	/**

@@ -158,6 +158,29 @@ class OrderPresalePaymentStateServiceTest {
 				.hasMessageContaining("缺少支付单号");
 	}
 
+	@Test
+	void completeZeroCashDepositDoesNothingWhenCashRemains() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 3000, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit);
+
+		service.completeZeroCashNodeIfNeeded(COMPANY_ID, ORDER_ID, "deposit");
+
+		verify(nodeMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
+	@Test
+	void completeZeroCashDepositCompletesDepositAndFullyCoveredTail() {
+		OrderPresalePaymentNode deposit = node("deposit", 6000, 6000, 0, "NOTPAY");
+		OrderPresalePaymentNode tail = node("tail", 14000, 14000, 0, "NOTPAY");
+		when(nodeMapper.selectOne(any())).thenReturn(deposit, deposit, tail);
+
+		service.completeZeroCashNodeIfNeeded(COMPANY_ID, ORDER_ID, "deposit");
+
+		verify(nodeMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+		verify(orderMapper, times(2)).update(any(), any(LambdaUpdateWrapper.class));
+	}
+
 	/** AC-004：全款支付成功 → 订单 PAYED。 */
 	@Test
 	void completeFullMarksOrderPayed() {
