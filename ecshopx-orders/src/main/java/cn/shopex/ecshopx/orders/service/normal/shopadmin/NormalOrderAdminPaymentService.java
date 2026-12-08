@@ -27,6 +27,7 @@ import cn.shopex.ecshopx.orders.mapper.OrderAssociationsMapper;
 import cn.shopex.ecshopx.orders.service.admin.AdminNormalOrderDetailService;
 import cn.shopex.ecshopx.orders.service.admin.OrderAssociationEffectiveTypeService;
 import cn.shopex.ecshopx.orders.service.payment.OrderPrescriptionPaymentGuardService;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import cn.shopex.ecshopx.orders.service.payment.OrdersPaymentDoPaymentService;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -143,6 +144,9 @@ public class NormalOrderAdminPaymentService {
 						: null;
 		if (orderInfo == null) {
 			throw new ResourceException("当前订单不存在");
+		}
+		if (OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"))) {
+			throw new ResourceException("预售订单不支持门店代客支付，请在小程序内完成支付");
 		}
 
 		if (parseFeeStringToInt(orderInfo.get("total_fee")) == 0 && intFrom(orderInfo.get("point")) > 0) {

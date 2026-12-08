@@ -31,7 +31,7 @@ public class OrderPresaleWxappPayFeeService {
 
 	/** 非预售返回 empty；无可付节点返回 empty。 */
 	public OptionalInt peekPayFeeFen(long companyId, NormalOrders order) {
-		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+		if (order == null || !OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale())) {
 			return OptionalInt.empty();
 		}
 		OrderPresalePaymentNode node = openPayableNode(companyId, order, false);
@@ -43,7 +43,15 @@ public class OrderPresaleWxappPayFeeService {
 
 	/** 发起支付：尾款窗内对 ADVANCE_PAY 调用 {@code enterTailWindow}，与回调 TAIL_PAY 分支对齐。 */
 	public int requirePayFeeFen(long companyId, NormalOrders order) {
-		if (order == null || !Boolean.TRUE.equals(order.getIsPresale())) {
+		return requirePayFeeFen(
+				companyId,
+				order,
+				order != null && OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale()));
+	}
+
+	/** @param presaleOrder 调用方已确认为预售（含 order_info 兜底）时为 true */
+	public int requirePayFeeFen(long companyId, NormalOrders order, boolean presaleOrder) {
+		if (order == null || !presaleOrder) {
 			throw new BadRequestException("当前订单不需要支付");
 		}
 		OrderPresalePaymentNode node = openPayableNode(companyId, order, true);

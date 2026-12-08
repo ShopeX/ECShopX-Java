@@ -39,6 +39,7 @@ import cn.shopex.ecshopx.orders.mapper.OrdersPrescriptionMapper;
 import cn.shopex.ecshopx.orders.mapper.TradeMapper;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleAdminListEnricher;
 import cn.shopex.ecshopx.orders.service.presale.OrderPresaleListPayableEnricher;
+import cn.shopex.ecshopx.orders.service.presale.OrderPresaleSnapshotSupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -445,6 +446,10 @@ public class AdminNormalOrderListRowDecorator {
 
 	private static void applySyntheticNotpayCancel(Map<String, Object> orderInfo) {
 		if (!"NOTPAY".equals(str(orderInfo.get("order_status")))) {
+			return;
+		}
+		if (OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"))
+				&& OrderPresaleSnapshotSupport.depositPaidStatus(orderInfo.get("pay_status"))) {
 			return;
 		}
 		if ("drug".equals(str(orderInfo.get("order_class")))) {

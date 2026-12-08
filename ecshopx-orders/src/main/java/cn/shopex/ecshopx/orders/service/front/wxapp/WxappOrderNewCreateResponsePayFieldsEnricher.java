@@ -50,7 +50,7 @@ public class WxappOrderNewCreateResponsePayFieldsEnricher {
 			return;
 		}
 
-		boolean isPresale = Boolean.TRUE.equals(order.getIsPresale());
+		boolean isPresale = OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale());
 		out.put("is_presale", isPresale);
 		if (!isPresale) {
 			out.put("pay_fee", resolveNonPresalePayFeeFen(order, out.get("total_fee")));

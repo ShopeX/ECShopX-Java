@@ -25,6 +25,11 @@ public final class OrderPresaleSnapshotSupport {
 		return "full".equals(t) || "deposit".equals(t) ? t : null;
 	}
 
+	public static boolean depositPaidStatus(Object payStatus) {
+		String status = payStatus == null ? "" : String.valueOf(payStatus);
+		return "ADVANCE_PAY".equals(status) || "TAIL_PAY".equals(status);
+	}
+
 	public static Integer tailStartEpoch(String presaleSnapshotJson) {
 		return intField(readRoot(presaleSnapshotJson), "tail_start");
 	}

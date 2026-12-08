@@ -383,8 +383,8 @@ public class WxappPaymentService {
 	}
 
 	private int resolveOrderPayFee(long companyId, NormalOrders no, OrderAssociations assoc) {
-		if (no != null && OrderPresaleSnapshotSupport.isPresaleFlag(no.getIsPresale())) {
-			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, no);
+		if (isPresaleForPayment(no, null)) {
+			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, no, true);
 		}
 		int payFee = no != null ? computeCnyFeeFromNormalOrder(no) : 0;
 		if (payFee <= 0 && assoc.getTotalFee() != null) {
@@ -705,9 +705,10 @@ public class WxappPaymentService {
 		data.put("client_ip", clientIpFrom(mergedInput));
 		data.put("remark", str(mergedInput.get("remark")));
 
+		boolean presalePay = isPresaleForPayment(normalOrder, orderInfo);
 		int payFee =
-				normalOrder != null && isPresaleForPayment(normalOrder, orderInfo)
-						? orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder)
+				presalePay
+						? orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder, true)
 						: defaultNonPresalePayFee(orderInfo);
 		int pointAmt = intFrom(orderInfo.get("point"));
 		if ("point".equals(payType) && pointAmt > 0) {

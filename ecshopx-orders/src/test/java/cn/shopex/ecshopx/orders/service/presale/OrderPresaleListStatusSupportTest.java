@@ -81,6 +81,13 @@ class OrderPresaleListStatusSupportTest {
 		assertThat(row.get("order_status_msg")).isEqualTo("待支付");
 	}
 
+	@Test
+	void depositPaidPresaleDoesNotUseNormalAutoCancel() {
+		assertThat(OrderPresaleSnapshotSupport.depositPaidStatus("ADVANCE_PAY")).isTrue();
+		assertThat(OrderPresaleSnapshotSupport.depositPaidStatus("TAIL_PAY")).isTrue();
+		assertThat(OrderPresaleSnapshotSupport.depositPaidStatus("NOTPAY")).isFalse();
+	}
+
 	private static Map<String, Object> presaleRow(String type, String orderStatus, String payStatus) {
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("is_presale", true);
