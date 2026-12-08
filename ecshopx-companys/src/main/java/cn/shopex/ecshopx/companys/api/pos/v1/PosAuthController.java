@@ -22,9 +22,22 @@ import cn.shopex.ecshopx.common.auth.PosJwtRequestAttributes;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.exception.UnauthorizedException;
 import cn.shopex.ecshopx.common.web.FlexibleBody;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosEmptyBody422EnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginBodyDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosLoginSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.companys.api.pos.v1.doc.CompanysPosUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.companys.service.posauth.PosAuthMessages;
 import cn.shopex.ecshopx.companys.service.posauth.PosAuthService;
 import cn.shopex.ecshopx.companys.service.posauth.PosMeService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.context.MessageSource;
@@ -36,6 +49,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** POS 终端鉴权入口（ECX-10532 登录）。 */
+@Tag(name = "POS-账号鉴权", description = "POS 终端登录、登出与角色权限查询（独立 POS JWT，非 admin/front 分组）")
 @DingoResponse(
 		resource = DingoResponse.ResourceStyle.DINGO,
 		badRequest = DingoResponse.BadRequestStyle.DINGO_422,
@@ -62,8 +76,110 @@ public class PosAuthController {
 		this.messageSource = messageSource;
 	}
 
+	@Operation(
+			summary = "POS账号登录",
+			description =
+					"鉴权面：**公开端点（无需 token）**，本控制器在 `api.pos` 包，"
+							+ "**不属于 admin/front/openapi 任一分组**，仅出现在默认规格 `/v3/api-docs`。"
+							+ "**入参只读 employee_no 与 password 两键**；`@FlexibleBody` **required=true**："
+							+ "JSON 分支读原始 body（空 body → 嵌入 422「请求体不能为空」，HTTP 200）；"
+							+ "**非 JSON 走 request 参数表**（form-urlencoded，**query 参数同样参与**），表空同样 422。"
+							+ "**JSON 分支不合并 query**。"
+							+ "校验顺序：employee_no trim 后非空且 **长度≤30** → password 非空（**不 trim**）→ "
+							+ "按 employee_no 查账号（**列 collation 大小写不敏感**）→ 无记录/解密失败/密码不符 → 401「账号或密码错误」；"
+							+ "**同员工号多行 → 401「账号数据异常，请联系管理员」**；"
+							+ "status=disabled → 401「账号已禁用」、resigned → 401「账号已离职」、其它非 enabled → 401「账号或密码错误」。"
+							+ "门店校验：company_id/distributor_id 须 >0 且门店存在，"
+							+ "**is_valid ∈ {true,false,1,0} 均可登录**（禁用门店也放行）；"
+							+ "closed → 401「门店已闭店，无法登录」、delete → 401「门店已撤店，无法登录」、其它/缺失 → 401「门店不存在，无法登录」。"
+							+ "**所有失败均为真实 HTTP 401**（类级 unauthorizedPassMessage=true，Dingo 信封 code 401001，文案随语言切换）。"
+							+ "**成功为标准 ApiResult，data 恒 8 键**（token/id/employee_no/name/role/company_id/distributor_id/status），"
+							+ "**不含 mobile/email/密码密文**；name 为 null 输出空串；status 恒 enabled。"
+							+ "**副作用**：签发并登记 POS JWT（token_kind=pos）。",
+			operationId = "pos.auth.login",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = true,
+							description = "POS 登录入参（employee_no + password；body 为空 → 嵌入 422）",
+							content = {
+								@Content(
+										mediaType = "application/json",
+										schema = @Schema(implementation = CompanysPosLoginBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "login-json",
+														value = "{\"employee_no\":\"A01\",\"password\":\"Passw0rd!\"}")),
+								@Content(
+										mediaType = "application/x-www-form-urlencoded",
+										schema = @Schema(implementation = CompanysPosLoginBodyDoc.class),
+										examples =
+												@ExampleObject(
+														name = "login-form",
+														value = "employee_no=A01&password=Passw0rd%21"))
+							}))
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 8 键。"
+								+ "请求体缺失同 200：{data:{message:请求体不能为空,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									CompanysPosLoginSuccessEnvelopeDoc.class,
+									CompanysPosEmptyBody422EnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "登录成功（含 POS JWT）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{"
+															+ "\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJ0b2tlbl9raW5kIjoicG9zIn0.signature\","
+															+ "\"id\":12,\"employee_no\":\"A01\",\"name\":\"张三\","
+															+ "\"role\":\"clerk\",\"company_id\":38,"
+															+ "\"distributor_id\":1024,\"status\":\"enabled\"}}"),
+									@ExampleObject(
+											name = "empty-body",
+											summary = "请求体缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"请求体不能为空\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：凭据/账号状态/门店校验失败 → "
+								+ "Dingo {data:{message:业务文案,code:401001,status_code:401}}（文案随 MessageSource 语言切换）。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosUnauthorized401EnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "bad-credentials",
+											value = "{\"data\":{\"message\":\"账号或密码错误\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "account-disabled",
+											value = "{\"data\":{\"message\":\"账号已禁用\",\"code\":401001,\"status_code\":401}}"),
+									@ExampleObject(
+											name = "shop-closed",
+											value = "{\"data\":{\"message\":\"门店已闭店，无法登录\",\"code\":401001,\"status_code\":401}}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = CompanysPosServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@PostMapping(value = "/login", name = "POS账号登录")
-	public ResponseEntity<ApiResult<Map<String, Object>>> login(@FlexibleBody Map<String, Object> body) {
+	public ResponseEntity<ApiResult<Map<String, Object>>> login(
+			@Parameter(hidden = true) @FlexibleBody Map<String, Object> body) {
 		Map<String, Object> b = body == null ? Map.of() : body;
 		String employeeNo = str(b.get("employee_no"));
 		String password = str(b.get("password"));
