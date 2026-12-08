@@ -51,6 +51,9 @@ public class WxaTemplateMsgActivityRemindSendService {
 
 	private static final String PAGE_MEMBER_SIGNIN = "subpages/member/sign-in/index";
 
+	/** 商品详情（订阅消息 / 商品码导出与 vshop 子包路径一致，ECX-11314 开售通知）。 */
+	private static final String PAGE_ITEM_ESPIER_DETAIL = "subpages/item/espier-detail";
+
 	private final WxaNoticeTemplateMapper wxaNoticeTemplateMapper;
 	private final WeappMapper weappMapper;
 	private final WxJavaMaRuntime wxJavaMaRuntime;
@@ -418,7 +421,7 @@ public class WxaTemplateMsgActivityRemindSendService {
 				case "registrationActivityNotice" -> PAGE_REGISTRATION_ACTIVITY_DETAIL;
 				case "aftersalesSuccess" -> PAGE_AFTERSALES_DETAIL;
 				case "member_signin_reminder" -> PAGE_MEMBER_SIGNIN;
-				case "presaleStartNotice" -> "pages/item/espier-detail";
+				case "presaleStartNotice" -> PAGE_ITEM_ESPIER_DETAIL;
 				default -> "pages/index";
 			};
 		}

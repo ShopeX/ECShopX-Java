@@ -24,7 +24,7 @@ public interface PresaleSubscribeGoodsPort {
 	String resolveGoodsName(long companyId, long goodsId, String acceptLanguageHeader);
 
 	/**
-	 * 小程序 {@code pages/item/espier-detail} 所需 query（与 vshop {@code id}/{@code dtid} 一致）。
+	 * 小程序 {@code subpages/item/espier-detail} 所需 query：{@code id}=默认 SKU 的 {@code default_item_id}、{@code dtid}=分销商 ID。
 	 *
 	 * @return 无可用 SKU 时 null
 	 */

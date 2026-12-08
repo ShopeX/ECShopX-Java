@@ -16,5 +16,5 @@
 
 package cn.shopex.ecshopx.common.goods;
 
-/** 预售开售订阅消息跳转小程序商品详情：{@code id} + {@code dtid}。 */
+/** 预售开售订阅消息跳转 espier-detail：query {@code id}（{@code default_item_id}）+ {@code dtid}。 */
 public record PresaleSubscribeWxaDetailLink(long itemId, long distributorId) {}

@@ -46,6 +46,7 @@ class PresaleSubscribeGoodsPortImplWxaDetailTest {
 	void resolveWxaDetailLink_usesDefaultSkuAndDistributor() {
 		Items def = new Items();
 		def.setItemId(10685L);
+		def.setDefaultItemId(10685L);
 		def.setIsDefault(true);
 		def.setDistributorId(88);
 		Items other = new Items();
@@ -57,5 +58,21 @@ class PresaleSubscribeGoodsPortImplWxaDetailTest {
 		assertThat(link).isNotNull();
 		assertThat(link.itemId()).isEqualTo(10685L);
 		assertThat(link.distributorId()).isEqualTo(88L);
+	}
+
+	@Test
+	void resolveWxaDetailLink_usesDefaultItemIdNotSkuItemId() {
+		Items def = new Items();
+		def.setItemId(20002L);
+		def.setDefaultItemId(20001L);
+		def.setIsDefault(true);
+		def.setDistributorId(0);
+		when(itemsRepository.listByCompanyIdAndGoodsId(1L, 99L, false)).thenReturn(List.of(def));
+
+		PresaleSubscribeWxaDetailLink link = port.resolveWxaDetailLink(1L, 99L);
+
+		assertThat(link).isNotNull();
+		assertThat(link.itemId()).isEqualTo(20001L);
+		assertThat(link.distributorId()).isEqualTo(0L);
 	}
 }

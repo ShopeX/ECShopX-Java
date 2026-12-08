@@ -71,8 +71,21 @@ public class PresaleSubscribeGoodsPortImpl implements PresaleSubscribeGoodsPort 
 		if (pick == null || pick.getItemId() == null || pick.getItemId() <= 0L) {
 			return null;
 		}
+		long detailId = resolveDetailPageItemId(pick);
+		if (detailId <= 0L) {
+			return null;
+		}
 		long dtid = pick.getDistributorId() == null ? 0L : Math.max(0L, pick.getDistributorId());
-		return new PresaleSubscribeWxaDetailLink(pick.getItemId(), dtid);
+		return new PresaleSubscribeWxaDetailLink(detailId, dtid);
+	}
+
+	/** 详情页 query {@code id} 取 {@code default_item_id}，与商品码 / vshop espier-detail 一致。 */
+	private static long resolveDetailPageItemId(Items pick) {
+		Long defaultItemId = pick.getDefaultItemId();
+		if (defaultItemId != null && defaultItemId > 0L) {
+			return defaultItemId;
+		}
+		return pick.getItemId();
 	}
 
 	private Items pickDefaultSku(long companyId, long goodsId) {
