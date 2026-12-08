@@ -339,6 +339,47 @@ class WsugcFrontPostCreateSpecTest {
 		assertFalse(psOp.path("responses").path("500").isMissingNode());
 		assertTrue(psOp.path("description").asText().contains("只 select 13 列"));
 		assertFalse(psOp.toString().contains("additionalProp"));
+
+		// 同控制器的分享笔记（2063）：非切换语义，post_id 原样回显
+		JsonNode shOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/share").path("post");
+		assertFalse(shOp.isMissingNode(), "分享笔记 POST operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.share", shOp.path("operationId").asText());
+		assertEquals("分享笔记", shOp.path("summary").asText());
+		assertTrue(shOp.path("security").get(0).has("FrontToken"));
+
+		JsonNode shRb = shOp.path("requestBody");
+		assertFalse(shRb.isMissingNode());
+		assertEquals(Set.of("application/json"), fieldNames(shRb.path("content")));
+		assertEquals(
+				Set.of("post_id", "user_id"),
+				fieldNames(schemas.path("WsugcFrontPostShareBody").path("properties")));
+		Set<String> shQuery = new LinkedHashSet<>();
+		for (JsonNode p : shOp.path("parameters")) {
+			assertEquals("query", p.path("in").asText());
+			shQuery.add(p.path("name").asText());
+		}
+		assertEquals(Set.of("post_id", "user_id"), shQuery);
+
+		JsonNode shData = schemas.path("WsugcFrontPostShareData").path("properties");
+		assertEquals(
+				Set.of("post_id", "user_id", "company_id", "share_nums", "message"), fieldNames(shData));
+		assertTrue(shData.path("post_id").path("description").asText().contains("原样回显入参"));
+		assertEquals("分享成功", shData.path("message").path("example").asText());
+		assertEquals(
+				3,
+				schemas.path("WsugcFrontPostShareBizFailData").path("properties")
+						.path("message").path("enum").size());
+
+		JsonNode shOk = shOp.path("responses").path("200").path("content").path("application/json");
+		assertEquals(2, shOk.path("schema").path("oneOf").size());
+		assertEquals(4, shOk.path("examples").size());
+		assertTrue(shOp.path("responses").path("422").isMissingNode(), "422 为嵌入形态");
+		assertFalse(shOp.path("responses").path("401").isMissingNode());
+		assertFalse(shOp.path("responses").path("403").isMissingNode());
+		assertFalse(shOp.path("responses").path("500").isMissingNode());
+		assertTrue(shOp.path("description").asText().contains("不去重、不可取消"));
+		assertTrue(shOp.path("description").asText().contains("ugc_share"));
+		assertFalse(shOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {

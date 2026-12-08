@@ -47,6 +47,9 @@ import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostLikeSuccessEnvelop
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontParamTypeMismatch400EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostListBizFailEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostListSuccessEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostShareBizFailEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostShareBodyDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontPostShareSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUnauthorized401EnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.post.FrontUgcPostCreateService;
@@ -502,11 +505,119 @@ public class PostController {
 		return ResponseEntity.ok(ApiResult.ok(data));
 	}
 
+	@Operation(
+			summary = "分享笔记",
+			description =
+					"鉴权面 front：**方法级 @FrontAuth（分组默认 FrontToken）**；方法内再验 Bearer JWT"
+							+ "（失败 → 真实 401；claims.disabled → 真实 403）。"
+							+ "**合并规则按 Content-Type 分支**：JSON 下 body 覆盖同名 query/form；非 JSON 只用 body。"
+							+ "会员 ID 取 claims（≤0 → 嵌入 422「只有会员才可以分享笔记」；local 下可 body user_id 兜底）；"
+							+ "company_id 取 claims，≤0 归 1。"
+							+ "**post_id 键必须存在且解析为正整数**，否则 422「post_id参数不能为空」。"
+							+ "**非切换语义**：每次调用 share_nums +1（**不去重、不可取消**）；"
+							+ "笔记查无时按 0 起算，但随后 UPDATE 影响 0 行 → 422「未查询到更新数据」。"
+							+ "**成功为标准 ApiResult，data 恒 5 键 {post_id,user_id,company_id,share_nums,message}**；"
+							+ "**post_id 原样回显入参值**（字符串入参即字符串），message 恒「分享成功」。"
+							+ "**副作用**：UPDATE post.share_nums；写 Redis Hash ugc_share 的 {post_id}::{user_id}=1；送积分（异常吞掉）。",
+			operationId = "h5app.wxapp.ugc.post.share",
+			requestBody =
+					@io.swagger.v3.oas.annotations.parameters.RequestBody(
+							required = false,
+							description = "分享入参（post_id；local 下可带 user_id）",
+							content =
+									@Content(
+											mediaType = "application/json",
+											schema = @Schema(implementation = WsugcFrontPostShareBodyDoc.class),
+											examples =
+													@ExampleObject(
+															name = "post-share",
+															value = "{\"post_id\":8001}"))),
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "post_id", required = false,
+						description = "笔记 ID（**JSON 请求下被 body 覆盖**；必填语义，须为正整数；原样回显）",
+						example = "8001", schema = @Schema(type = "string")),
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "user_id", required = false,
+						description = "会员 ID（**仅 local profile 且 claims 无有效 user_id 时生效**）",
+						example = "102", schema = @Schema(type = "string"))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description =
+						"HTTP 200。成功：标准 ApiResult，data 恒 5 键。"
+								+ "业务失败同 200：{data:{message,status_code:422}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(oneOf = {
+									WsugcFrontPostShareSuccessEnvelopeDoc.class,
+									WsugcFrontPostShareBizFailEnvelopeDoc.class
+								}),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":8001,"
+															+ "\"user_id\":102,\"company_id\":38,\"share_nums\":4,"
+															+ "\"message\":\"分享成功\"}}"),
+									@ExampleObject(
+											name = "success-string-echo",
+											summary = "字符串入参：post_id 原样回显字符串",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"post_id\":\"8001\","
+															+ "\"user_id\":102,\"company_id\":38,\"share_nums\":5,"
+															+ "\"message\":\"分享成功\"}}"),
+									@ExampleObject(
+											name = "fail-post-id",
+											summary = "post_id 缺失（嵌入 422）",
+											value = "{\"data\":{\"message\":\"post_id参数不能为空\",\"status_code\":422}}"),
+									@ExampleObject(
+											name = "fail-update",
+											summary = "笔记不存在导致 UPDATE 0 行（嵌入 422）",
+											value = "{\"data\":{\"message\":\"未查询到更新数据\",\"status_code\":422}}")
+								})),
+		@ApiResponse(
+				responseCode = "401",
+				description =
+						"真实 HTTP 401：Bearer JWT 缺失/非法 → "
+								+ "Dingo {data:{message:Unable to authenticate user.,code:401001,status_code:401}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUnauthorized401EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "unauthorized",
+												value = "{\"data\":{\"message\":\"Unable to authenticate user.\",\"code\":401001,\"status_code\":401}}"))),
+		@ApiResponse(
+				responseCode = "403",
+				description =
+						"真实 HTTP 403：claims.disabled 为真 → Dingo {data:{message:该账号已被禁用.,code:403001,status_code:403}}。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontDisabled403EnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "disabled",
+												value = "{\"data\":{\"message\":\"该账号已被禁用.\",\"code\":403001,\"status_code\":403}}"))),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
 	@FrontAuth
 	@PostMapping(value = "/wxapp/ugc/post/share", name = "分享笔记")
 	public ResponseEntity<ApiResult<Map<String, Object>>> sharePost(
-			HttpServletRequest request,
-			@FlexibleBody(required = false) Map<String, Object> body) {
+			@Parameter(hidden = true) HttpServletRequest request,
+			@Parameter(hidden = true) @FlexibleBody(required = false) Map<String, Object> body) {
 		Map<String, Object> merged = mergeInputLikeFlexibleResolver(request, body);
 		Map<String, Object> claims = h5BearerJwtClaimsService.verifyAndExtractClaims(request)
 				.orElseThrow(() -> new UnauthorizedException("无权访问该API,非法访问！"));
