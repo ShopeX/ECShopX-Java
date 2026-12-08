@@ -20,9 +20,15 @@ import cn.shopex.ecshopx.common.annotation.DingoResponse;
 import cn.shopex.ecshopx.common.annotation.FrontNoAuth;
 import cn.shopex.ecshopx.common.core.domain.ApiResult;
 import cn.shopex.ecshopx.common.web.H5FrontAuthAttributes;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontServerErrorEnvelopeDoc;
+import cn.shopex.ecshopx.wsugc.api.front.v1.doc.WsugcFrontUgcSettingSuccessEnvelopeDoc;
 import cn.shopex.ecshopx.wsugc.service.setting.UgcSettingListReadService;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
@@ -51,9 +57,65 @@ public class SettingController {
 		this.ugcSettingListReadService = ugcSettingListReadService;
 	}
 
+	@Operation(
+			summary = "UGC设置",
+			description =
+					"鉴权面：**类级 @FrontNoAuth → security=[]**（匿名可访问）。无 body。"
+							+ "**company_id 取 H5_COMPANY_ID 属性（正整数 Integer/Long），否则回落 1**"
+							+ "（**不报错、不读 query company_id**）。"
+							+ "type 缺省空串并原样参与查询（保存端缺省 point，本端不补默认）。"
+							+ "查询 setting 表 company_id+type，**id 倒序遍历、同 keyname 后者覆盖**。"
+							+ "**成功为标准 ApiResult，data 双形态**：无命中 → **空数组 []**；"
+							+ "命中 → **键值 Map<String,String>**（值 null → 空串）。"
+							+ "固定可证键：point_enable/point_max_day/point_post_{create|like|comment|favorite|share}_get_once"
+							+ " 与 _get_max_times_day、**point.{post|like|comment}.refuse.get_once 与 .get_max_times_day（点号键名原样）**、"
+							+ "contentCheck_enable/contentCheck_url；其余键随保存端写入原样返回。"
+							+ "副作用：无（只读 SELECT）。",
+			operationId = "h5app.wxapp.ugc.post.setting",
+			parameters = {
+				@Parameter(in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY, name = "type", required = false,
+						description = "设置类型（**缺省空串参与查询**；保存端缺省 point，本端不补默认）",
+						example = "point", schema = @Schema(type = "string", defaultValue = ""))
+			})
+	@ApiResponses({
+		@ApiResponse(
+				responseCode = "200",
+				description = "HTTP 200。成功：标准 ApiResult，data 为键值 Map（无命中 → []）。本方法无业务失败分支。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontUgcSettingSuccessEnvelopeDoc.class),
+								examples = {
+									@ExampleObject(
+											name = "success",
+											summary = "命中（含点号键名，节选）",
+											value =
+													"{\"code\":200,\"msg\":\"success\",\"data\":{\"point_enable\":\"1\","
+															+ "\"point_max_day\":\"100\",\"point_post_create_get_once\":\"20\","
+															+ "\"point_post_create_get_max_times_day\":\"1\","
+															+ "\"point.post.refuse.get_once\":\"9920\","
+															+ "\"contentCheck_enable\":\"1\",\"contentCheck_url\":\"\"}}"),
+									@ExampleObject(
+											name = "success-empty",
+											summary = "无命中（**空数组**）",
+											value = "{\"code\":200,\"msg\":\"success\",\"data\":[]}")
+								})),
+		@ApiResponse(
+				responseCode = "500",
+				description = "未处理异常（GlobalExceptionHandler.handleException），固定文案。",
+				content =
+						@Content(
+								mediaType = "application/json",
+								schema = @Schema(implementation = WsugcFrontServerErrorEnvelopeDoc.class),
+								examples =
+										@ExampleObject(
+												name = "server-error",
+												value = "{\"code\":500,\"msg\":\"服务器内部错误\"}")))
+	})
+	@SecurityRequirements
 	@GetMapping(value = "/wxapp/ugc/post/setting", name = "UGC设置")
 	public ResponseEntity<ApiResult<Object>> getSetting(
-			HttpServletRequest request,
+			@Parameter(hidden = true) HttpServletRequest request,
 			@RequestParam(value = "type", required = false, defaultValue = "") String type) {
 		Object cidAttr = request.getAttribute(H5FrontAuthAttributes.H5_COMPANY_ID);
 		long companyId;

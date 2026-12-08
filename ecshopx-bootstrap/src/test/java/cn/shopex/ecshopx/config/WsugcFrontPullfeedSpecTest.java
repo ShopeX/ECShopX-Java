@@ -288,6 +288,33 @@ class WsugcFrontPullfeedSpecTest {
 		assertFalse(lsOp.path("responses").path("500").isMissingNode());
 		assertTrue(lsOp.path("description").asText().contains("最多 2 条子回复"));
 		assertFalse(lsOp.toString().contains("additionalProp"));
+
+		// 同控制器的 UGC 设置（2062）：company 回落 1，data 键值 Map 或 []
+		JsonNode usOp = root.path("paths").path("/api/v1/h5app/wxapp/ugc/post/setting").path("get");
+		assertFalse(usOp.isMissingNode(), "UGC 设置 GET operation 应存在");
+		assertEquals("h5app.wxapp.ugc.post.setting", usOp.path("operationId").asText());
+		assertEquals("UGC设置", usOp.path("summary").asText());
+		assertEquals(0, usOp.path("security").size(), "@FrontNoAuth → security=[]");
+		assertTrue(usOp.path("requestBody").isMissingNode());
+		assertEquals(1, usOp.path("parameters").size());
+		assertEquals("type", usOp.path("parameters").get(0).path("name").asText());
+
+		JsonNode usData = schemas.path("WsugcFrontUgcSettingSuccessEnvelope").path("properties").path("data");
+		assertEquals(2, usData.path("oneOf").size(), "键值 Map 或 空数组");
+		assertTrue(usData.path("example").has("point.post.refuse.get_once"),
+				"点号键名须在样例中体现");
+		JsonNode usKeys = schemas.path("WsugcFrontUgcSettingData").path("properties");
+		assertTrue(usKeys.has("point_enable") && usKeys.has("contentCheck_url"));
+		assertEquals("string", usKeys.path("point_enable").path("type").asText(), "值恒字符串");
+
+		JsonNode usOk = usOp.path("responses").path("200").path("content").path("application/json");
+		assertTrue(usOk.path("schema").path("$ref").asText().endsWith("WsugcFrontUgcSettingSuccessEnvelope"));
+		assertEquals(2, usOk.path("examples").size());
+		assertTrue(usOp.path("responses").path("401").isMissingNode(), "company 回落 1，不产生 401");
+		assertTrue(usOp.path("responses").path("422").isMissingNode());
+		assertFalse(usOp.path("responses").path("500").isMissingNode());
+		assertTrue(usOp.path("description").asText().contains("否则回落 1"));
+		assertFalse(usOp.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
