@@ -103,16 +103,22 @@ class ThirdPartySaasCertValidateSpecTest {
 		assertTrue(op.path("description").asText().contains("同名多值只取第一个"));
 		assertFalse(op.toString().contains("additionalProp"), "operation 不得含占位键");
 
-		// 同方法的 POST（2085）契约一致
+		// 同方法的 POST（2085）契约一致；POST 下 form-urlencoded 参数同样进入签名材料
 		JsonNode post = path.path("post");
 		assertFalse(post.isMissingNode(), "POST 映射应同样出现在规格中");
 		assertEquals(op.path("summary").asText(), post.path("summary").asText());
 		assertEquals(op.path("description").asText(), post.path("description").asText());
+		assertEquals(op.path("tags").toString(), post.path("tags").toString());
 		assertEquals(op.path("parameters").toString(), post.path("parameters").toString());
 		assertEquals(op.path("responses").toString(), post.path("responses").toString());
+		assertTrue(post.path("requestBody").isMissingNode(), "POST 同样不读 JSON body");
+		assertTrue(
+				post.path("security").isMissingNode() || post.path("security").size() == 0,
+				"POST 亦为公开端点");
 		assertEquals(
 				Set.of("third.saascert.cert.validate", "third.saascert.cert.validate_1"),
 				Set.of(op.path("operationId").asText(), post.path("operationId").asText()));
+		assertFalse(post.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
