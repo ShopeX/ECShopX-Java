@@ -397,32 +397,20 @@ public class WxappPaymentService {
 		return payFee;
 	}
 
-	/** 与 {@link WxappOrderNewCreateResponsePayFieldsEnricher}、定金节点 cashPayable 同口径。 */
+	/** 与 {@link WxappOrderNewCreateResponsePayFieldsEnricher} 同口径：只认实体 + 节点表。 */
 	private int resolveWxappOrderPayFeeFen(
 			long companyId, NormalOrders normalOrder, Map<String, Object> orderInfo) {
-		boolean presalePay = isPresaleForPayment(normalOrder, orderInfo);
-		boolean presaleOrderHint = presalePay || (orderInfo != null && orderInfo.get("presale_type") != null);
-		if (normalOrder != null && presaleOrderHint) {
+		if (normalOrder != null && OrderPresaleSnapshotSupport.isPresaleFlag(normalOrder.getIsPresale())) {
 			OptionalInt nodePayFee = orderPresaleWxappPayFeeService.peekPayFeeFen(companyId, normalOrder);
 			if (nodePayFee.isPresent()) {
 				return nodePayFee.getAsInt();
 			}
-		}
-		if (presalePay) {
-			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder, true);
+			return orderPresaleWxappPayFeeService.requirePayFeeFen(companyId, normalOrder);
 		}
 		if (orderInfo != null) {
 			return defaultNonPresalePayFee(orderInfo);
 		}
 		return normalOrder != null ? computeCnyFeeFromNormalOrder(normalOrder) : 0;
-	}
-
-	/** 与列表/详情一致：实体或 order_info 任一侧标预售即走节点 pay_fee（避免仅用 Boolean.TRUE 漏判）。 */
-	private static boolean isPresaleForPayment(NormalOrders normalOrder, Map<String, Object> orderInfo) {
-		if (normalOrder != null && OrderPresaleSnapshotSupport.isPresaleFlag(normalOrder.getIsPresale())) {
-			return true;
-		}
-		return orderInfo != null && OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale"));
 	}
 
 	private static int defaultNonPresalePayFee(Map<String, Object> orderInfo) {
@@ -582,7 +570,9 @@ public class WxappPaymentService {
 			payFeeObj = data.get("pay_fee");
 			payResult.put("pay_fee", payFeeObj);
 		}
-		if (OrderPresaleSnapshotSupport.isPresaleFlag(orderInfo.get("is_presale")) && payFeeObj != null) {
+		if (normalOrder != null
+				&& OrderPresaleSnapshotSupport.isPresaleFlag(normalOrder.getIsPresale())
+				&& payFeeObj != null) {
 			orderInfo.put("presale_payable_fee", payFeeObj);
 		}
 		payResult.put("order_id", orderIdCanonicalStr);

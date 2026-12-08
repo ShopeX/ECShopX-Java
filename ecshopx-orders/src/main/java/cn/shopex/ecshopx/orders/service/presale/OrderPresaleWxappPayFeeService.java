@@ -43,15 +43,7 @@ public class OrderPresaleWxappPayFeeService {
 
 	/** 发起支付：尾款窗内对 ADVANCE_PAY 调用 {@code enterTailWindow}，与回调 TAIL_PAY 分支对齐。 */
 	public int requirePayFeeFen(long companyId, NormalOrders order) {
-		return requirePayFeeFen(
-				companyId,
-				order,
-				order != null && OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale()));
-	}
-
-	/** @param presaleOrder 调用方已确认为预售（含 order_info 兜底）时为 true */
-	public int requirePayFeeFen(long companyId, NormalOrders order, boolean presaleOrder) {
-		if (order == null || !presaleOrder) {
+		if (order == null || !OrderPresaleSnapshotSupport.isPresaleFlag(order.getIsPresale())) {
 			throw new BadRequestException("当前订单不需要支付");
 		}
 		OrderPresalePaymentNode node = openPayableNode(companyId, order, true);

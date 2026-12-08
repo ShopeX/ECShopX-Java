@@ -44,18 +44,6 @@ class OrderPresaleWxappPayFeeServiceTest {
 	}
 
 	@Test
-	void requirePayFeeFen_whenCallerMarksPresale_usesNodeEvenIfEntityFlagUnset() {
-		OrderPresalePaymentNode deposit = node("deposit", 6000, 1000, 0, "NOTPAY");
-		when(nodeMapper.selectOne(any())).thenReturn(deposit);
-		when(paymentStateService.cashPayable(deposit)).thenReturn(1000);
-
-		NormalOrders order = presaleOrder("NOTPAY");
-		order.setIsPresale(null);
-
-		assertThat(service.requirePayFeeFen(COMPANY_ID, order, true)).isEqualTo(1000);
-	}
-
-	@Test
 	void requirePayFeeUsesDepositNodeCashPayable() {
 		OrderPresalePaymentNode deposit = node("deposit", 6000, 1000, 0, "NOTPAY");
 		when(nodeMapper.selectOne(any())).thenReturn(deposit);
