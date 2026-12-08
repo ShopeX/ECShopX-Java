@@ -253,6 +253,25 @@ class ShuyunOfflineBenefitBatchSendSpecTest {
 		assertTrue(ssOp.path("description").asText().contains("发放同步执行"));
 		assertTrue(ssOp.path("description").asText().contains("50001（发券失败也返回 200）"));
 		assertFalse(ssOp.toString().contains("additionalProp"));
+
+		// 单笔发放的 third 别名（2082）：同方法，契约逐面一致
+		JsonNode ssAlias =
+				root.path("paths")
+						.path("/api/v1/third/shuyun/open-platform/callback/offline-benefit/single-send")
+						.path("post");
+		assertFalse(ssAlias.isMissingNode(), "单笔发放 third 别名路径应存在");
+		assertEquals(ssOp.path("summary").asText(), ssAlias.path("summary").asText());
+		assertEquals(ssOp.path("description").asText(), ssAlias.path("description").asText());
+		assertEquals(ssOp.path("parameters").toString(), ssAlias.path("parameters").toString());
+		assertEquals(
+				ssOp.path("requestBody").path("content").toString(),
+				ssAlias.path("requestBody").path("content").toString());
+		assertEquals(ssOp.path("responses").toString(), ssAlias.path("responses").toString());
+		String singleBaseId = "shuyun.open-platform.callback.offline-benefit.single-send";
+		assertEquals(
+				Set.of(singleBaseId, singleBaseId + "_1"),
+				Set.of(ssOp.path("operationId").asText(), ssAlias.path("operationId").asText()));
+		assertFalse(ssAlias.toString().contains("additionalProp"));
 	}
 
 	private static Set<String> fieldNames(JsonNode properties) {
